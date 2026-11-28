@@ -1,0 +1,43 @@
+{
+  "note": "nomi mobilecp relay v1 end-to-end crypto vectors; Go relaycrypto.go and pwa/relaycrypto.js must produce these byte-for-byte. Regenerate with: go test -run Vectors -update",
+  "relayKeyHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "desktopSaltHex": "f0e1d2c3b4a5968778695a4b3c2d1e0f00ffeeddccbbaa998877665544332211",
+  "phoneSaltHex": "102132435465768798a9bacbdcedfe0f00112233445566778899aabbccddeeff",
+  "mailboxId": "mJbjkO4P2eENzc20oEnV9g",
+  "relayAuth": "FdeGXw5Aoxb6VhARpeP-TTZC1kqlQOwWGuxar9keKbI",
+  "d2pFrames": [
+    {
+      "counter": 0,
+      "plaintextUtf8": "{\"v\":1,\"id\":\"1\",\"method\":\"sessions.list\",\"params\":{}}",
+      "frame": "AQAAAAAAAAAANPLMa39EjOnzR6QZeA0QK-Y_cT6j8DKBNj9e9ZY5YRGhGdp4zQ9Qla6AblRgDTVfJan8dIbDuIR3eIHWBVckph0KfgLU"
+    },
+    {
+      "counter": 1,
+      "plaintextUtf8": "{\"v\":1,\"id\":\"2\",\"result\":{\"sessions\":[]}}",
+      "frame": "AQAAAAAAAAABgkX8wyalc49h4t61tAhM0WvJBI49z9Kmvf5Z2tabmkQnLIsJ_S7c5LDclh7dDlQr9lm3EJkSjd5f"
+    },
+    {
+      "counter": 2,
+      "plaintextUtf8": "{\"v\":1,\"event\":{\"type\":\"session.update\",\"seq\":7}}",
+      "frame": "AQAAAAAAAAACJNz8SWhsIpRfGHljrcW4xYbzV5PY90GOtxERFVhqu7MUSsvKxa7bOL_UUDbpNxVWOObXzdc2E1eR7IX90WvQi4M"
+    }
+  ],
+  "p2dFrames": [
+    {
+      "counter": 0,
+      "plaintextUtf8": "{\"v\":1,\"id\":\"a\",\"method\":\"message.send\",\"params\":{\"sessionId\":\"s1\",\"text\":\"你好\"}}",
+      "frame": "AQAAAAAAAAAAZ2jvmFDbk38ccE56FC2-U4ZdKyBiryN_dT-g3eO0X2UzUv39sSOFCmpVPz27pVcI2lCsJiLygt4Ek8V_b6vr47w-LeU6zwANRIuYj_VgZFYm-hlgckBawci141T8EVrB_AVGxQ"
+    },
+    {
+      "counter": 1,
+      "plaintextUtf8": "{\"v\":1,\"id\":\"b\",\"result\":{\"ok\":true}}",
+      "frame": "AQAAAAAAAAABqTjJ-duafqYkTicZoL9YPcU75xa28UyiGjQElyB2_AAwwV1zV_ML_Z6uDXRBc3-E3-2XEIQ"
+    },
+    {
+      "counter": 2,
+      "plaintextUtf8": "{\"v\":1,\"id\":\"c\",\"method\":\"session.stop\",\"params\":{\"sessionId\":\"s1\"}}",
+      "frame": "AQAAAAAAAAACiVTah2HILcQdPM9e6I5bBLXD_2rwdc4wlN0DnxtNxSthLaH0rbwaY6n-chFemoDH2zOd_kMRKxYi-oD4p7Aa63xlKKsKc8xrGigvrPQYzv7tVtAB"
+    }
+  ],
+  "vectorVersion": 1
+}

@@ -166,3 +166,37 @@ mDNS 发现、隧道、中继、推送通知都不在阶段 1。手机只用配�
 - 页内提示（toast），不是系统通知，也不申请通知权限（系统推送见三期）。来源只有已经订阅的 `mobilecp.v1` 事件流：`PhoneClient` 的可选 `streamEvents` 回调把去重后的新事件交给 `createHintTracker()`（`pwa/protocol.js`，纯函数，有单测）。
 - 规则：某张审批卡（`session.approval`）按卡片 id 只提示一次；`session.update` 从 running / waitingApproval 回到 idle 时提示「这一轮结束了」；`session.error` 提示出错。只在流活着且在线时提示：断线后补回来的旧事件不当作「刚刚」，也不显示「还在跑」。只有手机订阅着的会话才会提示（列表里没订阅的会话不会）。
 - 离线 / 连接中的横幅与连接说明统一写明：电脑可能已经休眠、断网或关机；会话、工具与 agent 都在电脑上，不在云端运行；断线时手机只能看缓存（只读）。
+
+## 可选中继（三期）：端到端加密
+
+三期加一个**可选中继**：用户在任意地方自托管，本地网络连不上时，桌面与手机经它转发字节。中继只是转发管道，**默认关闭**，**不存任何东西**，**永远不是真相源**。电脑必须在线（休眠 / 断网 / 关机 = 连不上）；会话、工具、agent 仍在电脑上跑，手机经中继看到的还是同一套 `mobilecp.v1`（解密后一字节不变）。
+
+加密层：Go `internal/core/mobilecp/relaycrypto` 与浏览器 `pwa/relaycrypto.js`，两边用同一份测试向量（`relaycrypto/testdata/vectors.json`）互相校验。`Session` 的 Seal / Open 都串行执行（Go 用互斥锁，JS 用 Promise 链），并发解同一帧也只有一次能通过。
+
+### 密钥与邮箱
+
+- `relayKey`：配对时生成的 32 个随机字节，桌面与**这台**手机各存一份，与设备 token 完全分开。中继从来看不到它。
+- HKDF-SHA256（salt 为空，ikm = `relayKey`）派生：
+  - `mailboxId`（info `nomi-mobilecp-relay/v1/mailbox`，16 字节，base64url 无补位）—— 邮箱名，公开给中继；
+  - `relayAuth`（info `nomi-mobilecp-relay/v1/auth`，32 字节，base64url 无补位）—— 加入邮箱的能力，发给中继；中继只知道它，推不出 `relayKey`。
+- 每次连接一次握手（防止重连后 nonce 复用）：每边发 1 字节版本 `0x01` + 1 字节角色（`0x44` 桌面 / `0x50` 手机）+ 32 字节随机盐。会话密钥：salt = `desktopSalt || phoneSalt`，info `.../d2p`（桌面→手机）与 `.../p2d`（手机→桌面），各 32 字节 AES-256-GCM 密钥。
+- 数据帧：1 字节版本 `0x01` + 8 字节大端 counter（每条连接每个方向从 0 开始，严格递增）+ AES-256-GCM 密文与 tag。nonce = 4 个 0 字节 || counter；AAD = 版本 || 发送方角色 || `mailboxId`（ASCII）。明文是一条 `mobilecp.v1` JSON 消息。
+
+### 中继能看到什么、看不到什么
+
+**能看到**：`mailboxId` 与 `relayAuth`（它要据此把两边放进同一个邮箱）、每帧的密文长度（近似于明文长度）、收发方向、时间、连接的两端 IP 与端口、连接频率与时长。仅凭这些它推不出 `relayKey`、设备 token、任何 `mobilecp.v1` 明文。
+
+**看不到**：`relayKey`、设备 token、会话内容、命令与审批、任何 `mobilecp.v1` 明文。密钥永不出现在日志、错误消息或可打印的结构里。
+
+### 威胁模型
+
+- 恶意中继可以**丢弃、延迟、重排、重放**帧：丢弃 / 延迟只表现为「连不上或很慢」；重放被拒绝（counter 不大于已收过的最大值即 `ErrReplay`，且失败不推进计数器），改过的帧认证失败、被拒绝（`ErrAuth`），版本不对是 `ErrBadFrame`。上一条连接的帧在新连接上解不开（盐变了）。
+- 它**不能读**（没有密钥）也**不能伪造**（GCM + AAD 绑住 `mailboxId` 与方向；`mailboxId` 不同的帧、别的 `relayKey` 的帧都解不开）。
+- 它仍然能观察到**元数据**（谁在什么时候、大概多少流量），中继自己知道哪些 IP 连着；要隐藏这些只能不用中继（局域网直连，见上文）。
+- 默认关闭；用户明确开启自己托管的中继才用。电脑必须保持在线，中继**不是**真相源：中继没了、数据没了都不丢内容，重连后以电脑为准。
+
+### 实现与测试
+
+- Go：`apps/desktop-go/internal/core/mobilecp/relaycrypto`（`relaycrypto.go`，只用标准库：`crypto/hkdf`、`crypto/aes`、`crypto/cipher`、`crypto/sha256`、`crypto/rand`）。API：`NewRelayKey`、`Derive`、`NewHandshake`、`ParseHandshake`、`NewSession` → `Session.Seal` / `Session.Open`；错误是 sentinel `ErrReplay` / `ErrBadFrame` / `ErrAuth`（`ErrKey`）。
+- JS：`apps/desktop-go/internal/core/mobilecp/pwa/relaycrypto.js`（ES module，只用 `crypto.subtle`；浏览器与 Node ≥ 20 都能跑）。同上 API 的 async 版本：`newRelayKey()`、`derive()`、`newHandshake()`、`parseHandshake()`、`newSession()` → `{seal, open}`，字节一律 `Uint8Array`，错误是 `RelayCryptoError`（code `BAD_FRAME` / `AUTH` / `REPLAY` / `KEY`）。
+- 共享测试向量 `relaycrypto/testdata/vectors.json`：固定 `relayKey`、两边盐、预期的 `mailboxId` / `relayAuth`，以及两个方向 counter 0..2 的整帧。Go 测试校验该文件（`go test ... -run Vectors -update` 重新生成），`relaycrypto.test.mjs`（`node --test`）用同一份文件验证 JS 封出的帧与 Go 逐字节相同、能解开 Go 的帧；Go 测试 `TestVectorsInteropJS` 反过来跑这个 JS 测试。
