@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 不允许明文。直连电脑的自签证书由 PinnedSocket 按固定值校验（不是把它加进信任列表）；
+     中继按系统根证书校验。不信任用户自己装的 CA。 -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

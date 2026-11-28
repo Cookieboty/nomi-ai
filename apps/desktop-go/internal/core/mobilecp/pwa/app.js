@@ -61,10 +61,18 @@ const store = {
 };
 const CACHE_PREFIX = 'nomi.mobilecp.cache.';
 
+// 原生外壳（apps/mobile）在 app.js 之前装好 window.nomiNative（见 apps/mobile/shared/native-bridge.js）：
+// 连接信息（设备 token、中继密钥）进系统钥匙串 / Android Keystore，不进 localStorage；直连电脑的
+// WebSocket 由外壳按证书固定值拨号；页面是打包在外壳里的，配对链接从系统打开（nomi-phone://pair#…）交进来。
+// 浏览器里没有它，一切照旧。
+const native = (typeof window !== 'undefined' && window.nomiNative) || null;
+
 // 页内提示：由订阅着的事件流决定要不要出（规则在 protocol.js 的 createHintTracker，有单测）。
 const hints = createHintTracker();
 const client = new PhoneClient({
-  store,
+  store: native ? native.store : store,
+  wsFactory: native ? native.wsFactory : undefined,
+  discover: native && native.discover ? native.discover : undefined,
   name: deviceName(),
   streamEvents: (info, data) => feedHint(info, data),
 });
@@ -510,7 +518,7 @@ let pairing = null;
 
 async function tryPairFromLocation() {
   if (!pairing) return false;
-  const res = await client.pair(pairing, { onOwnOrigin: location.origin === pairing.origin });
+  const res = await client.pair(pairing, { onOwnOrigin: isOwnOrigin(pairing) });
   if (res.redirect) {
     try {
       sessionStorage.setItem('nomi.pair.redirect', location.href);
@@ -523,6 +531,11 @@ async function tryPairFromLocation() {
   history.replaceState(null, '', '/'); // 地址栏里不留口令
   await boot();
   return true;
+}
+
+// 原生外壳里页面不在电脑上，但外壳自己拨号，等同于「在电脑的来源上」，直接配对、不跳转。
+function isOwnOrigin(parsed) {
+  return !!native || location.origin === parsed.origin;
 }
 
 function handleLocation() {
@@ -540,7 +553,7 @@ function handleLocation() {
   if (location.href.startsWith(parsed.origin)) history.replaceState(null, '', '/');
   else history.replaceState(null, '', clean);
   pairing = parsed;
-  if (location.origin === parsed.origin) {
+  if (isOwnOrigin(parsed)) {
     tryPairFromLocation().catch((e) => {
       els.pairError.hidden = false;
       els.pairError.textContent = e && e.message ? e.message : '配对失败';
@@ -625,7 +638,7 @@ els.pairForm.addEventListener('submit', async (ev) => {
   }
   pairing = parsed;
   try {
-    if (location.origin === parsed.origin) {
+    if (isOwnOrigin(parsed)) {
       await tryPairFromLocation();
     } else {
       try {
@@ -731,18 +744,25 @@ els.forget.addEventListener('click', () => {
   for (const k of Object.keys(localStorage)) {
     if (k === STORAGE_KEY || k.startsWith(CACHE_PREFIX)) localStorage.removeItem(k);
   }
-  client.forget('unpaired');
+  client.forget('unpaired'); // 原生外壳里这一步经 store.remove 把钥匙串里的那一条也删掉
   show('pair');
 });
 
 // ---- 开跑 ----
 // 离线外壳（sw.js）：只缓存页面自己的静态文件，离开局域网后页面还能从缓存打开、再经中继连回电脑。
 // 证书没被手机真正信任时浏览器会拒绝注册，那就和以前一样（只能在能连到电脑时打开）。
-if ('serviceWorker' in navigator) {
+if (!native && 'serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
+// 外壳运行中又从系统打开了一条配对链接：和在输入框里贴进来一样走一遍
+if (native) {
+  native.onPairLink = (href) => {
+    els.pairInput.value = href;
+    els.pairForm.requestSubmit();
+  };
+}
 handleLocation();
-if (!pairing || location.origin !== pairing.origin) {
+if (!pairing || !isOwnOrigin(pairing)) {
   boot();
 } else {
   tryPairFromLocation().catch((e) => {

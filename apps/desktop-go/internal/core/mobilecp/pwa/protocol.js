@@ -2,7 +2,8 @@
 //
 // 以后 iOS / Android 外壳可以原样复用：它只管「连上控制服务、配对、拿水位、补历史、发 / 停 / 批准」，
 // 界面与存储由调用方（今天的 index.html，明天的原生外壳）注入：
-//   wsFactory(url, protocols) -> WebSocket 形状的对象（onopen / onmessage / onclose / send / close）
+//   wsFactory(url, protocols, meta?) -> WebSocket 形状的对象（onopen / onmessage / onclose / send / close）；
+//     直连电脑时 meta = {pin}（证书公钥的固定值，浏览器忽略它，原生外壳按它校验）；经中继拨号时没有 meta
 //   store: {get(key), set(key, value), remove(key)}   只存设备 token 与连接信息，不存别的
 //
 // 关键约定（见 sessions.go 的 SubscribeResult）：
@@ -184,7 +185,7 @@ export function withCache(store, cacheStore) {
 export class PhoneClient {
   // opts: {store, wsFactory?, now?, name?, timeoutMs?, discover?}
   //
-  // wsFactory(url, protocols)：拨号 `wss://host:port/` 的地方。原生外壳在这里按保存的固定值（conn.tlsPin）
+  // wsFactory(url, protocols, {pin})：拨号 `wss://host:port/` 的地方。原生外壳在这里按 pin（保存的 conn.tlsPin，配对时是载荷里的值）
   // 做证书固定：url 之外先拨一条自己的、校验证书的 TLS 连接，再交给外壳内部的 WebSocket（见 tls.go 的 PinnedTLSConfig）。
   // 浏览器里做不到：JS 拿不到服务器的证书 / 公钥，也不能给 WebSocket 设校验函数，所以 PWA 里 wsFactory 就是
   // 原生的 `new WebSocket`——第一次访问要靠用户在手机 / 浏览器里信任这张自签证书（GET /cert.pem），
@@ -344,7 +345,7 @@ export class PhoneClient {
               token,
               timeoutMs: this.timeoutMs,
             })
-          : this.wsFactory(url, protos);
+          : this.wsFactory(url, protos, { pin: opts.pin != null ? opts.pin : this.savedPin() });
       } catch {
         reject(new RpcError('UNREACHABLE', 'cannot open a socket'));
         return;
@@ -502,8 +503,10 @@ export class PhoneClient {
     if (!opts.onOwnOrigin) {
       return { redirect: parsed.origin, origin: parsed.origin };
     }
-    const url = this.wsURL();
-    const link = await this.openLink('', { url });
+    // 拨配对链接里的地址（同源时它就是页面所在的地址；原生外壳里页面不在电脑上，也只能拨它），
+    // 证书按载荷里的固定值校验（见 wsFactory 的第三个参数）
+    const url = `wss://${parsed.host}:${parsed.port}/`;
+    const link = await this.openLink('', { url, pin: parsed.tlsSpkiSha256 });
     try {
       const res = await link.request('pair.complete', { secret: parsed.secret, name: this.name });
       const conn = cleanConn({
@@ -660,7 +663,10 @@ export class PhoneClient {
       if (!conn || conn.tlsPin !== want) return null; // 期间被撤销 / 重新配过对
       let link;
       try {
-        link = await this.openLink(conn.token, { url: `wss://${cand.host}:${cand.port}/` });
+        link = await this.openLink(conn.token, {
+          url: `wss://${cand.host}:${cand.port}/`,
+          pin: want,
+        });
       } catch {
         continue; // 这台连不上：试下一个
       }

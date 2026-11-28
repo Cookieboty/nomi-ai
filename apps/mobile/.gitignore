@@ -1,0 +1,9 @@
+# 生成物（xcodegen / Gradle / bundle-web.mjs）不入库
+ios/NomiPhone.xcodeproj/
+ios/build/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/*.keystore
+android/*.jks
