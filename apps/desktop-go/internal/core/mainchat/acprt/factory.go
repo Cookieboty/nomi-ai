@@ -88,11 +88,13 @@ func toCliPermissionMode(managedMode string) string {
 	case "acceptEdits":
 		return "acceptEdits"
 	case "auto", "":
+		// 空值 = 未指定，按 2.5.5 的既定默认走 auto（见 defaultPermissionMode）
 		return "auto"
 	case "bypass":
 		return "bypass"
 	default:
-		return "auto"
+		// 未知值不得放宽：回落到逐项确认
+		return "manual"
 	}
 }
 
