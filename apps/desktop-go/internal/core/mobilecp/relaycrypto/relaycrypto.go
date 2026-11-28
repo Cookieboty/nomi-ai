@@ -13,6 +13,9 @@
 //   - 数据帧：1 字节版本 0x01 + 8 字节大端 counter + AES-256-GCM 密文与 tag。
 //     nonce（12 字节）= 4 个 0 || counter；AAD = 版本字节 || 发送方角色 || mailboxId（ASCII）。
 //     明文是一条 mobilecp.v1 JSON 消息，收端解出来的字节就是它，不改协议。
+//   - 两种帧靠 IsHandshake 区分：握手帧固定 34 字节、第 2 个字节是 'D' / 'P'；数据帧的 counter 永远
+//     < 2^56，所以第 2 个字节（counter 的最高字节）恒为 0x00，不会和握手帧撞上。离 2^56 太近的数据帧
+//     在 Seal 上发不出去（返回 nil，调用方应当 rekey 即换一条新连接），在 Open 上按 ErrBadFrame 拒绝。
 //
 // 错误都是 sentinel（ErrReplay / ErrBadFrame / ErrAuth，可 errors.Is），错误文本不带任何密钥材料。
 // 这个包没有会打印密钥的 String() / 日志：relayKey 与派生出的密钥只在内存里按字节使用。
@@ -117,6 +120,16 @@ func deriveKey(relayKey, salt []byte, info string, length int) ([]byte, error) {
 	return out, nil
 }
 
+// MaxCounter：counter 的最大值。数据帧的第 2 个字节是 counter 的最高字节，必须恒为 0x00，
+// 才能与握手帧（第 2 个字节是 'D' / 'P'）靠 IsHandshake 区分开，所以 counter < 2^56。
+const MaxCounter uint64 = 1<<56 - 1
+
+// IsHandshake：frame 是不是一条握手帧（版本 + 角色 + 盐，34 字节）。
+// 数据帧的第 2 个字节（counter 的最高字节）恒为 0x00，所以两种帧永远不会混淆。
+func IsHandshake(frame []byte) bool {
+	return len(frame) == handshakeSize && frame[0] == Version && (frame[1] == RoleDesktop || frame[1] == RolePhone)
+}
+
 // NewHandshake 生成本边的握手帧：版本 + 角色 + 32 个随机字节的盐。
 // frame 是整帧（发出去），salt 是同一份盐（算会话密钥时用）。
 func NewHandshake(role byte) (frame, salt []byte, err error) {
@@ -165,6 +178,7 @@ type Session struct {
 	lastSent  uint64      // 本边已发出的最大 counter（从 0 开始）
 	lastRecv  uint64      // 对端已被接受的最大 counter
 	recvInit  bool
+	capped    bool // 已经封过 counter = MaxCounter：之后的 Seal 返回 nil（要求换连接）
 }
 
 // NewSession 用 relayKey、本边角色、两边握手得到的盐和 mailboxId 建会话。
@@ -249,11 +263,20 @@ func nonce(counter uint64) []byte {
 
 // Seal 把一条 mobilecp.v1 消息（明文 JSON 字节）封成本边的数据帧。counter 从 0 开始每条连接递增。
 // 返回整帧：版本 || counter(8, 大端) || 密文+tag。明文原样复制，不改调用方的切片。
+//
+// counter 用完之后（已经封过 counter = MaxCounter 的那一帧）返回 nil：调用方把 nil 当作
+// 「这条连接该换了」（rekey = 重新握手一条新连接），不要把它当成一帧发出去。
 func (s *Session) Seal(plaintext []byte) []byte {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.lastSent > MaxCounter || s.capped {
+		return nil
+	}
 	counter := s.lastSent
 	s.lastSent++
+	if counter == MaxCounter {
+		s.capped = true // counter 不能回绕：下一帧直接返回 nil
+	}
 	frame := make([]byte, dataHeader, dataHeader+len(plaintext)+tagSize)
 	frame[0] = Version
 	binary.BigEndian.PutUint64(frame[1:dataHeader], counter)
@@ -261,8 +284,8 @@ func (s *Session) Seal(plaintext []byte) []byte {
 }
 
 // Open 解开对端发来的数据帧，返回明文（一条 mobilecp.v1 消息）。
-// 版本不对、帧太短、counter 不大于已接受的最大值（重放 / 乱序）、tag 不对都返回错误；
-// 错误只说明原因，不带明文或密钥。失败不推进 counter。
+// 版本不对、帧太短、counter 不小于 2^56（第 2 个字节非 0，会和握手帧混淆）、counter 不大于已接受的
+// 最大值（重放 / 乱序）、tag 不对都返回错误；错误只说明原因，不带明文或密钥。失败不推进 counter。
 func (s *Session) Open(frame []byte) ([]byte, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -271,6 +294,9 @@ func (s *Session) Open(frame []byte) ([]byte, error) {
 	}
 	if frame[0] != Version {
 		return nil, fmt.Errorf("%w: data version %#x", ErrBadFrame, frame[0])
+	}
+	if frame[1] != 0 {
+		return nil, fmt.Errorf("%w: counter above 2^56", ErrBadFrame)
 	}
 	counter := binary.BigEndian.Uint64(frame[1:dataHeader])
 	if s.recvInit && counter <= s.lastRecv {

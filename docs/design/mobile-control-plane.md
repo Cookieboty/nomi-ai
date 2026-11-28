@@ -180,7 +180,7 @@ mDNS 发现、隧道、中继、推送通知都不在阶段 1。手机只用配�
   - `mailboxId`（info `nomi-mobilecp-relay/v1/mailbox`，16 字节，base64url 无补位）—— 邮箱名，公开给中继；
   - `relayAuth`（info `nomi-mobilecp-relay/v1/auth`，32 字节，base64url 无补位）—— 加入邮箱的能力，发给中继；中继只知道它，推不出 `relayKey`。
 - 每次连接一次握手（防止重连后 nonce 复用）：每边发 1 字节版本 `0x01` + 1 字节角色（`0x44` 桌面 / `0x50` 手机）+ 32 字节随机盐。会话密钥：salt = `desktopSalt || phoneSalt`，info `.../d2p`（桌面→手机）与 `.../p2d`（手机→桌面），各 32 字节 AES-256-GCM 密钥。
-- 数据帧：1 字节版本 `0x01` + 8 字节大端 counter（每条连接每个方向从 0 开始，严格递增）+ AES-256-GCM 密文与 tag。nonce = 4 个 0 字节 || counter；AAD = 版本 || 发送方角色 || `mailboxId`（ASCII）。明文是一条 `mobilecp.v1` JSON 消息。
+- 数据帧：1 字节版本 `0x01` + 8 字节大端 counter（每条连接每个方向从 0 开始，严格递增）+ AES-256-GCM 密文与 tag。nonce = 4 个 0 字节 || counter；AAD = 版本 || 发送方角色 || `mailboxId`（ASCII）。明文是一条 `mobilecp.v1` JSON 消息。counter 上限 2^56−1：数据帧第 2 个字节（counter 最高字节）恒为 0，所以与握手帧（第 2 个字节是 `D` / `P`）靠 `IsHandshake` / `isHandshake` 区分；用完就返回 nil / null，调用方换一条新连接重新握手。
 
 ### 中继能看到什么、看不到什么
 

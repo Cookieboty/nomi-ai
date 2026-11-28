@@ -430,6 +430,123 @@ func TestParseHandshakeErrors(t *testing.T) {
 	}
 }
 
+func TestIsHandshake(t *testing.T) {
+	// 真握手帧：两种角色都是。
+	for _, role := range []byte{RoleDesktop, RolePhone} {
+		frame, _, err := NewHandshake(role)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !IsHandshake(frame) {
+			t.Fatalf("role %q: NewHandshake output must be a handshake", role)
+		}
+		// 帧头对了就算握手帧（盐是随机的，不参与判断）；ParseHandshake 一致。
+		if _, _, err := ParseHandshake(frame); err != nil {
+			t.Fatalf("IsHandshake true but ParseHandshake failed: %v", err)
+		}
+	}
+	cases := map[string]struct {
+		frame []byte
+		want  bool
+	}{
+		"nil":          {nil, false},
+		"empty":        {[]byte{}, false},
+		"single byte":  {[]byte{Version}, false},
+		"33 bytes":     {append([]byte{Version, RoleDesktop}, make([]byte, 31)...), false},
+		"35 bytes":     {append([]byte{Version, RoleDesktop}, make([]byte, 33)...), false},
+		"bad version":  {append([]byte{0x02, RoleDesktop}, make([]byte, 32)...), false},
+		"zero version": {append([]byte{0x00, RolePhone}, make([]byte, 32)...), false},
+		"bad role X":   {append([]byte{Version, 'X'}, make([]byte, 32)...), false},
+		"lowercase d":  {append([]byte{Version, 'd'}, make([]byte, 32)...), false},
+		"zero role":    {append([]byte{Version, 0x00}, make([]byte, 32)...), false},
+		"minimal ok D": {[]byte{Version, RoleDesktop}, true}, // 后面补盐的手工帧：只看前两个字节
+	}
+	for name, c := range cases {
+		frame := c.frame
+		if name == "minimal ok D" {
+			frame = append(frame, make([]byte, 32)...)
+		}
+		if got := IsHandshake(frame); got != c.want {
+			t.Fatalf("%s: IsHandshake = %v, want %v", name, got, c.want)
+		}
+	}
+	// 数据帧永远不是握手帧：counter 的最高字节恒为 0，即使长度正好是 34。
+	key := newKey(t)
+	desktop, _, _ := pair(t, key)
+	for _, n := range []int{0, 8, 9, 25, 200} {
+		frame := desktop.Seal(bytes.Repeat([]byte{'a'}, n))
+		if frame == nil {
+			t.Fatalf("seal %d bytes: nil", n)
+		}
+		if frame[1] != 0 {
+			t.Fatalf("data frame counter high byte %#x, want 0", frame[1])
+		}
+		if IsHandshake(frame) {
+			t.Fatalf("data frame of %d plaintext bytes classified as a handshake", n)
+		}
+	}
+	// 34 字节的数据帧（明文 9 字节 + tag 16）恰好与握手帧同长：靠第 2 个字节区分。
+	if f := desktop.Seal(make([]byte, 9)); len(f) != 34 || IsHandshake(f) {
+		t.Fatalf("34-byte data frame: len %d, IsHandshake %v", len(f), IsHandshake(f))
+	}
+}
+
+func TestCounterCap(t *testing.T) {
+	key := newKey(t)
+	desktop, phone, _ := pair(t, key)
+	// 手推到 MaxCounter - 1：下一帧是 MaxCounter（最后一帧），再下一帧 Seal 返回 nil。
+	desktop.mu.Lock()
+	desktop.lastSent = MaxCounter
+	desktop.mu.Unlock()
+	last := desktop.Seal([]byte(`{"v":1,"last":true}`))
+	if len(last) != 9+len(`{"v":1,"last":true}`)+16 {
+		t.Fatalf("last frame length %d", len(last))
+	}
+	if c := binary.BigEndian.Uint64(last[1:9]); c != MaxCounter {
+		t.Fatalf("last counter %d, want %d", c, MaxCounter)
+	}
+	if last[1] != 0 {
+		t.Fatalf("high counter byte %#x must be 0 (else it looks like a handshake)", last[1])
+	}
+	// 最后一帧仍然能打开……
+	if _, err := phone.Open(last); err != nil {
+		t.Fatalf("open last frame: %v", err)
+	}
+	// ……之后本边不再封帧：调用方按 nil 换连接（counter 不回绕）。
+	for i := 0; i < 3; i++ {
+		if got := desktop.Seal([]byte(`{"v":1}`)); got != nil {
+			t.Fatalf("Seal past the counter cap returned a frame (len %d)", len(got))
+		}
+	}
+	// 封不出去不影响对端方向。
+	if _, err := desktop.Open(phone.Seal([]byte(`{"v":1}`))); err != nil {
+		t.Fatalf("receive direction after cap: %v", err)
+	}
+	// 在途的最后一帧被重放：仍是 ErrReplay（不计「超过上限」）。
+	if _, err := phone.Open(last); !errors.Is(err, ErrReplay) {
+		t.Fatalf("replay of last frame: want ErrReplay, got %v", err)
+	}
+
+	// Open 拒绝 counter ≥ 2^56（第 2 个字节非 0）：不会和握手帧混淆。
+	bad := desktop.Seal([]byte(`{"v":1}`))
+	if bad != nil {
+		t.Fatal("test setup: session should be capped")
+	}
+	desktop2, phone2, _ := pair(t, key)
+	for _, c := range []uint64{1 << 56, 1<<56 + 1, 1<<63 + 7, ^uint64(0)} {
+		frame := make([]byte, 9+16)
+		frame[0] = Version
+		binary.BigEndian.PutUint64(frame[1:9], c)
+		if _, err := phone2.Open(frame); !errors.Is(err, ErrBadFrame) {
+			t.Fatalf("counter %d: want ErrBadFrame, got %v", c, err)
+		}
+	}
+	// 合法的第一帧（counter 0）照常打开：上面的拒绝没有把会话弄坏。
+	if _, err := phone2.Open(desktop2.Seal([]byte(`{"v":1}`))); err != nil {
+		t.Fatalf("phone2 open counter 0: %v", err)
+	}
+}
+
 func TestNewSessionRejectsBadInput(t *testing.T) {
 	key := newKey(t)
 	ds := make([]byte, SaltSize)

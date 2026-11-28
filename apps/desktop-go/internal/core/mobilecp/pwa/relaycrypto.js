@@ -130,6 +130,19 @@ export function newHandshake(role) {
 }
 
 /** 解析对端握手帧，返回 {role, salt}。版本 / 长度 / 角色不对抛 BAD_FRAME。 */
+/** counter 上限：数据帧第 2 个字节（counter 最高字节）恒为 0，才能与握手帧区分（同 Go 的 MaxCounter）。 */
+export const MAX_COUNTER = (1n << 56n) - 1n;
+
+/** isHandshake：是不是握手帧（34 字节、版本 0x01、第 2 个字节是 'D' / 'P'）。数据帧的第 2 个字节恒为 0。 */
+export function isHandshake(frame) {
+  return (
+    frame instanceof Uint8Array &&
+    frame.length === HANDSHAKE_SIZE &&
+    frame[0] === VERSION &&
+    (frame[1] === ROLE_DESKTOP || frame[1] === ROLE_PHONE)
+  );
+}
+
 export function parseHandshake(frame) {
   asBytes(frame, 'handshake frame');
   if (frame.length !== HANDSHAKE_SIZE) {
@@ -206,6 +219,10 @@ export async function newSession({ relayKey, role, desktopSalt, phoneSalt, mailb
     /** 封一条明文，返回整帧 Uint8Array。 */
     async seal(plaintext) {
       asBytes(plaintext, 'plaintext');
+      if (lastSent > MAX_COUNTER) {
+        // counter 用完：不能回绕，调用方要换一条新连接（重新握手）。与 Go 的 Seal 返回 nil 对应。
+        return null;
+      }
       const counter = lastSent;
       lastSent += 1n;
       const body = await webcrypto().subtle.encrypt(
@@ -234,6 +251,9 @@ export async function newSession({ relayKey, role, desktopSalt, phoneSalt, mailb
     }
     if (frame[0] !== VERSION) {
       throw new RelayCryptoError('BAD_FRAME', 'data version');
+    }
+    if (frame[1] !== 0) {
+      throw new RelayCryptoError('BAD_FRAME', 'counter above 2^56');
     }
     const counter = new DataView(frame.buffer, frame.byteOffset, frame.byteLength).getBigUint64(
       1,

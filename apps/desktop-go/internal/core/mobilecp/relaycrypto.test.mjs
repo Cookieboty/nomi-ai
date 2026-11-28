@@ -15,6 +15,7 @@ import {
   ROLE_PHONE,
   VERSION,
   derive,
+  isHandshake,
   newHandshake,
   newRelayKey,
   newSession,
@@ -343,4 +344,23 @@ test('newSession rejects bad input', async () => {
     (e) => e.code === 'BAD_FRAME',
   );
   await assert.rejects(derive(new Uint8Array(16)), (e) => e.code === 'KEY');
+});
+
+test('isHandshake tells handshake frames from data frames', async () => {
+  const { frame } = await newHandshake(ROLE_PHONE);
+  assert.equal(isHandshake(frame), true);
+  assert.equal(isHandshake(frame.subarray(0, 33)), false);
+  const { desktop } = await randomPair();
+  const data = await desktop.seal(utf8('x'.repeat(9))); // 9 + 9 + 16 = 34 字节，和握手帧一样长
+  assert.equal(data.length, 34);
+  assert.equal(data[1], 0);
+  assert.equal(isHandshake(data), false);
+});
+
+test('a data frame whose second byte is not 0 is rejected as BAD_FRAME', async () => {
+  const { desktop, phone } = await randomPair();
+  const f = await desktop.seal(utf8('{"v":1}'));
+  const bad = new Uint8Array(f);
+  bad[1] = 0x01;
+  await rejects(phone.open(bad), 'BAD_FRAME');
 });
