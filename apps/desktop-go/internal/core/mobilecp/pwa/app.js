@@ -199,7 +199,8 @@ function renderHead(state) {
     if (sum && sum.title) els.title.textContent = sum.title;
   }
   let sub;
-  if (site === 'ready') sub = `已连接 · ${connectedTitle()}`;
+  if (site === 'ready')
+    sub = `${client.route === 'relay' ? '已经中继连接' : '已连接'} · ${connectedTitle()}`;
   else if (site === 'connecting') sub = '正在连接…';
   else if (site === 'unreachable') sub = `未连接 · ${connectedTitle()}`;
   else if (site === 'unpaired' || site === 'revoked') sub = '未配对';
@@ -364,7 +365,9 @@ function renderDevices() {
   const list = online ? client.devices : [];
   const site = client.state && client.state.site;
   els.connNote.textContent = online
-    ? `已连接 ${connectedTitle()}。电脑要一直开着、联网，手机才连得上。`
+    ? client.route === 'relay'
+      ? `经你自己的中继连接 ${connectedTitle()}（端到端加密，中继只转发密文）。电脑要一直开着、联网，手机才连得上。`
+      : `已连接 ${connectedTitle()}。电脑要一直开着、联网，手机才连得上。`
     : site === 'connecting'
       ? '正在连接电脑…（电脑要开着、联网）'
       : `连不上电脑${client.conn ? `（${connectedTitle()}）` : ''}：电脑可能已经休眠、断网或被关闭了。`;
@@ -733,6 +736,11 @@ els.forget.addEventListener('click', () => {
 });
 
 // ---- 开跑 ----
+// 离线外壳（sw.js）：只缓存页面自己的静态文件，离开局域网后页面还能从缓存打开、再经中继连回电脑。
+// 证书没被手机真正信任时浏览器会拒绝注册，那就和以前一样（只能在能连到电脑时打开）。
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
 handleLocation();
 if (!pairing || location.origin !== pairing.origin) {
   boot();

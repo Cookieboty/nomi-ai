@@ -124,6 +124,7 @@ var methods = []struct {
 	{"sessions.cancel", StatusReady, "conversations.runtimeCancel / harness.tabCancel"},
 	{"sessions.approve", StatusReady, "conversations.runtimeApprove / harness.replyPermission"},
 	{"sessions.reject", StatusReady, "conversations.runtimeApprove / harness.replyPermission"},
+	{"relay.info", StatusReady, "可选自托管中继的地址（手机在局域网 / 自建通道上连着时记下，离开后经中继连回来）"},
 }
 
 func methodPlan() map[string]any {
@@ -237,8 +238,34 @@ func (s *Service) dispatch(ctx context.Context, c *conn, method string, params j
 		return s.doApproval(ctx, params, true)
 	case "sessions.reject":
 		return s.doApproval(ctx, params, false)
+	case "relay.info":
+		return s.relayInfo(*dev), nil
 	}
 	return s.unknownMethod(method)
+}
+
+// RelayInfo：relay.info 的结果。手机在能直连的时候记下它，离开局域网后经中继连回来。
+//
+// AccessSecret 是用户自己的中继运营方口令（不是供应商 API Key / CLI 令牌）：手机连中继时也要带它，
+// 所以只在中继开着时、只发给已认证的设备。relayKey 不在这里（配对时一次性给手机，之后不再下发）。
+type RelayInfo struct {
+	// Enabled：电脑这边开着中继、而且这台设备配对时拿到了中继密钥（= 手机可以走中继）
+	Enabled      bool   `json:"enabled"`
+	URL          string `json:"url,omitempty"`
+	AccessSecret string `json:"accessSecret,omitempty"`
+	// Mailbox：这台设备的邮箱名（公开值，手机拿来核对自己存的那份）
+	Mailbox string `json:"mailbox,omitempty"`
+}
+
+// relayInfo：中继关着 / 这台设备没有中继密钥 → {enabled:false}，什么都不给
+func (s *Service) relayInfo(dev Device) RelayInfo {
+	s.mu.Lock()
+	r := s.relay
+	s.mu.Unlock()
+	if !r.Enabled || r.URL == "" || dev.RelayMailbox == "" {
+		return RelayInfo{}
+	}
+	return RelayInfo{Enabled: true, URL: r.URL, AccessSecret: relayAccessSecret(), Mailbox: dev.RelayMailbox}
 }
 
 // handlePair：配对是连接上唯一不需要设备凭据的方法；成功即返回凭据并结束这次连接。

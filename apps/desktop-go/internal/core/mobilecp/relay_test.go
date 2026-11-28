@@ -589,3 +589,83 @@ func TestRelayStateReportsStatusAndSwitchesURL(t *testing.T) {
 		return !r.Enabled && r.Workers == 0 && r.Online == 0 && r.LastError == ""
 	})
 }
+
+// relay.info：中继关着什么都不给；开着时给已认证的设备地址、口令与它自己的邮箱名（没有 relayKey）。
+func TestRelayInfo(t *testing.T) {
+	shortRelayBackoff(t)
+	hs, _ := startTestRelay(t)
+	s, _ := newTestService(t, true)
+	startService(t, s)
+	dev := pair(t, s, decodeSecret(t, s))
+	c, _ := dial(t, s, dev.Token, "")
+	raw, code := call(t, c, "1", "relay.info", nil)
+	if code != "" || strings.TrimSpace(string(raw)) != `{"enabled":false}` {
+		t.Fatalf("relay.info with the relay off = %s %q", raw, code)
+	}
+	secret := "op-secret"
+	if err := s.SetRelay(true, relayWSURL(hs), &secret); err != nil {
+		t.Fatal(err)
+	}
+	raw, code = call(t, c, "2", "relay.info", nil)
+	if code != "" {
+		t.Fatalf("relay.info: %s", code)
+	}
+	var info RelayInfo
+	if err := json.Unmarshal(raw, &info); err != nil {
+		t.Fatal(err)
+	}
+	if !info.Enabled || info.URL != relayWSURL(hs) || info.AccessSecret != secret || info.Mailbox != dev.Relay.Mailbox {
+		t.Fatalf("relay.info = %+v", info)
+	}
+	if strings.Contains(string(raw), dev.Relay.Key) {
+		t.Fatalf("relay.info leaks the relay key: %s", raw)
+	}
+	// 没认证：和其他方法一样拿不到
+	anon, _ := dial(t, s, "", "")
+	if _, code := call(t, anon, "3", "relay.info", nil); code != CodeUnauthorized {
+		t.Fatalf("anonymous relay.info = %q, want UNAUTHORIZED", code)
+	}
+}
+
+// 页面的 CSP：中继关着只有 'self'；开着多放那一个确切的中继来源（不放 ws: / wss: 通配）；
+// sw.js（离线外壳）作为界面文件被服务出去。
+func TestPWACSPAllowsOnlyTheConfiguredRelay(t *testing.T) {
+	s, _ := newTestService(t, true)
+	startService(t, s)
+	csp := func() string {
+		t.Helper()
+		resp, err := pinnedClient(s).Get(httpsURL(s) + "/")
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp.Header.Get("Content-Security-Policy")
+	}
+	if got := csp(); !strings.Contains(got, "connect-src 'self';") {
+		t.Fatalf("CSP with the relay off = %q", got)
+	}
+	if err := s.SetRelay(true, "wss://Relay.Example.com:8443/nomi/", nil); err != nil {
+		t.Fatal(err)
+	}
+	got := csp()
+	if !strings.Contains(got, "connect-src 'self' wss://relay.example.com:8443;") {
+		t.Fatalf("CSP with the relay on = %q", got)
+	}
+	if strings.Contains(got, "connect-src 'self' wss:;") || strings.Contains(got, " ws:") || strings.Contains(got, "*") {
+		t.Fatalf("CSP has a wildcard: %q", got)
+	}
+	if err := s.SetRelay(false, "wss://relay.example.com:8443/nomi", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := csp(); !strings.Contains(got, "connect-src 'self';") {
+		t.Fatalf("CSP after turning the relay off = %q", got)
+	}
+	resp, err := pinnedClient(s).Get(httpsURL(s) + "/sw.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/javascript") {
+		t.Fatalf("GET /sw.js = %d %q", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+}

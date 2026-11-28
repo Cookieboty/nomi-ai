@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"mime"
 	"net/http"
+	"net/url"
 	"path"
 	"strings"
 )
@@ -81,6 +82,21 @@ func contentType(name string) string {
 	return "application/octet-stream"
 }
 
+// connectSrc：CSP 的 connect-src。中继关着 = 'self'；开着 = 'self' + 中继的确切来源（CleanRelayURL 校验过）
+func (s *Service) connectSrc() string {
+	s.mu.Lock()
+	r := s.relay
+	s.mu.Unlock()
+	if !r.Enabled || r.URL == "" {
+		return "'self'"
+	}
+	u, err := url.Parse(r.URL)
+	if err != nil || u.Host == "" || strings.ContainsAny(u.Host, " ;,'\"") {
+		return "'self'"
+	}
+	return "'self' " + u.Scheme + "://" + u.Host
+}
+
 // servePWA：GET 静态文件；只认文件名（不允许子路径、不允许别的方法）。
 // 不做缓存协商以外的任何事：没有 cookie、没有会话、没有秘密。
 func (s *Service) servePWA(w http.ResponseWriter, r *http.Request) {
@@ -91,8 +107,9 @@ func (s *Service) servePWA(w http.ResponseWriter, r *http.Request) {
 	// 纯本地页面：不连任何外部资源（脚本 / 样式 / 图片都是同源静态文件）。
 	// connect-src 只放 'self'：页面和控制服务是同一个来源，WebSocket 也连回它自己。
 	// 配对链接里有别的来源时先跳转到那个来源，再在那边同源连接，所以不需要 http: / ws: 这类通配。
-	h.Set("Content-Security-Policy", "default-src 'self'; connect-src 'self'; img-src 'self' data:; "+
-		"style-src 'self'; script-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+	// 唯一的例外是用户自己开着的中继：只多放那一个确切的来源（wss://主机[:端口]），不放通配。
+	h.Set("Content-Security-Policy", "default-src 'self'; connect-src "+s.connectSrc()+"; img-src 'self' data:; "+
+		"style-src 'self'; script-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 	switch r.Method {
 	case http.MethodGet, http.MethodHead:
 	default:

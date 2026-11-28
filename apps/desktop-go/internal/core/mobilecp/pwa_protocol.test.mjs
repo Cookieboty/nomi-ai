@@ -217,8 +217,19 @@ test('pair：同源页面直接换凭据，只保存 token 与连接信息（含
   const saved = JSON.parse(store.get('nomi.mobilecp.v1'));
   assert.deepEqual(
     Object.keys(saved.conn).sort(),
-    ['deviceId', 'deviceName', 'host', 'hostname', 'pairedAt', 'port', 'tlsPin', 'token'].sort(),
+    [
+      'deviceId',
+      'deviceName',
+      'host',
+      'hostname',
+      'pairedAt',
+      'port',
+      'relay',
+      'tlsPin',
+      'token',
+    ].sort(),
   );
+  assert.equal(saved.conn.relay, null); // 这台电脑没给中继凭据
   assert.equal(saved.conn.tlsPin, PIN);
   assert.equal(c.savedPin(), PIN);
   assert.ok(!JSON.stringify(saved).includes('s3cret'), 'pairing secret must not be stored');

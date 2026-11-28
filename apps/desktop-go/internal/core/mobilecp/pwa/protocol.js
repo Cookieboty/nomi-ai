@@ -15,10 +15,33 @@
 //   - 事件 data.seq 单调递增；> watermark（或 replay 里最大 seq）的是新的，小的按 seq 去重；
 //   - 移动端切后台时浏览器会掐断 WebSocket：断了就是「连不上」，这条连接上的会话不再算在跑、
 //     也不再算在流式输出（streaming 由 socket 是否开着决定，见 isLive / offline）。
+//   - 可选的自托管中继（relaylink.js）：配对时拿到的 relayKey / 邮箱名和设备 token 一起存（PWA 里是本页的
+//     localStorage，原生外壳注入的 store 是系统钥匙串）；中继地址与运营方口令在能直连时经 relay.info 记下。
+//     原地址和发现都连不上时才走中继；中继上只有一条逻辑连接（同一邮箱的新连接会顶掉旧的），所以这时
+//     所有请求都共用 this.link。电脑仍然是真相源，中继只转发密文。
+import { isRelayUrl, openRelaySocket } from './relaylink.js';
+
 export const PROTOCOL = 'mobilecp.v1';
 export const PROTOCOL_VERSION = 1;
 export const TOKEN_PREFIX = 'mobilecp-token.';
 export const STORAGE_KEY = 'nomi.mobilecp.v1';
+
+const RELAY_KEY_RE = /^[A-Za-z0-9_-]{43}$/;
+const RELAY_MAILBOX_RE = /^[A-Za-z0-9_-]{22}$/;
+const RELAY_ACCESS_RE = /^[A-Za-z0-9._~-]{1,256}$/;
+
+// cleanRelay：只留 {key, mailbox, url, access}，格式不对的字段丢掉；没有 key / 邮箱 = 没有中继凭据（null）
+export function cleanRelay(r) {
+  if (!r || typeof r !== 'object') return null;
+  if (!RELAY_KEY_RE.test(String(r.key || '')) || !RELAY_MAILBOX_RE.test(String(r.mailbox || '')))
+    return null;
+  return {
+    key: String(r.key),
+    mailbox: String(r.mailbox),
+    url: isRelayUrl(r.url) ? String(r.url) : '',
+    access: RELAY_ACCESS_RE.test(String(r.access || '')) ? String(r.access) : '',
+  };
+}
 
 export class RpcError extends Error {
   constructor(code, message) {
@@ -130,6 +153,8 @@ export function cleanConn(conn) {
     hostname: conn.hostname ? String(conn.hostname) : '',
     pairedAt: Number(conn.pairedAt) || Date.now(),
     tlsPin: tlsPin(conn.tlsPin),
+    // 可选中继的凭据（配对时给的 relayKey 与邮箱名 + relay.info 给的地址 / 口令）；没有为 null
+    relay: cleanRelay(conn.relay),
   };
 }
 
@@ -176,6 +201,10 @@ export class PhoneClient {
     this.name = opts.name || 'Nomi phone';
     this.discover = typeof opts.discover === 'function' ? opts.discover : async () => [];
     this.discovered = null; // {host, port, via: 'mdns'}：最近一次经发现换掉的地址（见 adoptDiscovery）
+    // route：this.link 走的是哪条路。'direct' = 局域网 / 自建通道；'relay' = 可选的自托管中继
+    this.route = 'direct';
+    // relayFactory：中继上的 WebSocket 形状对象（测试 / 原生外壳可以换）；默认用 relaylink.js
+    this.relayFactory = opts.relayFactory || ((o) => openRelaySocket(o));
     this.conn = null; // {host, port, token, deviceId, deviceName, hostname, pairedAt, tlsPin}
     this.nextId = 1;
     this.pending = new Map(); // id -> {resolve, reject, timer}
@@ -286,20 +315,48 @@ export class PhoneClient {
   }
 
   // ---- 单发连接（握手 / 配对 / 列表 / 设备） ----
+  //
+  // opts.relay = true（或当前走中继、又没指定 url）：经中继开。中继上一个邮箱只有一条手机连接，
+  // this.link 还开着就直接复用它，不另开（另开会把它顶掉）。
   openLink(token, opts = {}) {
-    const url = opts.url || this.wsURL();
+    const viaRelay = !!opts.relay || (!opts.url && this.route === 'relay');
+    if (viaRelay && !opts.relay && this.link && !this.link.closed && this.link.relay) {
+      return Promise.resolve(this.link);
+    }
+    const url = viaRelay ? 'relay' : opts.url || this.wsURL();
     if (!url) return Promise.reject(new RpcError('UNPAIRED', 'not paired'));
+    const relay = viaRelay ? this.conn && this.conn.relay : null;
+    if (viaRelay && !(relay && relay.url)) {
+      return Promise.reject(new RpcError('UNREACHABLE', 'no relay configured'));
+    }
     const protos = [PROTOCOL];
     if (token) protos.push(TOKEN_PREFIX + token);
     return new Promise((resolve, reject) => {
       let ws;
       try {
-        ws = this.wsFactory(url, protos);
+        ws = viaRelay
+          ? this.relayFactory({
+              wsFactory: this.wsFactory,
+              url: relay.url,
+              relayKey: relay.key,
+              mailbox: relay.mailbox,
+              accessSecret: relay.access,
+              token,
+              timeoutMs: this.timeoutMs,
+            })
+          : this.wsFactory(url, protos);
       } catch {
         reject(new RpcError('UNREACHABLE', 'cannot open a socket'));
         return;
       }
-      const link = { ws, socketOpen: false, subprotocol: '', pending: new Map(), closed: false };
+      const link = {
+        ws,
+        socketOpen: false,
+        subprotocol: '',
+        pending: new Map(),
+        closed: false,
+        relay: viaRelay,
+      };
       link.send = (frame) => {
         if (!link.socketOpen) throw new RpcError('DISCONNECTED', 'socket is not open');
         ws.send(JSON.stringify(Object.assign({ v: PROTOCOL_VERSION }, frame)));
@@ -460,6 +517,8 @@ export class PhoneClient {
         // 配对载荷里的固定值（原生外壳下一次拨号就按它校验证书）；载荷没有 tls 的旧链接是空串，
         // 配对之后第一次 connect 时 hello 会带上同一个值，界面那时再提示 / 交给原生外壳
         tlsPin: parsed.tlsSpkiSha256,
+        // 可选中继的凭据：relayKey 只在这一次结果里出现，和 token 一样只进本机存储（地址之后经 relay.info 拿）
+        relay: res && res.relay,
       });
       if (!conn) throw new RpcError('INTERNAL', 'the computer did not return a device credential');
       this.configure(conn);
@@ -508,6 +567,14 @@ export class PhoneClient {
         disc.found = true; // 调用方据此收掉 seen 里的定时轮询（见 index.html / app.js）
         throw disc;
       }
+      if (!found && this.conn && this.conn.relay && this.conn.relay.url) {
+        // 原地址与发现都不行：再试用户自己的中继（电脑也要开着、开着中继）
+        try {
+          found = { link: await this.openLink(this.conn.token, { relay: true }) };
+        } catch {
+          found = null;
+        }
+      }
       if (!found) {
         this.lastError = e;
         this.emit({ site: 'unreachable', reason: 'unreachable', error: e.code });
@@ -518,7 +585,9 @@ export class PhoneClient {
     try {
       const info = await this.hello(link);
       this.link = link;
-      this.emit({ site: 'ready', reason: '', hello: info });
+      this.route = link.relay ? 'relay' : 'direct';
+      if (!link.relay) await this.refreshRelayInfo(link, info);
+      this.emit({ site: 'ready', reason: '', hello: info, via: this.route });
       return info;
     } catch (e) {
       link.close();
@@ -529,6 +598,29 @@ export class PhoneClient {
           : 'unreachable';
       this.emit({ site, reason: 'unreachable', error: e && e.code });
       throw e;
+    }
+  }
+
+  // refreshRelayInfo：直连着的时候问一次 relay.info，记下中继地址与口令（关了就清掉地址，留着 key：
+  // 电脑以后重新打开中继还能用）。旧的电脑没有这个方法、或出错，都当作没有中继，不影响连接。
+  async refreshRelayInfo(link, info) {
+    const c = this.conn;
+    if (!c || !c.relay) return;
+    const m = info && info.methods && info.methods['relay.info'];
+    if (!m || m.status !== 'ready') return;
+    let res;
+    try {
+      res = await link.request('relay.info');
+    } catch {
+      return;
+    }
+    const next =
+      res && res.enabled && res.mailbox === c.relay.mailbox
+        ? cleanRelay(Object.assign({}, c.relay, { url: res.url, access: res.accessSecret || '' }))
+        : Object.assign({}, c.relay, { url: '', access: '' });
+    if (next && (next.url !== c.relay.url || next.access !== c.relay.access)) {
+      c.relay = next;
+      this.save();
     }
   }
 
