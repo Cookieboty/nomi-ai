@@ -594,6 +594,11 @@ export const MobileCpState = loose({
   lanAddresses: z.array(z.string()),
   /** 用户在设置里填的「配对链接对外公布的地址」（空 = 自动用本机局域网 IPv4） */
   advertisedHost: z.string(),
+  /**
+   * 「在局域网里被发现」（mDNS，settings.json 的 `mobileCp.discoverable`；缺键 = 开）。
+   * 只在「允许手机连接」开着时广告，而且广告不是凭据：新手机照样要配对链接。
+   */
+  discoverable: z.boolean(),
   /** 配对链接现在实际会广告的地址（用户填的那个、或本机第一个局域网 IPv4、或回环） */
   pairingHost: z.string(),
   /** `pairingHost` 对应的可达路径：局域网 / 用户自己搭的通道 / 只在本机 */
@@ -611,6 +616,8 @@ export const MobileCpSetAllowPhoneInput = z.object({ allow: z.boolean() });
  * 空字符串 = 自动用本机局域网 IPv4；不带协议、端口、路径、用户信息与通配符（内核再校验一次）。
  */
 export const MobileCpSetAdvertisedHostInput = z.object({ host: z.string().max(260) });
+/** 「在局域网里被发现」：只决定要不要用 mDNS 广告这个控制服务，不改变认证 */
+export const MobileCpSetDiscoverableInput = z.object({ on: z.boolean() });
 export const MobileCpDeviceIdInput = z.object({ id: z.string().min(1).max(64) });
 /**
  * 配对链接（口令）：只在这一次的结果里出现，不进 State、不进事件、不进日志。

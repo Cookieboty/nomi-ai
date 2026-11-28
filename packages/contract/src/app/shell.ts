@@ -624,6 +624,17 @@ export const shellProcedures = {
     surfaces: CHAT_AND_SETTINGS,
   },
   /**
+   * 「在局域网里被发现」（mDNS，docs/design/mobile-control-plane.md）：只决定「允许手机连接」开着时
+   * 要不要组播 `_nomimobilecp._tcp`（给已配对的手机刷新电脑的 host:port），关掉立刻撤回。
+   * 广告里没有配对密钥、设备 token、私钥：它不是凭据，新手机仍然要配对链接，认证与 TLS 固定都不变。
+   */
+  'mobileCp.setDiscoverable': {
+    kind: 'mutation',
+    input: S.MobileCpSetDiscoverableInput,
+    output: S.MobileCpState,
+    surfaces: CHAT_AND_SETTINGS,
+  },
+  /**
    * 生成配对链接（一次性、5 分钟有效，重新生成会作废上一条）：链接按口令对待，只在结果里返回一次
    * （连同二维码），视图用完即弃；开关关着或没在监听时返回明确错误
    */

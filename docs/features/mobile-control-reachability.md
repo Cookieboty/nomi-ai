@@ -69,3 +69,5 @@
 
 - 连接与加密细节：[隐私与安全 · 手机连接](privacy-security.md#手机连接可选默认关)
 - 设计与契约：[手机控制面](../design/mobile-control-plane.md)
+
+> 同一个局域网里电脑换了 IP 时，已配对的手机可以用可选的 mDNS 广告（`_nomimobilecp._tcp`）找回电脑，仍然要核对 token 与公钥固定值；广告不能代替配对。详见 [设计文档](../design/mobile-control-plane.md#mdns仅已配对发现可选)。

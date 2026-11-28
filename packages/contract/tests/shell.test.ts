@@ -166,6 +166,7 @@ describe('shell · 过程表', () => {
       'mobileCp.state': 'query surfaces=chat|settings',
       'mobileCp.setAllowPhone': 'mutation surfaces=chat|settings',
       'mobileCp.setAdvertisedHost': 'mutation surfaces=chat|settings',
+      'mobileCp.setDiscoverable': 'mutation surfaces=chat|settings',
       'mobileCp.pairingLink': 'mutation surfaces=chat|settings',
       'mobileCp.cancelPairing': 'mutation surfaces=chat|settings',
       'mobileCp.revokeDevice': 'mutation surfaces=chat|settings',
@@ -317,6 +318,7 @@ describe('shell · schema', () => {
       address: '127.0.0.1:4711',
       lanAddresses: [],
       advertisedHost: '',
+      discoverable: true,
       pairingHost: '127.0.0.1',
       pairingReachability: 'loopback',
       pairingOpen: false,
@@ -337,6 +339,16 @@ describe('shell · schema', () => {
       false,
     );
     expect(S.MobileCpState.safeParse({ ...state, enabled: 'yes' }).success).toBe(false);
+    // 「在局域网里被发现」：布尔，缺了就是不合法的状态（内核总是给）
+    expect(S.MobileCpState.safeParse({ ...state, discoverable: false }).success).toBe(true);
+    expect(S.MobileCpState.safeParse({ ...state, discoverable: 'on' }).success).toBe(false);
+    const { discoverable: _discoverable, ...withoutDiscoverable } = state;
+    expect(S.MobileCpState.safeParse(withoutDiscoverable).success).toBe(false);
+    expect(S.MobileCpSetDiscoverableInput.safeParse({ on: true }).success).toBe(true);
+    expect(S.MobileCpSetDiscoverableInput.safeParse({ on: false }).success).toBe(true);
+    expect(S.MobileCpSetDiscoverableInput.safeParse({}).success).toBe(false);
+    expect(S.MobileCpSetDiscoverableInput.safeParse({ on: 'on' }).success).toBe(false);
+    expect(S.MobileCpSetDiscoverableInput.safeParse({ on: 1 }).success).toBe(false);
     expect(
       S.MobileCpState.safeParse({ ...state, devices: [{ id: 'd1', name: 'Pixel' }] }).success,
     ).toBe(false);
@@ -480,6 +492,7 @@ describe('shell · 端到端（strict 序列化）', () => {
         address: '127.0.0.1:1',
         lanAddresses: [],
         advertisedHost: '',
+        discoverable: true,
         pairingHost: '127.0.0.1',
         pairingReachability: 'loopback',
         pairingOpen: false,
@@ -567,6 +580,7 @@ describe('shell · 端到端（strict 序列化）', () => {
         address: '0.0.0.0:1',
         lanAddresses: ['192.168.1.2'],
         advertisedHost: '',
+        discoverable: true,
         pairingHost: '192.168.1.2',
         pairingReachability: 'lan',
         pairingOpen: false,

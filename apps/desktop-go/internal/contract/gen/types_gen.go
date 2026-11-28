@@ -11513,6 +11513,7 @@ type MobileCpCancelPairingOutput struct {
 	Address             string                                         `json:"address"`
 	LanAddresses        []string                                       `json:"lanAddresses"`
 	AdvertisedHost      string                                         `json:"advertisedHost"`
+	Discoverable        bool                                           `json:"discoverable"`
 	PairingHost         string                                         `json:"pairingHost"`
 	PairingReachability MobileCpCancelPairingOutputPairingReachability `json:"pairingReachability"`
 	PairingOpen         bool                                           `json:"pairingOpen"`
@@ -11552,6 +11553,7 @@ type MobileCpRevokeDeviceOutput struct {
 	Address             string                                        `json:"address"`
 	LanAddresses        []string                                      `json:"lanAddresses"`
 	AdvertisedHost      string                                        `json:"advertisedHost"`
+	Discoverable        bool                                          `json:"discoverable"`
 	PairingHost         string                                        `json:"pairingHost"`
 	PairingReachability MobileCpRevokeDeviceOutputPairingReachability `json:"pairingReachability"`
 	PairingOpen         bool                                          `json:"pairingOpen"`
@@ -11585,6 +11587,7 @@ type MobileCpSetAdvertisedHostOutput struct {
 	Address             string                                             `json:"address"`
 	LanAddresses        []string                                           `json:"lanAddresses"`
 	AdvertisedHost      string                                             `json:"advertisedHost"`
+	Discoverable        bool                                               `json:"discoverable"`
 	PairingHost         string                                             `json:"pairingHost"`
 	PairingReachability MobileCpSetAdvertisedHostOutputPairingReachability `json:"pairingReachability"`
 	PairingOpen         bool                                               `json:"pairingOpen"`
@@ -11618,11 +11621,46 @@ type MobileCpSetAllowPhoneOutput struct {
 	Address             string                                         `json:"address"`
 	LanAddresses        []string                                       `json:"lanAddresses"`
 	AdvertisedHost      string                                         `json:"advertisedHost"`
+	Discoverable        bool                                           `json:"discoverable"`
 	PairingHost         string                                         `json:"pairingHost"`
 	PairingReachability MobileCpSetAllowPhoneOutputPairingReachability `json:"pairingReachability"`
 	PairingOpen         bool                                           `json:"pairingOpen"`
 	PairingSecs         float64                                        `json:"pairingSecs"`
 	Devices             []MobileCpSetAllowPhoneOutputDevicesItem       `json:"devices"`
+}
+
+type MobileCpSetDiscoverableInput struct {
+	On bool `json:"on"`
+}
+
+// MobileCpSetDiscoverableOutputPairingReachability 枚举：lan | tunnel | loopback
+type MobileCpSetDiscoverableOutputPairingReachability = string
+
+const (
+	MobileCpSetDiscoverableOutputPairingReachabilityLan      MobileCpSetDiscoverableOutputPairingReachability = "lan"
+	MobileCpSetDiscoverableOutputPairingReachabilityTunnel   MobileCpSetDiscoverableOutputPairingReachability = "tunnel"
+	MobileCpSetDiscoverableOutputPairingReachabilityLoopback MobileCpSetDiscoverableOutputPairingReachability = "loopback"
+)
+
+type MobileCpSetDiscoverableOutputDevicesItem struct {
+	Id         string  `json:"id"`
+	Name       string  `json:"name"`
+	CreatedAt  float64 `json:"createdAt"`
+	LastSeenAt float64 `json:"lastSeenAt"`
+}
+
+type MobileCpSetDiscoverableOutput struct {
+	Enabled             bool                                             `json:"enabled"`
+	Listening           bool                                             `json:"listening"`
+	Address             string                                           `json:"address"`
+	LanAddresses        []string                                         `json:"lanAddresses"`
+	AdvertisedHost      string                                           `json:"advertisedHost"`
+	Discoverable        bool                                             `json:"discoverable"`
+	PairingHost         string                                           `json:"pairingHost"`
+	PairingReachability MobileCpSetDiscoverableOutputPairingReachability `json:"pairingReachability"`
+	PairingOpen         bool                                             `json:"pairingOpen"`
+	PairingSecs         float64                                          `json:"pairingSecs"`
+	Devices             []MobileCpSetDiscoverableOutputDevicesItem       `json:"devices"`
 }
 
 // MobileCpStateOutputPairingReachability 枚举：lan | tunnel | loopback
@@ -11647,6 +11685,7 @@ type MobileCpStateOutput struct {
 	Address             string                                 `json:"address"`
 	LanAddresses        []string                               `json:"lanAddresses"`
 	AdvertisedHost      string                                 `json:"advertisedHost"`
+	Discoverable        bool                                   `json:"discoverable"`
 	PairingHost         string                                 `json:"pairingHost"`
 	PairingReachability MobileCpStateOutputPairingReachability `json:"pairingReachability"`
 	PairingOpen         bool                                   `json:"pairingOpen"`
@@ -15806,6 +15845,7 @@ type EventMobileCpChanged struct {
 	Address             string                                  `json:"address"`
 	LanAddresses        []string                                `json:"lanAddresses"`
 	AdvertisedHost      string                                  `json:"advertisedHost"`
+	Discoverable        bool                                    `json:"discoverable"`
 	PairingHost         string                                  `json:"pairingHost"`
 	PairingReachability EventMobileCpChangedPairingReachability `json:"pairingReachability"`
 	PairingOpen         bool                                    `json:"pairingOpen"`
@@ -17631,6 +17671,10 @@ type MobileCpSetAdvertisedHostOutputT = MobileCpSetAdvertisedHostOutput
 // MobileCpSetAllowPhoneInputT 是 mobileCp.setAllowPhone 的入参
 type MobileCpSetAllowPhoneInputT = MobileCpSetAllowPhoneInput
 type MobileCpSetAllowPhoneOutputT = MobileCpSetAllowPhoneOutput
+
+// MobileCpSetDiscoverableInputT 是 mobileCp.setDiscoverable 的入参
+type MobileCpSetDiscoverableInputT = MobileCpSetDiscoverableInput
+type MobileCpSetDiscoverableOutputT = MobileCpSetDiscoverableOutput
 
 // MobileCpStateInputT 是 mobileCp.state 的入参
 type MobileCpStateInputT = any

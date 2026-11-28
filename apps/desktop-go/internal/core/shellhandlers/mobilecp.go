@@ -102,6 +102,27 @@ func InstallMobileCp(r *contract.Router, svc func() *mobilecp.Service) {
 		}
 		return s.State(), nil
 	})
+	// 「在局域网里被发现」（mDNS，docs/design/mobile-control-plane.md）：只决定「允许手机连接」开着时
+	// 要不要广告 `_nomimobilecp._tcp`，关掉立刻撤回。它不是凭据：认证模型不变，新手机仍然要配对链接。
+	r.Call("mobileCp.setDiscoverable", func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
+		var in struct {
+			On *bool `json:"on"`
+		}
+		if err := json.Unmarshal(raw, &in); err != nil {
+			return nil, badInput(err)
+		}
+		if in.On == nil {
+			return nil, &contract.Error{Code: "BAD_INPUT", Message: "on is required"}
+		}
+		s, err := need()
+		if err != nil {
+			return nil, err
+		}
+		if err := s.SetDiscoverable(*in.On); err != nil {
+			return nil, mobileCpError(err)
+		}
+		return s.State(), nil
+	})
 	r.Call("mobileCp.pairingLink", func(context.Context, contract.Caller, json.RawMessage) (any, error) {
 		s, err := need()
 		if err != nil {

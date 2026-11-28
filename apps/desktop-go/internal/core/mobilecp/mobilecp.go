@@ -40,6 +40,11 @@ type Settings struct {
 	// 写回时空值会删掉这个键（见 SettingsStore.SaveAdvertisedHost），所以这里不用 omitempty：
 	// settings.json 里显式的 "" 与没有这个键一样是「自动」。
 	AdvertisedHost string `json:"advertisedHost"`
+	// Discoverable：允许手机连接时，是否在局域网里用 mDNS 广告这个控制服务（`_nomimobilecp._tcp`，
+	// 只给已经配过对的手机刷新电脑的 host:port）。缺键 = 开（默认）；显式的 `false` 才关。
+	// 广告里只有端口、电脑名、非秘密实例 id、公钥固定值与地址提示：没有配对密钥、设备 token、私钥，
+	// 看到广告也不能省掉配对。见 discovery.go。
+	Discoverable bool `json:"discoverable"`
 }
 
 // SettingsStore：userData/settings.json 的一个分区（`mobileCp`），与其他设置共用同一个文件；
@@ -53,7 +58,8 @@ func NewSettingsStore(path string) *SettingsStore { return &SettingsStore{path: 
 // Load：没有文件 / 没有这个分区 / 解析失败都按默认（关闭、不公布地址）处理。
 // 只有字面量 true 才算打开——设置文件被写坏时宁可关着。
 func (s *SettingsStore) Load() Settings {
-	var out Settings
+	// 先给默认值：没有文件 / 没有这个分区时，Discoverable 也得是它的默认（开），不能是零值
+	out := Settings{Discoverable: true}
 	raw, err := os.ReadFile(s.path)
 	if err != nil {
 		return out
@@ -65,6 +71,11 @@ func (s *SettingsStore) Load() Settings {
 	out.AllowPhone, _ = top["allowPhone"].(bool)
 	host, _ := top["advertisedHost"].(string)
 	out.AdvertisedHost = cleanAdvertisedHost(host)
+	// 发现广告：缺键（或值不是 bool）= 开；只有显式的 false 才关（广告本身不是认证，默认按「开」——
+	// 真实的广告还要「允许手机连接」也开着，见 discovery.go）
+	if v, ok := top["discoverable"].(bool); ok {
+		out.Discoverable = v
+	}
 	return out
 }
 
@@ -82,6 +93,18 @@ func (s *SettingsStore) SaveAdvertisedHost(host string) error {
 			return
 		}
 		next["advertisedHost"] = host
+	})
+}
+
+// SaveDiscoverable：改 mobileCp.discoverable（保留文件里的其他键）。
+// 写 true 时删掉这个键（缺键 = 开），文件里不留默认值。
+func (s *SettingsStore) SaveDiscoverable(on bool) error {
+	return s.Update(func(next map[string]any) {
+		if on {
+			delete(next, "discoverable")
+			return
+		}
+		next["discoverable"] = false
 	})
 }
 

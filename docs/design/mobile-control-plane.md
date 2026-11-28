@@ -153,3 +153,10 @@ mDNS 发现、隧道、中继、推送通知都不在阶段 1。手机只用配�
 - 文案在 `packages/i18n/src/locales/{zh,en}/ui/chat-settings.json`（`ui.chat-settings.mobile-*`），Go 侧词典经 `pnpm i18n:sync` 同步。
 
 还没做：原生外壳（iOS / Android）、推送通知 / 隧道（阶段 1 都不做）。已做：背景驻留 —— 关闭桌面角色（mascot）窗口不再退出进程，只收起桌面角色，控制服务与正在跑的 agent 继续运行（`internal/shell/closepolicy`，见上文「默认关闭」一节）。
+
+## mDNS（仅已配对发现，可选）
+
+- 服务类型 `_nomimobilecp._tcp.local.`，实例名 = 电脑名。只有在「允许手机连接」开着、`mobileCp.discoverable` 没关（缺键 = 开，显式 `false` = 关；契约 `mobileCp.setDiscoverable`）、控制服务确实在局域网上监听且没停的时候才广告；任何一条不满足就立刻撤回。实现见 `internal/core/mobilecp/discovery.go`（`github.com/libp2p/zeroconf/v2`）。
+- TXT 只有公开信息：`role`、`proto=1`、非秘密实例 id、地址提示、电脑名、TLS 公钥固定值（配对链接与 `/cert.pem` 里本来就有）。没有配对密钥、设备 token、私钥。
+- 广告不是凭据：看到广告连不上（照样要设备 token），也不能省掉配对（新手机仍然要扫 / 粘配对链接）。已配对的手机只用它在电脑换了 IP / 端口后刷新 host:port，然后用保存的 token + 公钥固定值重连；固定值对不上就拒绝，不因为 mDNS 而信任新地址。
+- 浏览器里的 PWA 浏览不了 mDNS：`protocol.js` 的 `discover()` 默认是空操作，只有原生外壳会注入真实实现。

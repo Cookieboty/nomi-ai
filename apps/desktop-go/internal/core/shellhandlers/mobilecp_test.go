@@ -126,7 +126,8 @@ func newMobileCpFixture(t *testing.T, allow bool) *mobileCpFixture {
 	for name := range f.r.Registered() {
 		f.r.Declare(name, "query", false)
 	}
-	for _, name := range []string{"mobileCp.setAllowPhone", "mobileCp.setAdvertisedHost", "mobileCp.pairingLink", "mobileCp.cancelPairing", "mobileCp.revokeDevice"} {
+	for _, name := range []string{"mobileCp.setAllowPhone", "mobileCp.setAdvertisedHost", "mobileCp.setDiscoverable",
+		"mobileCp.pairingLink", "mobileCp.cancelPairing", "mobileCp.revokeDevice"} {
 		f.r.Declare(name, "mutation", false)
 	}
 	// 契约里声明给 chat / settings；这里按契约的同一份清单限定（不必加载整份契约与生成代码）。
@@ -670,8 +671,8 @@ func TestMobileCpUnavailable(t *testing.T) {
 		r.Restrict(name, []string{"chat", "settings"})
 	}
 	for _, name := range []string{"mobileCp.state", "mobileCp.setAllowPhone", "mobileCp.setAdvertisedHost",
-		"mobileCp.pairingLink", "mobileCp.cancelPairing", "mobileCp.revokeDevice"} {
-		if _, code := f.call(c, name, map[string]any{"allow": true, "id": "x", "host": "x.example"}); code != "UNAVAILABLE" {
+		"mobileCp.setDiscoverable", "mobileCp.pairingLink", "mobileCp.cancelPairing", "mobileCp.revokeDevice"} {
+		if _, code := f.call(c, name, map[string]any{"allow": true, "id": "x", "host": "x.example", "on": true}); code != "UNAVAILABLE" {
 			t.Fatalf("%s with nil service: %q, want UNAVAILABLE", name, code)
 		}
 	}
@@ -831,6 +832,68 @@ func TestMobileCpAdvertisedHostOffKeepsLoopback(t *testing.T) {
 	on := f.ok(f.chat(), "mobileCp.setAllowPhone", map[string]any{"allow": true})
 	if on["pairingHost"] != "studio.tail1abc.ts.net" || on["pairingReachability"] != "tunnel" {
 		t.Fatalf("state after switching on = %#v", on)
+	}
+}
+
+// ---- 在局域网里被发现（mDNS，docs/design/mobile-control-plane.md）----
+
+// TestMobileCpSetDiscoverable：开关经契约改 mobileCp.discoverable，状态与 mobileCp.changed 跟着变；
+// 缺键 = 开，关掉写显式的 false，再打开删掉这个键（文件里不留默认值），重启后仍然生效。
+func TestMobileCpSetDiscoverable(t *testing.T) {
+	f := newMobileCpFixture(t, true)
+	events := f.wire("chat")
+	if st := f.ok(f.chat(), "mobileCp.state", nil); st["discoverable"] != true {
+		t.Fatalf("default discoverable = %v, want true (missing key = on)", st["discoverable"])
+	}
+	// 关：状态与事件都是 false，settings.json 写显式的 false，别的键保留
+	off := f.ok(f.chat(), "mobileCp.setDiscoverable", map[string]any{"on": false})
+	if off["discoverable"] != false || off["enabled"] != true {
+		t.Fatalf("state after setDiscoverable(false) = %#v", off)
+	}
+	got := events(1)
+	if len(got) == 0 || got[len(got)-1]["discoverable"] != false {
+		t.Fatalf("mobileCp.changed after setDiscoverable(false) = %#v", got)
+	}
+	part := mobileCpSetting(t, f.settingsFile)
+	if v, has := part["discoverable"]; !has || v != false || part["allowPhone"] != true {
+		t.Fatalf("settings.json mobileCp = %#v, want discoverable:false kept with allowPhone", part)
+	}
+	if f.svc.Discoverable() {
+		t.Fatal("service still reports discoverable after turning it off")
+	}
+	// 重启：读同一个文件，关着的仍然是关着的
+	restarted := mobilecp.New(mobilecp.Options{UserData: filepath.Dir(f.settingsFile),
+		SettingsFile: f.settingsFile, LANAddresses: func() []string { return []string{mobileCpTestLAN} }})
+	defer restarted.Stop()
+	if restarted.Discoverable() {
+		t.Fatal("discoverable=false was not restored")
+	}
+	// 再打开：删掉这个键（缺键 = 开）
+	on := f.ok(f.chat(), "mobileCp.setDiscoverable", map[string]any{"on": true})
+	if on["discoverable"] != true {
+		t.Fatalf("state after setDiscoverable(true) = %#v", on)
+	}
+	if _, has := mobileCpSetting(t, f.settingsFile)["discoverable"]; has {
+		t.Fatal("turning discovery back on should remove the key")
+	}
+	// 参数不对：BAD_INPUT，状态不变
+	for _, in := range []any{map[string]any{}, map[string]any{"on": nil}, map[string]any{"on": "no"}, map[string]any{"on": 1}} {
+		if _, code := f.call(f.chat(), "mobileCp.setDiscoverable", in); code != "BAD_INPUT" {
+			t.Fatalf("setDiscoverable(%#v) = %q, want BAD_INPUT", in, code)
+		}
+	}
+	if !f.svc.Discoverable() {
+		t.Fatal("a rejected value changed the setting")
+	}
+}
+
+func TestMobileCpDiscoverableSurfaces(t *testing.T) {
+	f := newMobileCpFixture(t, true)
+	if _, code := f.call(f.caller("mascot"), "mobileCp.setDiscoverable", map[string]any{"on": false}); code != "FORBIDDEN" {
+		t.Fatalf("mascot setDiscoverable = %q, want FORBIDDEN", code)
+	}
+	if !f.svc.Discoverable() {
+		t.Fatal("a forbidden call changed the setting")
 	}
 }
 

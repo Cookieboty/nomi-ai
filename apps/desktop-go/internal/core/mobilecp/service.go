@@ -65,6 +65,8 @@ type Service struct {
 	certs *certStore
 	// sessions：会话门面（列表 / 历史 / 订阅 / 发送 / 取消 / 批准）；src 可以为 nil
 	sessions *sessionFacade
+	// discovery：可选的 mDNS 广告（只公布公开信息；新手机仍然要配对链接，见 discovery.go）
+	discovery *Discovery
 
 	mu      sync.Mutex
 	enabled bool
@@ -90,22 +92,26 @@ func New(o Options) *Service {
 		lan = LANAddresses
 	}
 	dir := filepath.Join(o.UserData, "mobile-control")
+	d := newDiscovery(dir)
 	s := &Service{
-		dir:      dir,
-		settings: NewSettingsStore(o.SettingsFile),
-		want:     o.Port,
-		now:      now,
-		lan:      lan,
-		pairing:  &pairingStore{},
-		devices:  newDeviceStore(filepath.Join(dir, deviceStoreFile), now),
-		certs:    newCertStore(filepath.Join(dir, TLSDir), Hostname(), now),
-		conns:    map[*conn]struct{}{},
-		port:     o.Port,
-		sessions: &sessionFacade{src: o.Sessions, hub: newLiveHub()},
+		dir:       dir,
+		discovery: d,
+		settings:  NewSettingsStore(o.SettingsFile),
+		want:      o.Port,
+		now:       now,
+		lan:       lan,
+		pairing:   &pairingStore{},
+		devices:   newDeviceStore(filepath.Join(dir, deviceStoreFile), now),
+		certs:     newCertStore(filepath.Join(dir, TLSDir), Hostname(), now),
+		conns:     map[*conn]struct{}{},
+		port:      o.Port,
+		sessions:  &sessionFacade{src: o.Sessions, hub: newLiveHub()},
 	}
 	settings := s.settings.Load()
 	s.enabled = settings.AllowPhone
 	s.advertised = settings.AdvertisedHost
+	d.intent = settings.Discoverable
+	d.refreshFn = s.refreshDiscovery
 	return s
 }
 
@@ -152,10 +158,12 @@ func (s *Service) Start() error {
 	if err := s.RefreshCert(); err != nil {
 		return err
 	}
-	return s.bind(allow)
+	err := s.bind(allow)
+	s.refreshDiscovery()
+	return err
 }
 
-// Stop：停止服务并断开所有手机（进程退出时调用）
+// Stop：停止服务并断开所有手机（进程退出时调用）；同时撤回 mDNS 广告。
 func (s *Service) Stop() {
 	s.mu.Lock()
 	s.stopped = true
@@ -168,6 +176,9 @@ func (s *Service) Stop() {
 		_ = ln.Close()
 	}
 	s.closeConns()
+	if s.discovery != nil {
+		s.discovery.Close()
+	}
 }
 
 // SetAllowPhone：设置页的「允许手机连接」。开 = 绑到局域网（仅限电脑上的有效局域网地址），
@@ -181,6 +192,8 @@ func (s *Service) SetAllowPhone(allow bool) error {
 	s.enabled = allow
 	s.mu.Unlock()
 	if was != allow {
+		// 发现广告跟着开关走：关 = 立刻撤回（不让局域网里还能「看到」一台已经不对手机开放的电脑）
+		s.refreshDiscovery()
 		// 关掉开关 = 断开所有手机。只关监听不会断开已经升级的 WebSocket：
 		// 这里显式断开（设备记录与钥匙串里的 token 保留，重新打开后还能连）。
 		// 切换监听地址时也一样：旧地址上活着的连接不能再继续用（见 bind）。
@@ -235,6 +248,8 @@ func (s *Service) SetAdvertisedHost(host string) error {
 	if prev == clean {
 		return nil
 	}
+	// 广告里的 host 提示跟着变（端口没变，手机那边的地址通常也不变：TXT 只是提示）
+	s.refreshDiscovery()
 	// 换地址本身不改认证：已经连着的手机照常在线（它们用的是 token，不是链接里的地址）。
 	// 进行中的配对链接作废：它广告的是旧地址，扫了也连不上新名字（只有在监听时才会有配对链接）。
 	if listening && s.pairing.active(s.now()) > 0 {
@@ -242,6 +257,35 @@ func (s *Service) SetAdvertisedHost(host string) error {
 	}
 	s.changed()
 	return nil
+}
+
+// SetDiscoverable：设置页的「在局域网里被发现」（mDNS 广告，settings.json 的 mobileCp.discoverable）。
+// 只决定广不广告；关掉立刻撤回。广告里只有公开信息，不改变认证：新手机照样要配对链接，
+// 已配对的手机用它刷新 host:port 之后仍然要用保存的 token + 公钥固定值连（见 discovery.go）。
+func (s *Service) SetDiscoverable(on bool) error {
+	s.mu.Lock()
+	was, stopped := s.discovery.Discoverable(), s.stopped
+	s.mu.Unlock()
+	if was == on {
+		return nil
+	}
+	if err := s.settings.SaveDiscoverable(on); err != nil {
+		return err
+	}
+	s.discovery.SetDiscoverable(on)
+	if !stopped {
+		s.refreshDiscovery()
+	}
+	s.changed()
+	return nil
+}
+
+// Discoverable：设置页的开关（默认开：开关开着就广告）
+func (s *Service) Discoverable() bool {
+	if s.discovery == nil {
+		return false
+	}
+	return s.discovery.Discoverable()
 }
 
 // AdvertisedHost：当前的对外公布地址（空 = 自动用本机局域网 IPv4）
@@ -337,6 +381,8 @@ func (s *Service) bind(allow bool) error {
 	s.ln, s.srv = ln, srv
 	s.mu.Unlock()
 	go func() { _ = srv.Serve(ln) }()
+	// mDNS 广告跟着监听走（端口可能变了）：放在最后，这时 s.ln / s.port 都已经是新的
+	s.refreshDiscovery()
 	// 只记地址与开关：私钥、配对密钥都不进日志。
 	log.Printf("[mobilecp] listening on %s over TLS (allowPhone=%v)", raw.Addr(), allow)
 	return nil
@@ -698,6 +744,9 @@ type State struct {
 	LANAddresses []string `json:"lanAddresses"`
 	// AdvertisedHost：用户在设置里填的「配对链接对外公布的地址」（空 = 自动用本机局域网 IPv4）
 	AdvertisedHost string `json:"advertisedHost"`
+	// Discoverable：「在局域网里被发现」（mDNS 广告，settings.json 的 mobileCp.discoverable，默认开）。
+	// 只在「允许手机连接」开着时生效；它不是凭据（见 discovery.go）。
+	Discoverable bool `json:"discoverable"`
 	// PairingHost：配对链接现在实际会广告的地址（用户填的那个，或本机第一个局域网 IPv4，或回环）。
 	// 给设置页显示「手机会连到这里」用；开关关着时是 127.0.0.1。
 	PairingHost string `json:"pairingHost"`
@@ -726,6 +775,7 @@ func (s *Service) State() State {
 	st := State{
 		Enabled: enabled, Listening: addr != "", Address: addr,
 		AdvertisedHost: s.AdvertisedHost(),
+		Discoverable:   s.Discoverable(),
 		PairingHost:    host, PairingReachability: s.reachabilityOf(host),
 		PairingOpen: left > 0, PairingSecs: int64(left.Seconds()), Devices: s.devices.list(),
 		TLSPin: s.certs.pin(),
