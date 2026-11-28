@@ -549,3 +549,43 @@ func TestRelayBackoffJitterRange(t *testing.T) {
 		}
 	}
 }
+
+// State.Relay：设置 + 连接状态；连上邮箱后 online，换到连不上的地址后报错误类别（不含对端文本）。
+// 换地址会让 worker 断开旧中继、去连新的。
+func TestRelayStateReportsStatusAndSwitchesURL(t *testing.T) {
+	shortRelayBackoff(t)
+	hs, rs := startTestRelay(t)
+	s, dev := relayDevice(t, hs)
+	waitFor(t, "relay online in State", func() bool {
+		r := s.State().Relay
+		return r.Enabled && r.Workers == 1 && r.Online == 1 && r.LastError == ""
+	})
+	st := s.State().Relay
+	if st.URL != relayWSURL(hs) || st.HasAccessSecret {
+		t.Fatalf("State.Relay = %+v", st)
+	}
+	raw, _ := json.Marshal(s.State())
+	// 邮箱名是公开给中继的（devices[].relayMailbox），relayKey 永远不能出现
+	if strings.Contains(string(raw), dev.Relay.Key) {
+		t.Fatalf("State leaks the relay key: %s", raw)
+	}
+
+	// 换到一个不存在的路径：旧邮箱里的桌面要离开，状态变成 http 404
+	if err := s.SetRelay(true, relayWSURL(hs)+"/nowhere", nil); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the desktop to leave the old mailbox", func() bool { d, _ := rs.Presence(dev.Relay.Mailbox); return !d })
+	waitFor(t, "a relay error in State", func() bool {
+		r := s.State().Relay
+		return r.Workers == 1 && r.Online == 0 && r.LastError == "http 404"
+	})
+
+	// 关掉中继：没有 worker、没有错误
+	if err := s.SetRelay(false, relayWSURL(hs), nil); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "relay off in State", func() bool {
+		r := s.State().Relay
+		return !r.Enabled && r.Workers == 0 && r.Online == 0 && r.LastError == ""
+	})
+}

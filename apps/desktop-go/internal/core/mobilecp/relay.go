@@ -108,6 +108,24 @@ func setRelayBackoff(min, max, stable time.Duration) {
 type relayScheduler struct {
 	mu      sync.Mutex
 	workers map[string]chan struct{}
+	// status：每个 worker 最近一次的连接结果（设备 id → 状态），给设置页看；worker 叫停时一起删
+	status map[string]relayWorkerStatus
+}
+
+// relayWorkerStatus：一个 worker 现在连没连上邮箱，以及最近一次失败的类别（errorClass，不含对端文本）
+type relayWorkerStatus struct {
+	online  bool
+	errText string
+}
+
+// RelayStatus：设置页的中继连接状态（State.Relay 的一部分）。只有计数与错误类别，没有邮箱名、没有 key。
+type RelayStatus struct {
+	// Workers：应该连着中继的已配对手机数（中继开着、允许手机连接、配对时拿到了中继密钥的设备）
+	Workers int `json:"workers"`
+	// Online：其中已经连上自己邮箱的数量（连上邮箱 ≠ 手机在线：手机来了才会建会话）
+	Online int `json:"online"`
+	// LastError：最近一次连不上的类别（"auth rejected" / "mailbox capacity" / "timeout" / "http 404" …），没有 = ""
+	LastError string `json:"lastError"`
 }
 
 // refreshRelay：把中继连接对齐到现在的设置与设备。可重复调用：多退少补。
@@ -131,7 +149,7 @@ func (s *Service) refreshRelay() {
 	// 调度表也要用 s.mu 保护：第一次用是两个 goroutine 同时建表的时候（Start 与 SetRelay 并发）
 	s.mu.Lock()
 	if s.relaySched == nil {
-		s.relaySched = &relayScheduler{workers: map[string]chan struct{}{}}
+		s.relaySched = newRelayScheduler()
 	}
 	sch := s.relaySched
 	s.mu.Unlock()
@@ -141,6 +159,7 @@ func (s *Service) refreshRelay() {
 		if _, ok := want[id]; !ok {
 			close(stop)
 			delete(sch.workers, id)
+			delete(sch.status, id)
 		}
 	}
 	for id, dev := range want {
@@ -158,7 +177,7 @@ func (s *Service) relays() *relayScheduler {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.relaySched == nil {
-		s.relaySched = &relayScheduler{workers: map[string]chan struct{}{}}
+		s.relaySched = newRelayScheduler()
 	}
 	return s.relaySched
 }
@@ -172,6 +191,7 @@ func (s *Service) stopRelay() {
 	for id, stop := range sch.workers {
 		close(stop)
 		delete(sch.workers, id)
+		delete(sch.status, id)
 	}
 	sch.mu.Unlock()
 	s.mu.Lock()
@@ -185,6 +205,45 @@ func (s *Service) stopRelay() {
 	for _, c := range relayConns {
 		c.cancel()
 	}
+}
+
+func newRelayScheduler() *relayScheduler {
+	return &relayScheduler{workers: map[string]chan struct{}{}, status: map[string]relayWorkerStatus{}}
+}
+
+// setRelayStatus：worker 报告自己的连接结果。worker 已经被叫停（不在调度表里，或者表里已经是另一个
+// worker）就不记；状态真的变了才通知设置页（避免重连时刷屏）。
+func (s *Service) setRelayStatus(devID string, stop chan struct{}, online bool, errText string) {
+	sch := s.relays()
+	sch.mu.Lock()
+	if cur, ok := sch.workers[devID]; !ok || cur != stop {
+		sch.mu.Unlock()
+		return
+	}
+	next := relayWorkerStatus{online: online, errText: errText}
+	prev, had := sch.status[devID]
+	sch.status[devID] = next
+	sch.mu.Unlock()
+	if !had || prev != next {
+		s.changed()
+	}
+}
+
+// RelayStatus：汇总所有 worker 的状态
+func (s *Service) RelayStatus() RelayStatus {
+	sch := s.relays()
+	sch.mu.Lock()
+	defer sch.mu.Unlock()
+	out := RelayStatus{Workers: len(sch.workers)}
+	for id := range sch.workers {
+		st := sch.status[id]
+		if st.online {
+			out.Online++
+		} else if st.errText != "" && out.LastError == "" {
+			out.LastError = st.errText
+		}
+	}
+	return out
 }
 
 // relayLive：现在有多少个中继 worker 在跑（测试用）
@@ -237,7 +296,7 @@ func (s *Service) runRelayWorker(dev Device, stop chan struct{}) {
 			}
 			continue
 		}
-		w := &relayConn{s: s, dev: dev, key: key, prefix: prefix, wire: relayDefaultWire}
+		w := &relayConn{s: s, dev: dev, key: key, prefix: prefix, wire: relayDefaultWire, stop: stop}
 		w.serve(url, stop)
 		if time.Since(w.started) >= stableAfter || errors.Is(w.lastErr(), errRelayAuth) {
 			backoff = backoffMin // 连得够久 = 连接是健康的；认证被拒 = 从最短开始（修好设置后很快回来）
@@ -279,6 +338,7 @@ type relayConn struct {
 	key    []byte
 	prefix string // 日志用（邮箱前 6 个字符）
 	wire   relayWire
+	stop   chan struct{} // 这个 worker 的叫停通道（报状态时认 worker 用）
 
 	// started / werr：worker 在 serve 返回之后读。serve 返回时它的 goroutine（逻辑连接的 loop、
 	// 叫停的监听）都已经退出；werr 只在没有读写并发时写。
@@ -313,6 +373,7 @@ func (w *relayConn) serve(url string, stop chan struct{}) {
 	if err != nil || mailbox != w.mailbox() {
 		// devices.json 里的 mailbox 与钥匙串里的 relayKey 对不上：不连，也不记 key
 		w.werr = errRelayAuth
+		w.s.setRelayStatus(w.dev.ID, w.stop, false, errorClass(w.werr, 0))
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -329,18 +390,21 @@ func (w *relayConn) serve(url string, stop chan struct{}) {
 	if err != nil {
 		w.werr = dialError(status, err)
 		log.Printf("[mobilecp] relay %s: connect failed: %s", w.prefix, errorClass(w.werr, status))
+		w.s.setRelayStatus(w.dev.ID, w.stop, false, errorClass(w.werr, status))
 		return
 	}
 	w.mu.Lock()
 	w.ws = ws
 	w.mu.Unlock()
 	log.Printf("[mobilecp] relay %s: connected", w.prefix)
+	w.s.setRelayStatus(w.dev.ID, w.stop, true, "")
 
 	err = w.readPump(ctx, ws)
 	if err != nil {
 		w.werr = err
 		if !errors.Is(err, context.Canceled) {
 			log.Printf("[mobilecp] relay %s: disconnected: %s", w.prefix, errorClass(err, 0))
+			w.s.setRelayStatus(w.dev.ID, w.stop, false, errorClass(err, 0))
 		}
 	}
 	w.closeLogical()

@@ -123,6 +123,34 @@ func InstallMobileCp(r *contract.Router, svc func() *mobilecp.Service) {
 		}
 		return s.State(), nil
 	})
+	// 可选的自托管中继（docs/features/mobile-control-reachability.md）：默认关；打开必须给合法的 wss:// 地址。
+	// 中继只转发端到端加密的密文、不是真相源；运营方访问口令只进系统钥匙串（accessSecret 不传 = 不改）。
+	r.Call("mobileCp.setRelay", func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
+		var in struct {
+			Enabled      *bool   `json:"enabled"`
+			URL          *string `json:"url"`
+			AccessSecret *string `json:"accessSecret"`
+		}
+		if err := json.Unmarshal(raw, &in); err != nil {
+			return nil, badInput(err)
+		}
+		if in.Enabled == nil || in.URL == nil {
+			return nil, &contract.Error{Code: "BAD_INPUT", Message: "enabled and url are required"}
+		}
+		s, err := need()
+		if err != nil {
+			return nil, err
+		}
+		if err := s.SetRelay(*in.Enabled, *in.URL, in.AccessSecret); err != nil {
+			switch {
+			case errors.Is(err, mobilecp.ErrRelayURL), errors.Is(err, mobilecp.ErrRelayNeedsURL),
+				errors.Is(err, mobilecp.ErrRelayAccessSecret):
+				return nil, &contract.Error{Code: "BAD_INPUT", Message: err.Error()}
+			}
+			return nil, mobileCpError(err)
+		}
+		return s.State(), nil
+	})
 	r.Call("mobileCp.pairingLink", func(context.Context, contract.Caller, json.RawMessage) (any, error) {
 		s, err := need()
 		if err != nil {

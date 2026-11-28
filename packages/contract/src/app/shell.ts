@@ -635,6 +635,17 @@ export const shellProcedures = {
     surfaces: CHAT_AND_SETTINGS,
   },
   /**
+   * 可选的自托管中继（docs/features/mobile-control-reachability.md）：默认关；打开必须给合法的 wss:// 地址。
+   * 电脑对每台配对时拿到中继密钥的手机连一条出站连接；中继只转发端到端加密的密文、不存任何东西，
+   * 不是真相源。运营方访问口令只进系统钥匙串。配对仍然只能在局域网 / 用户自己的通道上做。
+   */
+  'mobileCp.setRelay': {
+    kind: 'mutation',
+    input: S.MobileCpSetRelayInput,
+    output: S.MobileCpState,
+    surfaces: CHAT_AND_SETTINGS,
+  },
+  /**
    * 生成配对链接（一次性、5 分钟有效，重新生成会作废上一条）：链接按口令对待，只在结果里返回一次
    * （连同二维码），视图用完即弃；开关关着或没在监听时返回明确错误
    */

@@ -14,7 +14,11 @@
  *   `pairingReachability`，失败原因原样显示在输入框下面。
  * - 「让已配对的手机在局域网里找到这台电脑」（`mobileCp.setDiscoverable`，mDNS 广告）：只在开着时显示，
  *   跟着状态里的 `discoverable`（缺省开）走；广告里没有口令，新手机照样要配对链接。
+ * - 可选的自托管中继（`mobileCp.setRelay`，默认关）：只在开着时显示；打开前地址必须是合法的 wss://
+ *   （`isRelayUrl` 先在这里挡一次，内核再校验）；运营方访问口令只写不读（存系统钥匙串，这里只知道
+ *   「有没有」），保存后输入框清空。中继只转发端到端加密的密文、不是真相源，电脑仍然要开着。
  */
+import { isRelayUrl } from '@nomi-ai/contract/app';
 import {
   Button,
   Icon,
@@ -36,6 +40,8 @@ import {
   pairingLeft,
   type MobileCpDevice,
   type MobileCpPairingLink,
+  type MobileCpRelayState,
+  type MobileCpSetRelay,
   type MobileCpState,
   type PairingClock,
 } from '../../services/mobileCpClient';
@@ -56,6 +62,177 @@ const REACHABILITY_KEY: Record<MobileCpState['pairingReachability'], string> = {
   lan: 'ui.chat-settings.mobile-reachability-lan',
   tunnel: 'ui.chat-settings.mobile-reachability-tunnel',
   loopback: 'ui.chat-settings.mobile-reachability-loopback',
+};
+
+/** 旧内核的状态里没有 relay：按关处理 */
+const RELAY_OFF: MobileCpRelayState = {
+  enabled: false,
+  url: '',
+  hasAccessSecret: false,
+  workers: 0,
+  online: 0,
+  lastError: '',
+};
+
+/** 中继连接状态的一行字（关 / 没有能走中继的手机 / 连接中 / 已连上 n/m / 连不上：类别） */
+function relayStatusText(r: MobileCpRelayState): {
+  tone: 'info' | 'success' | 'warning';
+  text: string;
+} {
+  if (!r.enabled) return { tone: 'info', text: t('ui.chat-settings.mobile-relay-status-off') };
+  if (r.workers === 0)
+    return { tone: 'info', text: t('ui.chat-settings.mobile-relay-status-none') };
+  if (r.online === r.workers) {
+    return {
+      tone: 'success',
+      text: t('ui.chat-settings.mobile-relay-status-online', r.online, r.workers),
+    };
+  }
+  if (r.lastError) {
+    return { tone: 'warning', text: t('ui.chat-settings.mobile-relay-status-error', r.lastError) };
+  }
+  return {
+    tone: 'info',
+    text: t('ui.chat-settings.mobile-relay-status-connecting', r.online, r.workers),
+  };
+}
+
+/**
+ * 可选的自托管中继。地址草稿 / 口令草稿只在这里；口令保存后立刻清空，界面上永远不显示已存的口令。
+ * 失败原因（本地校验或内核的 BAD_INPUT）显示在输入框下面。
+ */
+const RelaySection: React.FC<{
+  relay: MobileCpRelayState;
+  disabled: boolean;
+  onSave: (input: MobileCpSetRelay) => Promise<MobileCpState>;
+}> = ({ relay, disabled, onSave }) => {
+  const [urlDraft, setUrlDraft] = useState<string | null>(null);
+  const [secretDraft, setSecretDraft] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const url = (urlDraft ?? relay.url).trim();
+
+  const save = (input: MobileCpSetRelay) => {
+    if (input.enabled && !isRelayUrl(input.url)) {
+      setError(t('ui.chat-settings.mobile-relay-url-invalid'));
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    void onSave(input)
+      .then(() => {
+        setUrlDraft(null);
+        setSecretDraft('');
+      })
+      .catch((e: unknown) => setError(errorText(e)))
+      .finally(() => setSaving(false));
+  };
+  const status = relayStatusText(relay);
+  const busy = disabled || saving;
+
+  return (
+    <SettingsGroup
+      title={t('ui.chat-settings.mobile-relay-title')}
+      description={t('ui.chat-settings.mobile-relay-desc')}
+    >
+      <SettingRow
+        title={t('ui.chat-settings.mobile-relay-switch')}
+        description={t('ui.chat-settings.mobile-relay-switch-desc')}
+      >
+        <Switch
+          checked={relay.enabled}
+          disabled={busy}
+          onChange={(on) => save({ enabled: on, url })}
+          aria-label={t('ui.chat-settings.mobile-relay-switch')}
+          data-testid="mobile-relay-switch"
+        />
+      </SettingRow>
+      <SettingRow title={t('ui.chat-settings.mobile-relay-url-label')}>
+        <div className={styles.hostCtl}>
+          <Input
+            size="sm"
+            className={styles.hostField}
+            spellCheck={false}
+            autoComplete="off"
+            maxLength={512}
+            placeholder="wss://relay.example.com"
+            value={urlDraft ?? relay.url}
+            invalid={!!error}
+            aria-label={t('ui.chat-settings.mobile-relay-url-label')}
+            data-testid="mobile-relay-url"
+            onChange={(e) => {
+              setUrlDraft(e.target.value);
+              setError(null);
+            }}
+          />
+        </div>
+      </SettingRow>
+      <SettingRow
+        title={t('ui.chat-settings.mobile-relay-secret-label')}
+        description={t('ui.chat-settings.mobile-relay-secret-desc')}
+      >
+        <div className={styles.hostCtl}>
+          <Input
+            size="sm"
+            type="password"
+            className={styles.hostField}
+            spellCheck={false}
+            autoComplete="off"
+            maxLength={256}
+            placeholder={
+              relay.hasAccessSecret
+                ? t('ui.chat-settings.mobile-relay-secret-saved')
+                : t('ui.chat-settings.mobile-relay-secret-placeholder')
+            }
+            value={secretDraft}
+            aria-label={t('ui.chat-settings.mobile-relay-secret-label')}
+            data-testid="mobile-relay-secret"
+            onChange={(e) => {
+              setSecretDraft(e.target.value);
+              setError(null);
+            }}
+          />
+          {relay.hasAccessSecret && (
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy}
+              data-testid="mobile-relay-secret-clear"
+              onClick={() => save({ enabled: relay.enabled, url: relay.url, accessSecret: '' })}
+            >
+              {t('ui.chat-settings.mobile-relay-secret-clear')}
+            </Button>
+          )}
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={busy}
+            data-testid="mobile-relay-save"
+            onClick={() =>
+              save({
+                enabled: relay.enabled,
+                url,
+                ...(secretDraft ? { accessSecret: secretDraft } : {}),
+              })
+            }
+          >
+            {t('ui.foundation.save')}
+          </Button>
+        </div>
+      </SettingRow>
+      {error && (
+        <Notice tone="danger" data-testid="mobile-relay-error">
+          {error}
+        </Notice>
+      )}
+      <Notice tone={status.tone} data-testid="mobile-relay-status">
+        {status.text}
+      </Notice>
+      <p className={styles.hint} data-testid="mobile-relay-hint">
+        {t('ui.chat-settings.mobile-relay-hint')}
+      </p>
+    </SettingsGroup>
+  );
 };
 
 function formatDate(ms: number): string {
@@ -389,6 +566,18 @@ export const MobileCpSettings: React.FC = () => {
             {t('ui.chat-settings.mobile-advertised-hint')}
           </p>
         </SettingsGroup>
+      )}
+
+      {enabled && (
+        <RelaySection
+          relay={state?.relay ?? RELAY_OFF}
+          disabled={busy || state === null}
+          onSave={async (input) => {
+            const next = await mobileCpClient.setRelay(input);
+            setState(next);
+            return next;
+          }}
+        />
       )}
 
       <SettingsGroup

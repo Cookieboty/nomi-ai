@@ -781,6 +781,14 @@ type State struct {
 	TLSPin string `json:"tlsPin"`
 	// CertURL：下载自签证书的地址（https://<配对用的地址>:<端口>/cert.pem），只在监听时才有。
 	CertURL string `json:"certUrl,omitempty"`
+	// Relay：可选的自托管中继（默认关；只转发密文，不是真相源）：设置 + 连接状态
+	Relay RelayState `json:"relay"`
+}
+
+// RelayState：设置页看到的中继（设置 + 连接状态）。没有访问口令本身、没有 relayKey、没有邮箱名。
+type RelayState struct {
+	RelayConfig
+	RelayStatus
 }
 
 func (s *Service) State() State {
@@ -799,6 +807,7 @@ func (s *Service) State() State {
 		PairingHost:    host, PairingReachability: s.reachabilityOf(host),
 		PairingOpen: left > 0, PairingSecs: int64(left.Seconds()), Devices: s.devices.list(),
 		TLSPin: s.certs.pin(),
+		Relay:  RelayState{RelayConfig: s.RelayConfig(), RelayStatus: s.RelayStatus()},
 	}
 	if enabled {
 		st.LANAddresses = s.lan()

@@ -578,6 +578,27 @@ export const MobileCpDevice = loose({
   createdAt: z.number(),
   /** 毫秒时间戳（0 = 还没连过） */
   lastSeenAt: z.number(),
+  /** 可选中继上的邮箱名（公开给中继的派生值；中继密钥本身只在电脑钥匙串与手机里）。没有 = 配对时没拿到中继密钥 */
+  relayMailbox: z.string().optional(),
+});
+
+/**
+ * 可选的自托管中继（docs/features/mobile-control-reachability.md）：默认关；只转发端到端加密的密文，
+ * 不是真相源，也不是必需的托管服务。没有访问口令本身、没有中继密钥。
+ */
+export const MobileCpRelayState = loose({
+  /** 中继开着（只有地址合法时才可能为真） */
+  enabled: z.boolean(),
+  /** 用户自己的中继地址（wss://…；空 = 没设） */
+  url: z.string(),
+  /** 运营方访问口令是否已存进系统钥匙串（口令本身不出钥匙串） */
+  hasAccessSecret: z.boolean(),
+  /** 应该连着中继的已配对手机数 */
+  workers: z.number(),
+  /** 其中电脑已经连上该手机邮箱的数量（≠ 手机在线） */
+  online: z.number(),
+  /** 最近一次连不上的类别（如 auth rejected / mailbox capacity / timeout / http 404），没有为空 */
+  lastError: z.string(),
 });
 
 /**
@@ -608,6 +629,8 @@ export const MobileCpState = loose({
   /** 进行中的配对还剩几秒 */
   pairingSecs: z.number(),
   devices: z.array(MobileCpDevice),
+  /** 可选的自托管中继：设置与连接状态（默认关） */
+  relay: MobileCpRelayState,
 });
 export const MobileCpSetAllowPhoneInput = z.object({ allow: z.boolean() });
 /**
@@ -618,6 +641,41 @@ export const MobileCpSetAllowPhoneInput = z.object({ allow: z.boolean() });
 export const MobileCpSetAdvertisedHostInput = z.object({ host: z.string().max(260) });
 /** 「在局域网里被发现」：只决定要不要用 mDNS 广告这个控制服务，不改变认证 */
 export const MobileCpSetDiscoverableInput = z.object({ on: z.boolean() });
+/**
+ * 可选的自托管中继：打开时 `url` 必须是合法的 wss://（ws:// 只给本机回环测试），内核再校验一次。
+ * `accessSecret`：不传 = 不改；空字符串 = 从钥匙串删掉；其他 = 存进系统钥匙串（不进 settings.json）。
+ */
+export const MobileCpSetRelayInput = z
+  .object({
+    enabled: z.boolean(),
+    url: z.string().max(512),
+    accessSecret: z
+      .string()
+      .max(256)
+      .regex(/^[A-Za-z0-9._~-]*$/)
+      .optional(),
+  })
+  .refine((v) => !v.enabled || isRelayUrl(v.url), {
+    message: 'relay url must be wss://',
+    path: ['url'],
+  });
+
+/** 和内核 CleanRelayURL 同一条规则的前端预检：wss://host[...]，或本机回环上的 ws:// */
+export function isRelayUrl(raw: string): boolean {
+  const s = raw.trim();
+  if (!s) return false;
+  let u: URL;
+  try {
+    u = new URL(s);
+  } catch {
+    return false;
+  }
+  if (!u.hostname || u.username || u.password || u.search || u.hash) return false;
+  if (u.protocol === 'wss:') return true;
+  if (u.protocol !== 'ws:') return false;
+  const h = u.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  return h === 'localhost' || h === '::1' || /^127\.\d+\.\d+\.\d+$/.test(h);
+}
 export const MobileCpDeviceIdInput = z.object({ id: z.string().min(1).max(64) });
 /**
  * 配对链接（口令）：只在这一次的结果里出现，不进 State、不进事件、不进日志。

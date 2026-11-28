@@ -126,7 +126,7 @@ func newMobileCpFixture(t *testing.T, allow bool) *mobileCpFixture {
 	for name := range f.r.Registered() {
 		f.r.Declare(name, "query", false)
 	}
-	for _, name := range []string{"mobileCp.setAllowPhone", "mobileCp.setAdvertisedHost", "mobileCp.setDiscoverable",
+	for _, name := range []string{"mobileCp.setAllowPhone", "mobileCp.setAdvertisedHost", "mobileCp.setDiscoverable", "mobileCp.setRelay",
 		"mobileCp.pairingLink", "mobileCp.cancelPairing", "mobileCp.revokeDevice"} {
 		f.r.Declare(name, "mutation", false)
 	}
@@ -671,8 +671,8 @@ func TestMobileCpUnavailable(t *testing.T) {
 		r.Restrict(name, []string{"chat", "settings"})
 	}
 	for _, name := range []string{"mobileCp.state", "mobileCp.setAllowPhone", "mobileCp.setAdvertisedHost",
-		"mobileCp.setDiscoverable", "mobileCp.pairingLink", "mobileCp.cancelPairing", "mobileCp.revokeDevice"} {
-		if _, code := f.call(c, name, map[string]any{"allow": true, "id": "x", "host": "x.example", "on": true}); code != "UNAVAILABLE" {
+		"mobileCp.setDiscoverable", "mobileCp.setRelay", "mobileCp.pairingLink", "mobileCp.cancelPairing", "mobileCp.revokeDevice"} {
+		if _, code := f.call(c, name, map[string]any{"allow": true, "id": "x", "host": "x.example", "on": true, "enabled": false, "url": ""}); code != "UNAVAILABLE" {
 			t.Fatalf("%s with nil service: %q, want UNAVAILABLE", name, code)
 		}
 	}
@@ -941,5 +941,68 @@ func TestMobileCpAdvertisedHostCertificate(t *testing.T) {
 	}
 	if f.svc.TLSPin() != pinBefore {
 		t.Fatal("pin changed after clearing the advertised host")
+	}
+}
+
+// ---- 可选的自托管中继（默认关，只转发密文）----
+
+func TestMobileCpSetRelay(t *testing.T) {
+	f := newMobileCpFixture(t, true)
+	events := f.wire("chat")
+	st := f.ok(f.chat(), "mobileCp.state", nil)
+	relay, _ := st["relay"].(map[string]any)
+	if relay == nil || relay["enabled"] != false || relay["url"] != "" || relay["hasAccessSecret"] != false {
+		t.Fatalf("default relay = %#v, want off", st["relay"])
+	}
+	// 打开必须给合法的 wss://；参数缺了 / 类型不对 / 地址不合法都是 BAD_INPUT，设置不变
+	for _, in := range []any{
+		map[string]any{}, map[string]any{"enabled": true}, map[string]any{"url": "wss://r.example"},
+		map[string]any{"enabled": "yes", "url": "wss://r.example"},
+		map[string]any{"enabled": true, "url": ""},
+		map[string]any{"enabled": true, "url": "https://r.example"},
+		map[string]any{"enabled": true, "url": "ws://r.example"},
+		map[string]any{"enabled": true, "url": "wss://r.example", "accessSecret": "has space"},
+	} {
+		if _, code := f.call(f.chat(), "mobileCp.setRelay", in); code != "BAD_INPUT" {
+			t.Fatalf("setRelay(%#v) = %q, want BAD_INPUT", in, code)
+		}
+	}
+	if f.svc.RelayConfig().Enabled {
+		t.Fatal("a rejected setRelay turned the relay on")
+	}
+	secret := "op-secret"
+	on := f.ok(f.chat(), "mobileCp.setRelay", map[string]any{"enabled": true, "url": "wss://Relay.Example.com/", "accessSecret": secret})
+	relay, _ = on["relay"].(map[string]any)
+	if relay["enabled"] != true || relay["url"] != "wss://relay.example.com" || relay["hasAccessSecret"] != true {
+		t.Fatalf("relay after setRelay = %#v", on["relay"])
+	}
+	if got := events(1); len(got) == 0 {
+		t.Fatal("no mobileCp.changed after setRelay")
+	}
+	raw, err := os.ReadFile(f.settingsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), secret) {
+		t.Fatalf("settings.json contains the relay access secret: %s", raw)
+	}
+	part := mobileCpSetting(t, f.settingsFile)
+	if r, _ := part["relay"].(map[string]any); r["enabled"] != true || r["url"] != "wss://relay.example.com" {
+		t.Fatalf("settings.json mobileCp.relay = %#v", part["relay"])
+	}
+	// accessSecret 不传 = 不改；空字符串 = 删掉
+	keep := f.ok(f.chat(), "mobileCp.setRelay", map[string]any{"enabled": false, "url": "wss://relay.example.com"})
+	if r, _ := keep["relay"].(map[string]any); r["enabled"] != false || r["hasAccessSecret"] != true {
+		t.Fatalf("relay after turning off = %#v", keep["relay"])
+	}
+	cleared := f.ok(f.chat(), "mobileCp.setRelay", map[string]any{"enabled": false, "url": "", "accessSecret": ""})
+	if r, _ := cleared["relay"].(map[string]any); r["hasAccessSecret"] != false || r["url"] != "" {
+		t.Fatalf("relay after clearing = %#v", cleared["relay"])
+	}
+	if _, has := mobileCpSetting(t, f.settingsFile)["relay"]; has {
+		t.Fatal("relay off with no url should remove mobileCp.relay")
+	}
+	if _, code := f.call(f.caller("mascot"), "mobileCp.setRelay", map[string]any{"enabled": false, "url": ""}); code != "FORBIDDEN" {
+		t.Fatalf("mascot setRelay = %q, want FORBIDDEN", code)
 	}
 }

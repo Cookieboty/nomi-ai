@@ -160,8 +160,13 @@ func (s *Service) SetRelay(enabled bool, rawURL string, accessSecret *string) er
 		return err
 	}
 	s.mu.Lock()
+	prev := s.relay
 	s.relay = next
 	s.mu.Unlock()
+	if prev.URL != next.URL || accessSecret != nil {
+		// 换了中继 / 换了口令：正在连的 worker 还挂在旧的连接上，全部重来
+		s.stopRelay()
+	}
 	s.refreshRelay()
 	s.changed()
 	return nil

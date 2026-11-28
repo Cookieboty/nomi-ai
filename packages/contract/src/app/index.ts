@@ -209,7 +209,7 @@ export {
 } from './ai';
 
 export * as aiSchemas from './schemas';
-export { CONVERSATION_ID_PATTERN, isValidConversationId } from './shell/schemas';
+export { CONVERSATION_ID_PATTERN, isRelayUrl, isValidConversationId } from './shell/schemas';
 
 export {
   codingEvents,

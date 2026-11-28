@@ -19,6 +19,31 @@ export interface MobileCpDevice {
   lastSeenAt: number;
 }
 
+/**
+ * 可选的自托管中继（默认关；只转发端到端加密的密文，不是真相源）：设置与连接状态。
+ * 没有访问口令本身、没有中继密钥。
+ */
+export interface MobileCpRelayState {
+  enabled: boolean;
+  /** 用户自己的中继地址（wss://…；空 = 没设） */
+  url: string;
+  /** 运营方访问口令已存进系统钥匙串 */
+  hasAccessSecret: boolean;
+  /** 应该连着中继的已配对手机数 */
+  workers: number;
+  /** 其中电脑已经连上该手机邮箱的数量 */
+  online: number;
+  /** 最近一次连不上的类别，没有为空 */
+  lastError: string;
+}
+
+/** setRelay 的入参：`accessSecret` 不传 = 不改；空字符串 = 删掉 */
+export interface MobileCpSetRelay {
+  enabled: boolean;
+  url: string;
+  accessSecret?: string;
+}
+
 export interface MobileCpState {
   /** 「允许手机连接」；关 = 只听 127.0.0.1 */
   enabled: boolean;
@@ -39,6 +64,8 @@ export interface MobileCpState {
   /** 「在局域网里被发现」（mDNS 广告，缺省 = 开）：只给已配对的手机找回电脑的新地址 */
   discoverable: boolean;
   devices: MobileCpDevice[];
+  /** 可选的自托管中继（旧内核没有这个字段：按关处理） */
+  relay?: MobileCpRelayState;
 }
 
 /** 配对链接（口令）与它的二维码；`qrDataUrl` 是内核编码好的 data URL，直接当 `<img src>` 用 */
@@ -67,6 +94,9 @@ export const mobileCpClient = {
    */
   setDiscoverable: (on: boolean): Promise<MobileCpState> =>
     api.mobileCp.setDiscoverable({ on }) as Promise<MobileCpState>,
+  /** 可选的自托管中继：打开必须是合法的 wss:// 地址（内核再校验一次） */
+  setRelay: (input: MobileCpSetRelay): Promise<MobileCpState> =>
+    api.mobileCp.setRelay(input) as Promise<MobileCpState>,
   pairingLink: (): Promise<MobileCpPairingLink> =>
     api.mobileCp.pairingLink() as Promise<MobileCpPairingLink>,
   cancelPairing: (): Promise<MobileCpState> =>

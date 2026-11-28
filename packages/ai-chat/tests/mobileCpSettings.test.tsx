@@ -33,6 +33,7 @@ const off: MobileCpState = {
   pairingSecs: 0,
   discoverable: true,
   devices: [],
+  relay: { enabled: false, url: '', hasAccessSecret: false, workers: 0, online: 0, lastError: '' },
 };
 
 const on: MobileCpState = {
@@ -59,6 +60,7 @@ interface Handlers {
   revoke?: (id: string) => unknown;
   advertised?: (host: string) => unknown;
   discoverable?: (on: boolean) => unknown;
+  relay?: (input: { enabled: boolean; url: string; accessSecret?: string }) => unknown;
 }
 
 function mount(h: Handlers) {
@@ -88,8 +90,24 @@ function mount(h: Handlers) {
     setDiscoverable: vi.fn(async ({ on: value }: { on: boolean }) =>
       h.discoverable ? h.discoverable(value) : { ...on, discoverable: value },
     ),
+    setRelay: vi.fn(async (input: { enabled: boolean; url: string; accessSecret?: string }) =>
+      h.relay
+        ? h.relay(input)
+        : {
+            ...on,
+            relay: {
+              enabled: input.enabled,
+              url: input.url,
+              hasAccessSecret: !!input.accessSecret,
+              workers: input.enabled ? 1 : 0,
+              online: 0,
+              lastError: '',
+            },
+          },
+    ),
   };
   const fake = installFakeApi({
+    'mobileCp.setRelay': api.setRelay,
     'mobileCp.state': api.state,
     'mobileCp.setAllowPhone': api.setAllowPhone,
     'mobileCp.setAdvertisedHost': api.setAdvertisedHost,
@@ -418,5 +436,123 @@ describe('MobileCpSettings：没有桥', () => {
   it('浏览器预览：不渲染', () => {
     const r = render(<MobileCpSettings />);
     expect(r.queryByTestId('mobile-allow-switch')).toBeNull();
+  });
+
+  describe('可选的自托管中继', () => {
+    const relayOn = (extra: Partial<NonNullable<MobileCpState['relay']>> = {}): MobileCpState => ({
+      ...on,
+      relay: {
+        enabled: true,
+        url: 'wss://relay.example.com',
+        hasAccessSecret: false,
+        workers: 1,
+        online: 1,
+        lastError: '',
+        ...extra,
+      },
+    });
+
+    it('允许手机连接关着时不显示；开着时默认关、显示「已关闭」', async () => {
+      const a = mount({ state: off });
+      await waitFor(() => expect(switchOf(a.r).hasAttribute('disabled')).toBe(false));
+      expect(a.r.queryByTestId('mobile-relay-switch')).toBeNull();
+      cleanup();
+      const { r } = mount({ state: on });
+      const sw = await r.findByTestId('mobile-relay-switch');
+      await waitFor(() => expect(sw.hasAttribute('disabled')).toBe(false));
+      expect(sw.getAttribute('aria-checked')).toBe('false');
+      expect(r.getByTestId('mobile-relay-status').textContent).toContain('中继已关闭');
+    });
+
+    it('没有合法的 wss:// 地址不能打开：不调内核，显示原因', async () => {
+      const { api, r } = mount({ state: on });
+      const sw = await r.findByTestId('mobile-relay-switch');
+      await waitFor(() => expect(sw.hasAttribute('disabled')).toBe(false));
+      fireEvent.click(sw);
+      await r.findByTestId('mobile-relay-error');
+      for (const bad of [
+        'https://relay.example.com',
+        'ws://relay.example.com',
+        'wss://u:p@r.example',
+      ]) {
+        fireEvent.change(r.getByTestId('mobile-relay-url'), { target: { value: bad } });
+        fireEvent.click(sw);
+        await r.findByTestId('mobile-relay-error');
+      }
+      expect(api.setRelay).not.toHaveBeenCalled();
+      expect(sw.getAttribute('aria-checked')).toBe('false');
+    });
+
+    it('填好地址打开：调 setRelay，状态跟着内核走；口令只写不显示，保存后清空', async () => {
+      const { api, fake, r } = mount({ state: on });
+      const sw = await r.findByTestId('mobile-relay-switch');
+      await waitFor(() => expect(sw.hasAttribute('disabled')).toBe(false));
+      fireEvent.change(r.getByTestId('mobile-relay-url'), {
+        target: { value: ' wss://relay.example.com ' },
+      });
+      fireEvent.click(sw);
+      await waitFor(() =>
+        expect(api.setRelay).toHaveBeenCalledWith({
+          enabled: true,
+          url: 'wss://relay.example.com',
+        }),
+      );
+      await waitFor(() => expect(sw.getAttribute('aria-checked')).toBe('true'));
+      expect(r.getByTestId('mobile-relay-status').textContent).toContain('0/1');
+
+      const secret = r.getByTestId('mobile-relay-secret') as HTMLInputElement;
+      expect(secret.type).toBe('password');
+      fireEvent.change(secret, { target: { value: 'op-secret' } });
+      fireEvent.click(r.getByTestId('mobile-relay-save'));
+      await waitFor(() =>
+        expect(api.setRelay).toHaveBeenLastCalledWith({
+          enabled: true,
+          url: 'wss://relay.example.com',
+          accessSecret: 'op-secret',
+        }),
+      );
+      await waitFor(() => expect(secret.value).toBe(''));
+      expect(r.container.textContent).not.toContain('op-secret');
+
+      // 内核推来的连接状态：已连上 / 连不上（只有错误类别）
+      await fake.emit('mobileCp.changed', relayOn({ hasAccessSecret: true }));
+      await waitFor(() =>
+        expect(r.getByTestId('mobile-relay-status').textContent).toContain('1/1'),
+      );
+      await fake.emit('mobileCp.changed', relayOn({ online: 0, lastError: 'auth rejected' }));
+      await waitFor(() =>
+        expect(r.getByTestId('mobile-relay-status').textContent).toContain('auth rejected'),
+      );
+    });
+
+    it('清除口令传空字符串；内核拒绝时原因显示在中继分组里', async () => {
+      const { api, r } = mount({
+        state: relayOn({ hasAccessSecret: true }),
+        relay: (input) => {
+          if (input.accessSecret === '') throw new Error('keychain unavailable');
+          return relayOn();
+        },
+      });
+      const clear = await r.findByTestId('mobile-relay-secret-clear');
+      await waitFor(() => expect(clear.hasAttribute('disabled')).toBe(false));
+      fireEvent.click(clear);
+      await waitFor(() =>
+        expect(api.setRelay).toHaveBeenCalledWith({
+          enabled: true,
+          url: 'wss://relay.example.com',
+          accessSecret: '',
+        }),
+      );
+      expect((await r.findByTestId('mobile-relay-error')).textContent).toContain(
+        'keychain unavailable',
+      );
+    });
+
+    it('旧内核的状态没有 relay：按关处理', async () => {
+      const { relay: _relay, ...legacy } = on;
+      const { r } = mount({ state: legacy });
+      const sw = await r.findByTestId('mobile-relay-switch');
+      expect(sw.getAttribute('aria-checked')).toBe('false');
+    });
   });
 });

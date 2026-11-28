@@ -13,7 +13,7 @@ type Procedure struct {
 	Surfaces  []string
 }
 
-// 合计 528：mutation 380 / query 143 / stream 5
+// 合计 529：mutation 381 / query 143 / stream 5
 var Procedures = []Procedure{
 	{Name: "agents.scan", Kind: "mutation", Dangerous: false, Surfaces: nil},
 	{Name: "agents.setSettings", Kind: "mutation", Dangerous: false, Surfaces: nil},
@@ -390,6 +390,7 @@ var Procedures = []Procedure{
 	{Name: "mobileCp.setAdvertisedHost", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat", "settings"}},
 	{Name: "mobileCp.setAllowPhone", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat", "settings"}},
 	{Name: "mobileCp.setDiscoverable", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat", "settings"}},
+	{Name: "mobileCp.setRelay", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat", "settings"}},
 	{Name: "mobileCp.state", Kind: "query", Dangerous: false, Surfaces: []string{"chat", "settings"}},
 	{Name: "nav.openVoiceSettings", Kind: "mutation", Dangerous: false, Surfaces: []string{"mascot"}},
 	{Name: "nav.takePending", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat", "settings"}},

@@ -167,6 +167,7 @@ describe('shell · 过程表', () => {
       'mobileCp.setAllowPhone': 'mutation surfaces=chat|settings',
       'mobileCp.setAdvertisedHost': 'mutation surfaces=chat|settings',
       'mobileCp.setDiscoverable': 'mutation surfaces=chat|settings',
+      'mobileCp.setRelay': 'mutation surfaces=chat|settings',
       'mobileCp.pairingLink': 'mutation surfaces=chat|settings',
       'mobileCp.cancelPairing': 'mutation surfaces=chat|settings',
       'mobileCp.revokeDevice': 'mutation surfaces=chat|settings',
@@ -324,6 +325,14 @@ describe('shell · schema', () => {
       pairingOpen: false,
       pairingSecs: 0,
       devices: [{ id: 'd1', name: 'Pixel', createdAt: 1, lastSeenAt: 0 }],
+      relay: {
+        enabled: false,
+        url: '',
+        hasAccessSecret: false,
+        workers: 0,
+        online: 0,
+        lastError: '',
+      },
     };
     expect(S.MobileCpState.safeParse(state).success).toBe(true);
     // 用户自己搭的通道：配对地址是一个主机名，可达路径是 tunnel
@@ -349,6 +358,49 @@ describe('shell · schema', () => {
     expect(S.MobileCpSetDiscoverableInput.safeParse({}).success).toBe(false);
     expect(S.MobileCpSetDiscoverableInput.safeParse({ on: 'on' }).success).toBe(false);
     expect(S.MobileCpSetDiscoverableInput.safeParse({ on: 1 }).success).toBe(false);
+    // 可选中继：状态里必须有（内核总是给），没有口令 / 密钥；设备可以带公开的邮箱名
+    const { relay: _relay, ...withoutRelay } = state;
+    expect(S.MobileCpState.safeParse(withoutRelay).success).toBe(false);
+    expect(
+      S.MobileCpState.safeParse({
+        ...state,
+        devices: [{ id: 'd1', name: 'Pixel', createdAt: 1, lastSeenAt: 0, relayMailbox: 'mb' }],
+        relay: {
+          enabled: true,
+          url: 'wss://relay.example.com',
+          hasAccessSecret: true,
+          workers: 1,
+          online: 0,
+          lastError: 'http 404',
+        },
+      }).success,
+    ).toBe(true);
+    expect(
+      S.MobileCpState.safeParse({ ...state, relay: { ...state.relay, online: 'yes' } }).success,
+    ).toBe(false);
+    // setRelay：打开必须是 wss://（ws:// 只给本机回环）；关着可以留着任何地址（内核再校验）
+    const relayOk = (v: unknown) => S.MobileCpSetRelayInput.safeParse(v).success;
+    expect(relayOk({ enabled: true, url: 'wss://relay.example.com' })).toBe(true);
+    expect(relayOk({ enabled: true, url: 'wss://relay.example.com:8443/nomi' })).toBe(true);
+    expect(relayOk({ enabled: true, url: 'ws://127.0.0.1:47910' })).toBe(true);
+    expect(relayOk({ enabled: true, url: 'ws://localhost:47910' })).toBe(true);
+    expect(relayOk({ enabled: false, url: '' })).toBe(true);
+    expect(relayOk({ enabled: true, url: '' })).toBe(false);
+    expect(relayOk({ enabled: true, url: 'https://relay.example.com' })).toBe(false);
+    expect(relayOk({ enabled: true, url: 'ws://relay.example.com' })).toBe(false);
+    expect(relayOk({ enabled: true, url: 'ws://192.168.1.5:47910' })).toBe(false);
+    expect(relayOk({ enabled: true, url: 'wss://u:p@relay.example.com' })).toBe(false);
+    expect(relayOk({ enabled: true, url: 'wss://relay.example.com/?k=1' })).toBe(false);
+    expect(relayOk({ enabled: true, url: 'relay.example.com' })).toBe(false);
+    expect(
+      relayOk({ enabled: true, url: 'wss://relay.example.com', accessSecret: 'a-b_c.d~1' }),
+    ).toBe(true);
+    expect(relayOk({ enabled: true, url: 'wss://relay.example.com', accessSecret: '' })).toBe(true);
+    expect(
+      relayOk({ enabled: true, url: 'wss://relay.example.com', accessSecret: 'has space' }),
+    ).toBe(false);
+    expect(relayOk({ enabled: 'on', url: 'wss://relay.example.com' })).toBe(false);
+    expect(relayOk({ url: 'wss://relay.example.com' })).toBe(false);
     expect(
       S.MobileCpState.safeParse({ ...state, devices: [{ id: 'd1', name: 'Pixel' }] }).success,
     ).toBe(false);
@@ -498,6 +550,14 @@ describe('shell · 端到端（strict 序列化）', () => {
         pairingOpen: false,
         pairingSecs: 0,
         devices: [],
+        relay: {
+          enabled: false,
+          url: '',
+          hasAccessSecret: false,
+          workers: 0,
+          online: 0,
+          lastError: '',
+        },
       }),
     };
     const mascot = createTestClient(appContract, handlers, {
@@ -586,6 +646,14 @@ describe('shell · 端到端（strict 序列化）', () => {
         pairingOpen: false,
         pairingSecs: 0,
         devices: [],
+        relay: {
+          enabled: false,
+          url: '',
+          hasAccessSecret: false,
+          workers: 0,
+          online: 0,
+          lastError: '',
+        },
       });
       await tick();
       expect(got).toEqual([
