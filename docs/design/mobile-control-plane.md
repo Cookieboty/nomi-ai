@@ -6,6 +6,8 @@
 
 手机是电脑旁的第二块屏与遥控器，不是独立的云端聊天界面。手机上看的是电脑上正在进行的事（会话、agent 标签、工具调用与权限提问），也能把话发回电脑上的会话。真相源只有一份：会话、工具、文件、CLI 登录状态、供应商密钥都留在电脑上，电脑必须开着。手机不保存任何 CLI 登录凭据或供应商 API Key，不自己跑 agent，不自己连模型。
 
+局域网之外怎么连（用户自备 Tailscale / WireGuard / Cloudflare Tunnel / frp 等通道，契约 `mobileCp.setAdvertisedHost`）：见 [手机连接的远程可达](../features/mobile-control-reachability.md)。
+
 ## 默认关闭：`mobileCp.allowPhone`
 
 - 开关写在 `userData/settings.json` 的 `mobileCp.allowPhone`，与 `internal/core/settings.Store` 同一个文件（`Store` 写回时保留未知键，`mobilecp.SettingsStore` 写回时保留其他键，格式一致：缩进 + 结尾换行）。

@@ -8,9 +8,22 @@
  *   读不到就一直是关 —— 开关永远不会默认成「开」；
  * - 配对链接按口令对待：只在 `pairingLink()` 的一次结果里，留在内存里显示 / 编码进二维码（不请求网络），
  *   不写日志、不进错误消息；过期、取消或关掉开关后整条丢掉；
- * - 二维码是内核返回的 `qrDataUrl`（data URL），直接当 `<img src>` 用。
+ * - 二维码是内核返回的 `qrDataUrl`（data URL），直接当 `<img src>` 用；
+ * - 对外公布的地址（`mobileCp.setAdvertisedHost`，docs/features/mobile-control-reachability.md）：
+ *   只在开着时显示，留空 = 用本机局域网 IP；当前链接实际公布的地址与可达路径来自 `pairingHost` /
+ *   `pairingReachability`，失败原因原样显示在输入框下面。
  */
-import { Button, Icon, Notice, SettingRow, SettingsGroup, Switch, getLocale, t } from '@nomi-ai/ui';
+import {
+  Button,
+  Icon,
+  Input,
+  Notice,
+  SettingRow,
+  SettingsGroup,
+  Switch,
+  getLocale,
+  t,
+} from '@nomi-ai/ui';
 import { IconCopy, IconDeviceMobilePlus } from '@tabler/icons-react';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 
@@ -35,6 +48,13 @@ const LINK_PREFIX = 'nomi-phone://pair#';
 type Pending = PairingClock & Pick<MobileCpPairingLink, 'url' | 'qrDataUrl'>;
 
 const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+/** `pairingReachability` → 一行小字（局域网 / 自建通道 / 只在本机） */
+const REACHABILITY_KEY: Record<MobileCpState['pairingReachability'], string> = {
+  lan: 'ui.chat-settings.mobile-reachability-lan',
+  tunnel: 'ui.chat-settings.mobile-reachability-tunnel',
+  loopback: 'ui.chat-settings.mobile-reachability-loopback',
+};
 
 function formatDate(ms: number): string {
   return ms > 0 ? new Date(ms).toLocaleString(getLocale()) : '';
@@ -127,6 +147,10 @@ export const MobileCpSettings: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
   const [msg, setMsg] = useState<{ tone: 'danger' | 'success'; text: string } | null>(null);
+  /** 对外公布地址输入框里还没保存的内容；`null` = 跟着状态走（用户没改过，或保存成功） */
+  const [hostDraft, setHostDraft] = useState<string | null>(null);
+  /** 保存对外公布地址失败的原因（显示在输入框下面，和上面那条消息分开） */
+  const [hostError, setHostError] = useState<string | null>(null);
   const left = usePairingLeft(pairing?.deadline ?? null);
 
   const dropLink = useCallback(() => {
@@ -219,6 +243,26 @@ export const MobileCpSettings: React.FC = () => {
       });
   };
 
+  // 改了地址 = 之后生成的配对链接换地址：手里那条没用的链接就作废，收起来（口令不留在屏幕上）
+  // 失败只显示在输入框下面：不用页面底部那条通用消息，改地址的报错就挨着输入框
+  const saveHost = () => {
+    const host = (hostDraft ?? '').trim();
+    setBusy(true);
+    setHostError(null);
+    setMsg(null);
+    void mobileCpClient
+      .setAdvertisedHost(host)
+      .then((next) => {
+        dropLink();
+        setExpired(false);
+        setHostDraft(null);
+        setState(next);
+        setMsg({ tone: 'success', text: t('ui.chat-settings.mobile-advertised-saved') });
+      })
+      .catch((e: unknown) => setHostError(errorText(e)))
+      .finally(() => setBusy(false));
+  };
+
   const revoke = (d: MobileCpDevice) =>
     run(async () => {
       const ok = await confirmDialog({
@@ -258,7 +302,71 @@ export const MobileCpSettings: React.FC = () => {
             </Notice>
           )
         )}
+        {/* 一直显示：agent 不跑在云端，电脑睡了手机就只能看缓存 */}
+        <SettingRow
+          title={t('ui.chat-settings.mobile-keep-awake-title')}
+          description={t('ui.chat-settings.mobile-keep-awake-desc')}
+          data-testid="mobile-keep-awake"
+        />
       </SettingsGroup>
+
+      {enabled && (
+        <SettingsGroup
+          title={t('ui.chat-settings.mobile-advertised-title')}
+          description={t('ui.chat-settings.mobile-advertised-desc')}
+        >
+          <SettingRow title={t('ui.chat-settings.mobile-advertised-label')}>
+            <div className={styles.hostCtl}>
+              <Input
+                size="sm"
+                className={styles.hostField}
+                spellCheck={false}
+                autoComplete="off"
+                maxLength={260}
+                placeholder={t('ui.chat-settings.mobile-advertised-placeholder')}
+                value={hostDraft ?? state?.advertisedHost ?? ''}
+                invalid={!!hostError}
+                aria-label={t('ui.chat-settings.mobile-advertised-label')}
+                aria-describedby="mobile-advertised-hint"
+                data-testid="mobile-advertised-input"
+                onChange={(e) => {
+                  setHostDraft(e.target.value);
+                  setHostError(null);
+                }}
+              />
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={busy || state === null}
+                data-testid="mobile-advertised-save"
+                onClick={saveHost}
+              >
+                {t('ui.foundation.save')}
+              </Button>
+            </div>
+          </SettingRow>
+          {hostError && (
+            <Notice tone="danger" data-testid="mobile-advertised-error">
+              {hostError}
+            </Notice>
+          )}
+          {state?.pairingHost && (
+            <p className={styles.reach} data-testid="mobile-reachability">
+              <span>{t('ui.chat-settings.mobile-advertised-current', state.pairingHost)}</span>
+              <span className={styles.reachLabel} data-reachability={state.pairingReachability}>
+                {t(REACHABILITY_KEY[state.pairingReachability])}
+              </span>
+            </p>
+          )}
+          <p
+            id="mobile-advertised-hint"
+            className={styles.hint}
+            data-testid="mobile-advertised-hint"
+          >
+            {t('ui.chat-settings.mobile-advertised-hint')}
+          </p>
+        </SettingsGroup>
+      )}
 
       <SettingsGroup
         title={t('ui.chat-settings.mobile-pair-title')}

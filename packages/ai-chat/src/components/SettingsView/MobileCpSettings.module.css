@@ -66,6 +66,42 @@
   align-items: center;
 }
 
+/* 对外公布地址：输入框 + 保存按钮同一行、同一个高度 */
+.hostCtl {
+  display: flex;
+  align-items: center;
+  gap: var(--cd-space-2);
+}
+
+.hostField {
+  flex: 0 1 auto;
+  width: 260px;
+  max-width: 100%;
+}
+
+/* 现在是哪个地址 + 可达路径：一行小字 */
+.reach {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--cd-space-2);
+  margin: 0;
+  padding: 0 var(--cd-space-4) var(--cd-space-2);
+  color: var(--cd-color-text-muted);
+  font-size: var(--cd-font-size-sm);
+}
+
+.reachLabel {
+  padding: 0 var(--cd-space-2);
+  border-radius: var(--cd-radius-xs);
+  border: 1px solid var(--cd-color-border-subtle);
+  background: var(--cd-color-surface-sunken);
+  color: var(--cd-color-text);
+  font-size: var(--cd-font-size-xs);
+  line-height: var(--cd-control-h-2xs);
+  white-space: nowrap;
+}
+
 .empty {
   margin: 0;
   padding: var(--cd-space-3) var(--cd-space-4);

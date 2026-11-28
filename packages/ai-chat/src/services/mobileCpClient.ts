@@ -27,6 +27,12 @@ export interface MobileCpState {
   address: string;
   /** 本机局域网 IPv4（关着时为空） */
   lanAddresses: string[];
+  /** 设置里填的「配对链接对外公布的地址」（空 = 自动用本机局域网 IPv4） */
+  advertisedHost: string;
+  /** 配对链接现在实际会广告的地址（用户填的、或本机第一个局域网 IPv4、或回环） */
+  pairingHost: string;
+  /** `pairingHost` 对应的可达路径：局域网 / 用户自己搭的通道 / 只在本机 */
+  pairingReachability: 'lan' | 'tunnel' | 'loopback';
   pairingOpen: boolean;
   /** 进行中的配对还剩几秒 */
   pairingSecs: number;
@@ -50,6 +56,9 @@ export const mobileCpClient = {
   state: (): Promise<MobileCpState> => api.mobileCp.state() as Promise<MobileCpState>,
   setAllowPhone: (allow: boolean): Promise<MobileCpState> =>
     api.mobileCp.setAllowPhone({ allow }) as Promise<MobileCpState>,
+  /** 配对链接对外公布的地址（主机名或 IP，空 = 自动用局域网 IPv4）；之后生成的链接改用它 */
+  setAdvertisedHost: (host: string): Promise<MobileCpState> =>
+    api.mobileCp.setAdvertisedHost({ host }) as Promise<MobileCpState>,
   pairingLink: (): Promise<MobileCpPairingLink> =>
     api.mobileCp.pairingLink() as Promise<MobileCpPairingLink>,
   cancelPairing: (): Promise<MobileCpState> =>

@@ -26,6 +26,9 @@ const off: MobileCpState = {
   listening: true,
   address: '127.0.0.1:4711',
   lanAddresses: [],
+  advertisedHost: '',
+  pairingHost: '127.0.0.1',
+  pairingReachability: 'loopback',
   pairingOpen: false,
   pairingSecs: 0,
   devices: [],
@@ -36,6 +39,8 @@ const on: MobileCpState = {
   enabled: true,
   address: '0.0.0.0:4711',
   lanAddresses: ['192.168.1.20'],
+  pairingHost: '192.168.1.20',
+  pairingReachability: 'lan',
 };
 
 const phone = {
@@ -51,6 +56,7 @@ interface Handlers {
   pair?: () => unknown;
   cancel?: () => unknown;
   revoke?: (id: string) => unknown;
+  advertised?: (host: string) => unknown;
 }
 
 function mount(h: Handlers) {
@@ -67,10 +73,21 @@ function mount(h: Handlers) {
     revokeDevice: vi.fn(async ({ id }: { id: string }) =>
       h.revoke ? h.revoke(id) : { ...off, devices: [] },
     ),
+    setAdvertisedHost: vi.fn(async ({ host }: { host: string }) =>
+      h.advertised
+        ? h.advertised(host)
+        : {
+            ...on,
+            advertisedHost: host,
+            pairingHost: host || '192.168.1.20',
+            pairingReachability: host ? 'tunnel' : 'lan',
+          },
+    ),
   };
   const fake = installFakeApi({
     'mobileCp.state': api.state,
     'mobileCp.setAllowPhone': api.setAllowPhone,
+    'mobileCp.setAdvertisedHost': api.setAdvertisedHost,
     'mobileCp.pairingLink': api.pairingLink,
     'mobileCp.cancelPairing': api.cancelPairing,
     'mobileCp.revokeDevice': api.revokeDevice,
@@ -246,6 +263,104 @@ describe('MobileCpSettings：设备', () => {
     await waitFor(() =>
       expect(r.getByTestId('mobile-devices').textContent).toBe('还没有配对的手机。'),
     );
+  });
+});
+
+describe('MobileCpSettings：对外公布的地址', () => {
+  it('开关关着时不显示地址输入框', async () => {
+    const { r } = mount({ state: off });
+    await waitFor(() => expect(switchOf(r).hasAttribute('disabled')).toBe(false));
+    expect(r.queryByTestId('mobile-advertised-input')).toBeNull();
+    expect(r.queryByTestId('mobile-advertised-save')).toBeNull();
+    expect(r.queryByTestId('mobile-reachability')).toBeNull();
+  });
+
+  it('开着时显示：当前地址与可达路径、说明（不要 ngrok / 改地址作废未用的链接）', async () => {
+    const { r } = mount({ state: on });
+    const input = (await r.findByTestId('mobile-advertised-input')) as HTMLInputElement;
+    expect(input.value).toBe(''); // 没填 = 用局域网 IP
+    expect(
+      (r.getByTestId('mobile-advertised-save') as HTMLButtonElement).hasAttribute('disabled'),
+    ).toBe(false);
+    const reach = r.getByTestId('mobile-reachability');
+    expect(reach.textContent).toContain('192.168.1.20');
+    expect(reach.querySelector('[data-reachability="lan"]')?.textContent).toBe('局域网');
+    const hint = r.getByTestId('mobile-advertised-hint').textContent ?? '';
+    expect(hint).toContain('ngrok');
+    expect(hint).toContain('作废');
+    expect(hint).toContain('认证');
+  });
+
+  it('保存：调 setAdvertisedHost，主机名去掉首尾空白；结果里的地址与可达路径跟着变', async () => {
+    const { api, r } = mount({ state: on });
+    const input = (await r.findByTestId('mobile-advertised-input')) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '  nomi.tail1234.ts.net  ' } });
+    fireEvent.click(r.getByTestId('mobile-advertised-save'));
+    await waitFor(() =>
+      expect(api.setAdvertisedHost).toHaveBeenCalledWith({ host: 'nomi.tail1234.ts.net' }),
+    );
+    await waitFor(() =>
+      expect(
+        r.getByTestId('mobile-reachability').querySelector('[data-reachability="tunnel"]'),
+      ).not.toBeNull(),
+    );
+    expect(r.getByTestId('mobile-reachability').textContent).toContain('nomi.tail1234.ts.net');
+    expect(
+      r.getByTestId('mobile-reachability').querySelector('[data-reachability="tunnel"]')
+        ?.textContent,
+    ).toBe('自建通道');
+    // 保存成功：输入框显示内核返回的值（不是带空白的草稿）
+    await waitFor(() => expect(input.value).toBe('nomi.tail1234.ts.net'));
+    expect(r.getByTestId('mobile-message').textContent).toContain('已保存');
+  });
+
+  it('清空后保存：发空字符串（= 回到局域网 IP）', async () => {
+    const { api, r } = mount({
+      state: { ...on, advertisedHost: 'nomi.tail1234.ts.net', pairingReachability: 'tunnel' },
+    });
+    const input = (await r.findByTestId('mobile-advertised-input')) as HTMLInputElement;
+    expect(input.value).toBe('nomi.tail1234.ts.net');
+    fireEvent.change(input, { target: { value: '   ' } });
+    fireEvent.click(r.getByTestId('mobile-advertised-save'));
+    await waitFor(() => expect(api.setAdvertisedHost).toHaveBeenCalledWith({ host: '' }));
+  });
+
+  it('失败：原因显示在输入框下面，草稿保留；改一下就收掉错误', async () => {
+    const { r } = mount({
+      state: on,
+      advertised: () => {
+        throw new Error('只能填主机名或 IP，不要带协议和端口');
+      },
+    });
+    const input = (await r.findByTestId('mobile-advertised-input')) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'https://x.example:8443' } });
+    fireEvent.click(r.getByTestId('mobile-advertised-save'));
+    const err = await r.findByTestId('mobile-advertised-error');
+    expect(err.textContent).toContain('不要带协议和端口');
+    expect(input.getAttribute('aria-invalid')).toBe('true');
+    expect(input.value).toBe('https://x.example:8443');
+    fireEvent.change(input, { target: { value: 'x.example' } });
+    expect(r.queryByTestId('mobile-advertised-error')).toBeNull();
+  });
+
+  it('改了地址：手里那条还没用掉的配对链接收起来（作废，不留在屏幕上）', async () => {
+    const { r } = mount({ state: on });
+    fireEvent.click(await r.findByTestId('mobile-pair-button'));
+    expect(await r.findByTestId('mobile-pairing-qr')).toBeTruthy();
+    fireEvent.click(r.getByTestId('mobile-advertised-save'));
+    await waitFor(() => expect(r.queryByTestId('mobile-pairing')).toBeNull());
+    expect(r.container.textContent).not.toContain(LINK);
+  });
+
+  it('电脑要保持开机联网的提示一直显示（开着和关着都在）', async () => {
+    const { fake, r } = mount({ state: on });
+    const hint = await r.findByTestId('mobile-keep-awake');
+    expect(hint.textContent).toContain('休眠');
+    expect(hint.textContent).toContain('缓存');
+    expect(hint.textContent).toContain('云端');
+    await fake.emit('mobileCp.changed', off);
+    await waitFor(() => expect(switchOf(r).getAttribute('aria-checked')).toBe('false'));
+    expect(r.getByTestId('mobile-keep-awake').textContent).toContain('缓存');
   });
 });
 
