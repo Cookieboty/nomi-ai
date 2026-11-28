@@ -1,0 +1,209 @@
+// e2e 的界面操作：Playwright 驱动视图页（真实 Go 内核 + 假 CLI），选择器一律用无障碍名称 / data-testid。
+// 界面文案改了这里跟着改；用例失败时会把页面截图与无障碍结构写进 artifacts 目录（见 dump）。
+import fs from 'node:fs';
+import path from 'node:path';
+
+import { chromium, expect, type Browser, type Locator, type Page } from 'playwright/test';
+
+// @ts-expect-error -- 纯 JS 模块（与 scripts/site-screenshots 同风格），无类型声明
+import { makeSandbox, ROOT, startApp, tail } from './app.mjs';
+
+export interface Sandbox {
+  work: string;
+  home: string;
+  userData: string;
+  project: string;
+  env: Record<string, string>;
+  cleanup(): void;
+}
+
+export interface RunningApp {
+  chatPageUrl: string;
+  logFile: string;
+  stop(): Promise<void>;
+}
+
+export const TIMEOUT = 20_000;
+
+/** 一个用例文件一套：隔离沙箱 + 一个应用进程 + 一个无头 Chromium */
+export class E2E {
+  sandbox!: Sandbox;
+  app!: RunningApp;
+  browser!: Browser;
+  page!: Page;
+  /** 假 Grok 的 ACP 请求日志（NOMI_MOCK_GROK_ACP_LOG） */
+  acpLog = '';
+
+  static async launch(
+    mockEnv: (work: string) => Record<string, string> = () => ({}),
+  ): Promise<E2E> {
+    const e = new E2E();
+    e.browser = await chromium.launch();
+    e.sandbox = (await makeSandbox({
+      mockEnv: (work: string) => ({
+        NOMI_MOCK_GROK_ACP_LOG: path.join(work, 'grok-acp.jsonl'),
+        ...mockEnv(work),
+      }),
+    })) as Sandbox;
+    e.acpLog = e.sandbox.env.NOMI_MOCK_GROK_ACP_LOG!;
+    await e.start();
+    return e;
+  }
+
+  async start(): Promise<void> {
+    this.app = (await startApp(this.sandbox)) as RunningApp;
+    // 减少动态效果：启动品牌动画直接跳过（只等「正在载入对话记录」）
+    this.page = await this.browser.newPage({
+      viewport: { width: 1400, height: 900 },
+      reducedMotion: 'reduce',
+    });
+    this.page.setDefaultTimeout(TIMEOUT);
+    await this.page.goto(this.app.chatPageUrl);
+    await this.dismissOnboarding();
+  }
+
+  /** 关掉应用（保留沙箱：同一份 userData 再 start 就是「重启后续接」） */
+  async stop(): Promise<void> {
+    await this.page?.close().catch(() => {});
+    await this.app?.stop();
+  }
+
+  async close(): Promise<void> {
+    await this.stop();
+    await this.browser?.close().catch(() => {});
+    this.sandbox?.cleanup();
+  }
+
+  /** 失败时附上内核日志尾部，便于 CI 上排查 */
+  logTail(): string {
+    return tail(this.app.logFile, 60) as string;
+  }
+
+  private async dismissOnboarding(): Promise<void> {
+    const skip = this.page.getByRole('button', { name: '跳过引导' });
+    const box = this.input();
+    await expect(skip.or(box).first()).toBeVisible({ timeout: 30_000 });
+    if (await skip.isVisible().catch(() => false)) await skip.click();
+    // 「开始使用」卡片占侧栏位置，收起
+    await this.page
+      .getByRole('button', { name: '隐藏' })
+      .click({ timeout: 1500 })
+      .catch(() => {});
+  }
+
+  /**
+   * 启动遮罩（「Nomi 正在启动 · 正在载入对话记录…」）在时会吞掉按键：等它退场。
+   * 遮罩可能稍后才挂上（跳过引导后进入应用时），所以要连续几次都不在才算退场。
+   */
+  async waitSplash(): Promise<void> {
+    const splash = this.page.getByRole('dialog', { name: 'Nomi 正在启动' });
+    let clear = 0;
+    for (const end = Date.now() + 30_000; clear < 3;) {
+      if (Date.now() > end) throw new Error('startup splash did not go away');
+      clear = (await splash.isVisible().catch(() => false)) ? 0 : clear + 1;
+      await this.page.waitForTimeout(200);
+    }
+  }
+
+  panel(): Locator {
+    return this.page.getByRole('region', { name: '会话面板' }).first();
+  }
+
+  input(scope?: Locator): Locator {
+    return (scope ?? this.page).getByRole('textbox', { name: '消息输入框' }).first();
+  }
+
+  /** 侧栏端点栏点 Grok：新建（或回到）一个 Grok 会话 */
+  async openGrok(): Promise<void> {
+    await this.waitSplash();
+    await this.page.getByTestId('endpoint-filter-grok').click();
+    await expect(this.page.getByRole('button', { name: /^权限模式/ }).first()).toBeVisible();
+  }
+
+  /** 新建一个空白 Grok 会话（当前端点是 Grok 时，侧栏「新建会话」建在 Grok 下） */
+  async newGrokSession(): Promise<void> {
+    const history = this.page.getByRole('navigation', { name: '历史对话' });
+    const fresh = history.getByRole('button', { name: /^Grok \d+$/ });
+    const before = await fresh.count();
+    await this.page.getByRole('button', { name: '新建会话' }).click();
+    // 新会话出现在侧栏（「Grok 2」这类默认名），打开它
+    await expect(fresh).toHaveCount(before + 1);
+    await fresh.first().click();
+    await expect(
+      this.panel().getByRole('heading', { name: /^Grok( \d+)? · 新会话$/ }),
+    ).toBeVisible();
+  }
+
+  /** 把侧栏的一个会话行拖进主区的左 / 右半边（分屏）。拖拽是 Pointer 实现，要逐步移动 */
+  async dragSessionToPane(rowName: string | RegExp, side: 'left' | 'right'): Promise<void> {
+    const row = this.page
+      .getByRole('navigation', { name: '历史对话' })
+      .getByRole('button', { name: rowName })
+      .first();
+    const from = (await row.boundingBox())!;
+    const main = (await this.panel().boundingBox())!;
+    const to = {
+      x: main.x + main.width * (side === 'right' ? 0.75 : 0.25),
+      y: main.y + main.height * 0.4,
+    };
+    await this.page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await this.page.mouse.down();
+    await this.page.mouse.move(from.x + from.width / 2 + 20, from.y + from.height / 2, {
+      steps: 4,
+    });
+    await this.page.mouse.move(to.x, to.y, { steps: 20 });
+    await expect(this.page.getByTestId('session-drop-zone').first()).toBeVisible();
+    await this.page.mouse.up();
+  }
+
+  async send(text: string, scope?: Locator): Promise<void> {
+    await this.waitSplash();
+    const box = this.input(scope);
+    await box.click();
+    await box.fill(text);
+    await box.press('Enter');
+  }
+
+  async setPermission(label: RegExp): Promise<void> {
+    await this.page
+      .getByRole('button', { name: /^权限模式/ })
+      .first()
+      .click();
+    await this.page.getByRole('menuitemradio', { name: label }).click();
+    await expect(this.page.getByRole('menu', { name: '权限模式' })).toBeHidden();
+  }
+
+  /** 等这一轮结束：输入框旁的「停止生成」消失 */
+  async waitIdle(scope?: Locator, timeout = TIMEOUT): Promise<void> {
+    await expect((scope ?? this.page).getByRole('button', { name: '停止生成' })).toHaveCount(0, {
+      timeout,
+    });
+  }
+
+  /** 失败诊断：页面截图 + 无障碍结构 + 内核日志尾部，写到 NOMI_E2E_ARTIFACTS（默认 apps/desktop-go/build/e2e/artifacts） */
+  async dump(name: string): Promise<void> {
+    const dir =
+      process.env.NOMI_E2E_ARTIFACTS ?? path.join(ROOT, 'apps/desktop-go/build/e2e/artifacts');
+    fs.mkdirSync(dir, { recursive: true });
+    const base = path.join(dir, name.replace(/[^\w\u4e00-\u9fff-]+/g, '_').slice(0, 80));
+    await this.page.screenshot({ path: `${base}.png` }).catch(() => {});
+    const aria = await this.page
+      .locator('body')
+      .ariaSnapshot()
+      .catch((err: unknown) => String(err));
+    fs.writeFileSync(`${base}.aria.yml`, aria);
+    fs.writeFileSync(`${base}.nomi.log`, this.logTail());
+    console.error(`[e2e] failure artifacts: ${base}.*`);
+  }
+
+  /** 假 Grok 收到的 ACP 请求（按方法过滤） */
+  acpRequests(method?: string): Array<{ method: string; params: Record<string, unknown> }> {
+    if (!fs.existsSync(this.acpLog)) return [];
+    return fs
+      .readFileSync(this.acpLog, 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as { method: string; params: Record<string, unknown> })
+      .filter((r) => !method || r.method === method);
+  }
+}

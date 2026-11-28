@@ -13,6 +13,7 @@
     "build:renderer": "node scripts/run-bin.mjs turbo run build --filter=@nomi-ai/renderer",
     "test": "node scripts/run-bin.mjs turbo run test && pnpm run test:root",
     "test:root": "vitest run --config vitest.root.config.ts scripts/__tests__",
+    "test:e2e": "node scripts/e2e/run.mjs",
     "screenshots:site": "node scripts/site-screenshots/run.mjs",
     "lint": "node scripts/run-bin.mjs turbo run lint",
     "typecheck": "node scripts/run-bin.mjs turbo run typecheck",
