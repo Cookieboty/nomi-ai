@@ -79,6 +79,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/migrate"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/procs"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/shell"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/shell/closepolicy"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/shell/devviews"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/shell/hostdrop"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/shell/trash"
@@ -939,12 +940,26 @@ func main() {
 		v.Set("token", token)
 		return v, revoke
 	}
-	// 窗口生命周期：桌面角色控制器；用户关掉桌面角色窗口 = 退出（requestQuit）；
-	// 用户关掉主界面且「关闭主界面时：退出 Nomi」= 退出（shouldQuitOnMainClose）
+	// 窗口生命周期：桌面角色控制器先收事件；是否退出进程由 closepolicy.DecideOnUserClose 决定
+	// （closeMain=quit 时关主界面退出；关桌面角色窗口不退出，见下面的 turnOffMascot）。规则与测试在
+	// internal/shell/closepolicy：那里不碰 Wails 与 package main，能单独 go test。
 	var quitting atomic.Bool
 	quit := func() {
 		if quitting.CompareAndSwap(false, true) {
 			sh.Quit()
+		}
+	}
+	// 关掉桌面角色 = 收起她（与工具栏「关闭诺米」同一条路径：持久化 showMascot=false，
+	// 再由 OnStartupChange 销毁窗口、必要时打开主界面）。进程、手机控制服务与正在跑的 agent 都留着。
+	// 注意：这里只由用户在窗口上点关闭触发，不是契约调用，也不放宽任何鉴权。
+	// 只在偏好确实还开着时写：startup.Set 每次都会触发 OnStartupChange，而那条回调会在主界面不可见时
+	// 打开它（#55）；已经关过一次（例如三个窗口都关过）就不该再弹主界面。
+	turnOffMascot := func() {
+		if !bundle.Startup.Get().ShowMascot {
+			return
+		}
+		if _, err := bundle.Startup.Set(map[string]any{"showMascot": false}); err != nil {
+			log.Printf("[window] closing mascot window: persist showMascot=false failed: %v", err)
 		}
 	}
 	onWindow := func(k shell.WindowKind, event string) {
@@ -952,10 +967,10 @@ func main() {
 		if event != "user-closed" || quitting.Load() {
 			return
 		}
-		switch {
-		case k == shell.Mascot:
-			quit()
-		case k == shell.Chat && bundle.Startup.Get().CloseMain == "quit":
+		if k == shell.Mascot {
+			turnOffMascot()
+		}
+		if closepolicy.DecideOnUserClose(k, bundle.Startup.Get().CloseMain) {
 			quit()
 		}
 	}

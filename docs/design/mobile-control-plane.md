@@ -24,6 +24,7 @@
 - `Origin` 的两种形态：空的（原生客户端、命令行与测试）照常放行，认证仍由 token / 配对密钥决定；非空的（浏览器一定会带）只认本服务自己的来源。**永远不用 `OriginPatterns: ["*"]`**：那等于让任意网站直接连上控制端口。放行规则见下面的「客户端」与「`Origin` 放行」两节，实现是 `service.go` 的 `originAllowed`。
 - 切换开关 = 换绑监听地址并**断开所有活连接**（只关监听不会断开已升级的 WebSocket）。设备记录与钥匙串里的 token 保留：重新打开后手机直接用原 token 连回来，不用重新配对。换绑尽量保持同一个端口（有重试），配过对的手机不会因为开关切换就找不到电脑。
 - 控制面进程退出（`OnShutdown` / `defer Stop`）时断开所有手机并关监听。控制服务不依赖任何窗口或契约 token：窗口都关了也不影响它。
+  - 关窗口不会停控制服务，也不会停正在跑的 agent：关掉桌面角色窗口 = 收起桌面角色（持久化 `showMascot=false`，主界面不可见时打开它），不再退出应用（早先的版本里关桌面角色窗口会让整个进程退出）。只有主界面 + `closeMain=quit`、托盘「退出」或「关闭应用」才退出。退出决策由 `apps/desktop-go/internal/shell/closepolicy` 给出（有单测），窗口关闭事件本身不做任何鉴权或隐藏入口。
 
 ## 配对
 
@@ -131,4 +132,4 @@ mDNS 发现、隧道、中继、推送通知都不在阶段 1。手机只用配�
 - 没有契约传输（浏览器预览）时不渲染这一页。
 - 文案在 `packages/i18n/src/locales/{zh,en}/ui/chat-settings.json`（`ui.chat-settings.mobile-*`），Go 侧词典经 `pnpm i18n:sync` 同步。
 
-还没做：原生外壳（iOS / Android）、角色住进手机（mascot residence，另一切片）、推送通知 / 隧道（阶段 1 都不做）。
+还没做：原生外壳（iOS / Android）、推送通知 / 隧道（阶段 1 都不做）。已做：背景驻留 —— 关闭桌面角色（mascot）窗口不再退出进程，只收起桌面角色，控制服务与正在跑的 agent 继续运行（`internal/shell/closepolicy`，见上文「默认关闭」一节）。
