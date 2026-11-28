@@ -7,6 +7,7 @@ import {
   IconPackages as Boxes,
   IconClipboardList as ClipboardList,
   IconCpu as Cpu,
+  IconDeviceMobile as DeviceMobile,
   IconDownload as Download,
   IconFolderLock as FolderLock,
   IconGauge as Gauge,
@@ -201,6 +202,11 @@ export const SECTION_HELP: Record<
       icon: Download,
       title: 'ui.knowledge-local.data-export',
       desc: 'ui.chat-settings.export-chats-memory-schedules-and-more-to-local',
+    },
+    {
+      icon: DeviceMobile,
+      title: 'ui.chat-settings.mobile-section',
+      desc: 'ui.chat-settings.mobile-section-intro',
     },
   ],
 };

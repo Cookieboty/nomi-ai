@@ -1,0 +1,257 @@
+// @vitest-environment happy-dom
+/**
+ * 设置 → 隐私与权限 → 手机（docs/design/mobile-control-plane.md）：
+ * 开关默认关（读到状态前也是关、不可点）、关着不能配对、开着才生成二维码 / 链接、
+ * 链接按口令对待（过期即收起、不进错误消息）、设备列表与撤销（先确认）。
+ * 假内核与 diagnosticsSettings.test.tsx 同一套：契约过程名 + 具名入参，事件走 `fake.emit`。
+ */
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import React from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { MobileCpSettings } from '../src/components/SettingsView/MobileCpSettings';
+import type { MobileCpState } from '../src/services/mobileCpClient';
+
+import { installFakeApi, resetFakeApi } from './helpers/fakeApi';
+
+vi.mock('../src/services/api', async () => (await import('./helpers/fakeApi')).fakeApiModule());
+// 应用内确认框 → window.confirm：沿用各测试的 confirm mock（真实弹窗由 confirmDialog.test.tsx 覆盖）
+vi.mock('../src/components/ConfirmDialog', () => import('./helpers/confirmViaWindow'));
+
+const LINK = 'nomi-phone://pair#' + 'c2VjcmV0LXBhc3N3b3JkLXRva2VuLTEyMzQ1Ng';
+const QR = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==';
+
+const off: MobileCpState = {
+  enabled: false,
+  listening: true,
+  address: '127.0.0.1:4711',
+  lanAddresses: [],
+  pairingOpen: false,
+  pairingSecs: 0,
+  devices: [],
+};
+
+const on: MobileCpState = {
+  ...off,
+  enabled: true,
+  address: '0.0.0.0:4711',
+  lanAddresses: ['192.168.1.20'],
+};
+
+const phone = {
+  id: 'd1',
+  name: 'Pixel 8',
+  createdAt: Date.UTC(2026, 0, 2, 3, 4),
+  lastSeenAt: 0,
+};
+
+interface Handlers {
+  state: unknown;
+  allow?: (allow: boolean) => unknown;
+  pair?: () => unknown;
+  cancel?: () => unknown;
+  revoke?: (id: string) => unknown;
+}
+
+function mount(h: Handlers) {
+  const api = {
+    state: vi.fn(async () => h.state),
+    setAllowPhone: vi.fn(async ({ allow }: { allow: boolean }) => {
+      const next = allow ? on : off;
+      return h.allow ? h.allow(allow) : next;
+    }),
+    pairingLink: vi.fn(async () =>
+      h.pair ? h.pair() : { url: LINK, expiresIn: 300, qrDataUrl: QR },
+    ),
+    cancelPairing: vi.fn(async () => (h.cancel ? h.cancel() : off)),
+    revokeDevice: vi.fn(async ({ id }: { id: string }) =>
+      h.revoke ? h.revoke(id) : { ...off, devices: [] },
+    ),
+  };
+  const fake = installFakeApi({
+    'mobileCp.state': api.state,
+    'mobileCp.setAllowPhone': api.setAllowPhone,
+    'mobileCp.pairingLink': api.pairingLink,
+    'mobileCp.cancelPairing': api.cancelPairing,
+    'mobileCp.revokeDevice': api.revokeDevice,
+  });
+  const r = render(<MobileCpSettings />);
+  return { api, fake, r };
+}
+
+const switchOf = (r: ReturnType<typeof render>) => r.getByTestId('mobile-allow-switch');
+
+/** window.confirm 的 mock：happy-dom 不一定带着它，照着 privacyTab.test.tsx 直接挂一个函数上去 */
+const confirmMock = (answer: boolean): ReturnType<typeof vi.fn> =>
+  ((window as unknown as { confirm: unknown }).confirm = vi.fn(() => answer));
+
+afterEach(() => {
+  cleanup();
+  resetFakeApi();
+  vi.restoreAllMocks();
+});
+
+describe('MobileCpSettings：开关', () => {
+  it('默认关：读到状态前也是关且不可点；读到关闭状态后说明只在本机监听、配对不可用', async () => {
+    const { r } = mount({ state: off });
+    const sw = switchOf(r);
+    // 还没有状态：永远是关，绝不会先显示成开
+    expect(sw.getAttribute('aria-checked')).toBe('false');
+    expect(sw.hasAttribute('disabled')).toBe(true);
+    await waitFor(() => expect(sw.hasAttribute('disabled')).toBe(false));
+    expect(sw.getAttribute('aria-checked')).toBe('false');
+    expect(r.getByTestId('mobile-off-hint').textContent).toContain('127.0.0.1');
+    // 关着：配对按钮禁用，不会显示二维码
+    expect(r.getByTestId('mobile-pair-button').hasAttribute('disabled')).toBe(true);
+    expect(r.queryByTestId('mobile-pairing-qr')).toBeNull();
+    expect(r.getByTestId('mobile-devices').textContent).toBe('还没有配对的手机。');
+    expect(r.queryByText(/诺米|Nomi/)).toBeNull();
+  });
+
+  it('读不到状态时保持关，不默认打开', async () => {
+    installFakeApi({
+      'mobileCp.state': () => {
+        throw new Error('boom');
+      },
+    });
+    const r = render(<MobileCpSettings />);
+    await new Promise((res) => setTimeout(res, 10));
+    const sw = switchOf(r);
+    expect(sw.getAttribute('aria-checked')).toBe('false');
+    expect(sw.hasAttribute('disabled')).toBe(true);
+  });
+
+  it('打开前先确认（会绑局域网、必须认证）；取消就不发请求', async () => {
+    const confirm = confirmMock(false);
+    const { api, r } = mount({ state: off });
+    const sw = switchOf(r);
+    await waitFor(() => expect(sw.hasAttribute('disabled')).toBe(false));
+    fireEvent.click(sw);
+    await waitFor(() => expect(confirm).toHaveBeenCalled());
+    expect(String(confirm.mock.calls[0]![0])).toMatch(/认证/);
+    expect(api.setAllowPhone).not.toHaveBeenCalled();
+    expect(sw.getAttribute('aria-checked')).toBe('false');
+  });
+
+  it('确认后打开：开关转开，配对可用', async () => {
+    confirmMock(true);
+    const { api, r } = mount({ state: off });
+    const sw = switchOf(r);
+    await waitFor(() => expect(sw.hasAttribute('disabled')).toBe(false));
+    fireEvent.click(sw);
+    await waitFor(() => expect(sw.getAttribute('aria-checked')).toBe('true'));
+    expect(api.setAllowPhone).toHaveBeenCalledWith({ allow: true });
+    expect(r.queryByTestId('mobile-off-hint')).toBeNull();
+    expect(r.getByTestId('mobile-address').textContent).toContain('0.0.0.0:4711');
+    expect(r.getByTestId('mobile-pair-button').hasAttribute('disabled')).toBe(false);
+  });
+});
+
+describe('MobileCpSettings：配对', () => {
+  it('关着时没有配对链接：点配对按钮什么也不发', async () => {
+    const { api, r } = mount({ state: off });
+    await waitFor(() => expect(switchOf(r).hasAttribute('disabled')).toBe(false));
+    fireEvent.click(r.getByTestId('mobile-pair-button'));
+    await new Promise((res) => setTimeout(res, 10));
+    expect(api.pairingLink).not.toHaveBeenCalled();
+    expect(r.queryByTestId('mobile-pairing')).toBeNull();
+  });
+
+  it('开着时配对：显示二维码（qrDataUrl 当 <img src>）与链接、剩余时间；复制走剪贴板', async () => {
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const { api, r } = mount({ state: on });
+    fireEvent.click(await r.findByTestId('mobile-pair-button'));
+    const img = await r.findByTestId('mobile-pairing-qr');
+    expect(img.getAttribute('src')).toBe(QR);
+    const link = r.getByTestId('mobile-pairing-link');
+    expect(link.textContent).toBe(LINK); // 展示整条，方便手动选中复制
+    expect(r.getByTestId('mobile-pairing-left').textContent).toMatch(/\d+/);
+    expect(api.pairingLink).toHaveBeenCalledTimes(1);
+    fireEvent.click(r.getByTestId('mobile-copy-link'));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(LINK));
+    expect(r.getByTestId('mobile-copy-link').textContent).toBe('已复制');
+  });
+
+  it('配对失败只显示原因，不显示链接', async () => {
+    const { r } = mount({
+      state: on,
+      pair: () => {
+        throw new Error('手机控制面没在监听');
+      },
+    });
+    fireEvent.click(await r.findByTestId('mobile-pair-button'));
+    const msg = await r.findByTestId('mobile-message');
+    expect(msg.textContent).toContain('手机控制面没在监听');
+    expect(msg.textContent).not.toContain('nomi-phone://');
+    expect(r.queryByTestId('mobile-pairing')).toBeNull();
+  });
+
+  it('本地倒计时到 0：丢掉二维码与链接，只提示已过期', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { r } = mount({ state: on, pair: () => ({ url: LINK, expiresIn: 2, qrDataUrl: QR }) });
+      fireEvent.click(await r.findByTestId('mobile-pair-button'));
+      expect(await r.findByTestId('mobile-pairing-qr')).toBeTruthy();
+      fireEvent.click(r.getByTestId('mobile-regen'));
+      await waitFor(() => expect(r.getByTestId('mobile-pairing-left').textContent).toContain('2'));
+      await vi.advanceTimersByTimeAsync(2100);
+      await waitFor(() => expect(r.queryByTestId('mobile-pairing')).toBeNull());
+      expect(r.queryByTestId('mobile-pairing')).toBeNull();
+      expect(r.queryByTestId('mobile-pairing-qr')).toBeNull();
+      expect(r.getByTestId('mobile-pairing-expired').textContent).toContain('已过期');
+      expect(r.container.textContent).not.toContain(LINK);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('取消配对：调 cancelPairing 并收起链接', async () => {
+    const { api, r } = mount({ state: { ...on, pairingOpen: true, pairingSecs: 120 } });
+    fireEvent.click(await r.findByTestId('mobile-pair-button'));
+    fireEvent.click(await r.findByTestId('mobile-cancel-pairing'));
+    // 契约过程没有入参：client 就是不带参数地调一次
+    await waitFor(() => expect(api.cancelPairing).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(r.queryByTestId('mobile-pairing')).toBeNull());
+  });
+
+  it('开关被关（事件）：手里的链接立即丢掉', async () => {
+    const { fake, r } = mount({ state: on });
+    fireEvent.click(await r.findByTestId('mobile-pair-button'));
+    expect(await r.findByTestId('mobile-pairing-qr')).toBeTruthy();
+    await fake.emit('mobileCp.changed', off);
+    await waitFor(() => expect(r.queryByTestId('mobile-pairing')).toBeNull());
+    expect(switchOf(r).getAttribute('aria-checked')).toBe('false');
+    expect(r.getByTestId('mobile-pair-button').hasAttribute('disabled')).toBe(true);
+  });
+});
+
+describe('MobileCpSettings：设备', () => {
+  it('列出已配对的手机（名字与日期）；撤销先确认，确认后才调 API', async () => {
+    const confirm = confirmMock(false);
+    const { api, r } = mount({ state: { ...off, devices: [phone] } });
+    // 等状态到、行渲染出来再断言（`mobile-devices` 在空列表时就存在，不能拿它当「已加载」的信号）
+    const revoke = (await r.findByTestId('mobile-revoke')) as HTMLElement;
+    const list = r.getByTestId('mobile-devices');
+    expect(list.textContent).toContain('Pixel 8');
+    expect(list.textContent).toContain('还没连接过');
+    expect(revoke.getAttribute('aria-label')).toBe('撤销「Pixel 8」');
+    fireEvent.click(revoke);
+    await waitFor(() => expect(confirm).toHaveBeenCalled());
+    expect(String(confirm.mock.calls[0]![0])).toContain('Pixel 8');
+    expect(api.revokeDevice).not.toHaveBeenCalled();
+    confirm.mockReturnValue(true);
+    fireEvent.click(revoke);
+    await waitFor(() => expect(api.revokeDevice).toHaveBeenCalledWith({ id: 'd1' }));
+    await waitFor(() =>
+      expect(r.getByTestId('mobile-devices').textContent).toBe('还没有配对的手机。'),
+    );
+  });
+});
+
+describe('MobileCpSettings：没有桥', () => {
+  it('浏览器预览：不渲染', () => {
+    const r = render(<MobileCpSettings />);
+    expect(r.queryByTestId('mobile-allow-switch')).toBeNull();
+  });
+});

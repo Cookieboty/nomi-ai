@@ -1,0 +1,352 @@
+/**
+ * 设置 → 隐私与权限 → 手机（docs/design/mobile-control-plane.md）：
+ * 「允许手机连接」开关（默认关、打开前确认：会在局域网上监听，每次连接都必须认证）、
+ * 配对新手机（内核返回的二维码 + `nomi-phone://pair#…` 链接、本地倒数，过期即收起）、
+ * 已配对的手机与逐台撤销。
+ *
+ * - 状态只来自 `mobileCp.state` / `mobileCp.changed`：里面没有口令。开关在读到状态之前显示为关、不可点；
+ *   读不到就一直是关 —— 开关永远不会默认成「开」；
+ * - 配对链接按口令对待：只在 `pairingLink()` 的一次结果里，留在内存里显示 / 编码进二维码（不请求网络），
+ *   不写日志、不进错误消息；过期、取消或关掉开关后整条丢掉；
+ * - 二维码是内核返回的 `qrDataUrl`（data URL），直接当 `<img src>` 用。
+ */
+import { Button, Icon, Notice, SettingRow, SettingsGroup, Switch, getLocale, t } from '@nomi-ai/ui';
+import { IconCopy, IconDeviceMobilePlus } from '@tabler/icons-react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+
+import { hasTransport } from '../../services/api';
+import {
+  mobileCpClient,
+  pairingClock,
+  pairingLeft,
+  type MobileCpDevice,
+  type MobileCpPairingLink,
+  type MobileCpState,
+  type PairingClock,
+} from '../../services/mobileCpClient';
+import { confirmDialog } from '../ConfirmDialog';
+
+import styles from './MobileCpSettings.module.css';
+
+/** 链接的固定前缀；口令在分片里 */
+const LINK_PREFIX = 'nomi-phone://pair#';
+
+/** 手头这条配对链接：内存里只放这一次的结果 + 本地到点时刻 */
+type Pending = PairingClock & Pick<MobileCpPairingLink, 'url' | 'qrDataUrl'>;
+
+const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
+
+function formatDate(ms: number): string {
+  return ms > 0 ? new Date(ms).toLocaleString(getLocale()) : '';
+}
+
+/** 本地倒数：每秒推进一次，到 0 就停；deadline 变了（重新生成）从头算 */
+function usePairingLeft(deadline: number | null): number {
+  /** 「这一秒算了没有」只记在渲染里：读时钟本身不触发渲染，÷ 1000 让重启（StrictMode 双跑）不重算 */
+  const measured = useRef<{ deadline: number; sec: number; left: number } | null>(null);
+  const [, setTicked] = useState(0);
+  // 第一次渲染就按当前时钟算出来（不是先 0 再等 effect）：挂载 / 重新生成之后不会先显示成「已过期」
+  const clock = deadline == null ? null : { deadline };
+  const measuredLeft = clock ? pairingLeft(clock) : 0;
+  const now = Math.floor(Date.now() / 1000);
+  if (
+    measured.current?.deadline !== (clock && clock.deadline) ||
+    measured.current?.sec !== now ||
+    measured.current?.left !== measuredLeft
+  ) {
+    measured.current = clock ? { deadline: clock.deadline, sec: now, left: measuredLeft } : null;
+  }
+  const left = measured.current?.left ?? 0;
+  // 只听这一个定时器（按 deadline 建 / 拆），重渲染对它是透明的；到 0 就停：不会再有一条已经失效的链接被读秒撑着
+  const running = deadline != null && (measured.current?.left ?? 0) > 0;
+  useEffect(() => {
+    if (!running) return;
+    const timer = window.setInterval(() => setTicked((n) => n + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [deadline, running]);
+  return left;
+}
+
+const DeviceList: React.FC<{
+  devices: MobileCpDevice[];
+  busy: boolean;
+  onRevoke: (d: MobileCpDevice) => void;
+}> = ({ devices, busy, onRevoke }) => (
+  <SettingsGroup
+    title={t('ui.chat-settings.mobile-device-list')}
+    description={t('ui.chat-settings.mobile-device-list-desc')}
+  >
+    {devices.length === 0 ? (
+      <p className={styles.empty} data-testid="mobile-devices">
+        {t('ui.chat-settings.mobile-no-devices')}
+      </p>
+    ) : (
+      <div data-testid="mobile-devices">
+        {devices.map((d) => (
+          <SettingRow
+            key={d.id}
+            data-testid="mobile-device"
+            title={d.name}
+            description={
+              <>
+                <span>
+                  {t('ui.chat-settings.mobile-device-paired-at', formatDate(d.createdAt))}
+                </span>
+                {' · '}
+                <span>
+                  {d.lastSeenAt > 0
+                    ? t('ui.chat-settings.mobile-device-last-seen', formatDate(d.lastSeenAt))
+                    : t('ui.chat-settings.mobile-device-never-seen')}
+                </span>
+              </>
+            }
+          >
+            <Button
+              size="sm"
+              variant="danger"
+              disabled={busy}
+              data-testid={`mobile-revoke`}
+              aria-label={t('ui.chat-settings.mobile-revoke-device', d.name)}
+              onClick={() => onRevoke(d)}
+            >
+              {t('ui.chat-settings.mobile-revoke')}
+            </Button>
+          </SettingRow>
+        ))}
+      </div>
+    )}
+  </SettingsGroup>
+);
+
+export const MobileCpSettings: React.FC = () => {
+  const available = hasTransport();
+  /** null = 还没读到状态：开关显示为关且不可点 */
+  const [state, setState] = useState<MobileCpState | null>(null);
+  const [pairing, setPairing] = useState<Pending | null>(null);
+  const [expired, setExpired] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [msg, setMsg] = useState<{ tone: 'danger' | 'success'; text: string } | null>(null);
+  const left = usePairingLeft(pairing?.deadline ?? null);
+
+  const dropLink = useCallback(() => {
+    setPairing(null);
+    setCopied(false);
+  }, []);
+
+  useEffect(() => {
+    if (!available) return;
+    let alive = true;
+    // 事件里的状态没有口令：关掉开关 / 配对不在了，手里这条链接就丢掉
+    const adopt = (s: MobileCpState) => {
+      if (!alive) return;
+      setState(s);
+      setPairing((p) => (p && (!s.enabled || !s.pairingOpen) ? null : p));
+    };
+    const off = mobileCpClient.onChanged(adopt);
+    void mobileCpClient
+      .state()
+      .then(adopt)
+      .catch(() => {
+        /* 读不到就保持「关」：开关不会被默认打开 */
+      });
+    return () => {
+      alive = false;
+      off();
+    };
+  }, [available]);
+
+  // 本地到点：丢掉二维码与链接，只留一句「已过期」
+  useEffect(() => {
+    if (!pairing || left > 0) return;
+    dropLink();
+    setExpired(true);
+  }, [pairing, left, dropLink]);
+
+  const enabled = state?.enabled ?? false;
+  const listening = state?.listening ?? false;
+
+  const run = useCallback(async (fn: () => Promise<void>) => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      await fn();
+    } catch (e) {
+      setMsg({ tone: 'danger', text: errorText(e) });
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
+  const toggle = (on: boolean) =>
+    void run(async () => {
+      if (on) {
+        const ok = await confirmDialog({
+          message: t('ui.chat-settings.mobile-allow-phone-off-confirm'),
+        });
+        if (!ok) return;
+      } else {
+        // 关掉 = 只听回环、断开所有手机：进行中的配对也作废
+        dropLink();
+        setExpired(false);
+      }
+      setState(await mobileCpClient.setAllowPhone(on));
+    });
+
+  const pair = () =>
+    run(async () => {
+      const link = await mobileCpClient.pairingLink();
+      setExpired(false);
+      setCopied(false);
+      setPairing({ ...pairingClock(link.expiresIn), url: link.url, qrDataUrl: link.qrDataUrl });
+    });
+
+  const cancelPairing = () =>
+    run(async () => {
+      dropLink();
+      setExpired(false);
+      setState(await mobileCpClient.cancelPairing());
+    });
+
+  const copy = () => {
+    if (!pairing) return;
+    void navigator.clipboard
+      ?.writeText(pairing.url)
+      .then(() => setCopied(true))
+      .catch(() => {
+        // 只提示「没复制成功」：报错里不带链接
+        setMsg({ tone: 'danger', text: t('ui.chat-settings.mobile-copy-failed') });
+      });
+  };
+
+  const revoke = (d: MobileCpDevice) =>
+    run(async () => {
+      const ok = await confirmDialog({
+        message: t('ui.chat-settings.mobile-revoke-confirm', d.name),
+        danger: true,
+      });
+      if (!ok) return;
+      setState(await mobileCpClient.revokeDevice(d.id));
+    });
+
+  if (!available) return null;
+
+  return (
+    <div className={styles.groups}>
+      <SettingsGroup title={t('ui.chat-settings.mobile-title')}>
+        <SettingRow
+          title={t('ui.chat-settings.mobile-allow-phone-title')}
+          description={t('ui.chat-settings.mobile-allow-phone-desc')}
+        >
+          <Switch
+            checked={enabled}
+            disabled={busy || state === null}
+            onChange={toggle}
+            aria-label={t('ui.chat-settings.mobile-allow-phone-title')}
+            data-testid="mobile-allow-switch"
+          />
+        </SettingRow>
+        {!enabled ? (
+          <Notice tone="info" data-testid="mobile-off-hint">
+            {t('ui.chat-settings.mobile-off-desc')}
+          </Notice>
+        ) : (
+          listening &&
+          state?.address && (
+            <Notice tone="info" data-testid="mobile-address">
+              {t('ui.chat-settings.mobile-listening-on', state.address)}
+            </Notice>
+          )
+        )}
+      </SettingsGroup>
+
+      <SettingsGroup
+        title={t('ui.chat-settings.mobile-pair-title')}
+        description={t('ui.chat-settings.mobile-pair-desc')}
+      >
+        <SettingRow
+          title={t('ui.chat-settings.mobile-pair-button')}
+          description={
+            enabled
+              ? t('ui.chat-settings.mobile-pair-desc')
+              : t('ui.chat-settings.mobile-pair-hint')
+          }
+        >
+          <Button
+            size="sm"
+            variant={enabled && !pairing ? 'primary' : 'secondary'}
+            disabled={busy || !enabled || !listening || !!pairing}
+            data-testid="mobile-pair-button"
+            onClick={() => void pair()}
+          >
+            <Icon icon={IconDeviceMobilePlus} size={14} />
+            {t('ui.chat-settings.mobile-pair-button')}
+          </Button>
+        </SettingRow>
+        {pairing && (
+          <div className={styles.pair} data-testid="mobile-pairing">
+            {pairing.qrDataUrl && (
+              <img
+                className={styles.qr}
+                src={pairing.qrDataUrl}
+                alt={t('ui.chat-settings.mobile-qr-alt')}
+                data-testid="mobile-pairing-qr"
+              />
+            )}
+            <div className={styles.pairText}>
+              <p className={styles.hint}>{t('ui.chat-settings.mobile-link-hint', LINK_PREFIX)}</p>
+              <code
+                className={styles.link}
+                data-testid="mobile-pairing-link"
+                aria-label={t('ui.chat-settings.mobile-link')}
+              >
+                {pairing.url}
+              </code>
+              <p className={styles.left} data-testid="mobile-pairing-left" aria-live="polite">
+                {t('ui.chat-settings.mobile-link-left', left)}
+              </p>
+              <div className={styles.pairActions}>
+                <Button size="sm" data-testid="mobile-copy-link" onClick={copy}>
+                  <Icon icon={IconCopy} size={13} />
+                  {copied ? t('ui.usage-tools.copied') : t('ui.chat-settings.mobile-copy-link')}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy}
+                  data-testid="mobile-regen"
+                  onClick={() => void pair()}
+                >
+                  {t('ui.chat-settings.mobile-regen')}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy}
+                  data-testid="mobile-cancel-pairing"
+                  onClick={() => void cancelPairing()}
+                >
+                  {t('ui.chat-settings.mobile-cancel-pairing')}
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
+        {expired && !pairing && (
+          <Notice tone="warning" data-testid="mobile-pairing-expired">
+            <strong>{t('ui.chat-settings.mobile-link-expired')}</strong>{' '}
+            {t('ui.chat-settings.mobile-link-expired-desc')}
+          </Notice>
+        )}
+      </SettingsGroup>
+
+      <DeviceList devices={state?.devices ?? []} busy={busy} onRevoke={(d) => void revoke(d)} />
+
+      {msg && (
+        <Notice tone={msg.tone} role="status" data-testid="mobile-message">
+          {msg.text}
+        </Notice>
+      )}
+    </div>
+  );
+};

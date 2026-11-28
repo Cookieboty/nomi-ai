@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { ModalHostContext, Modal, t } from '@nomi-ai/ui';
-import { act, cleanup, fireEvent, render } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -17,7 +17,26 @@ import {
 } from '../src/components/SettingsView/sections';
 import { AiChatContextProvider } from '../src/contexts/AiChatContext';
 
-afterEach(cleanup);
+import { installFakeApi, resetFakeApi } from './helpers/fakeApi';
+
+vi.mock('../src/services/api', async () => (await import('./helpers/fakeApi')).fakeApiModule());
+
+afterEach(() => {
+  cleanup();
+  // 没装假内核（或装过后重置）时 hasTransport() 为 false，用例走本地退路；别让上一个用例的假内核漏到下一个
+  resetFakeApi();
+});
+
+/** 手机控制面（设置 → 隐私与权限 → 手机）的初始状态：默认关闭，只在本机回环上监听 */
+const offState = {
+  enabled: false,
+  listening: true,
+  address: '127.0.0.1:4711',
+  lanAddresses: [],
+  pairingOpen: false,
+  pairingSecs: 0,
+  devices: [],
+};
 
 const Harness = ({
   onClose,
@@ -86,13 +105,16 @@ describe('SettingsView 合并后的标签页分区', () => {
   it('隐私与权限：默认「隐私与数据」，方向键切换且 aria 状态正确；桌面权限入口跳到「Nomi」', () => {
     const r = render(<Harness onClose={() => undefined} />);
     const page = 'settings-privacy-page';
-    expect(tabs(r, page)).toHaveLength(3);
+    // 四个标签：隐私与数据 / 外发保护 / 数据导出 / 手机
+    expect(tabs(r, page)).toHaveLength(4);
     expect(r.getByTestId(`${page}-tab-data`).getAttribute('aria-selected')).toBe('true');
     expect(r.getByTestId('settings-privacy')).toBeTruthy();
-    // 方向键循环并移动焦点：隐私与数据 → 外发保护 → 数据导出 → 回到隐私与数据
+    // 方向键循环并移动焦点：隐私与数据 → 外发保护 → 数据导出 → 手机 → 回到隐私与数据
     fireEvent.keyDown(r.getByTestId(`${page}-tabs`), { key: 'ArrowRight' });
     fireEvent.keyDown(r.getByTestId(`${page}-tabs`), { key: 'ArrowRight' });
     expect(r.getByTestId(`${page}-tab-export`).getAttribute('aria-selected')).toBe('true');
+    fireEvent.keyDown(r.getByTestId(`${page}-tabs`), { key: 'ArrowRight' });
+    expect(r.getByTestId(`${page}-tab-phone`).getAttribute('aria-selected')).toBe('true');
     fireEvent.keyDown(r.getByTestId(`${page}-tabs`), { key: 'ArrowRight' });
     expect(r.getByTestId(`${page}-tab-data`).getAttribute('aria-selected')).toBe('true');
     expect(document.activeElement).toBe(r.getByTestId(`${page}-tab-data`));
@@ -130,12 +152,43 @@ describe('SettingsView 合并后的标签页分区', () => {
     expect(r.queryByTestId('settings-privacy')).toBeNull();
   });
 
+  it('手机单独一个标签：在「数据导出」后面，点过去只渲染手机页', async () => {
+    // 假内核只会替换处理函数，不会清掉上一个用例的；这里同时给出「关于」页读的 updates.get
+    installFakeApi({
+      'mobileCp.state': () => offState,
+      'updates.get': () => ({ status: 'idle', currentVersion: '1.1.1', autoCheck: true }),
+    });
+    try {
+      const r = render(<Harness onClose={() => undefined} />);
+      const page = 'settings-privacy-page';
+      expect([...tabs(r, page)].map((x) => x.getAttribute('data-testid'))).toEqual([
+        `${page}-tab-data`,
+        `${page}-tab-outbound`,
+        `${page}-tab-export`,
+        `${page}-tab-phone`,
+      ]);
+      expect(r.getByTestId(`${page}-tab-phone`).textContent).toBe('手机');
+      fireEvent.click(r.getByTestId(`${page}-tab-phone`));
+      expect(r.getByTestId(page).getAttribute('data-tab')).toBe('phone');
+      expect(r.getByTestId('settings-phone')).toBeTruthy();
+      // 开关在读到内核状态之前也显示为关（这里等状态到，断言最终仍默认关）
+      const sw = await r.findByTestId('mobile-allow-switch');
+      expect(sw.getAttribute('aria-checked')).toBe('false');
+      expect(r.queryByTestId('settings-privacy')).toBeNull();
+      expect(r.queryByTestId('settings-outbound')).toBeNull();
+      expect(within(r.getByTestId('settings-phone')).queryByText(/诺米|Nomi/)).toBeNull();
+    } finally {
+      resetFakeApi();
+    }
+  });
+
   it('深链接标签：desktop / export / memory / schedule / providers / assistants / requests 分别落在对应标签，并兼容旧 models/coding', () => {
     const cases: Array<[SettingsSection, SettingsTab, string]> = [
       ['nomi', 'tools', 'settings-nomi'],
       ['nomi', 'archived', 'settings-nomi'],
       ['privacy', 'outbound', 'settings-privacy-page'],
       ['privacy', 'export', 'settings-privacy-page'],
+      ['privacy', 'phone', 'settings-privacy-page'],
       ['knowledge', 'memory', 'settings-knowledge'],
       ['knowledge', 'schedule', 'settings-knowledge'],
       ['general', 'notify', 'settings-general-page'],

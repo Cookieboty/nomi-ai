@@ -1,6 +1,6 @@
 # 手机控制面（mobile control plane）
 
-状态：内核服务（配对 / 认证 / 设备 / 监听）、会话真相源适配器（`mobilecp.SessionSource`）与进程接线都已落地；设置页入口、PWA 客户端与浏览器 `Origin` 的放行是后续切片。门面代码在 `apps/desktop-go/internal/core/mobilecp`，会话适配器在 `apps/desktop-go/mobilecp_sessions.go`。
+状态：内核服务（配对 / 认证 / 设备 / 监听）、会话真相源适配器（`mobilecp.SessionSource`）与进程接线都已落地；设置页「手机」标签（契约 `mobileCp.*` 过程与界面）也已落地，默认关闭。PWA 客户端、浏览器 `Origin` 的放行仍是后续切片。门面代码在 `apps/desktop-go/internal/core/mobilecp`，会话适配器在 `apps/desktop-go/mobilecp_sessions.go`。
 
 ## 产品意图
 
@@ -102,6 +102,25 @@ PWA 客户端本身还没开始写。阶段 1 先用跨平台 PWA 证明协议�
 
 在那之前不要把 `Origin` 放宽成 `*`：那等于让任意网站直接连上控制端口。
 
-## 设置页（后续切片）
+## 设置页
 
-还没做。需要在 `packages/contract` 新增过程并重新生成 Go 侧契约、补 i18n 文案与视图：开关、配对链接 / 二维码、设备列表与撤销。内核侧已经全部就绪（默认关闭），缺的只是契约与界面。
+入口：设置 → 隐私与权限 → 手机（隐私分区的第四个标签，在「数据导出」之后；深链接 `privacy` + `phone`）。视图在 `packages/ai-chat/src/components/SettingsView/MobileCpSettings.tsx`，客户端在 `services/mobileCpClient.ts`。
+
+契约（`packages/contract/src/app/shell.ts`，`surfaces` 只给 chat / settings，事件 `mobileCp.changed` 给 `chat` / `settings`）：
+
+| 过程                     | 作用                                                                    |
+| ------------------------ | ----------------------------------------------------------------------- |
+| `mobileCp.state`         | 开关、监听地址、进行中的配对还剩几秒、已配对的手机                      |
+| `mobileCp.setAllowPhone` | 「允许手机连接」：打开 = 绑到局域网，关闭 = 只听回环并断开所有手机      |
+| `mobileCp.pairingLink`   | 生成一次性配对链接（5 分钟），连同内核编码的二维码 data URL，只返回一次 |
+| `mobileCp.cancelPairing` | 作废进行中的配对链接                                                    |
+| `mobileCp.revokeDevice`  | 撤销一台手机（删元信息与钥匙串里的 token，断开它的连接）                |
+
+约定：
+
+- **默认关闭**。「允许手机连接」开关的状态只来自 `mobileCp.state`：没读到之前显示为关、不可点，读失败也一直是关。打开前先确认「会在局域网上监听」；关闭即回到只听 `127.0.0.1`。
+- **口令不进 State**。`MobileCpState` 没有配对口令、配对链接、设备 token 或指纹；配对链接只在 `pairingLink` 的结果里出现一次。视图把它留在内存里（二维码直接用内核返回的 `qrDataUrl`，不自己编码），过期 / 取消 / 关掉开关后整条丢掉，不写日志、不进错误消息。
+- 没有契约传输（浏览器预览）时不渲染这一页。
+- 文案在 `packages/i18n/src/locales/{zh,en}/ui/chat-settings.json`（`ui.chat-settings.mobile-*`），Go 侧词典经 `pnpm i18n:sync` 同步。
+
+还没做：PWA 客户端、浏览器 `Origin` 的放行、`docs/development/privacy-security.md` 的对应改写。
