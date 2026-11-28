@@ -319,7 +319,9 @@ func TestPairingIssuesDeviceCredentialAndInvalidatesSecret(t *testing.T) {
 	}
 	var h Hello
 	_ = json.Unmarshal(res, &h)
-	if h.Protocol != ProtocolVersion || h.DeviceID != out.Device.ID || h.Reachability != "lan" {
+	// 测试在本机回环上连（Host 是 127.0.0.1）：hello 如实说这是本机路径；同一局域网（Host 是电脑的
+	// 局域网 IP）时是 "lan"，见 TestAdvertisedHostPairingAndHostAllowlist
+	if h.Protocol != ProtocolVersion || h.DeviceID != out.Device.ID || h.Reachability != ReachabilityLoopback {
 		t.Fatalf("hello %+v", h)
 	}
 	for _, m := range []string{"sessions.list", "sessions.history", "sessions.subscribe", "sessions.send", "sessions.cancel", "sessions.approve", "sessions.reject"} {
@@ -884,7 +886,7 @@ func TestOriginAllowlist(t *testing.T) {
 	}{
 		{"", http.StatusSwitchingProtocols}, // 原生客户端
 		{own, http.StatusSwitchingProtocols},
-		{"wss://" + url2(s), http.StatusSwitchingProtocols}, // 浏览器拨号时对 https 来源的另一种写法
+		{"wss://" + url2(s), http.StatusSwitchingProtocols},                       // 浏览器拨号时对 https 来源的另一种写法
 		{own + "0", http.StatusForbidden},                                         // 别人占用着别的端口
 		{strings.Replace(own, "127.0.0.1", "localhost", 1), http.StatusForbidden}, // Host 是 127.0.0.1，Origin 写 localhost：不同来源
 		{"https://evil.example", http.StatusForbidden},
@@ -1360,4 +1362,371 @@ func mustDecode(t *testing.T, b64 string) []byte {
 func stJSON(st State) string {
 	b, _ := json.Marshal(st)
 	return string(b)
+}
+
+// ---- 用户自己搭的通道：mobileCp.advertisedHost（docs/features/mobile-control-reachability.md）----
+
+// dialHost：像手机一样连控制服务，但 Host 头写成 host（隧道里常见的 Host 重写：frp / Cloudflare Tunnel
+// 把外部主机名转给本机端口）。本进程里连的是回环上的同一个端口。
+func dialHost(t *testing.T, s *Service, host, token, origin string) (*websocket.Conn, *http.Response, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	protos := []string{Protocol}
+	if token != "" {
+		protos = append(protos, tokenPrefix+token)
+	}
+	hdr := http.Header{}
+	if origin != "" {
+		hdr.Set("Origin", origin)
+	}
+	// Go 的 http 客户端不认 Header["Host"]：Host 来自 URL。URL 写成要模拟的主机名，
+	// 实际连接一律拨到本机回环上的控制端口（像隧道把这个名字送到电脑上），按固定值校验公钥。
+	target := host
+	if _, _, err := net.SplitHostPort(host); err != nil {
+		target = net.JoinHostPort(host, itoa(s.Port()))
+	}
+	loop := url2(s)
+	return websocket.Dial(ctx, "wss://"+target+"/", &websocket.DialOptions{
+		HTTPHeader:   hdr,
+		Subprotocols: protos,
+		HTTPClient: &http.Client{Transport: &http.Transport{
+			TLSClientConfig: PinnedTLSConfig(s.TLSPin()),
+			DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+				return (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, network, loop)
+			},
+		}},
+	})
+}
+
+// reachabilityOfConn：在这条连接上问 hello，拿到 hello.reachability
+func helloReachability(t *testing.T, c *websocket.Conn) string {
+	t.Helper()
+	raw, code := call(t, c, "hello-1", "hello", nil)
+	if code != "" {
+		t.Fatalf("hello: %s", code)
+	}
+	var h Hello
+	if err := json.Unmarshal(raw, &h); err != nil {
+		t.Fatal(err)
+	}
+	return h.Reachability
+}
+
+func TestCleanAdvertisedHost(t *testing.T) {
+	cases := []struct {
+		in, want string
+		ok       bool
+	}{
+		{"", "", true},
+		{"   ", "", true},
+		{"100.64.0.7", "100.64.0.7", true}, // Tailscale 地址
+		{" 100.64.0.7 ", "100.64.0.7", true},
+		{"10.0.0.5", "10.0.0.5", true}, // WireGuard 对端
+		{"[fd7a:115c:a1e0::1]", "fd7a:115c:a1e0::1", true},
+		{"fd7a:115c:a1e0::1", "fd7a:115c:a1e0::1", true},
+		{"studio.tail1abc.ts.net", "studio.tail1abc.ts.net", true}, // MagicDNS
+		{"Studio.Tail1ABC.ts.net", "studio.tail1abc.ts.net", true},
+		{"nomi.example.com", "nomi.example.com", true}, // Cloudflare Tunnel
+		{"frp-7f3a.somehost.net", "frp-7f3a.somehost.net", true},
+		{"studio", "studio", true},               // 单段名字
+		{"my-box.tail-scale.ts.net.", "", false}, // 结尾的点
+		{"localhost", "localhost", true},         // 合法但对手机没用（只警告，不在这里拦）
+		{"https://nomi.example.com", "", false},  // 协议
+		{"nomi.example.com:8443", "", false},     // 端口
+		{"nomi.example.com/pair", "", false},     // 路径
+		{"nomi.example.com?x=1", "", false},
+		{"nomi.example.com#frag", "", false},
+		{"user@nomi.example.com", "", false}, // 用户信息
+		{"*.nomi.example.com", "", false},    // 通配符
+		{"0.0.0.0", "", false},
+		{"::", "", false},
+		{"999.1.1.1", "", false}, // 写坏的 IP 不当主机名
+		{"1.2.3.4.5", "", false},
+		{"bad_name.example.com", "", false},
+		{"-lead.example.com", "", false},
+		{"trail-.example.com", "", false},
+		{"a..b", "", false},
+		{strings.Repeat("a", 64) + ".example.com", "", false},
+		{strings.Repeat("a.", 130) + "com", "", false},
+	}
+	for _, c := range cases {
+		got, ok := CleanAdvertisedHost(c.in)
+		if ok != c.ok || got != c.want {
+			t.Errorf("CleanAdvertisedHost(%q) = (%q, %v), want (%q, %v)", c.in, got, ok, c.want, c.ok)
+		}
+	}
+}
+
+// TestAdvertisedHostPairingAndHostAllowlist：Host 白名单只放开「用户填的那一个名字」——
+// 回环、IP 字面量照旧；填了主机名之后那个名字可以（大小写不敏感、带端口也行），随机域名仍然不行；
+// 开关关着时只认回环（填了名字也不认）。
+func TestAdvertisedHostPairingAndHostAllowlist(t *testing.T) {
+	s, _ := newTestService(t, true)
+	startService(t, s)
+	ok := func(host string) bool {
+		req, _ := http.NewRequest(http.MethodGet, "https://"+url2(s)+"/", nil)
+		req.Host = host
+		return s.hostsHeaderOK(req)
+	}
+	// 没填：和以前一样
+	for host, want := range map[string]bool{
+		"":                       true,
+		"localhost":              true,
+		"LOCALHOST:47800":        true,
+		"127.0.0.1":              true,
+		"[::1]:47800":            true,
+		"192.168.1.20:47800":     true,
+		"198.51.100.23":          true,
+		"studio.tail1abc.ts.net": false, // 随机的 / 没填过的域名
+		"evil.example":           false,
+		"nomi.example.com:8443":  false,
+	} {
+		if got := ok(host); got != want {
+			t.Fatalf("without an advertised host, Host %q accepted = %v, want %v", host, got, want)
+		}
+	}
+	if err := s.SetAdvertisedHost("Studio.Tail1abc.ts.net"); err != nil {
+		t.Fatal(err)
+	}
+	for host, want := range map[string]bool{
+		"studio.tail1abc.ts.net":       true,
+		"STUDIO.tail1abc.ts.net":       true,
+		"studio.tail1abc.ts.net:47800": true,
+		"other.tail1abc.ts.net":        false, // 同一个域下的别的名字也不行
+		"tail1abc.ts.net":              false,
+		"evil.example":                 false,
+		"127.0.0.1":                    true,
+		"192.168.1.20":                 true,
+	} {
+		if got := ok(host); got != want {
+			t.Fatalf("with advertised host, Host %q accepted = %v, want %v", host, got, want)
+		}
+	}
+	// IP 形态的地址：照旧（IP 字面量本来就都认得）
+	if err := s.SetAdvertisedHost("100.64.0.7"); err != nil {
+		t.Fatal(err)
+	}
+	if !s.hostsHeaderOK(&http.Request{Host: "100.64.0.7:47800"}) || ok("evil.example") {
+		t.Fatal("IP advertised host must keep the IP rule and still reject hostnames")
+	}
+	// 关掉开关：只认回环（局域网 IP 也不再是「服务器自己的地址」——它已经不听了）
+	if err := s.SetAllowPhone(false); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetAdvertisedHost("studio.tail1abc.ts.net"); err != nil {
+		t.Fatal(err)
+	}
+	for host, want := range map[string]bool{
+		"127.0.0.1:4711":              true,
+		"localhost":                   true,
+		"studio.tail1abc.ts.net":      false,
+		"studio.tail1abc.ts.net:4711": false,
+		"other.tail1abc.ts.net":       false,
+	} {
+		if got := ok(host); got != want {
+			t.Fatalf("while off, Host %q accepted = %v, want %v", host, got, want)
+		}
+	}
+}
+
+// TestAdvertisedHostPairingPayloadAndReachability：配对链接改用填的地址（空 = 局域网 IPv4）；
+// 用它连回来时 hello.reachability = "tunnel"，走局域网 IP 是 "lan"，本机回环是 "loopback"。
+// 认证不变：同一个设备 token、同一个子协议、同一个公钥固定值。
+func TestAdvertisedHostPairingPayloadAndReachability(t *testing.T) {
+	s, _ := newTestService(t, true)
+	startService(t, s)
+	pin := s.TLSPin()
+
+	payloadHost := func() PairPayload {
+		t.Helper()
+		_, payload, _, err := s.PairingLink()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var p PairPayload
+		if err := json.Unmarshal(mustDecode(t, payload), &p); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	// 默认：局域网 IPv4
+	if p := payloadHost(); p.Host != "198.51.100.23" {
+		t.Fatalf("default pairing host = %q", p.Host)
+	}
+	if st := s.State(); st.AdvertisedHost != "" || st.PairingHost != "198.51.100.23" || st.PairingReachability != ReachabilityLAN {
+		t.Fatalf("default state = %+v", st)
+	}
+	if _, _, _, err := s.PairingLink(); err != nil { // 先开一条配对链接
+		t.Fatal(err)
+	}
+	if err := s.SetAdvertisedHost("nomi.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	// 地址变了：进行中的配对链接作废（它广告的是旧地址）
+	if s.pairing.active(s.now()) != 0 {
+		t.Fatal("an open pairing link must be voided when the advertised host changes")
+	}
+	p := payloadHost()
+	if p.Host != "nomi.example.com" || p.TLS == nil || p.TLS.SPKISHA256 != pin {
+		t.Fatalf("pairing payload after set = %+v, want host nomi.example.com and the same pin", p)
+	}
+	st := s.State()
+	if st.AdvertisedHost != "nomi.example.com" || st.PairingHost != "nomi.example.com" ||
+		st.PairingReachability != ReachabilityTunnel || st.CertURL != "https://nomi.example.com:"+itoa(s.Port())+certPath {
+		t.Fatalf("state after set = %+v", st)
+	}
+	out := pair(t, s, p.Secret)
+	// 同一个 token、同一个公钥固定值：从隧道主机名连回来
+	c, res, err := dialHost(t, s, "nomi.example.com", out.Token, "")
+	if err != nil {
+		t.Fatalf("tunnel host dial: %v (%v)", err, res)
+	}
+	if got := helloReachability(t, c); got != ReachabilityTunnel {
+		t.Fatalf("hello.reachability over the advertised host = %q, want tunnel", got)
+	}
+	// 同一个 token 从局域网 IP / 本机回环连：照常，reachability 如实报告
+	lc, res, err := dialHost(t, s, "198.51.100.23:"+itoa(s.Port()), out.Token, "")
+	if err != nil {
+		t.Fatalf("LAN host dial: %v (%v)", err, res)
+	}
+	if got := helloReachability(t, lc); got != ReachabilityLAN {
+		t.Fatalf("hello.reachability over the LAN address = %q, want lan", got)
+	}
+	back, status := dial(t, s, out.Token, "")
+	if status != http.StatusSwitchingProtocols {
+		t.Fatalf("loopback dial %d", status)
+	}
+	if got := helloReachability(t, back); got != ReachabilityLoopback {
+		t.Fatalf("hello.reachability on loopback = %q, want loopback", got)
+	}
+	// 随机的域名：Host 被挡（401），哪怕 token 有效
+	if _, res, err := dialHost(t, s, "evil.example", out.Token, ""); err == nil || res == nil || res.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("random host dial: %v %v, want 401", err, res)
+	}
+	// Origin 用别的名字也一样挡
+	if _, res, err := dialHost(t, s, "nomi.example.com", out.Token, "https://evil.example"); err == nil || res == nil || res.StatusCode != http.StatusForbidden {
+		t.Fatalf("foreign origin over the advertised host: %v %v, want 403", err, res)
+	}
+	// 从隧道主机名自己的来源连回来：同源，放行
+	if _, res, err := dialHost(t, s, "nomi.example.com:"+itoa(s.Port()), out.Token, "https://nomi.example.com:"+itoa(s.Port())); err != nil {
+		t.Fatalf("own-origin dial over the advertised host: %v (%v)", err, res)
+	}
+}
+
+// TestAdvertisedHostReissuesCertWithSameKey：填了主机名之后证书用同一把密钥重签（主机名进 DNS SAN），
+// 公钥固定值不变；清空后主机名从证书里去掉，固定值仍然不变。
+func TestAdvertisedHostReissuesCertWithSameKey(t *testing.T) {
+	s, _ := newTestService(t, true)
+	startService(t, s)
+	before := s.TLSPin()
+	certBefore := string(s.CertPEM())
+	if err := s.SetAdvertisedHost("studio.tail1abc.ts.net"); err != nil {
+		t.Fatal(err)
+	}
+	certAfter := string(s.CertPEM())
+	if certBefore == certAfter {
+		t.Fatal("certificate should be re-issued to cover the advertised host")
+	}
+	if s.TLSPin() != before {
+		t.Fatalf("pin changed across the re-issue: %s -> %s", before, s.TLSPin())
+	}
+	raw, err := tls.Dial("tcp", url2(s), PinnedTLSConfig(before))
+	if err != nil {
+		t.Fatalf("old pin after the re-issue: %v", err)
+	}
+	leaf := raw.ConnectionState().PeerCertificates[0]
+	raw.Close()
+	if !slices.Contains(leaf.DNSNames, "studio.tail1abc.ts.net") {
+		t.Fatalf("DNS SANs = %v, want the advertised host", leaf.DNSNames)
+	}
+	if err := s.SetAdvertisedHost(""); err != nil {
+		t.Fatal(err)
+	}
+	if s.TLSPin() != before {
+		t.Fatal("pin changed after clearing the advertised host")
+	}
+	raw, err = tls.Dial("tcp", url2(s), PinnedTLSConfig(before))
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf = raw.ConnectionState().PeerCertificates[0]
+	raw.Close()
+	if slices.Contains(leaf.DNSNames, "studio.tail1abc.ts.net") {
+		t.Fatalf("DNS SANs after clearing = %v", leaf.DNSNames)
+	}
+	// 不合法的值：BAD_INPUT，地址不变，证书也不重签
+	if err := s.SetAdvertisedHost("https://evil.example"); err == nil {
+		t.Fatal("a URL must be rejected")
+	}
+	if s.AdvertisedHost() != "" {
+		t.Fatalf("rejected value was stored: %q", s.AdvertisedHost())
+	}
+}
+
+// TestAdvertisedHostPersistsAcrossRestart：settings.json 的 mobileCp.advertisedHost 重启后仍然生效；
+// 文件里写坏的值当没设（不报错、不放宽 Host 白名单）。
+func TestAdvertisedHostPersistsAcrossRestart(t *testing.T) {
+	dir := t.TempDir()
+	f := filepath.Join(dir, "settings.json")
+	if err := os.WriteFile(f, []byte(`{"mascot":{"enabled":true},"mobileCp":{"allowPhone":true,"advertisedHost":"Studio.Tail1abc.ts.net"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s := New(Options{UserData: dir, SettingsFile: f, LANAddresses: func() []string { return []string{"198.51.100.23"} }})
+	defer s.Stop()
+	if s.AdvertisedHost() != "studio.tail1abc.ts.net" {
+		t.Fatalf("advertised host = %q", s.AdvertisedHost())
+	}
+	if s.PreferredHost() != "studio.tail1abc.ts.net" {
+		t.Fatalf("preferred host = %q", s.PreferredHost())
+	}
+	// 写回开关时保留 advertisedHost
+	if err := s.SetAllowPhone(false); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var all map[string]any
+	if err := json.Unmarshal(raw, &all); err != nil {
+		t.Fatal(err)
+	}
+	part, _ := all["mobileCp"].(map[string]any)
+	// 文件里保留用户原来的写法（大小写），读的时候再规范化
+	if h, _ := part["advertisedHost"].(string); !strings.EqualFold(h, "studio.tail1abc.ts.net") || part["allowPhone"] != false {
+		t.Fatalf("settings.json mobileCp = %#v", part)
+	}
+	if all["mascot"] == nil {
+		t.Fatal("other settings were dropped")
+	}
+	// 真的「重启」：同一个文件重新 New 一次，地址仍然生效（此时开关是关的：配对地址退回回环）
+	s2 := New(Options{UserData: dir, SettingsFile: f, LANAddresses: func() []string { return []string{"198.51.100.23"} }})
+	defer s2.Stop()
+	if s2.AdvertisedHost() != "studio.tail1abc.ts.net" || s2.Enabled() {
+		t.Fatalf("after restart: advertised = %q, enabled = %v", s2.AdvertisedHost(), s2.Enabled())
+	}
+	if s2.PreferredHost() != Loopback {
+		t.Fatalf("preferred host while off = %q", s2.PreferredHost())
+	}
+
+	broken := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(broken, []byte(`{"mobileCp":{"allowPhone":true,"advertisedHost":"https://x.example/pair"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b := New(Options{UserData: filepath.Dir(broken), SettingsFile: broken, LANAddresses: func() []string { return []string{"198.51.100.23"} }})
+	defer b.Stop()
+	if b.AdvertisedHost() != "" {
+		t.Fatalf("a broken advertised host must be ignored, got %q", b.AdvertisedHost())
+	}
+	if b.hostsHeaderOK(&http.Request{Host: "x.example"}) {
+		t.Fatal("a broken advertised host must not widen the Host allowlist")
+	}
+	// 写一个合法的值进去会把它修好（保留别的键）
+	if err := b.SetAdvertisedHost("nomi.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if b.AdvertisedHost() != "nomi.example.com" || b.settings.Load().AdvertisedHost != "nomi.example.com" {
+		t.Fatal("advertised host not stored")
+	}
 }

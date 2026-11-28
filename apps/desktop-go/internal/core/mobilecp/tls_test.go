@@ -213,8 +213,10 @@ func TestNormalizeSANs(t *testing.T) {
 		{[]string{"192.168.1.20"}, "127.0.0.1,localhost,192.168.1.20"},
 		{[]string{"192.168.1.20", "127.0.0.1", "localhost", "192.168.1.20"}, "127.0.0.1,localhost,192.168.1.20"},
 		{[]string{" 10.0.0.5 ", "192.168.1.20"}, "127.0.0.1,localhost,10.0.0.5,192.168.1.20"},
-		// 不该进证书的：IPv6、链路本地、未指定、不是 IP、空
-		{[]string{"::1", "fe80::1", "0.0.0.0", "example.com", "", "8.8.8.8"}, "127.0.0.1,localhost,8.8.8.8"},
+		// 不该进证书的：IPv6、链路本地、未指定、不是主机名的、空
+		{[]string{"::1", "fe80::1", "0.0.0.0", "*.example.com", "bad name", "1.2.3.4.5", "", "8.8.8.8"}, "127.0.0.1,localhost,8.8.8.8"},
+		// 用户填的「对外公布的地址」：主机名小写进 DNS SAN（IP 在前面，主机名按字母序在后）
+		{[]string{"192.168.1.20", "Studio.Tail1abc.TS.NET"}, "127.0.0.1,localhost,192.168.1.20,studio.tail1abc.ts.net"},
 	}
 	for _, c := range cases {
 		if got := strings.Join(normalizeSANs(c.in), ","); got != c.want {
@@ -261,7 +263,7 @@ func leafOf(t *testing.T, certPEM []byte) *x509.Certificate {
 func checkHandshake(t *testing.T, srv, client *tls.Config, want bool) {
 	t.Helper()
 	start := time.Now()
-	defer func(){ t.Logf("handshake want=%v took %v", want, time.Since(start)) }()
+	defer func() { t.Logf("handshake want=%v took %v", want, time.Since(start)) }()
 	serverSide, clientSide := net.Pipe()
 	defer serverSide.Close()
 	defer clientSide.Close()

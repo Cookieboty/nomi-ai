@@ -612,6 +612,18 @@ export const shellProcedures = {
     surfaces: CHAT_AND_SETTINGS,
   },
   /**
+   * 配对链接对外公布的地址（用户自己搭的 Tailscale / Headscale / WireGuard / Cloudflare Tunnel / frp，
+   * 见 docs/features/mobile-control-reachability.md）：一个主机名或 IP，空 = 自动用本机局域网 IPv4。
+   * 之后生成的配对链接改用它；它同时进 Host 白名单（只认这一个名字）与证书 SAN
+   * （同一把密钥重签，公钥固定值不变）。认证、协议与 TLS 固定都不变。
+   */
+  'mobileCp.setAdvertisedHost': {
+    kind: 'mutation',
+    input: S.MobileCpSetAdvertisedHostInput,
+    output: S.MobileCpState,
+    surfaces: CHAT_AND_SETTINGS,
+  },
+  /**
    * 生成配对链接（一次性、5 分钟有效，重新生成会作废上一条）：链接按口令对待，只在结果里返回一次
    * （连同二维码），视图用完即弃；开关关着或没在监听时返回明确错误
    */

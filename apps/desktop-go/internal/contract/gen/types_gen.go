@@ -11491,6 +11491,15 @@ type MigrationChatHistoryOutput struct {
 	Error   *string                          `json:"error,omitempty"`
 }
 
+// MobileCpCancelPairingOutputPairingReachability 枚举：lan | tunnel | loopback
+type MobileCpCancelPairingOutputPairingReachability = string
+
+const (
+	MobileCpCancelPairingOutputPairingReachabilityLan      MobileCpCancelPairingOutputPairingReachability = "lan"
+	MobileCpCancelPairingOutputPairingReachabilityTunnel   MobileCpCancelPairingOutputPairingReachability = "tunnel"
+	MobileCpCancelPairingOutputPairingReachabilityLoopback MobileCpCancelPairingOutputPairingReachability = "loopback"
+)
+
 type MobileCpCancelPairingOutputDevicesItem struct {
 	Id         string  `json:"id"`
 	Name       string  `json:"name"`
@@ -11499,13 +11508,16 @@ type MobileCpCancelPairingOutputDevicesItem struct {
 }
 
 type MobileCpCancelPairingOutput struct {
-	Enabled      bool                                     `json:"enabled"`
-	Listening    bool                                     `json:"listening"`
-	Address      string                                   `json:"address"`
-	LanAddresses []string                                 `json:"lanAddresses"`
-	PairingOpen  bool                                     `json:"pairingOpen"`
-	PairingSecs  float64                                  `json:"pairingSecs"`
-	Devices      []MobileCpCancelPairingOutputDevicesItem `json:"devices"`
+	Enabled             bool                                           `json:"enabled"`
+	Listening           bool                                           `json:"listening"`
+	Address             string                                         `json:"address"`
+	LanAddresses        []string                                       `json:"lanAddresses"`
+	AdvertisedHost      string                                         `json:"advertisedHost"`
+	PairingHost         string                                         `json:"pairingHost"`
+	PairingReachability MobileCpCancelPairingOutputPairingReachability `json:"pairingReachability"`
+	PairingOpen         bool                                           `json:"pairingOpen"`
+	PairingSecs         float64                                        `json:"pairingSecs"`
+	Devices             []MobileCpCancelPairingOutputDevicesItem       `json:"devices"`
 }
 
 type MobileCpPairingLinkOutput struct {
@@ -11518,6 +11530,15 @@ type MobileCpRevokeDeviceInput struct {
 	Id string `json:"id"`
 }
 
+// MobileCpRevokeDeviceOutputPairingReachability 枚举：lan | tunnel | loopback
+type MobileCpRevokeDeviceOutputPairingReachability = string
+
+const (
+	MobileCpRevokeDeviceOutputPairingReachabilityLan      MobileCpRevokeDeviceOutputPairingReachability = "lan"
+	MobileCpRevokeDeviceOutputPairingReachabilityTunnel   MobileCpRevokeDeviceOutputPairingReachability = "tunnel"
+	MobileCpRevokeDeviceOutputPairingReachabilityLoopback MobileCpRevokeDeviceOutputPairingReachability = "loopback"
+)
+
 type MobileCpRevokeDeviceOutputDevicesItem struct {
 	Id         string  `json:"id"`
 	Name       string  `json:"name"`
@@ -11526,18 +11547,63 @@ type MobileCpRevokeDeviceOutputDevicesItem struct {
 }
 
 type MobileCpRevokeDeviceOutput struct {
-	Enabled      bool                                    `json:"enabled"`
-	Listening    bool                                    `json:"listening"`
-	Address      string                                  `json:"address"`
-	LanAddresses []string                                `json:"lanAddresses"`
-	PairingOpen  bool                                    `json:"pairingOpen"`
-	PairingSecs  float64                                 `json:"pairingSecs"`
-	Devices      []MobileCpRevokeDeviceOutputDevicesItem `json:"devices"`
+	Enabled             bool                                          `json:"enabled"`
+	Listening           bool                                          `json:"listening"`
+	Address             string                                        `json:"address"`
+	LanAddresses        []string                                      `json:"lanAddresses"`
+	AdvertisedHost      string                                        `json:"advertisedHost"`
+	PairingHost         string                                        `json:"pairingHost"`
+	PairingReachability MobileCpRevokeDeviceOutputPairingReachability `json:"pairingReachability"`
+	PairingOpen         bool                                          `json:"pairingOpen"`
+	PairingSecs         float64                                       `json:"pairingSecs"`
+	Devices             []MobileCpRevokeDeviceOutputDevicesItem       `json:"devices"`
+}
+
+type MobileCpSetAdvertisedHostInput struct {
+	Host string `json:"host"`
+}
+
+// MobileCpSetAdvertisedHostOutputPairingReachability 枚举：lan | tunnel | loopback
+type MobileCpSetAdvertisedHostOutputPairingReachability = string
+
+const (
+	MobileCpSetAdvertisedHostOutputPairingReachabilityLan      MobileCpSetAdvertisedHostOutputPairingReachability = "lan"
+	MobileCpSetAdvertisedHostOutputPairingReachabilityTunnel   MobileCpSetAdvertisedHostOutputPairingReachability = "tunnel"
+	MobileCpSetAdvertisedHostOutputPairingReachabilityLoopback MobileCpSetAdvertisedHostOutputPairingReachability = "loopback"
+)
+
+type MobileCpSetAdvertisedHostOutputDevicesItem struct {
+	Id         string  `json:"id"`
+	Name       string  `json:"name"`
+	CreatedAt  float64 `json:"createdAt"`
+	LastSeenAt float64 `json:"lastSeenAt"`
+}
+
+type MobileCpSetAdvertisedHostOutput struct {
+	Enabled             bool                                               `json:"enabled"`
+	Listening           bool                                               `json:"listening"`
+	Address             string                                             `json:"address"`
+	LanAddresses        []string                                           `json:"lanAddresses"`
+	AdvertisedHost      string                                             `json:"advertisedHost"`
+	PairingHost         string                                             `json:"pairingHost"`
+	PairingReachability MobileCpSetAdvertisedHostOutputPairingReachability `json:"pairingReachability"`
+	PairingOpen         bool                                               `json:"pairingOpen"`
+	PairingSecs         float64                                            `json:"pairingSecs"`
+	Devices             []MobileCpSetAdvertisedHostOutputDevicesItem       `json:"devices"`
 }
 
 type MobileCpSetAllowPhoneInput struct {
 	Allow bool `json:"allow"`
 }
+
+// MobileCpSetAllowPhoneOutputPairingReachability 枚举：lan | tunnel | loopback
+type MobileCpSetAllowPhoneOutputPairingReachability = string
+
+const (
+	MobileCpSetAllowPhoneOutputPairingReachabilityLan      MobileCpSetAllowPhoneOutputPairingReachability = "lan"
+	MobileCpSetAllowPhoneOutputPairingReachabilityTunnel   MobileCpSetAllowPhoneOutputPairingReachability = "tunnel"
+	MobileCpSetAllowPhoneOutputPairingReachabilityLoopback MobileCpSetAllowPhoneOutputPairingReachability = "loopback"
+)
 
 type MobileCpSetAllowPhoneOutputDevicesItem struct {
 	Id         string  `json:"id"`
@@ -11547,14 +11613,26 @@ type MobileCpSetAllowPhoneOutputDevicesItem struct {
 }
 
 type MobileCpSetAllowPhoneOutput struct {
-	Enabled      bool                                     `json:"enabled"`
-	Listening    bool                                     `json:"listening"`
-	Address      string                                   `json:"address"`
-	LanAddresses []string                                 `json:"lanAddresses"`
-	PairingOpen  bool                                     `json:"pairingOpen"`
-	PairingSecs  float64                                  `json:"pairingSecs"`
-	Devices      []MobileCpSetAllowPhoneOutputDevicesItem `json:"devices"`
+	Enabled             bool                                           `json:"enabled"`
+	Listening           bool                                           `json:"listening"`
+	Address             string                                         `json:"address"`
+	LanAddresses        []string                                       `json:"lanAddresses"`
+	AdvertisedHost      string                                         `json:"advertisedHost"`
+	PairingHost         string                                         `json:"pairingHost"`
+	PairingReachability MobileCpSetAllowPhoneOutputPairingReachability `json:"pairingReachability"`
+	PairingOpen         bool                                           `json:"pairingOpen"`
+	PairingSecs         float64                                        `json:"pairingSecs"`
+	Devices             []MobileCpSetAllowPhoneOutputDevicesItem       `json:"devices"`
 }
+
+// MobileCpStateOutputPairingReachability 枚举：lan | tunnel | loopback
+type MobileCpStateOutputPairingReachability = string
+
+const (
+	MobileCpStateOutputPairingReachabilityLan      MobileCpStateOutputPairingReachability = "lan"
+	MobileCpStateOutputPairingReachabilityTunnel   MobileCpStateOutputPairingReachability = "tunnel"
+	MobileCpStateOutputPairingReachabilityLoopback MobileCpStateOutputPairingReachability = "loopback"
+)
 
 type MobileCpStateOutputDevicesItem struct {
 	Id         string  `json:"id"`
@@ -11564,13 +11642,16 @@ type MobileCpStateOutputDevicesItem struct {
 }
 
 type MobileCpStateOutput struct {
-	Enabled      bool                             `json:"enabled"`
-	Listening    bool                             `json:"listening"`
-	Address      string                           `json:"address"`
-	LanAddresses []string                         `json:"lanAddresses"`
-	PairingOpen  bool                             `json:"pairingOpen"`
-	PairingSecs  float64                          `json:"pairingSecs"`
-	Devices      []MobileCpStateOutputDevicesItem `json:"devices"`
+	Enabled             bool                                   `json:"enabled"`
+	Listening           bool                                   `json:"listening"`
+	Address             string                                 `json:"address"`
+	LanAddresses        []string                               `json:"lanAddresses"`
+	AdvertisedHost      string                                 `json:"advertisedHost"`
+	PairingHost         string                                 `json:"pairingHost"`
+	PairingReachability MobileCpStateOutputPairingReachability `json:"pairingReachability"`
+	PairingOpen         bool                                   `json:"pairingOpen"`
+	PairingSecs         float64                                `json:"pairingSecs"`
+	Devices             []MobileCpStateOutputDevicesItem       `json:"devices"`
 }
 
 // NavTakePendingOutputEvent 枚举：providers.openPanel | nav.desktopPanelRequested | nav.scheduleRequested | nav.voiceSettingsRequested
@@ -15703,6 +15784,15 @@ type EventMemStatus struct {
 	Busy []string `json:"busy"`
 }
 
+// EventMobileCpChangedPairingReachability 枚举：lan | tunnel | loopback
+type EventMobileCpChangedPairingReachability = string
+
+const (
+	EventMobileCpChangedPairingReachabilityLan      EventMobileCpChangedPairingReachability = "lan"
+	EventMobileCpChangedPairingReachabilityTunnel   EventMobileCpChangedPairingReachability = "tunnel"
+	EventMobileCpChangedPairingReachabilityLoopback EventMobileCpChangedPairingReachability = "loopback"
+)
+
 type EventMobileCpChangedDevicesItem struct {
 	Id         string  `json:"id"`
 	Name       string  `json:"name"`
@@ -15711,13 +15801,16 @@ type EventMobileCpChangedDevicesItem struct {
 }
 
 type EventMobileCpChanged struct {
-	Enabled      bool                              `json:"enabled"`
-	Listening    bool                              `json:"listening"`
-	Address      string                            `json:"address"`
-	LanAddresses []string                          `json:"lanAddresses"`
-	PairingOpen  bool                              `json:"pairingOpen"`
-	PairingSecs  float64                           `json:"pairingSecs"`
-	Devices      []EventMobileCpChangedDevicesItem `json:"devices"`
+	Enabled             bool                                    `json:"enabled"`
+	Listening           bool                                    `json:"listening"`
+	Address             string                                  `json:"address"`
+	LanAddresses        []string                                `json:"lanAddresses"`
+	AdvertisedHost      string                                  `json:"advertisedHost"`
+	PairingHost         string                                  `json:"pairingHost"`
+	PairingReachability EventMobileCpChangedPairingReachability `json:"pairingReachability"`
+	PairingOpen         bool                                    `json:"pairingOpen"`
+	PairingSecs         float64                                 `json:"pairingSecs"`
+	Devices             []EventMobileCpChangedDevicesItem       `json:"devices"`
 }
 
 // EventNavOpenItemRequestedTarget 枚举：task | tab | nomi
@@ -17530,6 +17623,10 @@ type MobileCpPairingLinkOutputT = MobileCpPairingLinkOutput
 // MobileCpRevokeDeviceInputT 是 mobileCp.revokeDevice 的入参
 type MobileCpRevokeDeviceInputT = MobileCpRevokeDeviceInput
 type MobileCpRevokeDeviceOutputT = MobileCpRevokeDeviceOutput
+
+// MobileCpSetAdvertisedHostInputT 是 mobileCp.setAdvertisedHost 的入参
+type MobileCpSetAdvertisedHostInputT = MobileCpSetAdvertisedHostInput
+type MobileCpSetAdvertisedHostOutputT = MobileCpSetAdvertisedHostOutput
 
 // MobileCpSetAllowPhoneInputT 是 mobileCp.setAllowPhone 的入参
 type MobileCpSetAllowPhoneInputT = MobileCpSetAllowPhoneInput

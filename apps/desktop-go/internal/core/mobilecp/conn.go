@@ -13,9 +13,11 @@ import (
 // conn：一条手机连接。认证在握手前完成：dev != nil 表示已带设备 token；
 // 否则只允许 pair.complete（成功了这条连接就结束，手机用拿到的 token 重新连）。
 type conn struct {
-	s      *Service
-	ws     *websocket.Conn
-	dev    *Device // nil = 只在配对
+	s   *Service
+	ws  *websocket.Conn
+	dev *Device // nil = 只在配对
+	// reason：这条连接走的路（hello.reachability：lan / tunnel / loopback；只用于显示，不参与认证）
+	reason string
 	cancel context.CancelFunc
 	frames chan []byte
 

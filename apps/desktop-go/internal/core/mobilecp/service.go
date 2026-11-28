@@ -68,11 +68,14 @@ type Service struct {
 
 	mu      sync.Mutex
 	enabled bool
-	stopped bool // Stop 过：不再绑定新的监听（Stop 可重复调用）
-	ln      net.Listener
-	srv     *http.Server
-	port    int // 正在监听（或上次监听的）端口
-	conns   map[*conn]struct{}
+	// advertised：用户自己填的「配对链接对外公布的地址」（settings.json 的 mobileCp.advertisedHost）；
+	// 空 = 用本机第一个局域网 IPv4。见 host.go 与 docs/features/mobile-control-reachability.md。
+	advertised string
+	stopped    bool // Stop 过：不再绑定新的监听（Stop 可重复调用）
+	ln         net.Listener
+	srv        *http.Server
+	port       int // 正在监听（或上次监听的）端口
+	conns      map[*conn]struct{}
 	// onChanged：开关变化后回调（宿主据此重建手机页面 / 托盘等；可为空）
 	onChanged []func()
 }
@@ -100,7 +103,9 @@ func New(o Options) *Service {
 		port:     o.Port,
 		sessions: &sessionFacade{src: o.Sessions, hub: newLiveHub()},
 	}
-	s.enabled = s.settings.Load().AllowPhone
+	settings := s.settings.Load()
+	s.enabled = settings.AllowPhone
+	s.advertised = settings.AdvertisedHost
 	return s
 }
 
@@ -197,6 +202,55 @@ func (s *Service) SetAllowPhone(allow bool) error {
 	return nil
 }
 
+// SetAdvertisedHost：设置页的「配对链接用的地址」。host 是主机名或 IP（空 = 自动用本机局域网 IPv4），
+// 先经 CleanAdvertisedHost 校验：带协议、端口、路径、用户信息、通配符的一律 BAD_INPUT。
+//
+// 生效范围：之后生成的配对链接（与状态里的 certUrl）改用这个地址；它同时进 Host 白名单（只认这一个名字）
+// 与证书的 SAN（用同一把密钥重签，公钥不变，已配对手机的固定值不变）。认证模型不变：
+// 设备 token、一次性配对密钥、Origin / Host 校验、TLS 全部照旧。
+func (s *Service) SetAdvertisedHost(host string) error {
+	clean, ok := CleanAdvertisedHost(host)
+	if !ok {
+		return errCode(CodeBadInput, "advertised host must be an IP or a hostname, without scheme, port, path or wildcard")
+	}
+	// 地址变了 = 证书要覆盖的地址变了：先在内存里换掉，发不出新证书就改回去（不留一个证书覆盖不到的地址）
+	s.mu.Lock()
+	prev, listening := s.advertised, s.ln != nil
+	s.advertised = clean
+	s.mu.Unlock()
+	if err := s.RefreshCert(); err != nil {
+		s.mu.Lock()
+		s.advertised = prev
+		s.mu.Unlock()
+		_ = s.RefreshCert()
+		return err
+	}
+	if err := s.settings.SaveAdvertisedHost(clean); err != nil {
+		s.mu.Lock()
+		s.advertised = prev
+		s.mu.Unlock()
+		_ = s.RefreshCert()
+		return err
+	}
+	if prev == clean {
+		return nil
+	}
+	// 换地址本身不改认证：已经连着的手机照常在线（它们用的是 token，不是链接里的地址）。
+	// 进行中的配对链接作废：它广告的是旧地址，扫了也连不上新名字（只有在监听时才会有配对链接）。
+	if listening && s.pairing.active(s.now()) > 0 {
+		s.pairing.cancel()
+	}
+	s.changed()
+	return nil
+}
+
+// AdvertisedHost：当前的对外公布地址（空 = 自动用本机局域网 IPv4）
+func (s *Service) AdvertisedHost() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.advertised
+}
+
 // listenAt：按 host 的地址族起监听（IPv4 指定成 "0.0.0.0" / "127.0.0.1" 一律走 tcp4，
 // 不让 "0.0.0.0" 监听同时覆盖 IPv6）。
 func listenAt(host string, port int) (net.Listener, error) {
@@ -290,13 +344,18 @@ func (s *Service) bind(allow bool) error {
 
 // certSANs：当前证书要覆盖的地址：开关开着 = 本机现在的局域网 IPv4（加上回环与 localhost），
 // 关着 = 只有回环与 localhost（方案要求：TLS 在两种监听上都开，证书不必广告局域网地址）。
+// 用户填了「对外公布的地址」时也放进去（主机名进 DNS SAN，IP 进 IP SAN）：浏览器（PWA）靠它少了
+// 「证书名字不匹配」一类的问题；原生外壳 / 测试本来只固定公钥，重签用同一把密钥，固定值不变。
 func (s *Service) certSANs() []string {
 	s.mu.Lock()
-	allow := s.enabled
+	allow, advertised := s.enabled, s.advertised
 	s.mu.Unlock()
 	sans := []string{"127.0.0.1", "localhost"}
 	if allow {
 		sans = append(sans, s.lan()...)
+		if advertised != "" {
+			sans = append(sans, advertised)
+		}
 	}
 	return normalizeSANs(sans)
 }
@@ -319,12 +378,21 @@ func (s *Service) TLSPin() string { return s.certs.pin() }
 // CertPEM：当前的自签证书（只有公钥证书，没有私钥）。给 GET /cert.pem 与设置页 / 用户安装用。
 func (s *Service) CertPEM() []byte { return s.certs.certBytes() }
 
-// PreferredHost：配对链接里手机该连的地址：本机非回环 IPv4 里第一个；没有就退回回环。
+// PreferredHost：配对链接里手机该连的地址：用户填了「对外公布的地址」就用它（用户自己搭的通道，
+// Tailscale / Headscale / WireGuard 的地址或 MagicDNS 名、Cloudflare Tunnel 的主机名、frp 的远程地址）；
+// 否则是本机非回环 IPv4 里第一个（同一局域网）；都没有就退回回环。
 func (s *Service) PreferredHost() string {
-	if s.Enabled() {
-		if ips := s.lan(); len(ips) > 0 {
-			return ips[0]
-		}
+	if !s.Enabled() {
+		return Loopback
+	}
+	s.mu.Lock()
+	advertised := s.advertised
+	s.mu.Unlock()
+	if advertised != "" {
+		return advertised
+	}
+	if ips := s.lan(); len(ips) > 0 {
+		return ips[0]
 	}
 	return Loopback
 }
@@ -360,6 +428,7 @@ func (s *Service) Port() int {
 // serve：同一个 HTTPS 服务上两种请求——
 //   - 普通的 GET：就是 PWA 本身与 /cert.pem（只是界面与公共证书，没有口令；见 pwa.go）；
 //   - WebSocket 升级：每个连接都要认证——要么是配对（唯一允许在认证前调用的方法），要么带设备 token。
+//
 // 明文 HTTP 到不了这里：监听上就是 TLS（见 bind）。
 func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
 	if !isUpgrade(r) {
@@ -427,7 +496,7 @@ func (s *Service) serveWS(w http.ResponseWriter, r *http.Request) {
 		dev = d
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	c := &conn{s: s, dev: dev, cancel: cancel, frames: make(chan []byte, 16)}
+	c := &conn{s: s, dev: dev, reason: s.reachabilityForRequest(r), cancel: cancel, frames: make(chan []byte, 16)}
 	s.mu.Lock()
 	s.conns[c] = struct{}{}
 	s.mu.Unlock()
@@ -452,18 +521,28 @@ func (s *Service) forget(c *conn) {
 	c.ws.CloseNow()
 }
 
-// hostsHeaderOK：Host 必须是服务器自己的地址（IP 字面量或 localhost）。
-// 这挡掉 DNS 重绑定 / 里外不对称的地址，配对密钥因此不会被导到别的名字下。
+// hostsHeaderOK：Host 必须是服务器自己的地址：回环（127.0.0.1 / ::1 / localhost）、IP 字面量（与以前一样），
+// 或者用户在设置里填的「对外公布的地址」（主机名：只认这一个名字，见 host.go）。
+// 这挡掉 DNS 重绑定 / 里外不对称的地址（别的域名不解析、不认），配对密钥因此不会被导到别的名字下：
+// 随机的域名、用户没填过的隧道主机名一律不认。填了主机名不等于放开任意 IP：IP 字面量照旧全部接受。
 func (s *Service) hostsHeaderOK(r *http.Request) bool {
+	s.mu.Lock()
+	enabled, advertised := s.enabled, s.advertised
+	s.mu.Unlock()
 	host := r.Host
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
 	}
 	host = trimBrackets(host)
-	if host == "" || host == "localhost" {
+	if host == "" || strings.EqualFold(host, "localhost") {
 		return true
 	}
-	return net.ParseIP(host) != nil
+	if net.ParseIP(host) != nil {
+		return true
+	}
+	// 主机名：只认用户填的那一个（大小写不敏感，别的名字不解析、不放行）。
+	// 开关关着时不认：那时只监听回环，手机上根本到不了（与以前一样只认回环）。
+	return enabled && advertised != "" && sameHostName(host, advertised)
 }
 
 // ownOrigin：这个请求自己的来源，「https://」+ 已经过了 hostsHeaderOK 的 Host（原样，含端口）。
@@ -617,9 +696,17 @@ type State struct {
 	Listening    bool     `json:"listening"`
 	Address      string   `json:"address"` // 正在监听的地址（开关关着时是 127.0.0.1:端口）
 	LANAddresses []string `json:"lanAddresses"`
-	PairingOpen  bool     `json:"pairingOpen"` // 有进行中的配对链接
-	PairingSecs  int64    `json:"pairingSecs"` // 还剩几秒
-	Devices      []Device `json:"devices"`
+	// AdvertisedHost：用户在设置里填的「配对链接对外公布的地址」（空 = 自动用本机局域网 IPv4）
+	AdvertisedHost string `json:"advertisedHost"`
+	// PairingHost：配对链接现在实际会广告的地址（用户填的那个，或本机第一个局域网 IPv4，或回环）。
+	// 给设置页显示「手机会连到这里」用；开关关着时是 127.0.0.1。
+	PairingHost string `json:"pairingHost"`
+	// PairingReachability：PairingHost 对应的可达路径："lan"（局域网）/ "tunnel"（用户自己搭的通道）/
+	// "loopback"（只在本机，手机连不上）
+	PairingReachability string   `json:"pairingReachability"`
+	PairingOpen         bool     `json:"pairingOpen"` // 有进行中的配对链接
+	PairingSecs         int64    `json:"pairingSecs"` // 还剩几秒
+	Devices             []Device `json:"devices"`
 	// TLSPin：控制服务证书公钥的固定值（SPKI 的 SHA-256 hex）。公共信息，配对链接里也是它；
 	// 设置页用它说明「手机第一次访问要吃一次本地证书」，原生外壳用它校验。
 	TLSPin string `json:"tlsPin"`
@@ -635,8 +722,11 @@ func (s *Service) State() State {
 	}
 	s.mu.Unlock()
 	left := s.pairing.active(s.now())
+	host := s.PreferredHost()
 	st := State{
 		Enabled: enabled, Listening: addr != "", Address: addr,
+		AdvertisedHost: s.AdvertisedHost(),
+		PairingHost:    host, PairingReachability: s.reachabilityOf(host),
 		PairingOpen: left > 0, PairingSecs: int64(left.Seconds()), Devices: s.devices.list(),
 		TLSPin: s.certs.pin(),
 	}
@@ -644,23 +734,94 @@ func (s *Service) State() State {
 		st.LANAddresses = s.lan()
 	}
 	if addr != "" && port > 0 {
-		st.CertURL = "https://" + net.JoinHostPort(s.PreferredHost(), strconv.Itoa(port)) + "/cert.pem"
+		st.CertURL = "https://" + net.JoinHostPort(host, strconv.Itoa(port)) + "/cert.pem"
 	}
 	return st
 }
 
-// hello：自称的身份（hello 的返回）
-func (s *Service) hello(dev Device) Hello {
+// Reachability：hello.reachability / 状态里的可达路径。它是「手机这次是怎么找到电脑的」，
+// 不是认证级别：三种路径上的认证、协议与 TLS 固定完全一样。
+const (
+	// ReachabilityLAN：直连局域网（本机局域网 IPv4）
+	ReachabilityLAN = "lan"
+	// ReachabilityTunnel：用户自己搭的通道（Tailscale / Headscale / WireGuard / Cloudflare Tunnel / frp……）：
+	// 这次连接的 Host 就是用户在设置里填的「对外公布的地址」，不是局域网地址、也不是回环
+	ReachabilityTunnel = "tunnel"
+	// ReachabilityLoopback：只在本机（开关关着，或没有局域网地址也没填地址）
+	ReachabilityLoopback = "loopback"
+)
+
+// reachabilityOf：host 属于哪种可达路径
+func (s *Service) reachabilityOf(host string) string {
+	s.mu.Lock()
+	enabled, advertised := s.enabled, s.advertised
+	s.mu.Unlock()
+	return classifyReachability(host, enabled, advertised, s.lan())
+}
+
+// classifyReachability：reachabilityOf 的纯函数部分（不拿锁）：
+//   - 回环 / localhost，或者开关关着（只监听回环，这台电脑对外没有别的地址）→ loopback；
+//   - 用户填的地址（主机名大小写不敏感；IP 按数值比较）→ tunnel；
+//   - 本机现在的局域网地址 → lan；
+//   - 别的名字 / 别的 IP（用户没填过的）→ tunnel：手机只能经一条本机不知道名字的通道才到得了这里。
+func classifyReachability(host string, enabled bool, advertised string, lan []string) string {
+	if !enabled {
+		return ReachabilityLoopback
+	}
+	host = trimBrackets(host)
+	if host == "" || strings.EqualFold(host, "localhost") {
+		return ReachabilityLoopback
+	}
+	ip := net.ParseIP(host)
+	if ip != nil && ip.IsLoopback() {
+		return ReachabilityLoopback
+	}
+	if advertised != "" {
+		if aip := net.ParseIP(advertised); aip != nil && ip != nil && aip.Equal(ip) {
+			return ReachabilityTunnel
+		}
+	}
+	if ip == nil {
+		if advertised != "" && sameHostName(host, advertised) {
+			return ReachabilityTunnel
+		}
+		for _, addr := range lan {
+			if strings.EqualFold(host, trimBrackets(addr)) {
+				return ReachabilityLAN
+			}
+		}
+		return ReachabilityTunnel
+	}
+	for _, addr := range lan {
+		if aip := net.ParseIP(trimBrackets(addr)); aip != nil && aip.Equal(ip) {
+			return ReachabilityLAN
+		}
+	}
+	return ReachabilityTunnel
+}
+
+// reachabilityForRequest：这条连接是从哪条路来的（看 Host 头；Host 已经过 hostsHeaderOK）。
+func (s *Service) reachabilityForRequest(r *http.Request) string {
+	host := r.Host
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	return s.reachabilityOf(trimBrackets(host))
+}
+
+// hello：自称的身份（hello 的返回）。reachability 是这条连接走的路（lan / tunnel / loopback），
+// 不是新的认证模型：同一个 token、同一份协议、同一个公钥固定。
+func (s *Service) hello(dev Device, reachability string) Hello {
 	return Hello{
 		Protocol:     ProtocolVersion,
 		Server:       hostports.GoProductName,
 		DeviceID:     dev.ID,
 		DeviceName:   dev.Name,
 		Hostname:     Hostname(),
-		Reachability: "lan",
+		Reachability: reachability,
 		// TLS：这一版只走局域网 + 固定公钥；原生外壳在第一次握手后也该核对 hello.tlsPin 与配对链接里的一致
-		TLS:       TLSInfo{SPKISHA256: s.TLSPin()},
-		Methods:   methodPlan(),
+		TLS:          TLSInfo{SPKISHA256: s.TLSPin()},
+		Methods:      methodPlan(),
 		Capabilities: []string{"devices.list", "devices.revoke"},
 	}
 }

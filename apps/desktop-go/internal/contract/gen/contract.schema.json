@@ -34286,6 +34286,20 @@
        "type": "string"
       }
      },
+     "advertisedHost": {
+      "type": "string"
+     },
+     "pairingHost": {
+      "type": "string"
+     },
+     "pairingReachability": {
+      "type": "string",
+      "enum": [
+       "lan",
+       "tunnel",
+       "loopback"
+      ]
+     },
      "pairingOpen": {
       "type": "boolean"
      },
@@ -34325,6 +34339,9 @@
      "listening",
      "address",
      "lanAddresses",
+     "advertisedHost",
+     "pairingHost",
+     "pairingReachability",
      "pairingOpen",
      "pairingSecs",
      "devices"
@@ -34403,6 +34420,20 @@
        "type": "string"
       }
      },
+     "advertisedHost": {
+      "type": "string"
+     },
+     "pairingHost": {
+      "type": "string"
+     },
+     "pairingReachability": {
+      "type": "string",
+      "enum": [
+       "lan",
+       "tunnel",
+       "loopback"
+      ]
+     },
      "pairingOpen": {
       "type": "boolean"
      },
@@ -34442,6 +34473,111 @@
      "listening",
      "address",
      "lanAddresses",
+     "advertisedHost",
+     "pairingHost",
+     "pairingReachability",
+     "pairingOpen",
+     "pairingSecs",
+     "devices"
+    ],
+    "additionalProperties": {}
+   }
+  },
+  "mobileCp.setAdvertisedHost": {
+   "kind": "mutation",
+   "dangerous": false,
+   "surfaces": [
+    "chat",
+    "settings"
+   ],
+   "input": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "host": {
+      "type": "string",
+      "maxLength": 260
+     }
+    },
+    "required": [
+     "host"
+    ]
+   },
+   "output": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "enabled": {
+      "type": "boolean"
+     },
+     "listening": {
+      "type": "boolean"
+     },
+     "address": {
+      "type": "string"
+     },
+     "lanAddresses": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "advertisedHost": {
+      "type": "string"
+     },
+     "pairingHost": {
+      "type": "string"
+     },
+     "pairingReachability": {
+      "type": "string",
+      "enum": [
+       "lan",
+       "tunnel",
+       "loopback"
+      ]
+     },
+     "pairingOpen": {
+      "type": "boolean"
+     },
+     "pairingSecs": {
+      "type": "number"
+     },
+     "devices": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "id": {
+         "type": "string"
+        },
+        "name": {
+         "type": "string"
+        },
+        "createdAt": {
+         "type": "number"
+        },
+        "lastSeenAt": {
+         "type": "number"
+        }
+       },
+       "required": [
+        "id",
+        "name",
+        "createdAt",
+        "lastSeenAt"
+       ],
+       "additionalProperties": {}
+      }
+     }
+    },
+    "required": [
+     "enabled",
+     "listening",
+     "address",
+     "lanAddresses",
+     "advertisedHost",
+     "pairingHost",
+     "pairingReachability",
      "pairingOpen",
      "pairingSecs",
      "devices"
@@ -34487,6 +34623,20 @@
        "type": "string"
       }
      },
+     "advertisedHost": {
+      "type": "string"
+     },
+     "pairingHost": {
+      "type": "string"
+     },
+     "pairingReachability": {
+      "type": "string",
+      "enum": [
+       "lan",
+       "tunnel",
+       "loopback"
+      ]
+     },
      "pairingOpen": {
       "type": "boolean"
      },
@@ -34526,6 +34676,9 @@
      "listening",
      "address",
      "lanAddresses",
+     "advertisedHost",
+     "pairingHost",
+     "pairingReachability",
      "pairingOpen",
      "pairingSecs",
      "devices"
@@ -34562,6 +34715,20 @@
        "type": "string"
       }
      },
+     "advertisedHost": {
+      "type": "string"
+     },
+     "pairingHost": {
+      "type": "string"
+     },
+     "pairingReachability": {
+      "type": "string",
+      "enum": [
+       "lan",
+       "tunnel",
+       "loopback"
+      ]
+     },
      "pairingOpen": {
       "type": "boolean"
      },
@@ -34601,6 +34768,9 @@
      "listening",
      "address",
      "lanAddresses",
+     "advertisedHost",
+     "pairingHost",
+     "pairingReachability",
      "pairingOpen",
      "pairingSecs",
      "devices"
@@ -48016,6 +48186,20 @@
       "type": "string"
      }
     },
+    "advertisedHost": {
+     "type": "string"
+    },
+    "pairingHost": {
+     "type": "string"
+    },
+    "pairingReachability": {
+     "type": "string",
+     "enum": [
+      "lan",
+      "tunnel",
+      "loopback"
+     ]
+    },
     "pairingOpen": {
      "type": "boolean"
     },
@@ -48055,6 +48239,9 @@
     "listening",
     "address",
     "lanAddresses",
+    "advertisedHost",
+    "pairingHost",
+    "pairingReachability",
     "pairingOpen",
     "pairingSecs",
     "devices"

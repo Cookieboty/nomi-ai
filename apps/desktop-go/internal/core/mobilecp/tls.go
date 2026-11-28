@@ -163,25 +163,39 @@ func readTLSFile(p string) ([]byte, error) {
 	return os.ReadFile(p)
 }
 
-// normalizeSANs：证书必须覆盖的地址：127.0.0.1 与 localhost 固定在前，其余是当前用的局域网 IPv4。
+// normalizeSANs：证书必须覆盖的地址：127.0.0.1 与 localhost 固定在前，其余是当前用的局域网 IPv4
+// 与用户填的「对外公布的地址」（主机名小写进 DNS SAN，IP 进 IP SAN；见 certSANs）。
 func normalizeSANs(in []string) []string {
 	out := []string{"127.0.0.1", "localhost"}
 	seen := map[string]bool{"127.0.0.1": true, "localhost": true}
-	var extra []string
+	var v4s, names []string
 	for _, s := range in {
-		ip := net.ParseIP(strings.TrimSpace(s))
-		if ip == nil || ip.To4() == nil || ip.IsUnspecified() || ip.IsLinkLocalUnicast() {
+		s = strings.TrimSpace(s)
+		if s == "" || s == "localhost" {
 			continue
 		}
-		v4 := ip.To4().String()
-		if seen[v4] {
+		if ip := net.ParseIP(trimBrackets(s)); ip != nil {
+			if ip.To4() == nil || ip.IsUnspecified() || ip.IsLinkLocalUnicast() {
+				continue
+			}
+			v4 := ip.To4().String()
+			if seen[v4] {
+				continue
+			}
+			seen[v4] = true
+			v4s = append(v4s, v4)
 			continue
 		}
-		seen[v4] = true
-		extra = append(extra, v4)
+		name := strings.ToLower(s)
+		if !validHostname(name) || seen[name] {
+			continue
+		}
+		seen[name] = true
+		names = append(names, name)
 	}
-	sort.Strings(extra)
-	return append(out, extra...)
+	sort.Strings(v4s)
+	sort.Strings(names)
+	return append(append(out, v4s...), names...)
 }
 
 // certSANs：证书里实际的地址（IP SAN + localhost）。与 normalizeSANs(want) 直接比：
@@ -196,7 +210,8 @@ func (c *certStore) certSANs(cert *tls.Certificate) []string {
 	}
 	var out []string
 	for _, d := range leaf.DNSNames {
-		if d == "localhost" {
+		// localhost 与用户填的「对外公布的地址」（别的不算：证书里多出来的名字说明该重签了）
+		if d == "localhost" || validHostname(d) {
 			out = append(out, d)
 		}
 	}
@@ -287,8 +302,8 @@ func (c *certStore) issue(key *ecdsa.PrivateKey, keyPEM []byte, sans []string) (
 	}
 	now := c.now()
 	tmpl := &x509.Certificate{
-		SerialNumber:          serial,
-		Subject:               pkix.Name{CommonName: cn, Organization: []string{"Nomi"}},
+		SerialNumber: serial,
+		Subject:      pkix.Name{CommonName: cn, Organization: []string{"Nomi"}},
 		// NotBefore 往前挪一小时：手机与电脑时钟差几秒也认
 		NotBefore:             now.Add(-time.Hour).UTC(),
 		NotAfter:              now.Add(certValidity).UTC(),
@@ -300,7 +315,8 @@ func (c *certStore) issue(key *ecdsa.PrivateKey, keyPEM []byte, sans []string) (
 	for _, s := range sans {
 		if ip := net.ParseIP(s); ip != nil {
 			tmpl.IPAddresses = append(tmpl.IPAddresses, ip)
-		} else if s == "localhost" {
+		} else if validHostname(s) {
+			// localhost 与用户填的「对外公布的地址」（Tailscale 的 MagicDNS 名、Cloudflare Tunnel 的主机名……）
 			tmpl.DNSNames = append(tmpl.DNSNames, s)
 		}
 	}

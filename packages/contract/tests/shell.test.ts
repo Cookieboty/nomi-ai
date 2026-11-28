@@ -165,6 +165,7 @@ describe('shell · 过程表', () => {
       'sideTerminal.sync': 'mutation surfaces=chat',
       'mobileCp.state': 'query surfaces=chat|settings',
       'mobileCp.setAllowPhone': 'mutation surfaces=chat|settings',
+      'mobileCp.setAdvertisedHost': 'mutation surfaces=chat|settings',
       'mobileCp.pairingLink': 'mutation surfaces=chat|settings',
       'mobileCp.cancelPairing': 'mutation surfaces=chat|settings',
       'mobileCp.revokeDevice': 'mutation surfaces=chat|settings',
@@ -315,11 +316,26 @@ describe('shell · schema', () => {
       listening: true,
       address: '127.0.0.1:4711',
       lanAddresses: [],
+      advertisedHost: '',
+      pairingHost: '127.0.0.1',
+      pairingReachability: 'loopback',
       pairingOpen: false,
       pairingSecs: 0,
       devices: [{ id: 'd1', name: 'Pixel', createdAt: 1, lastSeenAt: 0 }],
     };
     expect(S.MobileCpState.safeParse(state).success).toBe(true);
+    // 用户自己搭的通道：配对地址是一个主机名，可达路径是 tunnel
+    expect(
+      S.MobileCpState.safeParse({
+        ...state,
+        advertisedHost: 'studio.tail1abc.ts.net',
+        pairingHost: 'studio.tail1abc.ts.net',
+        pairingReachability: 'tunnel',
+      }).success,
+    ).toBe(true);
+    expect(S.MobileCpState.safeParse({ ...state, pairingReachability: 'relay' }).success).toBe(
+      false,
+    );
     expect(S.MobileCpState.safeParse({ ...state, enabled: 'yes' }).success).toBe(false);
     expect(
       S.MobileCpState.safeParse({ ...state, devices: [{ id: 'd1', name: 'Pixel' }] }).success,
@@ -327,6 +343,14 @@ describe('shell · schema', () => {
     expect(S.MobileCpSetAllowPhoneInput.safeParse({ allow: true }).success).toBe(true);
     expect(S.MobileCpSetAllowPhoneInput.safeParse({ allow: 'on' }).success).toBe(false);
     expect(S.MobileCpSetAllowPhoneInput.safeParse({}).success).toBe(false);
+    // 对外公布的地址：一个主机名或 IP，空 = 自动；类型不对拒绝
+    expect(S.MobileCpSetAdvertisedHostInput.safeParse({ host: '' }).success).toBe(true);
+    expect(S.MobileCpSetAdvertisedHostInput.safeParse({ host: '100.64.0.7' }).success).toBe(true);
+    expect(S.MobileCpSetAdvertisedHostInput.safeParse({ host: 'nomi.example.com' }).success).toBe(
+      true,
+    );
+    expect(S.MobileCpSetAdvertisedHostInput.safeParse({}).success).toBe(false);
+    expect(S.MobileCpSetAdvertisedHostInput.safeParse({ host: 7 }).success).toBe(false);
     expect(S.MobileCpDeviceIdInput.safeParse({ id: 'd1' }).success).toBe(true);
     expect(S.MobileCpDeviceIdInput.safeParse({ id: '' }).success).toBe(false);
     expect(
@@ -455,6 +479,9 @@ describe('shell · 端到端（strict 序列化）', () => {
         listening: true,
         address: '127.0.0.1:1',
         lanAddresses: [],
+        advertisedHost: '',
+        pairingHost: '127.0.0.1',
+        pairingReachability: 'loopback',
         pairingOpen: false,
         pairingSecs: 0,
         devices: [],
@@ -539,6 +566,9 @@ describe('shell · 端到端（strict 序列化）', () => {
         listening: true,
         address: '0.0.0.0:1',
         lanAddresses: ['192.168.1.2'],
+        advertisedHost: '',
+        pairingHost: '192.168.1.2',
+        pairingReachability: 'lan',
         pairingOpen: false,
         pairingSecs: 0,
         devices: [],

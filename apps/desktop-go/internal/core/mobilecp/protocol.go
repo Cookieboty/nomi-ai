@@ -84,17 +84,19 @@ type serverFrame struct {
 }
 
 // Hello：hello 的返回：电脑自报身份、协议版本与手机能用哪些方法。
-// Reachability 只是预留：现在永远是 "lan"（电脑与手机同一局域网，电脑必须开着）；
-// 以后的隧道 / 中继 / 推送会是同样的认证、另一条可达路径，由手机自己选，认证模型不变。
+// Reachability 是这条连接走的路："lan"（同一局域网）/ "tunnel"（用户自己搭的通道：这次用 Host 头
+// 连的就是设置里填的「对外公布的地址」，非局域网、非回环）/ "loopback"（只在本机）。
+// 三种路径的认证、协议与 TLS 固定完全一样：它只是告诉手机「现在是怎么找到电脑的」，不是认证级别，
+// 也不是新的认证模型。电脑必须一直开着、在线（见 docs/features/mobile-control-reachability.md）。
 type Hello struct {
-	Protocol     int            `json:"protocol"`
-	Server       string         `json:"server"` // 应用名（hostports.GoProductName）
-	DeviceID     string         `json:"deviceId"`
-	DeviceName   string         `json:"deviceName"`
-	Hostname     string         `json:"hostname"`
-	Reachability string         `json:"reachability"`
+	Protocol     int    `json:"protocol"`
+	Server       string `json:"server"` // 应用名（hostports.GoProductName）
+	DeviceID     string `json:"deviceId"`
+	DeviceName   string `json:"deviceName"`
+	Hostname     string `json:"hostname"`
+	Reachability string `json:"reachability"`
 	// TLS：控制服务证书公钥的固定值（与配对链接里的 tls 相同），原生外壳第一次连上用得上
-	TLS TLSInfo `json:"tls"`
+	TLS          TLSInfo        `json:"tls"`
 	Methods      map[string]any `json:"methods"` // method → {"status":"ready"} | {"status":"planned"}
 	Capabilities []string       `json:"capabilities"`
 }
@@ -170,7 +172,7 @@ func (s *Service) dispatch(ctx context.Context, c *conn, method string, params j
 	dev := c.dev
 	switch method {
 	case "hello":
-		return s.hello(*dev), nil
+		return s.hello(*dev, c.reason), nil
 	case "devices.list":
 		return map[string]any{"devices": s.devices.list()}, nil
 	case "devices.revoke":

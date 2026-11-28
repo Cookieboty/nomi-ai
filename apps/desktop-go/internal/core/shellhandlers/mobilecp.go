@@ -12,7 +12,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/mobilecp"
 )
 
-// 手机控制面（docs/design/mobile-control-plane.md）设置页的五个过程：mobileCp.*。
+// 手机控制面（docs/design/mobile-control-plane.md）设置页的六个过程：mobileCp.*。
 //
 // 注册时机：main.go 里 procs.Install 之后才构造 phoneCtl（它要等会话适配器），而 procs.Install 只给
 // 「还没注册」的过程补桩，所以这里必须在 procs.Install 之前调用，用 getter 拿到稍后才填好的实例。
@@ -76,6 +76,28 @@ func InstallMobileCp(r *contract.Router, svc func() *mobilecp.Service) {
 			return nil, err
 		}
 		if err := s.SetAllowPhone(*in.Allow); err != nil {
+			return nil, mobileCpError(err)
+		}
+		return s.State(), nil
+	})
+	// 配对链接对外公布的地址（用户自己搭的 Tailscale / Headscale / WireGuard / Cloudflare Tunnel / frp）：
+	// 空字符串 = 自动用本机局域网 IPv4。只收一个主机名或 IP（不带协议 / 端口 / 路径 / 通配符），
+	// 内核再校验一次；它同时进 Host 白名单（只认这一个名字）与证书 SAN。认证模型不变。
+	r.Call("mobileCp.setAdvertisedHost", func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
+		var in struct {
+			Host *string `json:"host"`
+		}
+		if err := json.Unmarshal(raw, &in); err != nil {
+			return nil, badInput(err)
+		}
+		if in.Host == nil {
+			return nil, &contract.Error{Code: "BAD_INPUT", Message: "host is required"}
+		}
+		s, err := need()
+		if err != nil {
+			return nil, err
+		}
+		if err := s.SetAdvertisedHost(*in.Host); err != nil {
 			return nil, mobileCpError(err)
 		}
 		return s.State(), nil

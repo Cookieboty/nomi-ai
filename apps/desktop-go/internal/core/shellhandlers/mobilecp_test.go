@@ -3,13 +3,16 @@ package shellhandlers
 import (
 	"bytes"
 	"context"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"image/png"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -123,7 +126,7 @@ func newMobileCpFixture(t *testing.T, allow bool) *mobileCpFixture {
 	for name := range f.r.Registered() {
 		f.r.Declare(name, "query", false)
 	}
-	for _, name := range []string{"mobileCp.setAllowPhone", "mobileCp.pairingLink", "mobileCp.cancelPairing", "mobileCp.revokeDevice"} {
+	for _, name := range []string{"mobileCp.setAllowPhone", "mobileCp.setAdvertisedHost", "mobileCp.pairingLink", "mobileCp.cancelPairing", "mobileCp.revokeDevice"} {
 		f.r.Declare(name, "mutation", false)
 	}
 	// 契约里声明给 chat / settings；这里按契约的同一份清单限定（不必加载整份契约与生成代码）。
@@ -666,9 +669,9 @@ func TestMobileCpUnavailable(t *testing.T) {
 	for name := range r.Registered() {
 		r.Restrict(name, []string{"chat", "settings"})
 	}
-	for _, name := range []string{"mobileCp.state", "mobileCp.setAllowPhone", "mobileCp.pairingLink",
-		"mobileCp.cancelPairing", "mobileCp.revokeDevice"} {
-		if _, code := f.call(c, name, map[string]any{"allow": true, "id": "x"}); code != "UNAVAILABLE" {
+	for _, name := range []string{"mobileCp.state", "mobileCp.setAllowPhone", "mobileCp.setAdvertisedHost",
+		"mobileCp.pairingLink", "mobileCp.cancelPairing", "mobileCp.revokeDevice"} {
+		if _, code := f.call(c, name, map[string]any{"allow": true, "id": "x", "host": "x.example"}); code != "UNAVAILABLE" {
 			t.Fatalf("%s with nil service: %q, want UNAVAILABLE", name, code)
 		}
 	}
@@ -683,5 +686,197 @@ func TestMobileCpSurfaces(t *testing.T) {
 	settings := f.caller("settings")
 	if st := f.ok(settings, "mobileCp.state", nil); st["enabled"] != false {
 		t.Fatalf("settings state = %#v", st)
+	}
+}
+
+// ---- 用户自己搭的通道：配对链接对外公布的地址（docs/features/mobile-control-reachability.md）----
+
+// pairingPayload：配对链接分片里的 JSON（手机扫到的就是它）
+func pairingPayload(t *testing.T, url string) mobilecp.PairPayload {
+	t.Helper()
+	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(url, "nomi-phone://pair#"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p mobilecp.PairPayload
+	if err := json.Unmarshal(raw, &p); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// mobileCpSettingMobileCp：settings.json 里 mobileCp 分区（按线上 JSON 读）
+func mobileCpSetting(t *testing.T, path string) map[string]any {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var all map[string]any
+	if err := json.Unmarshal(raw, &all); err != nil {
+		t.Fatalf("settings.json: %v\n%s", err, raw)
+	}
+	part, _ := all["mobileCp"].(map[string]any)
+	return part
+}
+
+func TestMobileCpAdvertisedHost(t *testing.T) {
+	f := newMobileCpFixture(t, true)
+	events := f.wire("chat")
+	st := f.ok(f.chat(), "mobileCp.state", nil)
+	if st["advertisedHost"] != "" || st["pairingHost"] != mobileCpTestLAN || st["pairingReachability"] != "lan" {
+		t.Fatalf("default state = %#v, want the LAN address with no advertised host", st)
+	}
+	// 空：配对链接照旧广告局域网 IPv4
+	p := pairingPayload(t, pairingURLOf(t, f.ok(f.chat(), "mobileCp.pairingLink", nil)))
+	if p.Host != mobileCpTestLAN {
+		t.Fatalf("default pairing host = %q, want %q", p.Host, mobileCpTestLAN)
+	}
+
+	// 设一个 Tailscale 的 MagicDNS 名：之后的配对链接改用它，TLS 固定值不变（重签用同一把密钥）
+	pinBefore := f.svc.TLSPin()
+	on := f.ok(f.chat(), "mobileCp.setAdvertisedHost", map[string]any{"host": " Studio.Tail1abc.Ts.Net "})
+	if on["advertisedHost"] != "studio.tail1abc.ts.net" || on["pairingHost"] != "studio.tail1abc.ts.net" ||
+		on["pairingReachability"] != "tunnel" {
+		t.Fatalf("state after setAdvertisedHost = %#v", on)
+	}
+	if f.svc.TLSPin() != pinBefore {
+		t.Fatalf("tls pin changed across the advertised host: %s -> %s", pinBefore, f.svc.TLSPin())
+	}
+	if got := f.svc.State().CertURL; got != "https://studio.tail1abc.ts.net:"+strconv.Itoa(f.svc.Port())+"/cert.pem" {
+		t.Fatalf("certUrl = %q", got)
+	}
+	p = pairingPayload(t, pairingURLOf(t, f.ok(f.chat(), "mobileCp.pairingLink", nil)))
+	if p.Host != "studio.tail1abc.ts.net" || p.Port != f.svc.Port() || p.TLS == nil || p.TLS.SPKISHA256 != pinBefore {
+		t.Fatalf("pairing payload %+v, want host studio.tail1abc.ts.net and the same pin", p)
+	}
+	got := events(1)
+	if len(got) == 0 || got[len(got)-1]["advertisedHost"] != "studio.tail1abc.ts.net" {
+		t.Fatalf("mobileCp.changed after setAdvertisedHost = %#v", got)
+	}
+	// 写进 settings.json（重启后仍生效），别的键保留
+	if part := mobileCpSetting(t, f.settingsFile); part["advertisedHost"] != "studio.tail1abc.ts.net" || part["allowPhone"] != true {
+		t.Fatalf("settings.json mobileCp = %#v", part)
+	}
+	// 重启（新建服务读同一个文件）：地址还在
+	if restarted := mobilecp.New(mobilecp.Options{UserData: filepath.Dir(f.settingsFile),
+		SettingsFile: f.settingsFile, LANAddresses: func() []string { return []string{mobileCpTestLAN} }}); restarted.AdvertisedHost() != "studio.tail1abc.ts.net" {
+		t.Fatalf("advertised host not restored: %q", restarted.AdvertisedHost())
+	}
+
+	// 清空 = 回到局域网 IPv4，并且把键删掉
+	off := f.ok(f.chat(), "mobileCp.setAdvertisedHost", map[string]any{"host": ""})
+	if off["advertisedHost"] != "" || off["pairingHost"] != mobileCpTestLAN || off["pairingReachability"] != "lan" {
+		t.Fatalf("state after clearing = %#v", off)
+	}
+	if _, has := mobileCpSetting(t, f.settingsFile)["advertisedHost"]; has {
+		t.Fatal("clearing the advertised host should remove the key")
+	}
+	if p := pairingPayload(t, pairingURLOf(t, f.ok(f.chat(), "mobileCp.pairingLink", nil))); p.Host != mobileCpTestLAN {
+		t.Fatalf("pairing host after clearing = %q", p.Host)
+	}
+}
+
+func TestMobileCpAdvertisedHostValidation(t *testing.T) {
+	f := newMobileCpFixture(t, true)
+	bad := []any{
+		map[string]any{}, // 必须显式给 host（空字符串才是「自动」）
+		map[string]any{"host": nil},
+		map[string]any{"host": 7},
+		map[string]any{"host": "https://studio.tail1abc.ts.net"},
+		map[string]any{"host": "studio.tail1abc.ts.net:47800"},
+		map[string]any{"host": "studio.tail1abc.ts.net/pair"},
+		map[string]any{"host": "studio.tail1abc.ts.net?x=1"},
+		map[string]any{"host": "user@studio.tail1abc.ts.net"},
+		map[string]any{"host": "*.tail1abc.ts.net"},
+		map[string]any{"host": "0.0.0.0"},
+		map[string]any{"host": "::"},
+		map[string]any{"host": "bad name"},
+		map[string]any{"host": "studio.tail1abc.ts.net."},
+		map[string]any{"host": "1.2.3.4.5"},
+		map[string]any{"host": strings.Repeat("a", 64) + ".example"},
+	}
+	for _, in := range bad {
+		if _, code := f.call(f.chat(), "mobileCp.setAdvertisedHost", in); code != "BAD_INPUT" {
+			t.Fatalf("setAdvertisedHost(%#v) = %q, want BAD_INPUT", in, code)
+		}
+	}
+	if f.svc.AdvertisedHost() != "" {
+		t.Fatalf("a rejected value was stored: %q", f.svc.AdvertisedHost())
+	}
+	// 省事写法也能用：IP（IPv4 / 带方括号的 IPv6）、单段主机名
+	for in, want := range map[string]string{
+		"100.64.0.7":     "100.64.0.7",
+		"[fd7a:115c::1]": "fd7a:115c::1",
+		"studio":         "studio",
+	} {
+		if st := f.ok(f.chat(), "mobileCp.setAdvertisedHost", map[string]any{"host": in}); st["advertisedHost"] != want {
+			t.Fatalf("setAdvertisedHost(%q).advertisedHost = %v, want %q", in, st["advertisedHost"], want)
+		}
+	}
+}
+
+func TestMobileCpAdvertisedHostOffKeepsLoopback(t *testing.T) {
+	f := newMobileCpFixture(t, false)
+	f.ok(f.chat(), "mobileCp.setAdvertisedHost", map[string]any{"host": "studio.tail1abc.ts.net"})
+	// 开关关着：配对地址与可达路径仍只有回环（填了地址也不会声称能从别的路连上）
+	st := f.ok(f.chat(), "mobileCp.state", nil)
+	if st["pairingHost"] != "127.0.0.1" || st["pairingReachability"] != "loopback" || st["advertisedHost"] != "studio.tail1abc.ts.net" {
+		t.Fatalf("state while off = %#v", st)
+	}
+	if _, code := f.call(f.chat(), "mobileCp.pairingLink", nil); code != "FORBIDDEN" {
+		t.Fatalf("pairingLink while off = %q, want FORBIDDEN", code)
+	}
+	// 转开：地址就生效了
+	on := f.ok(f.chat(), "mobileCp.setAllowPhone", map[string]any{"allow": true})
+	if on["pairingHost"] != "studio.tail1abc.ts.net" || on["pairingReachability"] != "tunnel" {
+		t.Fatalf("state after switching on = %#v", on)
+	}
+}
+
+// TestMobileCpAdvertisedHostCertificate：填了主机名之后证书用同一把密钥重签，主机名进 DNS SAN，
+// 公钥固定值不变（已配对的手机不用重新配对）。
+func TestMobileCpAdvertisedHostCertificate(t *testing.T) {
+	f := newMobileCpFixture(t, true)
+	pinBefore := f.svc.TLSPin()
+	certBefore := string(f.svc.CertPEM())
+	f.ok(f.chat(), "mobileCp.setAdvertisedHost", map[string]any{"host": "studio.tail1abc.ts.net"})
+	certAfter := string(f.svc.CertPEM())
+	if certBefore == certAfter {
+		t.Fatal("certificate should cover the advertised hostname now")
+	}
+	if f.svc.TLSPin() != pinBefore {
+		t.Fatal("re-issuing for the advertised host must keep the same key")
+	}
+	block, _ := pem.Decode(f.svc.CertPEM())
+	if block == nil {
+		t.Fatal("no certificate")
+	}
+	leaf, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(leaf.DNSNames, "studio.tail1abc.ts.net") || !slices.Contains(leaf.DNSNames, "localhost") {
+		t.Fatalf("DNS SANs = %v", leaf.DNSNames)
+	}
+	var ips []string
+	for _, ip := range leaf.IPAddresses {
+		ips = append(ips, ip.String())
+	}
+	if !slices.Contains(ips, "127.0.0.1") || !slices.Contains(ips, mobileCpTestLAN) {
+		t.Fatalf("IP SANs = %v, want loopback and the LAN address", ips)
+	}
+	// 清空之后主机名不再进证书
+	f.ok(f.chat(), "mobileCp.setAdvertisedHost", map[string]any{"host": ""})
+	block, _ = pem.Decode(f.svc.CertPEM())
+	leaf, err = x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(leaf.DNSNames, "studio.tail1abc.ts.net") || len(leaf.DNSNames) != 1 || leaf.DNSNames[0] != "localhost" {
+		t.Fatalf("DNS SANs after clearing = %v", leaf.DNSNames)
+	}
+	if f.svc.TLSPin() != pinBefore {
+		t.Fatal("pin changed after clearing the advertised host")
 	}
 }
