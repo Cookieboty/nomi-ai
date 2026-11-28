@@ -552,7 +552,7 @@ func (s *Service) serveWS(w http.ResponseWriter, r *http.Request) {
 		s.forget(c)
 		return
 	}
-	c.ws = ws
+	c.t = newWSTransport(ws)
 	defer func() {
 		c.cancel()
 		s.forget(c)
@@ -564,7 +564,9 @@ func (s *Service) forget(c *conn) {
 	s.mu.Lock()
 	delete(s.conns, c)
 	s.mu.Unlock()
-	c.ws.CloseNow()
+	if c.t != nil {
+		c.t.Close()
+	}
 }
 
 // hostsHeaderOK：Host 必须是服务器自己的地址：回环（127.0.0.1 / ::1 / localhost）、IP 字面量（与以前一样），

@@ -6,15 +6,14 @@ import (
 	"errors"
 	"sync"
 	"sync/atomic"
-
-	"github.com/coder/websocket"
 )
 
 // conn：一条手机连接。认证在握手前完成：dev != nil 表示已带设备 token；
 // 否则只允许 pair.complete（成功了这条连接就结束，手机用拿到的 token 重新连）。
 type conn struct {
-	s   *Service
-	ws  *websocket.Conn
+	s *Service
+	// t：底下的消息管道（直连 WebSocket 或可选中继，见 transport.go）
+	t   transport
 	dev *Device // nil = 只在配对
 	// reason：这条连接走的路（hello.reachability：lan / tunnel / loopback；只用于显示，不参与认证）
 	reason string
@@ -47,7 +46,7 @@ func (c *conn) send(f serverFrame) {
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
 	// ctx 用连接自己的：写失败（已断开）由读循环收尾
-	_ = c.ws.Write(context.Background(), websocket.MessageText, b)
+	_ = c.t.Write(context.Background(), b)
 }
 
 func (c *conn) sendErr(id string, err error) {
@@ -63,14 +62,10 @@ func (c *conn) sendErr(id string, err error) {
 // 写帧由 wmu 串行。
 func (c *conn) loop(ctx context.Context) {
 	defer c.s.sessions.hub.unsubscribe(c) // 连接结束就不再往这里推
-	c.ws.SetReadLimit(maxFrameBytes)
 	for {
-		typ, b, err := c.ws.Read(ctx)
+		b, err := c.t.Read(ctx)
 		if err != nil {
 			return
-		}
-		if typ != websocket.MessageText {
-			continue
 		}
 		var f clientFrame
 		if json.Unmarshal(b, &f) != nil || f.ID == "" || f.Method == "" {
