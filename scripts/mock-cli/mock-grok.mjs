@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 
 /** 可被取消打断的等待：收到取消时立即醒来（与真实 CLI 一样马上结束这一轮，测试不用白等） */
 const wakers = new Map();
@@ -67,6 +67,11 @@ if (args[0] === 'login' && args.includes('--device-auth')) {
 //      NOMI_MOCK_GROK_SET_MODE=error / NOMI_MOCK_GROK_SET_MODEL=error（对应请求失败）,
 //      NOMI_MOCK_FIRST_TOKEN_MS（回复前异步等待，期间可 session/cancel）, NOMI_MOCK_GROK_NO_ACP=1（立即退出）,
 //      NOMI_MOCK_GROK_NO_COMPACT=1（没有 _x.ai/compact_conversation，像旧版一样）
+//      NOMI_MOCK_GROK_COMMANDS=1（新建 / 续接会话后推 available_commands_update，供斜杠命令菜单）,
+//      NOMI_MOCK_GROK_LIST=<file>（声明 sessionCapabilities.list；提问过的会话记进该文件供 session/list）
+// 提问里的标记（e2e 用，一轮一种行为）：[e2e:plan] 推计划与带 diff 的编辑工具调用；
+//      [e2e:perm] 与 NOMI_MOCK_GROK_PERM=1 相同；[e2e:slow] 回复前等待（最长 60s，可 session/cancel）；
+//      [e2e:stream] 回复按 8 字一段、每段间隔 250ms 推送
 if (args[0] === 'agent' && args[1] === 'stdio') {
   if (process.env.NOMI_MOCK_GROK_NO_ACP === '1') {
     process.stderr.write('error: unrecognized subcommand stdio\n');
@@ -113,6 +118,36 @@ if (args[0] === 'agent' && args[1] === 'stdio') {
       : currentMode
         ? { currentModeId: currentMode, availableModes: MODES.map((id) => ({ id, name: id })) }
         : { availableModes: MODES.map((id) => ({ id, name: id })) };
+  const COMMANDS = [
+    { name: 'mock-review', description: 'Mock：审查当前改动', input: { hint: '范围' } },
+    { name: 'mock-test', description: 'Mock：运行测试' },
+  ];
+  const pushCommands = (sid) => {
+    if (process.env.NOMI_MOCK_GROK_COMMANDS !== '1') return;
+    setTimeout(
+      () =>
+        update(sid, { sessionUpdate: 'available_commands_update', availableCommands: COMMANDS }),
+      20,
+    );
+  };
+  const listFile = process.env.NOMI_MOCK_GROK_LIST;
+  const cwdBySid = new Map();
+  let sessionSeq = 0;
+  const readSessions = () => {
+    try {
+      return JSON.parse(readFileSync(listFile, 'utf8'));
+    } catch {
+      return [];
+    }
+  };
+  const touchSession = (sid, patch) => {
+    if (!listFile) return;
+    const all = readSessions();
+    let row = all.find((r) => r.sessionId === sid);
+    if (!row) all.push((row = { sessionId: sid }));
+    Object.assign(row, patch, { updatedAt: new Date().toISOString() });
+    writeFileSync(listFile, JSON.stringify(all, null, 2));
+  };
   const resumed = new Set();
   const cancelled = new Set();
   const waiting = new Map();
@@ -172,6 +207,43 @@ if (args[0] === 'agent' && args[1] === 'stdio') {
     await call('bash', { command: 'ls -la' }, 'total 0');
     await call('bash', { command: 'false' }, 'exit 1', true);
   }
+  /** [e2e:plan]：ACP plan 更新 + 编辑工具调用（content 带 diff），覆盖计划 / 工具 / diff 的渲染 */
+  async function planTurn(sid) {
+    const entries = (done) => [
+      { content: '阅读 README', priority: 'high', status: 'completed' },
+      { content: '修改 src/a.ts', priority: 'medium', status: done ? 'completed' : 'in_progress' },
+      { content: '补充单测', priority: 'low', status: 'pending' },
+    ];
+    update(sid, { sessionUpdate: 'plan', entries: entries(false) });
+    update(sid, {
+      sessionUpdate: 'tool_call',
+      toolCallId: 'call-edit',
+      title: 'Edit src/a.ts',
+      kind: 'edit',
+      status: 'in_progress',
+      rawInput: {
+        path: 'src/a.ts',
+        old_string: 'export const a = 1;',
+        new_string: 'export const a = 42;',
+      },
+      locations: [{ path: 'src/a.ts' }],
+      _meta: { 'x.ai/tool': { name: 'edit_file', kind: 'edit' } },
+    });
+    update(sid, {
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'call-edit',
+      status: 'completed',
+      content: [
+        {
+          type: 'diff',
+          path: 'src/a.ts',
+          oldText: 'export const a = 1;\n',
+          newText: 'export const a = 42;\n',
+        },
+      ],
+    });
+    update(sid, { sessionUpdate: 'plan', entries: entries(true) });
+  }
   async function prompt(id, p) {
     const sid = p.sessionId;
     cancelled.delete(sid);
@@ -183,6 +255,13 @@ if (args[0] === 'agent' && args[1] === 'stdio') {
       content: { type: 'text', text: 'thinking…' },
     });
     if (process.env.NOMI_MOCK_SCENARIO === 'rich') await richTurn(sid);
+    const row = listFile && readSessions().find((r) => r.sessionId === sid);
+    if (listFile)
+      touchSession(sid, {
+        ...(row?.cwd ? {} : { cwd: cwdBySid.get(sid) }),
+        ...(row?.title ? {} : { title: text.trim().slice(0, 40) }),
+      });
+    if (text.includes('[e2e:plan]')) await planTurn(sid);
     const tool = {
       toolCallId: 'call-1',
       title: 'read_file',
@@ -205,7 +284,7 @@ if (args[0] === 'agent' && args[1] === 'stdio') {
       status: 'completed',
       content: [{ type: 'content', content: { type: 'text', text: '1→# Mock' } }],
     });
-    if (process.env.NOMI_MOCK_GROK_PERM === '1') {
+    if (process.env.NOMI_MOCK_GROK_PERM === '1' || text.includes('[e2e:perm]')) {
       const toolCall = {
         toolCallId: 'call-2',
         kind: 'execute',
@@ -231,12 +310,29 @@ if (args[0] === 'agent' && args[1] === 'stdio') {
     }
     const wait = Number(process.env.NOMI_MOCK_FIRST_TOKEN_MS || 0);
     if (wait && isSlow(text)) await sleepCancellable(sid, wait);
+    if (text.includes('[e2e:slow]')) await sleepCancellable(sid, 60_000);
     if (cancelled.has(sid)) return reply(id, { stopReason: 'cancelled' });
     const answer =
       process.env.NOMI_MOCK_GROK_REPLY ||
       `【Mock Grok】acp ${resumed.has(sid) ? 'resumed' : 'new'} ${keyState()}: ${text.trim()}`;
-    for (const part of [answer.slice(0, 6), answer.slice(6)])
-      update(sid, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: part } });
+    if (text.includes('[e2e:stream]')) {
+      // 逐段推送、段间停顿：界面应先显示前半段再补全（流式渲染）
+      const parts = answer.match(/.{1,8}/gsu) ?? [answer];
+      for (const part of parts) {
+        if (cancelled.has(sid)) return reply(id, { stopReason: 'cancelled' });
+        update(sid, {
+          sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text: part },
+        });
+        await new Promise((r) => setTimeout(r, 250));
+      }
+    } else {
+      for (const part of [answer.slice(0, 6), answer.slice(6)])
+        update(sid, {
+          sessionUpdate: 'agent_message_chunk',
+          content: { type: 'text', text: part },
+        });
+    }
     reply(id, {
       stopReason: 'end_turn',
       _meta: { usage: { inputTokens: 12, outputTokens: 9, cachedReadTokens: 3 } },
@@ -263,6 +359,7 @@ if (args[0] === 'agent' && args[1] === 'stdio') {
           : {}),
       });
     if (j.method === undefined && waiting.has(j.id)) {
+      log({ response: j.id, result: j.result ?? null });
       waiting.get(j.id)(j.result);
       waiting.delete(j.id);
       return;
@@ -270,15 +367,30 @@ if (args[0] === 'agent' && args[1] === 'stdio') {
     const p = j.params || {};
     switch (j.method) {
       case 'initialize':
-        return reply(j.id, { protocolVersion: 1, agentCapabilities: { loadSession: true } });
+        return reply(j.id, {
+          protocolVersion: 1,
+          agentCapabilities: listFile
+            ? { loadSession: true, sessionCapabilities: { list: {} } }
+            : { loadSession: true },
+        });
       case 'session/new': {
-        const res = {
-          sessionId: process.env.NOMI_MOCK_SESSION || 'session-mock-grok-1',
-          models,
-        };
+        // 每个会话一个 id（真实 CLI 也是）：多个标签共用一个 id 时界面会把它们当成同一个会话
+        const sessionId =
+          process.env.NOMI_MOCK_SESSION ||
+          `session-mock-grok-${Date.now().toString(36)}-${process.pid}-${++sessionSeq}`;
+        const res = { sessionId, models };
         const m = modeState();
         if (m) res.modes = m;
-        return reply(j.id, res);
+        reply(j.id, res);
+        // 像真实 CLI 一样，没有提问过的空会话不进列表：cwd 先记着，第一次提问时落盘
+        cwdBySid.set(sessionId, p.cwd);
+        pushCommands(sessionId);
+        return;
+      }
+      case 'session/list': {
+        const all = readSessions().filter((r) => !p.cwd || r.cwd === p.cwd);
+        all.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+        return reply(j.id, { sessions: all });
       }
       case 'session/load': {
         if (p.sessionId === 'session-unknown') return fail(j.id, 'session not found');
@@ -286,7 +398,9 @@ if (args[0] === 'agent' && args[1] === 'stdio') {
         const res = { models };
         const m = modeState();
         if (m) res.modes = m;
-        return reply(j.id, res);
+        reply(j.id, res);
+        pushCommands(p.sessionId);
+        return;
       }
       case 'session/set_mode': {
         if (process.env.NOMI_MOCK_GROK_SET_MODE === 'error')
