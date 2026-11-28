@@ -129,7 +129,7 @@ func call(t *testing.T, c *websocket.Conn, id, method string, params any) (json.
 		t.Fatalf("bad frame %s: %v", raw, err)
 	}
 	if f.ID != id {
-		t.Fatalf("response id = %q, want %q", f.ID, id)
+		t.Fatalf("response id = %q, want %q (raw %s)", f.ID, id, raw)
 	}
 	if f.Error != nil {
 		return nil, f.Error.Code
@@ -290,8 +290,10 @@ func TestPairingIssuesDeviceCredentialAndInvalidatesSecret(t *testing.T) {
 	if h.Protocol != ProtocolVersion || h.DeviceID != out.Device.ID || h.Reachability != "lan" {
 		t.Fatalf("hello %+v", h)
 	}
-	if h.Methods["sessions.list"].(map[string]any)["status"] != StatusPlanned {
-		t.Fatal("session methods must be gated in slice 1")
+	for _, m := range []string{"sessions.list", "sessions.history", "sessions.subscribe", "sessions.send", "sessions.cancel", "sessions.approve", "sessions.reject"} {
+		if h.Methods[m].(map[string]any)["status"] != StatusReady {
+			t.Fatalf("%s must be ready in slice 2", m)
+		}
 	}
 	if h.Methods["hello"].(map[string]any)["status"] != StatusReady {
 		t.Fatal("hello must be ready")
@@ -674,9 +676,17 @@ func TestSessionMethodsAreGated(t *testing.T) {
 	url := startService(t, s)
 	out := pair(t, url, decodeSecret(t, s))
 	c, _ := dial(t, url, out.Token, "")
-	for _, m := range []string{"sessions.list", "sessions.history", "sessions.subscribe", "sessions.send", "sessions.cancel", "sessions.approve", "sessions.reject"} {
-		if _, code := call(t, c, m, m, nil); code != CodeUnavailable {
-			t.Fatalf("%s: %q, want UNAVAILABLE", m, code)
+	// 宿主没接会话真相源：会话方法是 ready（协议已知），但调用回 UNAVAILABLE（不是 NOT_FOUND）
+	if _, code := call(t, c, "0", "sessions.list", nil); code != CodeUnavailable {
+		t.Fatalf("sessions.list without a source: %q, want UNAVAILABLE", code)
+	}
+	for _, m := range []string{"sessions.history", "sessions.subscribe", "sessions.send", "sessions.cancel", "sessions.approve", "sessions.reject"} {
+		// 没有会话 id：先过入参校验（不会去碰真相源）
+		if _, code := call(t, c, m, m, nil); code != CodeBadInput {
+			t.Fatalf("%s without params: %q, want BAD_INPUT", m, code)
+		}
+		if _, code := call(t, c, m, m, map[string]any{"sessionId": "c:nope", "text": "hi", "approvalId": "a1"}); code != CodeUnavailable {
+			t.Fatalf("%s without a source: %q, want UNAVAILABLE", m, code)
 		}
 	}
 	// 桌面契约的过程名不在这条协议上

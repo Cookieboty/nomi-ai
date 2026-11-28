@@ -8,8 +8,9 @@ package mobilecp
 // 并在 JSON 之外带 `v: 1`（协议版本）。手机不认桌面契约，桌面契约的 Router 也不会把任何过程
 // 直接转发到手机上：这里只暴露下面 methods 表里的方法，其余一律 NOT_FOUND。
 //
-// 这层就固定下来（切片 1），会话类方法先是 UNAVAILABLE 的桩，切片 2 再把它们接到
-// 电脑上已有的真相源（convstore / 标签转录 / 运行时过程），不另建会话存储。
+// 切片 1 固定了配对 / 设备 / 握手的形状；切片 2 把会话类方法接到电脑上已有的真相源
+// （convstore / 标签转录 / 运行时过程，经宿主注入的 SessionSource，见 sessions.go），不另建会话存储。
+// 宿主没接真相源（或没有这个能力）时会话类方法回 UNAVAILABLE。
 
 import (
 	"context"
@@ -87,25 +88,23 @@ const (
 	StatusPlanned = "planned"
 )
 
-// methods：手机能调的全部方法（白名单）。切片 1 只有配对、设备与握手是 ready；
-// 会话类方法的名字与形状先定下来，指向电脑上的真相源（切片 2 接），调用时回 UNAVAILABLE。
+// methods：手机能调的全部方法（白名单）。Note 是这一版接的电脑侧真相源（只用它的窄门面，不转发过程）。
 var methods = []struct {
 	Name   string
 	Status string
-	// Note：切片 2 要接的电脑侧过程（不转发，只做受限门面）
-	Note string
+	Note   string
 }{
 	{"hello", StatusReady, ""},
 	{"pair.complete", StatusReady, "配对链接（一次性、5 分钟）换设备凭据"},
 	{"devices.list", StatusReady, ""},
 	{"devices.revoke", StatusReady, ""},
-	{"sessions.list", StatusPlanned, "conversations.state / harness.tabs"},
-	{"sessions.history", StatusPlanned, "conversations.messages / harness.tabMessages"},
-	{"sessions.subscribe", StatusPlanned, "conversations 运行时事件"},
-	{"sessions.send", StatusPlanned, "conversations.runtimeSend / harness.tabSend"},
-	{"sessions.cancel", StatusPlanned, "conversations.runtimeCancel / harness.tabCancel"},
-	{"sessions.approve", StatusPlanned, "conversations.runtimeApprove / harness.replyPermission"},
-	{"sessions.reject", StatusPlanned, "conversations.runtimeApprove / harness.replyPermission"},
+	{"sessions.list", StatusReady, "convstore 索引 + 运行时状态 / harness 标签"},
+	{"sessions.history", StatusReady, "conversations.messages / harness.tabMessages"},
+	{"sessions.subscribe", StatusReady, "运行时变化 + harness 标签事件（适配器推给门面）"},
+	{"sessions.send", StatusReady, "conversations.runtimeSend / harness.tabSend"},
+	{"sessions.cancel", StatusReady, "conversations.runtimeCancel / harness.tabCancel"},
+	{"sessions.approve", StatusReady, "conversations.runtimeApprove / harness.replyPermission"},
+	{"sessions.reject", StatusReady, "conversations.runtimeApprove / harness.replyPermission"},
 }
 
 func methodPlan() map[string]any {
@@ -116,13 +115,8 @@ func methodPlan() map[string]any {
 	return out
 }
 
-// planned：会话类方法的桩。切片 2 用真正的门面替换，不是把契约 Router 原样转发。
-func (s *Service) planned(name string) (any, error) {
-	for _, m := range methods {
-		if m.Name == name && m.Status == StatusPlanned {
-			return nil, errCode(CodeUnavailable, name+": planned for slice 2")
-		}
-	}
+// unknownMethod：白名单之外（包括桌面契约的过程名）一律 NOT_FOUND。
+func (s *Service) unknownMethod(name string) (any, error) {
 	return nil, errCode(CodeNotFound, "method "+name+" not found")
 }
 
@@ -147,8 +141,9 @@ type devicesRevokeParams struct {
 
 var errNotAuthed = errCode(CodeUnauthorized, "device token required")
 
-// dispatch：认证后按白名单分发（ctx 随连接关闭取消）
-func (s *Service) dispatch(ctx context.Context, dev *Device, method string, params json.RawMessage) (any, error) {
+// dispatch：认证后按白名单分发（ctx 随连接关闭取消；c 是这条连接，订阅事件推给它）
+func (s *Service) dispatch(ctx context.Context, c *conn, method string, params json.RawMessage) (any, error) {
+	dev := c.dev
 	switch method {
 	case "hello":
 		return s.hello(*dev), nil
@@ -168,8 +163,22 @@ func (s *Service) dispatch(ctx context.Context, dev *Device, method string, para
 		}
 		// 手机撤掉的是自己时，连接在这次响应之后结束（see conn.loop）
 		return map[string]any{"revoked": true, "self": in.ID == dev.ID}, nil
+	case "sessions.list":
+		return s.doList(ctx)
+	case "sessions.history":
+		return s.doHistory(ctx, params)
+	case "sessions.subscribe":
+		return s.doSubscribe(ctx, c, params)
+	case "sessions.send":
+		return s.doSend(ctx, params)
+	case "sessions.cancel":
+		return s.doCancel(ctx, params)
+	case "sessions.approve":
+		return s.doApproval(ctx, params, true)
+	case "sessions.reject":
+		return s.doApproval(ctx, params, false)
 	}
-	return s.planned(method)
+	return s.unknownMethod(method)
 }
 
 // handlePair：配对是连接上唯一不需要设备凭据的方法；成功即返回凭据并结束这次连接。

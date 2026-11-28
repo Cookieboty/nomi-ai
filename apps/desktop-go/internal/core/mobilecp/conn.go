@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"sync"
+	"sync/atomic"
 
 	"github.com/coder/websocket"
 )
@@ -19,6 +20,20 @@ type conn struct {
 	frames chan []byte
 
 	wmu sync.Mutex // 写帧串行
+	// live：当前订阅的会话（切片 2；一条连接一个会话）。只经 atomic 读写，推送方不用拿锁。
+	live atomic.Value // string
+}
+
+// push：服务端主动推一帧（订阅会话的实时事件）。连接已经断开时由读循环收尾，这里静默丢弃。
+func (c *conn) push(f serverFrame) { c.send(f) }
+
+// subscribe：这条连接现在只订阅 id 的实时事件。
+func (c *conn) subscribe(id string) { c.live.Store(id) }
+
+// subscribed：当前订阅的会话 id（没订阅为空）。
+func (c *conn) subscribed() string {
+	s, _ := c.live.Load().(string)
+	return s
 }
 
 func (c *conn) send(f serverFrame) {
@@ -42,8 +57,10 @@ func (c *conn) sendErr(id string, err error) {
 	c.send(serverFrame{ID: id, Error: &errorPayload{Code: code, Message: msg}})
 }
 
-// loop：逐帧读；请求串行处理（切片 1 的方法都是很短的本地操作，切片 2 的订阅事件由 send 并发推）。
+// loop：逐帧读；请求串行处理。订阅会话的实时事件由真相源（SourceEvent）在别的 goroutine 上并发推，
+// 写帧由 wmu 串行。
 func (c *conn) loop(ctx context.Context) {
+	defer c.s.sessions.hub.unsubscribe(c) // 连接结束就不再往这里推
 	c.ws.SetReadLimit(maxFrameBytes)
 	for {
 		typ, b, err := c.ws.Read(ctx)
@@ -80,7 +97,7 @@ func (c *conn) loop(ctx context.Context) {
 			c.sendErr(f.ID, err)
 			continue
 		}
-		out, err = c.s.dispatch(ctx, c.dev, f.Method, f.Params)
+		out, err = c.s.dispatch(ctx, c, f.Method, f.Params)
 		if err != nil {
 			c.sendErr(f.ID, err)
 			continue

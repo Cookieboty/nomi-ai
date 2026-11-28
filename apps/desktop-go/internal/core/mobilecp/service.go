@@ -36,6 +36,8 @@ type Options struct {
 	Now func() time.Time
 	// LANAddresses：本机的局域网 IPv4（给配对链接选 host；测试可注入）
 	LANAddresses func() []string
+	// Sessions：电脑侧会话的窄接口（切片 2）。nil = 会话类方法回 UNAVAILABLE（仍可配对、管设备）
+	Sessions SessionSource
 }
 
 // Service：手机控制面。
@@ -53,6 +55,8 @@ type Service struct {
 
 	pairing *pairingStore
 	devices *deviceStore
+	// sessions：会话门面（列表 / 历史 / 订阅 / 发送 / 取消 / 批准）；src 可以为 nil
+	sessions *sessionFacade
 
 	mu      sync.Mutex
 	enabled bool
@@ -85,6 +89,7 @@ func New(o Options) *Service {
 		devices:  newDeviceStore(filepath.Join(dir, deviceStoreFile), now),
 		conns:    map[*conn]struct{}{},
 		port:     o.Port,
+		sessions: &sessionFacade{src: o.Sessions, hub: newLiveHub()},
 	}
 	s.enabled = s.settings.Load().AllowPhone
 	return s
