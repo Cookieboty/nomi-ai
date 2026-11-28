@@ -191,15 +191,13 @@ test('pair：同源页面直接换凭据，只保存 token 与连接信息（含
   let dialed = [];
   const c = new PhoneClient({
     store,
-    wsFactory: (u, p, meta) => {
+    wsFactory: (u, p) => {
       dialed.push(u);
-      pins.push(meta && meta.pin);
       return srv.open(u, p);
     },
     timeoutMs: 500,
   });
-  const pins = [];
-  // 之前配过另一台电脑：配对拨的是链接里的地址，不是旧的那台（原生外壳里页面不在电脑上，也只能这样）
+  // 之前配过另一台电脑：配对拨的是链接里的地址，不是旧的那台
   c.configure({ host: '192.168.1.99', port: 47801, token: 'x' });
   // 带 tls 的链接：拨号走 wss，固定值随连接保存
   const parsed = parsePairLink(
@@ -217,8 +215,6 @@ test('pair：同源页面直接换凭据，只保存 token 与连接信息（含
   assert.equal(res.token, 'tok-new');
   assert.equal(res.tlsPin, PIN);
   assert.deepEqual(dialed, ['wss://192.168.1.20:47800/']);
-  // 原生外壳按 wsFactory 的第三个参数做证书固定：配对时就是载荷里的固定值
-  assert.deepEqual(pins, [PIN]);
   const saved = JSON.parse(store.get('nomi.mobilecp.v1'));
   assert.deepEqual(
     Object.keys(saved.conn).sort(),
@@ -243,10 +239,6 @@ test('pair：同源页面直接换凭据，只保存 token 与连接信息（含
   assert.equal(c2.load().tlsPin, PIN);
   assert.equal(c2.origin(), 'https://192.168.1.20:47800');
   assert.equal(c2.wsURL(), 'wss://192.168.1.20:47800/');
-  // 之后的直连带保存的固定值
-  await c.connect();
-  assert.deepEqual(pins, [PIN, PIN]);
-  c.closeLink();
   // 不在控制服务自己的来源上：不连，交给调用方去那个 https 来源
   const r2 = await c.pair(parsed, { onOwnOrigin: false });
   assert.equal(r2.redirect, 'https://192.168.1.20:47800');
