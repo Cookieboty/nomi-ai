@@ -1,0 +1,72 @@
+# 手机控制面（mobile control plane）
+
+状态：切片 1（内核服务 + 进程接线）已落地，设置页入口、会话方法与 PWA 客户端是后续切片。代码在 `apps/desktop-go/internal/core/mobilecp`。
+
+## 产品意图
+
+手机是电脑旁的第二块屏与遥控器，不是独立的云端聊天界面。手机上看的是电脑上正在进行的事（会话、agent 标签、工具调用与权限提问），也能把话发回电脑上的会话。真相源只有一份：会话、工具、文件、CLI 登录状态、供应商密钥都留在电脑上，电脑必须开着。手机不保存任何 CLI 登录凭据或供应商 API Key，不自己跑 agent，不自己连模型。
+
+## 默认关闭：`mobileCp.allowPhone`
+
+- 开关写在 `userData/settings.json` 的 `mobileCp.allowPhone`，与 `internal/core/settings.Store` 同一个文件（`Store` 写回时保留未知键，`mobilecp.SettingsStore` 写回时保留其他键，格式一致：缩进 + 结尾换行）。
+- 缺键、文件不存在、解析失败、值不是字面量 `true` 都按**关闭**处理。设置文件被写坏时宁可关着。
+- 读开关不会创建或改写 `settings.json`。
+
+## 监听地址与认证
+
+| 开关       | 监听                                 | 谁能连                                                                   |
+| ---------- | ------------------------------------ | ------------------------------------------------------------------------ |
+| 关（默认） | `127.0.0.1`（`tcp4`）                | 只有本机。没有可用方法：`pair.complete` 回 `FORBIDDEN`，其余要设备 token |
+| 开         | `0.0.0.0`（`tcp4`，不额外覆盖 IPv6） | 局域网里任何能连到的人，但**每个连接都必须认证**：配对密钥，或设备 token |
+
+- 不存在「只听局域网、不认证」的形态，也不存在「URL 里藏个秘密当密码」的形态：地址本身不是凭据，连接必须先过握手校验。
+- 握手（升级成 WebSocket 之前）就挡掉：必须带子协议 `mobilecp.v1`；`Origin` 非空的连接一律 403（网页永远拿不到设备凭据与配对密钥）；`Host` 必须是 IP 字面量或 `localhost`（挡 DNS 重绑定）；带 token 的连接再逐个定长比对设备记录与钥匙串。
+- 切换开关 = 换绑监听地址并**断开所有活连接**（只关监听不会断开已升级的 WebSocket）。设备记录与钥匙串里的 token 保留：重新打开后手机直接用原 token 连回来，不用重新配对。换绑尽量保持同一个端口（有重试），配过对的手机不会因为开关切换就找不到电脑。
+- 控制面进程退出（`OnShutdown` / `defer Stop`）时断开所有手机并关监听。控制服务不依赖任何窗口或契约 token：窗口都关了也不影响它。
+
+## 配对
+
+- 设置页「配对新手机」生成一条链接：`nomi-phone://pair#<base64url(JSON)>`，JSON 是 `{v, host, port, secret, hostname}`。分片（fragment）不会发给任何服务器，也不进 Referer。
+- 密钥 16 字节随机（hex），**一次性、5 分钟有效**。成功用掉一次即作废；重新生成会立刻作废上一条；猜错一次也会作废当前这一条（同一时间只允许一个「正在配对的手机」）。
+- 整条链接按**口令**对待：只交给设置页显示 / 编码成二维码，不写日志、不进诊断、不推送给任何订阅者、不出现在 `State()` 里。内存里只留密钥的 SHA-256。
+- 配对走控制端口上的一次性连接：连上后唯一能用的是 `pair.complete`，成功即回设备凭据并断开，手机随后用 token 重新连。
+- 开关关闭、切换、控制面未监听时不能生成配对链接；进行中的配对在开关变化时作废。
+
+## 设备凭据
+
+- 成功后发 `nomi-dev-<64 位 hex>` 设备 token。**token 明文只存 OS 钥匙串**（`go-keyring`，服务名 `hostports.GoProductName`，账号 `mobile-control-device:<id>`）。
+- `userData/mobile-control/devices.json`（0600，原子写）只放元信息：`id`、名称、创建 / 最后出现时间，以及 token 与配对密钥的 SHA-256 指纹（用于定长比对与审计，不含可用的明文）。设备名只做显示：去控制字符、压空白、限长。
+- 钥匙串写不进去就不发凭据（失败关闭）。撤销设备 = 删元信息 + 删钥匙串条目 + 断开该设备的活连接；之后再拿这个 token 连一律 401。手机也能在协议上撤销设备（包括它自己）。
+- 开发构建（`nomi_dev`）的钥匙串服务名是 `Nomi Dev`，与正式版 `Nomi` 分开，避免开发实例与正式版共用设备凭据。
+
+## 协议 `mobilecp.v1`（受限门面，不是界面契约）
+
+- 独立的 WebSocket 子协议 `mobilecp.v1`，JSON 行 RPC：`{id, method, params}` → `{id, result}` 或 `{id, error:{code, message}}`，帧带 `v: 1`。错误码：`BAD_INPUT` / `UNAUTHORIZED` / `FORBIDDEN` / `NOT_FOUND` / `UNAVAILABLE` / `INTERNAL`。
+- 这是**白名单门面**，不是 `internal/contract` 的界面契约：桌面契约的过程不会转发到手机上（`meta.version`、`gateway.state`、`startup.set`、`conversations.runtimeSend`、`theme.set` 等在这里都是 `NOT_FOUND`）。契约 WebSocket 继续保持只听回环、只认每窗口一次性 token，`internal/contract/websocket.go` 不为此放宽。
+- 切片 1 ready：`hello`（自报协议版本、设备、电脑名、可用方法与能力）、`pair.complete`、`devices.list`、`devices.revoke`。
+- 会话方法先在 `hello.methods` 里声明为 `planned`，调用回 `UNAVAILABLE`：`sessions.list`、`sessions.history`、`sessions.subscribe`、`sessions.send`、`sessions.cancel`、`sessions.approve`、`sessions.reject`。切片 2 把它们接到电脑上已有的真相源（对话存储 convstore / 标签转录 / 运行时过程），**不另建一套会话存储**；历史分页推送，不塞进一帧。
+- 手机拿不到的：供应商 API Key、网关配置、工作区写入、git、主题、CLI 登录状态。手机不持有任何 CLI / 供应商 token。
+- `hello.reachability` 现在永远是 `"lan"`（同一局域网，电脑必须开着）。以后若有隧道 / 中继，是同一条认证模型下的另一条可达路径，由手机选，不改认证。
+
+## 阶段 1 不做
+
+mDNS 发现、隧道、中继、推送通知都不在阶段 1。手机只用配对链接里的地址连接；`hello` 里的电脑名只用于显示「哪台电脑」。
+
+## 客户端
+
+阶段 1 先用跨平台 PWA 证明协议与体验（host 地址手填 / 从配对链接读，token 存在手机的浏览器存储里），再决定 iOS / Android 原生外壳。内核侧不为任何单一平台设计：协议、认证、配对载荷都与客户端形态无关。
+
+## 已知残留：浏览器 `Origin`
+
+`serve` 现在拒绝任何非空 `Origin`。这对随机网页是正确防线（测试覆盖：有效 token + 网页 Origin 也 403），但浏览器**总是**发送 `Origin`，所以从浏览器（包括 PWA）发起的连接在放行之前一定被挡。空的 `Origin` 目前是原生客户端与测试走的路径。
+
+后续切片要二选一（都不采用 `*`）：
+
+1. 控制服务自己的同源页面直接提供 PWA，放行这个 origin；
+2. 明确列出的应用 origin（例如部署在固定域名的 PWA）作为白名单。
+
+在那之前不要把 `Origin` 放宽成 `*`：那等于让任意网站直接连上控制端口。
+
+## 设置页（后续切片）
+
+需要在 `packages/contract` 新增过程并重新生成 Go 侧契约、补 i18n 文案与视图之后再做：开关、配对链接 / 二维码、设备列表与撤销。切片 1 只有内核服务与进程接线，默认关闭。

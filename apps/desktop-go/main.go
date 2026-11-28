@@ -60,6 +60,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/knowledgehandlers"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/mascothandlers"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/mediahandlers"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/mobilecp"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/persona"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/providerlink"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/security"
@@ -885,6 +886,19 @@ func main() {
 		log.Fatal(err)
 	}
 
+	// 手机控制面（internal/core/mobilecp，见 docs/design/mobile-control-plane.md）：默认关闭，
+	// 开关是 settings.json 的 mobileCp.allowPhone（与 settings.Store 同一个文件，它会保留未知键）。
+	// 关着也只听 127.0.0.1；不依赖任何窗口 / 契约 token，也不与契约 WebSocket 共用端口。
+	// 设置页的开关 / 配对链接 / 设备列表留到后续切片（需要先改契约与生成代码）。
+	phoneCtl := mobilecp.New(mobilecp.Options{
+		UserData:     userData,
+		SettingsFile: filepath.Join(userData, "settings.json"),
+	})
+	if err := phoneCtl.Start(); err != nil {
+		log.Printf("[mobilecp] start failed: %v", err)
+	}
+	defer phoneCtl.Stop()
+
 	assets, _ := fs.Sub(dist, "frontend/dist")
 	// 每个窗口（每次新建 / 重建）一份 token，绑定窗口的界面：内核按 token 认调用方，不信页面自报的界面；
 	// 窗口关闭时撤销。灵动岛页不连内核，不发 token
@@ -945,6 +959,7 @@ func main() {
 	sh = wailsshell.New(wailsshell.Config{Assets: assets, Fragment: frag, Pages: pages, MascotSize: mascotCtl.WindowSize, MascotPos: mascotCtl.WindowPosition, OnWindow: onWindow,
 		// 退出：关窗之前等对话窗口排着的会话写入写完（最多 1.5 秒；最近没写过的立刻返回）
 		OnShutdown: func() {
+			phoneCtl.Stop() // 断开所有手机（Stop 可重复调用，defer 里还会再来一次）
 			bundle.ConversationRuntime.Close()
 			if !bundle.ConversationWrites.WaitIdle(1500*time.Millisecond, 200*time.Millisecond) {
 				log.Printf("[conversations] quit before pending writes finished")

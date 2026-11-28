@@ -1,0 +1,213 @@
+package mobilecp
+
+// 手机控制面协议 mobilecp.v1：WebSocket 上的 JSON 行 RPC，与桌面契约（nomi.contract.v1）完全分开。
+//
+// 一帧 = 一条 JSON：
+//   请求  {"id":"1","method":"hello","params":{…}}
+//   响应  {"id":"1","result":{…}} 或 {"id":"1","error":{"code":"UNAUTHORIZED","message":"…"}}
+// 并在 JSON 之外带 `v: 1`（协议版本）。手机不认桌面契约，桌面契约的 Router 也不会把任何过程
+// 直接转发到手机上：这里只暴露下面 methods 表里的方法，其余一律 NOT_FOUND。
+//
+// 这层就固定下来（切片 1），会话类方法先是 UNAVAILABLE 的桩，切片 2 再把它们接到
+// 电脑上已有的真相源（convstore / 标签转录 / 运行时过程），不另建会话存储。
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+)
+
+// Protocol：WebSocket 子协议名（握手时必须带上，用来挡掉浏览器里简单的跨站连接）
+const Protocol = "mobilecp.v1"
+
+// ProtocolVersion：hello 回报，也是每帧的 v
+const ProtocolVersion = 1
+
+// maxFrameBytes：一帧的大小上限（会话历史之后走分页，不靠一帧塞完）
+const maxFrameBytes = 256 << 10
+
+// 错误码（切片 2 的会话方法沿用同一套）
+const (
+	CodeBadInput     = "BAD_INPUT"
+	CodeUnauthorized = "UNAUTHORIZED"
+	CodeForbidden    = "FORBIDDEN"
+	CodeNotFound     = "NOT_FOUND"
+	CodeUnavailable  = "UNAVAILABLE"
+	CodeInternal     = "INTERNAL"
+)
+
+// Error：协议错误
+type Error struct {
+	Code, Message string
+}
+
+func (e *Error) Error() string { return e.Code + ": " + e.Message }
+
+func errCode(code, msg string) error { return &Error{Code: code, Message: msg} }
+
+// request / response 帧
+type clientFrame struct {
+	V      int             `json:"v,omitempty"`
+	ID     string          `json:"id"`
+	Method string          `json:"method"`
+	Params json.RawMessage `json:"params,omitempty"`
+}
+
+type errorPayload struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+type serverFrame struct {
+	V      int           `json:"v"`
+	ID     string        `json:"id,omitempty"`
+	Result any           `json:"result,omitempty"`
+	Error  *errorPayload `json:"error,omitempty"`
+	Event  string        `json:"event,omitempty"`
+	Data   any           `json:"data,omitempty"`
+}
+
+// Hello：hello 的返回：电脑自报身份、协议版本与手机能用哪些方法。
+// Reachability 只是预留：现在永远是 "lan"（电脑与手机同一局域网，电脑必须开着）；
+// 以后的隧道 / 中继 / 推送会是同样的认证、另一条可达路径，由手机自己选，认证模型不变。
+type Hello struct {
+	Protocol     int            `json:"protocol"`
+	Server       string         `json:"server"` // 应用名（hostports.GoProductName）
+	DeviceID     string         `json:"deviceId"`
+	DeviceName   string         `json:"deviceName"`
+	Hostname     string         `json:"hostname"`
+	Reachability string         `json:"reachability"`
+	Methods      map[string]any `json:"methods"` // method → {"status":"ready"} | {"status":"planned"}
+	Capabilities []string       `json:"capabilities"`
+}
+
+// Status：方法状态
+const (
+	StatusReady   = "ready"
+	StatusPlanned = "planned"
+)
+
+// methods：手机能调的全部方法（白名单）。切片 1 只有配对、设备与握手是 ready；
+// 会话类方法的名字与形状先定下来，指向电脑上的真相源（切片 2 接），调用时回 UNAVAILABLE。
+var methods = []struct {
+	Name   string
+	Status string
+	// Note：切片 2 要接的电脑侧过程（不转发，只做受限门面）
+	Note string
+}{
+	{"hello", StatusReady, ""},
+	{"pair.complete", StatusReady, "配对链接（一次性、5 分钟）换设备凭据"},
+	{"devices.list", StatusReady, ""},
+	{"devices.revoke", StatusReady, ""},
+	{"sessions.list", StatusPlanned, "conversations.state / harness.tabs"},
+	{"sessions.history", StatusPlanned, "conversations.messages / harness.tabMessages"},
+	{"sessions.subscribe", StatusPlanned, "conversations 运行时事件"},
+	{"sessions.send", StatusPlanned, "conversations.runtimeSend / harness.tabSend"},
+	{"sessions.cancel", StatusPlanned, "conversations.runtimeCancel / harness.tabCancel"},
+	{"sessions.approve", StatusPlanned, "conversations.runtimeApprove / harness.replyPermission"},
+	{"sessions.reject", StatusPlanned, "conversations.runtimeApprove / harness.replyPermission"},
+}
+
+func methodPlan() map[string]any {
+	out := make(map[string]any, len(methods))
+	for _, m := range methods {
+		out[m.Name] = map[string]any{"status": m.Status}
+	}
+	return out
+}
+
+// planned：会话类方法的桩。切片 2 用真正的门面替换，不是把契约 Router 原样转发。
+func (s *Service) planned(name string) (any, error) {
+	for _, m := range methods {
+		if m.Name == name && m.Status == StatusPlanned {
+			return nil, errCode(CodeUnavailable, name+": planned for slice 2")
+		}
+	}
+	return nil, errCode(CodeNotFound, "method "+name+" not found")
+}
+
+// ---- 各方法的入参与结果 ----
+
+type pairCompleteParams struct {
+	Secret string `json:"secret"`
+	// Name：手机自己报的机型 / 名字，只当显示用（cleanName）
+	Name string `json:"name"`
+}
+
+// PairResult：配对成功 = 设备凭据。token 这里之后不再回显给任何桌面界面。
+type PairResult struct {
+	Device   Device `json:"device"`
+	Token    string `json:"token"`
+	Protocol int    `json:"protocol"`
+}
+
+type devicesRevokeParams struct {
+	ID string `json:"id"`
+}
+
+var errNotAuthed = errCode(CodeUnauthorized, "device token required")
+
+// dispatch：认证后按白名单分发（ctx 随连接关闭取消）
+func (s *Service) dispatch(ctx context.Context, dev *Device, method string, params json.RawMessage) (any, error) {
+	switch method {
+	case "hello":
+		return s.hello(*dev), nil
+	case "devices.list":
+		return map[string]any{"devices": s.devices.list()}, nil
+	case "devices.revoke":
+		var in devicesRevokeParams
+		if len(params) == 0 || json.Unmarshal(params, &in) != nil || in.ID == "" {
+			return nil, errCode(CodeBadInput, "id is required")
+		}
+		ok, err := s.devices.revoke(in.ID)
+		if err != nil {
+			return nil, errCode(CodeInternal, "revoke failed")
+		}
+		if !ok {
+			return nil, errCode(CodeNotFound, "unknown device")
+		}
+		// 手机撤掉的是自己时，连接在这次响应之后结束（see conn.loop）
+		return map[string]any{"revoked": true, "self": in.ID == dev.ID}, nil
+	}
+	return s.planned(method)
+}
+
+// handlePair：配对是连接上唯一不需要设备凭据的方法；成功即返回凭据并结束这次连接。
+func (s *Service) handlePair(ctx context.Context, params json.RawMessage) (any, error) {
+	if !s.Enabled() {
+		return nil, errCode(CodeForbidden, "phone access is off")
+	}
+	var in pairCompleteParams
+	if len(params) == 0 || json.Unmarshal(params, &in) != nil {
+		return nil, errCode(CodeBadInput, "pairing secret is required")
+	}
+	if len(in.Secret) > 256 {
+		return nil, errCode(CodeBadInput, "pairing secret is required")
+	}
+	ok, digest := s.pairing.consume(in.Secret, s.now())
+	if !ok {
+		return nil, errCode(CodeUnauthorized, "pairing link is expired or already used")
+	}
+	dev, token, err := s.devices.issue(cleanName(in.Name), digest)
+	if err != nil {
+		return nil, errCode(CodeInternal, "could not store the device credential")
+	}
+	s.changed()
+	return PairResult{Device: dev, Token: token, Protocol: ProtocolVersion}, nil
+}
+
+// cleanName：手机自报的名字只当显示用：去掉控制字符、压掉空白、限长。
+func cleanName(name string) string {
+	var b []byte
+	for _, r := range name {
+		if r < 0x20 || r == 0x7f {
+			continue
+		}
+		b = append(b, string(r)...)
+	}
+	name = strings.Join(strings.Fields(string(b)), " ")
+	if len(name) > 64 {
+		name = name[:64]
+	}
+	return name
+}
