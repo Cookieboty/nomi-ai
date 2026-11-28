@@ -577,7 +577,7 @@ describe('shell · 端到端（strict 序列化）', () => {
         advertisedHost: '',
         discoverable: true,
         pairingHost: '127.0.0.1',
-        pairingReachability: 'loopback',
+        pairingReachability: 'loopback' as const,
         pairingOpen: false,
         pairingSecs: 0,
         devices: [],
