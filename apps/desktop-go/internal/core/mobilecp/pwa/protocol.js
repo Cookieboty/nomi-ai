@@ -188,6 +188,9 @@ export class PhoneClient {
     this.streams = new Map(); // sessionId -> stream（见 openStream）
     this.lastError = null;
     this.state = { site: 'loading' }; // 见 emit()
+    // streamEvents：可选。订阅着的那条会话每来一个新事件就调一次 (info, data)（emit({event}) 之前，
+    // 界面用它出页内提示，见 createHintTracker）。不注入 = 什么也不做；它不另开通道，用的就是同一个事件流。
+    this.streamEvents = typeof opts.streamEvents === 'function' ? opts.streamEvents : null;
     this._started = false;
   }
 
@@ -790,6 +793,17 @@ export class PhoneClient {
         break;
     }
     this.cacheTranscript(id);
+    // 页内提示：只给「新」事件（上面的去重 / replay 已经筛过），并且只在这条流还活着时（断线后不再说还在跑）
+    if (this.streamEvents) {
+      try {
+        this.streamEvents(
+          { id, type, seq, active: !!st.active, online: this.online, at: this.now() },
+          data || {},
+        );
+      } catch {
+        /* 界面自己的错误不影响协议 */
+      }
+    }
     this.emit({ event: { id, type, seq } });
   }
 
@@ -952,6 +966,122 @@ export function compactMessages(messages, max = 300) {
   const out = messages.slice(messages.length - max);
   out[0] = Object.assign({}, out[0], { _trim: true });
   return out;
+}
+
+// ---- 页内提示（不是系统通知，不申请通知权限）----
+//
+// createHintTracker()：由订阅着的事件流决定要不要出一条页内提示（页内 toast / 横幅，见 app.js 的 showToast）。
+// 纯函数（没有 DOM、没有计时器），单测在 pwa_protocol.test.mjs。
+//
+//   sync(id, summary)：界面每帧（render）把会话摘要交给它，对齐「事件到达之前看到的状态」；
+//     先 sync 再 feed。断线时页面传 null，状态回到未知（idle）。
+//   setOnline(online)：断线时把状态清成未知：断线前后看到的那次「running → idle」是降级显示出来的，
+//     不是电脑说结束了，不能拿它报「这一轮结束了」。
+//   feed(info, data)：info 是 PhoneClient 的 streamEvents 给的那一份（{id, type, seq, active, online}，
+//     见 applyEvent），data 是事件 data（线上原样：sessions.go 的 withSession）。
+//     返回 {kind: 'approval' | 'turnDone' | 'error', title, text, sessionId, approvalId?} 或 null。
+//     事件 data 按线上的形状来（sessions.go 的 withSession）：session.approval 是 {approval: PendingApproval}，
+//     session.error 是 {message}，session.update 就是 SessionSummary（末尾再加 sessionId / type / seq）。
+//   noteUserTurn(id)：手机自己发了一条消息（sessions.send 成功）：之后的 running 是用户引起的。
+//
+// 规则（只用协议已经推的事件，不发明第二条通道）：
+//   - 只在流活着（active + online）时提示：断线后补回来的 replay 不知道是什么时候发生的，不能当成「刚刚」，
+//     也不拿它说「还在跑」；
+//   - 「等你批准」每次等待只报一次：before 不是 waitingApproval、after 是（session.approval，带 id），
+//     或 session.update 的状态变成 waitingApproval，才报；处理之后再等会重新报；
+//   - 「这一轮结束了」：状态从 running / waitingApproval 回到 idle 报一次（session.update）；
+//   - 用户自己点发送引起的一轮不报「开始了」（本来就是自己在等）；这一轮结束时照样报「结束了」；
+//   - session.error 报一次出错；session.approvalResolved 不报（那是界面自己点 / 在电脑上处理了的结果）。
+export function createHintTracker() {
+  const states = new Map(); // sessionId -> idle | running | waitingApproval | error
+  const seenApprovals = new Map(); // sessionId -> Set(approvalId)：同一张卡只提示一次
+  let online = true;
+
+  const norm = (s) => (s === 'running' || s === 'waitingApproval' || s === 'error' ? s : 'idle');
+
+  function setOnline(v) {
+    if (online === !!v) return;
+    online = !!v;
+    if (!online) for (const id of states.keys()) states.set(id, 'idle');
+  }
+
+  function sync(id, summary) {
+    if (!id) return;
+    states.set(id, norm(summary && summary.status));
+  }
+
+  function noteUserTurn(id) {
+    if (id) states.set(id, 'idle'); // 下一拍 running 是用户自己发的那一轮
+  }
+
+  function feed(info, data) {
+    if (!info || !info.active || !info.online || !info.id) return null;
+    const id = info.id;
+    const s = data || {};
+    const was = norm(states.get(id));
+    let hint = null;
+    switch (info.type) {
+      case 'session.approval': {
+        // 线上是 {approval: PendingApproval}（见 sessions.go 的 withSession）；扁平的写法也认
+        const a = (data && data.approval) || data || {};
+        if (!a.id) return null; // 没有 id 的帧：不改状态、不提示
+        states.set(id, 'waitingApproval');
+        // 按卡片 id 去重：同一张卡的重复帧不再提示；还没处理完又来一张新卡，照样提示
+        let seen = seenApprovals.get(id);
+        if (!seen) seenApprovals.set(id, (seen = new Set()));
+        if (seen.has(String(a.id))) return null;
+        seen.add(String(a.id));
+        if (seen.size > 200) seen.delete(seen.values().next().value);
+        hint = {
+          kind: 'approval',
+          sessionId: id,
+          approvalId: String(a.id),
+          title: a.kind === 'plan' ? '计划在等你批准' : '在等你批准',
+          text:
+            (a.kind === 'plan' ? '在电脑上批准这份计划' : `允许运行 ${a.toolName || '工具'}？`) +
+            (a.summary ? `\n${a.summary}` : ''),
+        };
+        break;
+      }
+      case 'session.update': {
+        const next = norm(s.status);
+        if (next === 'waitingApproval' && was !== 'waitingApproval') {
+          hint = {
+            kind: 'approval',
+            sessionId: id,
+            title: '在等你批准',
+            text:
+              s.pendingApprovals > 1 ? `有 ${s.pendingApprovals} 项在等你批准` : '有一项在等你批准',
+          };
+        } else if (next === 'idle' && (was === 'running' || was === 'waitingApproval')) {
+          hint = {
+            kind: 'turnDone',
+            sessionId: id,
+            title: '这一轮结束了',
+            text: s.title ? `${s.title}：这一轮结束了` : '这一轮结束了',
+          };
+        }
+        states.set(id, next);
+        break;
+      }
+      case 'session.error':
+        states.set(id, 'error');
+        hint = {
+          kind: 'error',
+          sessionId: id,
+          title: '这一轮出错了',
+          text: typeof s.message === 'string' && s.message ? s.message : '这一轮出错了',
+        };
+        break;
+      default:
+        // session.message / session.approvalResolved：不改状态、不提示。
+        // （用户发的消息不是「这一轮结束」；批准结果由事件流里的 update 反映。）
+        return null;
+    }
+    return hint;
+  }
+
+  return { sync, setOnline, noteUserTurn, feed };
 }
 
 // displayedStatus(summary, {online, live})：见 PhoneClient.displayedStatus；断线时 running 一律降成 idle。

@@ -26,6 +26,10 @@
 
     <div id="banner" class="banner" role="status" aria-live="polite" hidden></div>
 
+    <!-- 页内提示（不是系统通知，不申请通知权限）：别的会话在等你批准 / 这一轮结束时，不管正在看哪一页都出一条，
+         点它就去那条会话。由 app.js 的 showToast 画；aria-live 让读屏也读出来。 -->
+    <div id="toasts" class="toasts" aria-live="polite" aria-label="提醒"></div>
+
     <main>
       <section id="view-pair" hidden>
         <div class="card">
@@ -53,6 +57,13 @@
           </form>
           <p id="pair-error" class="error" role="alert" hidden></p>
           <button id="pair-link" class="link" type="button" hidden>在这台电脑上直接配对</button>
+          <div class="note">
+            <strong>电脑要一直开着、联网</strong>
+            <p class="muted">
+              手机只是电脑的第二块屏。电脑休眠、锁屏后断网或关机，手机就只剩缓存的历史（只读、发不出去）；
+              会话、工具与 agent 都在电脑上跑，不在云端。
+            </p>
+          </div>
         </div>
       </section>
 
@@ -86,6 +97,12 @@
           在这台手机上断开并清除凭据
         </button>
         <p id="devices-error" class="error" role="alert" hidden></p>
+        <div class="note">
+          <p id="conn-note" class="muted"></p>
+          <p class="muted">
+            电脑休眠、锁屏后断网或关机，手机就连不上它，只能看缓存的历史；agent 不在云端运行。
+          </p>
+        </div>
       </section>
     </main>
   </body>

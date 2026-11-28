@@ -12,6 +12,7 @@ import {
   displayedStatus,
   parsePairLink,
   compactMessages,
+  createHintTracker,
   memoryStore,
   withCache,
 } from './pwa/protocol.js';
@@ -786,4 +787,177 @@ test('撤销别的设备：服务端 FORBIDDEN，本机凭据与状态不变', a
   const r = await c.revokeDevice('dev1');
   assert.equal(r.self, true);
   assert.equal(c.conn, null);
+});
+
+// ---- 页内提示（不是系统通知）----
+// createHintTracker 是纯函数：事件 data 的形状与线上一样（见 sessions.go 的 liveHub.append：
+// session.approval 的字段是平的，session.update 就是 SessionSummary，session.error 带 message）。
+
+const live = (type, extra) =>
+  Object.assign({ id: 'c:1', type, seq: 1, active: true, online: true }, extra || {});
+
+test('hint：即使不在那条会话里，订阅着的会话开始等批准也出提示（一次等待只出一次）', () => {
+  const h = createHintTracker();
+  h.sync('c:1', { id: 'c:1', status: 'running' });
+  const hit = h.feed(live('session.approval'), {
+    id: 'a1',
+    kind: 'tool',
+    toolName: 'Bash',
+    summary: 'rm -rf build',
+  });
+  assert.equal(hit.kind, 'approval');
+  assert.equal(hit.sessionId, 'c:1');
+  assert.equal(hit.approvalId, 'a1');
+  assert.match(hit.text, /Bash/);
+  // 同一张卡再来一次（重复帧 / 一样的 update）：不重复提示
+  assert.equal(h.feed(live('session.approval'), { id: 'a1', kind: 'tool' }), null);
+  assert.equal(
+    h.feed(live('session.update'), { id: 'c:1', status: 'waitingApproval', pendingApprovals: 1 }),
+    null,
+  );
+  // 第二张卡（还没处理完第一张时又来了）：再提示一次
+  const second = h.feed(live('session.approval'), { id: 'a2', kind: 'tool', toolName: 'Edit' });
+  assert.equal(second && second.approvalId, 'a2');
+  // 计划卡：手机不能批准，文案指向电脑
+  h.sync('c:1', { id: 'c:1', status: 'running' });
+  const plan = h.feed(live('session.approval'), { id: 'p1', kind: 'plan', summary: '计划' });
+  assert.equal(plan.kind, 'approval');
+  assert.match(plan.text, /电脑/);
+});
+
+test('hint：只有 session.update 说等批准时也提示；电脑那边处理完再等，会重新提示', () => {
+  const h = createHintTracker();
+  h.sync('c:1', { id: 'c:1', status: 'running' });
+  const hit = h.feed(live('session.update'), { id: 'c:1', status: 'waitingApproval' });
+  assert.equal(hit.kind, 'approval');
+  // 批准结果（allow）不改状态：下一次 running → waitingApproval 才再报
+  assert.equal(
+    h.feed(live('session.approvalResolved'), { approvalId: 'a1', decision: 'allow' }),
+    null,
+  );
+  assert.equal(h.feed(live('session.update'), { id: 'c:1', status: 'running' }), null);
+  const again = h.feed(live('session.update'), { id: 'c:1', status: 'waitingApproval' });
+  assert.equal(again.kind, 'approval');
+});
+
+test('hint：一轮跑完（running → idle）出「这一轮结束了」，从 idle 开始跑不出提示', () => {
+  const h = createHintTracker();
+  h.sync('c:1', { id: 'c:1', title: '改登录', status: 'running' });
+  const done = h.feed(live('session.update'), { id: 'c:1', title: '改登录', status: 'idle' });
+  assert.equal(done.kind, 'turnDone');
+  assert.match(done.text, /改登录/);
+  // 同一条 idle 再来一次：不重复
+  assert.equal(
+    h.feed(live('session.update'), { id: 'c:1', title: '改登录', status: 'idle' }),
+    null,
+  );
+  // idle → running（用户自己在电脑上发了一轮）：不提示「开始了」
+  assert.equal(h.feed(live('session.update'), { id: 'c:1', status: 'running' }), null);
+  // 手机自己点发送引起的一轮：结束时照报
+  h.noteUserTurn('c:1');
+  h.sync('c:1', { id: 'c:1', status: 'running' });
+  assert.equal(h.feed(live('session.update'), { id: 'c:1', status: 'idle' }).kind, 'turnDone');
+  // 等批准时被打断回 idle：也算这一轮结束
+  h.sync('c:1', { id: 'c:1', status: 'waitingApproval' });
+  assert.equal(h.feed(live('session.update'), { id: 'c:1', status: 'idle' }).kind, 'turnDone');
+  // 从错误状态起来不算结束
+  h.sync('c:1', { id: 'c:1', status: 'error' });
+  assert.equal(h.feed(live('session.update'), { id: 'c:1', status: 'idle' }), null);
+});
+
+test('hint：出错出提示；用户自己发的消息不是「结束」', () => {
+  const h = createHintTracker();
+  h.sync('c:1', { id: 'c:1', status: 'running' });
+  assert.equal(h.feed(live('session.message'), { message: { role: 'user', text: 'hi' } }), null);
+  assert.equal(
+    h.feed(live('session.message'), { message: { role: 'assistant', text: 'hi' } }),
+    null,
+  );
+  const err = h.feed(live('session.error'), { message: 'boom' });
+  assert.equal(err.kind, 'error');
+  assert.equal(err.text, 'boom');
+});
+
+test('hint：离线 / 断线时一条都不出（不把补回来的旧事件当成「刚刚」），在线后从未知状态重新开始', () => {
+  const h = createHintTracker();
+  h.sync('c:1', { id: 'c:1', status: 'running' });
+  // 流不活着（active=false）或不在线：怎么都不出
+  assert.equal(
+    h.feed(live('session.approval', { active: false }), { id: 'a1', kind: 'tool' }),
+    null,
+  );
+  assert.equal(
+    h.feed(live('session.update', { online: false }), { id: 'c:1', status: 'waitingApproval' }),
+    null,
+  );
+  assert.equal(
+    h.feed(live('session.update', { online: false }), { id: 'c:1', status: 'idle' }),
+    null,
+  );
+  assert.equal(h.feed(live('session.error', { online: false }), { message: 'x' }), null);
+  // 页面看到断线：状态清成未知；恢复后第一次 update 是 idle 不算「刚刚结束」
+  h.setOnline(false);
+  h.setOnline(true);
+  assert.equal(h.feed(live('session.update'), { id: 'c:1', status: 'idle' }), null);
+  // 恢复后真在等批准：照常提示
+  assert.equal(
+    h.feed(live('session.update'), { id: 'c:1', status: 'waitingApproval' }).kind,
+    'approval',
+  );
+});
+
+test('streamEvents：订阅着的事件按协议原样交付，已经处理过的 seq 不再交付（不另开通道）', async () => {
+  const srv = fakeServer();
+  srv.handlers.hello = () => ({ protocol: 1, deviceId: 'dev1' });
+  srv.handlers['sessions.subscribe'] = () => ({
+    session: { id: 'c:1', title: 'T', status: 'running' },
+    watermark: 5,
+    approvals: [],
+    replay: [],
+  });
+  srv.handlers['sessions.history'] = () => ({ events: [], approvals: [], watermark: 5 });
+  const seen = [];
+  const hints = createHintTracker();
+  const store = withCache(memoryStore(), memoryStore());
+  const c = new PhoneClient({
+    store,
+    wsFactory: (u, p) => srv.open(u, p),
+    timeoutMs: 500,
+    streamEvents: (info, data) => {
+      seen.push(info);
+      hints.feed(info, data);
+    },
+  });
+  c.configure({ host: '192.168.1.20', port: 47800, token: 'tok', deviceId: 'dev1' });
+  await c.connect();
+  const st = await c.openStream('c:1');
+  assert.equal(seen.length, 0, '订阅 / 补历史本身不算新事件');
+  st.c.ws.push('session.approval', {
+    sessionId: 'c:1',
+    seq: 6,
+    id: 'a1',
+    kind: 'tool',
+    toolName: 'Bash',
+  });
+  await flush();
+  assert.equal(seen.length, 1);
+  assert.deepEqual(
+    {
+      id: seen[0].id,
+      type: seen[0].type,
+      seq: seen[0].seq,
+      active: seen[0].active,
+      online: seen[0].online,
+    },
+    { id: 'c:1', type: 'session.approval', seq: 6, active: true, online: true },
+  );
+  // 已经处理过的 seq（重连 replay）：applyEvent 去重，不该再交付
+  c.applyEvent('c:1', 'session.approval', { seq: 6, sessionId: 'c:1', id: 'a1', kind: 'tool' });
+  assert.equal(seen.length, 1);
+  // 没订阅的会话：不交付
+  c.applyEvent('c:2', 'session.update', { seq: 9, sessionId: 'c:2', id: 'c:2', status: 'idle' });
+  assert.equal(seen.length, 1);
+  // 不注入 streamEvents 时照旧什么都不发生（默认）
+  const plain = pairedClient(srv);
+  assert.equal(plain.streamEvents, null);
 });
