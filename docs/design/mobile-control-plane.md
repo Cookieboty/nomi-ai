@@ -1,6 +1,6 @@
 # 手机控制面（mobile control plane）
 
-状态：内核服务（配对 / 认证 / 设备 / 监听）、会话真相源适配器（`mobilecp.SessionSource`）与进程接线都已落地；设置页「手机」标签（契约 `mobileCp.*` 过程与界面）也已落地，默认关闭。PWA 客户端、浏览器 `Origin` 的放行仍是后续切片。门面代码在 `apps/desktop-go/internal/core/mobilecp`，会话适配器在 `apps/desktop-go/mobilecp_sessions.go`。
+状态：内核服务（配对 / 认证 / 设备 / 监听）、会话真相源适配器（`mobilecp.SessionSource`）与进程接线都已落地；设置页「手机」标签（契约 `mobileCp.*` 过程与界面）也已落地，默认关闭。协议证明用的 PWA（原版 JavaScript、无构建步骤）由控制服务在自己的 HTTP 来源上提供，浏览器 `Origin` 只放行这个来源。门面代码在 `apps/desktop-go/internal/core/mobilecp`，会话适配器在 `apps/desktop-go/mobilecp_sessions.go`，PWA 在 `apps/desktop-go/internal/core/mobilecp/pwa/`。
 
 ## 产品意图
 
@@ -20,7 +20,8 @@
 | 开         | `0.0.0.0`（`tcp4`，不额外覆盖 IPv6） | 局域网里任何能连到的人，但**每个连接都必须认证**：配对密钥，或设备 token |
 
 - 不存在「只听局域网、不认证」的形态，也不存在「URL 里藏个秘密当密码」的形态：地址本身不是凭据，连接必须先过握手校验。
-- 握手（升级成 WebSocket 之前）就挡掉：必须带子协议 `mobilecp.v1`；`Origin` 非空的连接一律 403（网页永远拿不到设备凭据与配对密钥）；`Host` 必须是 IP 字面量或 `localhost`（挡 DNS 重绑定）；带 token 的连接再逐个定长比对设备记录与钥匙串。
+- 握手（升级成 WebSocket 之前）就挡掉：必须带子协议 `mobilecp.v1`；`Origin` 非空时只放行控制服务**自己的来源**（`http://` + 本服务的 `Host`），别的网页来源一律 403（网页永远拿不到设备凭据与配对密钥）；`Host` 必须是 IP 字面量或 `localhost`（挡 DNS 重绑定）；带 token 的连接再逐个定长比对设备记录与钥匙串。
+- `Origin` 的两种形态：空的（原生客户端、命令行与测试）照常放行，认证仍由 token / 配对密钥决定；非空的（浏览器一定会带）只认本服务自己的来源。**永远不用 `OriginPatterns: ["*"]`**：那等于让任意网站直接连上控制端口。放行规则见下面的「客户端」与「`Origin` 放行」两节，实现是 `service.go` 的 `originAllowed`。
 - 切换开关 = 换绑监听地址并**断开所有活连接**（只关监听不会断开已升级的 WebSocket）。设备记录与钥匙串里的 token 保留：重新打开后手机直接用原 token 连回来，不用重新配对。换绑尽量保持同一个端口（有重试），配过对的手机不会因为开关切换就找不到电脑。
 - 控制面进程退出（`OnShutdown` / `defer Stop`）时断开所有手机并关监听。控制服务不依赖任何窗口或契约 token：窗口都关了也不影响它。
 
@@ -89,18 +90,25 @@ mDNS 发现、隧道、中继、推送通知都不在阶段 1。手机只用配�
 
 ## 客户端
 
-PWA 客户端本身还没开始写。阶段 1 先用跨平台 PWA 证明协议与体验（host 地址手填 / 从配对链接读，token 存在手机的浏览器存储里），再决定 iOS / Android 原生外壳。内核侧不为任何单一平台设计：协议、认证、配对载荷都与客户端形态无关。
+阶段 1 用跨平台 PWA 证明协议与体验，再决定 iOS / Android 原生外壳。内核侧不为任何单一平台设计：协议、认证、配对载荷都与客户端形态无关。
 
-## 已知残留：浏览器 `Origin`
+**协议证明用的 PWA**（`apps/desktop-go/internal/core/mobilecp/pwa/`，Go 侧 `//go:embed` 进程序，由 `pwa.go` 服务）：
 
-`serve` 现在拒绝任何非空 `Origin`。这对随机网页是正确防线（测试覆盖：有效 token + 网页 Origin 也 403），但浏览器**总是**发送 `Origin`，所以从浏览器（包括 PWA）发起的连接在放行之前一定被挡。空的 `Origin` 目前是原生客户端与测试走的路径。
+- 由控制服务自己的 HTTP 服务提供（`http://<控制服务地址>:<端口>/`），所以页面的来源就是控制服务的来源；开关关着时同一个服务只听 `127.0.0.1`，手机上打不开。
+- 原版 JavaScript，没有构建步骤、没有外部依赖；`protocol.js` 与 DOM 无关（只管连接、配对、水位、补历史、发 / 停 / 批准），`app.js` 只做界面。以后的原生外壳可以原样复用 `protocol.js`（`wsFactory` / `store` 注入），单元测试在 `pwa_protocol.test.mjs`（`node --test`），放在嵌入目录之外，不会被当静态文件服务出去。
+- 静态文件没有口令、没有设置、没有 token：没有 cookie、没有会话、没有 service worker，响应带 CSP（`connect-src 'self'`）、`no-referrer` 与 `nosniff`。
+- 手机只留两样东西：设备 token 与连接信息（`nomi.mobilecp.v1`），界面缓存只是「上次看到的样子」，断线时只读并带断线标记。供应商 API Key / CLI 登录凭据本来就不在这条协议上。
+- 不是「放在固定域名上的网页」：PWA 由控制服务自己提供，不另部署到云端。
 
-后续切片要二选一（都不采用 `*`）：
+## `Origin` 放行
 
-1. 控制服务自己的同源页面直接提供 PWA，放行这个 origin；
-2. 明确列出的应用 origin（例如部署在固定域名的 PWA）作为白名单。
+`serve` 在升级成 WebSocket 之前看 `Origin`：
 
-在那之前不要把 `Origin` 放宽成 `*`：那等于让任意网站直接连上控制端口。
+- 空 `Origin`：放行（原生客户端、命令行与测试）。认证仍靠设备 token 或一次性配对密钥。
+- 非空 `Origin`：只放行控制服务自己的来源，也就是 `http://` + 本服务的 `Host`（浏览器从本服务的页面发起的连接带的就是它）。别的网页（不同主机 / 端口 / 协议、`null`、带认证信息的 URL）一律 403。
+- 永远不用 `OriginPatterns: ["*"]`。现在不维护「明确列出的应用 origin」白名单：PWA 与协议同源，没有第二个要放行的网页来源。以后若要支持别的来源，只能一个个列出来，并且和这里一样有测试覆盖。
+
+实现与测试：`service.go` 的 `originAllowed`，`mobilecp_test.go` 的 `TestOriginAllowlist` / `TestPWAServedFromOwnOrigin` / `TestUpgradeRequiresSubprotocolAndRejectsBrowserOrigins`。
 
 ## 设置页
 
@@ -123,4 +131,4 @@ PWA 客户端本身还没开始写。阶段 1 先用跨平台 PWA 证明协议�
 - 没有契约传输（浏览器预览）时不渲染这一页。
 - 文案在 `packages/i18n/src/locales/{zh,en}/ui/chat-settings.json`（`ui.chat-settings.mobile-*`），Go 侧词典经 `pnpm i18n:sync` 同步。
 
-还没做：PWA 客户端、浏览器 `Origin` 的放行、`docs/development/privacy-security.md` 的对应改写。
+还没做：原生外壳（iOS / Android）、角色住进手机（mascot residence，另一切片）、推送通知 / 隧道（阶段 1 都不做）。

@@ -103,6 +103,15 @@ export default tseslint.config(
     rules: { 'nomi/no-icon-title': 'error' },
   },
 
+  // 手机控制面的 PWA：纯浏览器静态文件（嵌进 Go 控制服务的 pwa/ 目录），在浏览器里跑，不是 Node 脚本。
+  // 只给这个目录浏览器全局变量；pwa/ 之外的测试文件（pwa_protocol.test.mjs）仍按 Node 处理。
+  {
+    files: ['apps/desktop-go/internal/core/mobilecp/pwa/**/*.{js,mjs}'],
+    languageOptions: {
+      globals: { ...globals.browser, ...globals.es2022 },
+    },
+  },
+
   // 视图不依赖 electron（内核在 Go 版里，视图只经契约访问）
   {
     files: [

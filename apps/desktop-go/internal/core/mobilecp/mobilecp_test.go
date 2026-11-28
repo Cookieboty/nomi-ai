@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -646,7 +648,7 @@ func TestUpgradeRequiresSubprotocolAndRejectsBrowserOrigins(t *testing.T) {
 	if err == nil || res == nil || res.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("no subprotocol: %v %v", err, res)
 	}
-	// 带 Origin（网页）：403，即使是有效 token
+	// 带 Origin（别人的网页）：403，即使是有效 token
 	if _, status := dial(t, url, out.Token, "https://evil.example"); status != http.StatusForbidden {
 		t.Fatalf("browser origin: %d, want 403", status)
 	}
@@ -660,14 +662,189 @@ func TestUpgradeRequiresSubprotocolAndRejectsBrowserOrigins(t *testing.T) {
 	if !s.hostsHeaderOK(req) {
 		t.Fatal("IP Host rejected")
 	}
-	// 普通 HTTP 请求（不是 WebSocket）也不给任何东西
+	// 普通 HTTP GET 不是 WebSocket：给的是 PWA 界面（只是界面，没有任何口令）
+	resp, err := http.Get("http://" + url + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") ||
+		!strings.Contains(string(body), "Nomi") {
+		t.Fatalf("plain GET: %d %q", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+}
+
+// TestOriginAllowlist：Origin 非空时只放行控制服务自己的来源（http:// + 已经校验过的 Host）；
+// 空 Origin 照旧（原生客户端）；别人的网页、别的端口 / 主机、https、null 一律 403，哪怕 token 有效。
+func TestOriginAllowlist(t *testing.T) {
+	s, _ := newTestService(t, true)
+	url := startService(t, s)
+	out := pair(t, url, decodeSecret(t, s))
+	own := "http://" + url
+	cases := []struct {
+		origin string
+		want   int
+	}{
+		{"", http.StatusSwitchingProtocols}, // 原生客户端
+		{own, http.StatusSwitchingProtocols},
+		{own + "0", http.StatusForbidden},                                         // 别人占用着别的端口
+		{strings.Replace(own, "127.0.0.1", "localhost", 1), http.StatusForbidden}, // Host 是 127.0.0.1，Origin 写 localhost：不同来源
+		{"https://evil.example", http.StatusForbidden},
+		{"https://" + url, http.StatusForbidden}, // 控制服务只有 http
+		{"null", http.StatusForbidden},           // 沙箱 / file: 页面
+		{"http://127.0.0.1:1", http.StatusForbidden},
+		{"http://" + url + "/pwa", http.StatusForbidden},
+		{"http://127.0.0.1", http.StatusForbidden}, // 端口不同
+	}
+	for _, tc := range cases {
+		if _, status := dial(t, url, out.Token, tc.origin); status != tc.want {
+			t.Errorf("origin %q: %d, want %d", tc.origin, status, tc.want)
+		}
+	}
+	// 偷到 token 的网页也一样挡：配对密钥同样不会从网页里漏出去
+	if _, status := dial(t, url, "", "https://evil.example"); status != http.StatusForbidden {
+		t.Fatalf("pairing attempt from a page: %d, want 403", status)
+	}
+	// 来源判断本身（知道端口默认值的等价写法）
+	checks := []struct {
+		origin, own string
+		ok          bool
+	}{
+		{"http://192.168.1.20", "http://192.168.1.20", true},
+		{"http://127.0.0.1:80", "http://localhost:80", false},
+		{"http://192.168.1.20:47800", "http://192.168.1.20:47800", true},
+		{"HTTP://192.168.1.20:47800", "http://192.168.1.20:47800", true},
+		{"ws://192.168.1.20:47800", "http://192.168.1.20:47800", true},
+		{"http://192.168.1.20:47801", "http://192.168.1.20:47800", false},
+		{"https://192.168.1.20:47800", "http://192.168.1.20:47800", false},
+		{"http://evil.example", "http://192.168.1.20:47800", false},
+		{"http://user@192.168.1.20:47800", "http://192.168.1.20:47800", false},
+		{"null", "http://192.168.1.20:47800", false},
+	}
+	for _, c := range checks {
+		if got := originAllowed(c.origin, c.own); got != c.ok {
+			t.Errorf("originAllowed(%q, %q) = %v, want %v", c.origin, c.own, got, c.ok)
+		}
+	}
+}
+
+// TestPWAServedFromOwnOrigin：PWA 就在控制服务自己的 HTTP 来源上：同源页面拿到的 Origin 是指向自己的
+// WebSocket 握手唯一放行的来源（不用 "*"）；静态文件里没有任何口令，垃圾路径 404。
+func TestPWAServedFromOwnOrigin(t *testing.T) {
+	s, _ := newTestService(t, true)
+	url := startService(t, s)
+	get := func(path string) (*http.Response, string) {
+		t.Helper()
+		resp, err := http.Get("http://" + url + path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		return resp, string(b)
+	}
+	resp, index := get("/")
+	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") {
+		t.Fatalf("index: %d %q", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+	for _, want := range []string{"protocol.js", "app.js", "manifest.webmanifest"} {
+		if !strings.Contains(index, want) {
+			t.Fatalf("index does not load %s", want)
+		}
+	}
+	if strings.Contains(index, "serviceWorker") || strings.Contains(index, "nomi-phone://pair#") {
+		t.Fatal("index should not register a service worker or embed a pairing link")
+	}
+	for path, ctype := range map[string]string{
+		"/protocol.js":          "text/javascript",
+		"/app.js":               "text/javascript",
+		"/styles.css":           "text/css",
+		"/manifest.webmanifest": "application/manifest+json",
+		"/icon.svg":             "image/svg+xml",
+	} {
+		resp, body := get(path)
+		if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), ctype) || body == "" {
+			t.Fatalf("%s: %d %q", path, resp.StatusCode, resp.Header.Get("Content-Type"))
+		}
+		if resp.Header.Get("Etag") == "" {
+			t.Fatalf("%s: no ETag", path)
+		}
+	}
+	if _, js := get("/protocol.js"); !strings.Contains(js, "mobilecp.v1") {
+		t.Fatal("protocol client does not speak mobilecp.v1")
+	}
+	// 测试文件不在嵌入的界面里：单元测试在 pwa/ 之外（pwa_protocol.test.mjs），
+	// 即使有人把它放回 pwa/，pwaFile 也不会让它被服务出去。
+	for _, path := range []string{
+		"/../go.mod", "/pwa", "/nope.js", "/.env", "//etc/passwd",
+		"/protocol.test.mjs", "/pwa_protocol.test.mjs", "/pwa/protocol.test.mjs",
+		"/app.test.mjs", "/protocol.js.map",
+	} {
+		if resp, _ := get(path); resp.StatusCode != http.StatusNotFound {
+			t.Errorf("GET %s: %d, want 404", path, resp.StatusCode)
+		}
+	}
+	for name := range pwaFiles() {
+		if strings.HasSuffix(name, ".test.mjs") || strings.HasSuffix(name, ".test.js") || strings.HasSuffix(name, ".map") {
+			t.Errorf("pwaFiles serves a test / source map file: %s", name)
+		}
+	}
+	// 页面只连自己的来源：CSP 的 connect-src 只有 'self'，不放 http: / ws: 这类通配
+	for _, path := range []string{"/", "/protocol.js"} {
+		resp, _ := get(path)
+		csp := resp.Header.Get("Content-Security-Policy")
+		if !strings.Contains(csp, "connect-src 'self';") {
+			t.Fatalf("%s CSP: %q", path, csp)
+		}
+		if strings.Contains(csp, "ws:") || strings.Contains(csp, "http:") {
+			t.Fatalf("%s CSP allows more than its own origin: %q", path, csp)
+		}
+	}
+	if resp, _ := get("/%2e%2e/go.mod"); resp.StatusCode == http.StatusOK {
+		t.Fatal("path traversal served a file")
+	}
+	// 非 GET：405（只读界面）
+	resp, err := http.Post("http://"+url+"/", "text/plain", strings.NewReader("x"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("POST: %d", resp.StatusCode)
+	}
+	// Host 不是自己：401（与 WebSocket 同一规则）
+	req, _ := http.NewRequest(http.MethodGet, "http://"+url+"/", nil)
+	req.Host = "evil.example"
+	rr := httptest.NewRecorder()
+	s.serve(rr, req)
+	if rr.Code != http.StatusUnauthorized {
+		t.Fatalf("evil Host GET: %d", rr.Code)
+	}
+	// 从 PWA 自己的来源连回来：101；再从别人的网页连：403
+	out := pair(t, url, decodeSecret(t, s))
+	if _, status := dial(t, url, out.Token, "http://"+url); status != http.StatusSwitchingProtocols {
+		t.Fatalf("own-origin dial: %d, want 101", status)
+	}
+	if _, status := dial(t, url, out.Token, "http://192.168.1.20:47800"); status != http.StatusForbidden {
+		t.Fatalf("foreign-origin dial: %d, want 403", status)
+	}
+}
+
+// TestPWALoopbackOnlyWhenSwitchOff：开关关着时，同一个 HTTP 服务（包括 PWA）只听回环。
+func TestPWALoopbackOnlyWhenSwitchOff(t *testing.T) {
+	s, _ := newTestService(t, false)
+	url := startService(t, s)
+	if !strings.HasPrefix(s.Addr(), "127.0.0.1:") {
+		t.Fatalf("off bind %q", s.Addr())
+	}
 	resp, err := http.Get("http://" + url + "/")
 	if err != nil {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("plain GET: %d", resp.StatusCode)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("PWA on loopback: %d", resp.StatusCode)
 	}
 }
 

@@ -151,10 +151,12 @@ Agents 自带的沙箱（如 Codex 的 Seatbelt）照常生效；这一层只解
 
 - **绑定**：只由 `userData/settings.json` 的 `mobileCp.allowPhone` 决定（缺省或不是布尔值 = 关，`SettingsStore`）。关：听 `127.0.0.1`（本机仍可用已有设备 token；`pair` 回 `FORBIDDEN`）；开：听 `0.0.0.0`（tcp4，不额外覆盖 IPv6），改开关不用重启，`SetAllowPhone` 立即重新绑定。
   不存在「不听回环只听局域网又不认证」或「URL 当密码」的形态。
-- **认证**：升级前挡掉没有子协议 `mobilecp.v1`、带非空浏览器 `Origin`（`403`）或 token 不对的连接；`Host` 头也要校验。唯一允许认证前调用的是 `pair`，
+- **认证**：升级前挡掉没有子协议 `mobilecp.v1`、`Origin` 不对（`403`）或 token 不对的连接；`Host` 头也要校验（必须是 IP 字面量或 `localhost`，挡 DNS 重绑定）。唯一允许认证前调用的是 `pair`，
   它只认一次性配对密钥（`pairing.go`：16 字节随机、`PairingTTL` 5 分钟、内存里只存 SHA-256、用掉即作废，重新生成让旧的失效）；
-  之后每次连接都带设备 token（`devices.authenticate`）。**Origin 空白名单**：以后加证明它是自家 PWA 的页面时，允许列表只能是控制服务自己的来源，
-  **不能是 `*`**；现在的 `OriginPatterns: ["*"]` 只因为前面已经把带 `Origin` 的请求全拒了。
+  之后每次连接都带设备 token（`devices.authenticate`）。
+- **`Origin` 只放行控制服务自己的来源**（`service.go` 的 `ownOrigin` / `originAllowed`）：PWA 由控制服务同一端口提供，从它发起的 WebSocket 带的 `Origin` 就是 `http://` + 本服务的 `Host`；
+  只有和它完全相同（协议 + 主机 + 端口）的才放行，别的网页（不同主机 / 端口、`null`、带认证信息的 URL）都 `403`。空 `Origin` 仍是原生客户端、命令行与测试的路径。
+  **永远不用 `OriginPatterns: ["*"]`**：库收到的就是这一个自己的来源。CSP 的 `connect-src` 也只有 `'self'`（`pwa.go`）；测试文件不在嵌入的静态目录里，`*.test.mjs` 不会被服务出去。
 - **落盘**：设备元信息（id、名称、创建 / 最后出现时间）加 token 与配对密钥的 SHA-256 指纹，在 `userData/mobile-control/devices.json`（0600，没有明文）；
   token 明文只在 go-keyring 的 `hostports.GoProductName` 服务下，按设备 id 一条（`mobile-control-device:<id>`），认证时两处都比对。钥匙串写不进去就不发凭据，
   不降级成明文；撤销设备删钥匙串条目与元信息。

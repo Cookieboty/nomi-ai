@@ -1,0 +1,574 @@
+// app.js — 手机页面的界面（DOM）。协议全在 protocol.js 里；这里只把状态画出来。
+//
+// 原则：
+//   - 电脑是会话的真相源，这里是第二块屏幕（会话列表 + 转录 + 发一句话 + 批准 / 拒绝 + 撤设备）；
+//     没有文件树、没有终端、没有编辑器。
+//   - 连不上时只显示缓存的历史、禁用发送、明确写「未连接」；不把上次看到的 running / 半截回答
+//     当成「还在跑 / 还在流」。
+//   - 配对链接是口令：不写日志、不进错误信息、不放进 URL 以外的任何地方（拿完就清掉地址栏里的它）。
+import { PhoneClient, RpcError, STORAGE_KEY, parsePairLink, displayedStatus } from './protocol.js';
+
+const $ = (id) => document.getElementById(id);
+const els = {
+  back: $('back'),
+  menu: $('menu'),
+  title: $('title'),
+  subtitle: $('subtitle'),
+  banner: $('banner'),
+  pair: $('view-pair'),
+  pairForm: $('pair-form'),
+  pairInput: $('pair-input'),
+  pairError: $('pair-error'),
+  pairLink: $('pair-link'),
+  list: $('view-list'),
+  listEmpty: $('list-empty'),
+  sessions: $('sessions'),
+  session: $('view-session'),
+  transcript: $('transcript'),
+  approvals: $('approvals'),
+  compose: $('compose'),
+  composeText: $('compose-text'),
+  send: $('send'),
+  cancel: $('cancel'),
+  devices: $('view-devices'),
+  devicesList: $('devices'),
+  devicesEmpty: $('devices-empty'),
+  devicesError: $('devices-error'),
+  forget: $('forget'),
+  repair: $('repair'),
+};
+
+// 只存设备 token 与连接信息（STORAGE_KEY）、界面缓存（nomi.mobilecp.cache）。
+// 供应商 API Key、CLI 令牌本来就不在这条协议上，这里也没有它们的位置。
+const store = {
+  get: (k) => localStorage.getItem(k),
+  set: (k, v) => localStorage.setItem(k, v),
+  remove: (k) => localStorage.removeItem(k),
+  cacheGet: (k) => localStorage.getItem(CACHE_PREFIX + k),
+  cacheSet: (k, v) => localStorage.setItem(CACHE_PREFIX + k, v),
+  cacheRemove: (k) => localStorage.removeItem(CACHE_PREFIX + k),
+};
+const CACHE_PREFIX = 'nomi.mobilecp.cache.';
+
+const client = new PhoneClient({ store, name: deviceName() });
+const ui = {
+  view: 'pair', // pair | list | session | devices
+  sessionId: null,
+  lastState: null,
+  scrollAtBottom: true,
+};
+
+function deviceName() {
+  const ua = navigator.userAgent || '';
+  if (/iPhone/.test(ua)) return 'iPhone';
+  if (/iPad/.test(ua)) return 'iPad';
+  if (/Android/.test(ua)) return 'Android 手机';
+  return '浏览器';
+}
+
+// ---- 视图 ----
+function show(view) {
+  ui.view = view;
+  for (const v of ['pair', 'list', 'session', 'devices']) els[v].hidden = view !== v;
+  els.back.hidden = view === 'pair';
+  els.menu.hidden = view === 'pair';
+}
+
+function setBanner(kind, text) {
+  if (!text) {
+    els.banner.hidden = true;
+    els.banner.textContent = '';
+    return;
+  }
+  els.banner.hidden = false;
+  els.banner.className = `banner ${kind}`;
+  els.banner.textContent = text;
+}
+
+function connectedTitle() {
+  const c = client.conn;
+  if (!c) return '未配对';
+  return c.hostname || c.host;
+}
+
+const STATUS_TEXT = {
+  idle: '空闲',
+  running: '在跑',
+  waitingApproval: '等你批准',
+  error: '出错',
+};
+
+function renderHead(state) {
+  const site = state.site;
+  els.title.textContent =
+    ui.view === 'session' ? ui.sessionId || 'Nomi' : ui.view === 'devices' ? '设备与连接' : 'Nomi';
+  if (ui.view === 'session') {
+    const st = client.streams.get(ui.sessionId);
+    const sum = st && st.summary;
+    if (sum && sum.title) els.title.textContent = sum.title;
+  }
+  let sub;
+  if (site === 'ready') sub = `已连接 · ${connectedTitle()}`;
+  else if (site === 'connecting') sub = '正在连接…';
+  else if (site === 'unreachable') sub = `未连接 · ${connectedTitle()}`;
+  else if (site === 'unpaired' || site === 'revoked') sub = '未配对';
+  else sub = '';
+  const st = ui.view === 'session' ? client.streams.get(ui.sessionId) : null;
+  if (st && st.summary && site === 'ready') {
+    const s = displayedStatus(st.summary, { online: client.online, live: client.isLive(st.id) });
+    sub += ` · ${STATUS_TEXT[s] || s}`;
+  }
+  els.subtitle.textContent = sub;
+
+  if (site === 'unreachable') {
+    const now = ui.view === 'session' || ui.view === 'list';
+    setBanner(
+      'offline',
+      now
+        ? '未连接到电脑：以下是上次看到的内容（只读）。电脑上的会话可能已经继续了。'
+        : '未连接到电脑。',
+    );
+  } else if (site === 'connecting') {
+    setBanner('offline', '正在连接电脑…');
+  } else {
+    setBanner('', '');
+  }
+}
+
+function relTime(ms) {
+  if (!ms) return '';
+  const d = Date.now() - ms;
+  if (d < 60000) return '刚刚';
+  if (d < 3600000) return `${Math.floor(d / 60000)} 分钟前`;
+  if (d < 86400000) return `${Math.floor(d / 3600000)} 小时前`;
+  return new Date(ms).toLocaleDateString();
+}
+
+function renderList() {
+  const online = client.online;
+  const list = online ? client.sessions : client.cachedSessions();
+  els.listEmpty.hidden = list.length > 0;
+  els.listEmpty.textContent = online ? '电脑上还没有会话。' : '未连接，也没有缓存过会话。';
+  els.sessions.replaceChildren(
+    ...list.map((s) => {
+      const li = document.createElement('li');
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'entry';
+      btn.addEventListener('click', () => openSession(s.id));
+      const t = document.createElement('span');
+      t.className = 't';
+      t.textContent = s.title || s.id;
+      const m = document.createElement('span');
+      m.className = 'm';
+      const status = displayedStatus(s, { online, live: client.isLive(s.id) });
+      if (status) {
+        const b = document.createElement('span');
+        b.className = `badge ${status}`;
+        b.textContent = STATUS_TEXT[status] || status;
+        m.append(b);
+      } else if (!online) {
+        const b = document.createElement('span');
+        b.className = 'badge stale';
+        b.textContent = '上次看到';
+        m.append(b);
+      }
+      if (s.backend) m.append(s.backend);
+      if (s.updatedAt) m.append(relTime(s.updatedAt));
+      btn.append(t, m);
+      li.append(btn);
+      return li;
+    }),
+  );
+}
+
+function renderSession() {
+  const id = ui.sessionId;
+  if (!id) return;
+  const st = client.streams.get(id);
+  const cached = st ? null : client.cachedTranscript(id);
+  const messages = st
+    ? st.messages
+    : cached.messages.map((m) =>
+        m.partial && !client.online ? Object.assign({}, m, { _stopped: true }) : m,
+      );
+  const approvals = st ? st.approvals : cached.approvals;
+  const online = client.online;
+
+  const prevScroll = els.transcript.scrollTop;
+  els.transcript.replaceChildren(
+    ...messages.map((m) => {
+      const li = document.createElement('li');
+      const role = m.role === 'user' ? 'user' : m.role === 'assistant' ? 'assistant' : 'system';
+      li.className = `msg ${role}`;
+      if (m._stopped) li.classList.add('stopped');
+      const span = document.createElement('span');
+      span.textContent = m.text || '';
+      li.append(span);
+      if (m.images) li.append(`\n[${m.images} 张图片]`);
+      return li;
+    }),
+  );
+  if (ui.scrollAtBottom) els.transcript.scrollTop = els.transcript.scrollHeight;
+  else els.transcript.scrollTop = prevScroll;
+
+  els.approvals.replaceChildren(
+    ...(online ? approvals : []).map((a) => {
+      const box = document.createElement('div');
+      box.className = 'approval';
+      const head = document.createElement('strong');
+      head.textContent =
+        a.kind === 'plan' ? '批准这份计划？' : `允许运行 ${a.toolName || '工具'}？`;
+      const pre = document.createElement('pre');
+      pre.textContent = a.summary || '';
+      const row = document.createElement('div');
+      row.className = 'row';
+      const reject = document.createElement('button');
+      reject.type = 'button';
+      reject.textContent = '拒绝';
+      reject.addEventListener('click', () => decide(id, a.id, false));
+      const allow = document.createElement('button');
+      allow.type = 'button';
+      allow.className = 'primary';
+      allow.textContent = '允许';
+      allow.addEventListener('click', () => decide(id, a.id, true));
+      row.append(reject, allow);
+      box.append(head, pre, row);
+      return box;
+    }),
+  );
+
+  const composing = online && !!st && st.active;
+  els.compose.classList.toggle('offline', !composing);
+  els.composeText.disabled = !composing;
+  els.send.disabled = !composing;
+  els.composeText.placeholder = composing
+    ? '发一句话…'
+    : online
+      ? '这条会话的连接正在重连…'
+      : '未连接到电脑，暂时不能发送';
+  const status =
+    st && st.summary ? displayedStatus(st.summary, { online, live: client.isLive(id) }) : '';
+  els.cancel.hidden = !composing || status !== 'running';
+}
+
+function renderDevices() {
+  const online = client.online;
+  const list = online ? client.devices : [];
+  els.devicesEmpty.hidden = list.length > 0;
+  els.devicesEmpty.textContent = online ? '还没有配对的手机。' : '未连接到电脑。';
+  els.devicesList.replaceChildren(
+    ...list.map((d) => {
+      const li = document.createElement('li');
+      const row = document.createElement('div');
+      row.className = 'entry';
+      const t = document.createElement('span');
+      t.className = 't';
+      t.textContent =
+        d.self || (client.conn && d.id === client.conn.deviceId) ? `${d.name}（这台）` : d.name;
+      const m = document.createElement('span');
+      m.className = 'm';
+      m.append(d.lastSeenAt ? `上次连接 ${relTime(d.lastSeenAt)}` : '从未连接');
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'danger';
+      btn.textContent = '撤销';
+      btn.addEventListener('click', () => revoke(d));
+      row.append(t, m, btn);
+      li.append(row);
+      return li;
+    }),
+  );
+}
+
+function render(state) {
+  ui.lastState = state;
+  if (state.site === 'unpaired' || state.site === 'revoked') {
+    if (ui.view !== 'pair') show('pair');
+    els.pairError.hidden = true;
+    if (state.site === 'revoked') {
+      els.pairError.hidden = false;
+      els.pairError.textContent = '这台手机已被撤销，请重新配对。';
+    }
+  } else if (ui.view === 'pair' && state.site !== 'loading') {
+    show('list');
+  }
+  renderHead(state);
+  if (ui.view === 'list') renderList();
+  if (ui.view === 'session') renderSession();
+  if (ui.view === 'devices') renderDevices();
+}
+
+// ---- 会话 ----
+async function openSession(id) {
+  ui.sessionId = id;
+  ui.scrollAtBottom = true;
+  show('session');
+  renderHead(ui.lastState || client.state);
+  renderSession();
+  if (!client.online) return;
+  try {
+    await client.openStream(id);
+  } catch (e) {
+    noteError(e);
+  }
+  renderSession();
+}
+
+async function decide(id, approvalId, allow) {
+  try {
+    await client.streams.get(id).c.request(allow ? 'sessions.approve' : 'sessions.reject', {
+      sessionId: id,
+      approvalId,
+    });
+  } catch (e) {
+    noteError(e);
+  }
+}
+
+async function revoke(d) {
+  const self = client.conn && d.id === client.conn.deviceId;
+  if (!window.confirm(self ? '撤销这台手机？之后需要重新配对。' : `撤销「${d.name}」？`)) return;
+  try {
+    await client.revokeDevice(d.id);
+    if (self) return; // forget() 已经切回配对页
+  } catch (e) {
+    els.devicesError.hidden = false;
+    els.devicesError.textContent = e && e.message ? e.message : '撤销失败';
+  }
+}
+
+function noteError(e) {
+  if (!(e instanceof RpcError)) return;
+  if (e.code === 'DISCONNECTED' || e.code === 'UNREACHABLE' || e.code === 'CLOSED') {
+    setBanner('offline', '与电脑的连接断开了：以下是上次看到的内容（只读），不会自动重试。');
+    return;
+  }
+  setBanner('error', e.message || e.code);
+}
+
+// ---- 配对 ----
+let pairing = null;
+
+async function tryPairFromLocation() {
+  if (!pairing) return false;
+  const res = await client.pair(pairing, { onOwnOrigin: location.origin === pairing.origin });
+  if (res.redirect) {
+    try {
+      sessionStorage.setItem('nomi.pair.redirect', location.href);
+    } catch {
+      /* 无痕模式 */
+    }
+    location.replace(pairing.origin + '/');
+    return true;
+  }
+  history.replaceState(null, '', '/'); // 地址栏里不留口令
+  await boot();
+  return true;
+}
+
+function handleLocation() {
+  let parsed;
+  try {
+    parsed = parsePairLink(location.href);
+  } catch {
+    els.pairError.hidden = false;
+    els.pairError.textContent = '配对链接不完整或已损坏，请在电脑上重新生成。';
+    return;
+  }
+  if (!parsed) return;
+  // 只留下服务端能看到的路径：配对数据在 # 之后（或在 ?pair= 里时只给这一段）
+  const clean = parsed.origin + '/';
+  if (location.href.startsWith(parsed.origin)) history.replaceState(null, '', '/');
+  else history.replaceState(null, '', clean);
+  pairing = parsed;
+  if (location.origin === parsed.origin) {
+    tryPairFromLocation().catch((e) => {
+      els.pairError.hidden = false;
+      els.pairError.textContent = e && e.message ? e.message : '配对失败';
+      show('pair');
+    });
+  } else {
+    els.pairLink.hidden = false;
+    els.pairLink.textContent = `在 ${parsed.origin} 上打开并配对`;
+  }
+}
+
+// ---- 启动 / 重连 ----
+async function boot() {
+  if (!client.load()) {
+    client.emit({ site: 'unpaired', reason: 'unpaired' });
+    return;
+  }
+  try {
+    await client.connect();
+  } catch {
+    return; // state 已经反映「连不上」
+  }
+  await refreshAll();
+}
+
+async function refreshAll() {
+  try {
+    await Promise.all([client.refreshSessions(), client.listDevices()]);
+  } catch (e) {
+    if (e instanceof RpcError && (e.code === 'DISCONNECTED' || e.code === 'UNREACHABLE')) {
+      client.emit({ site: 'unreachable', reason: 'unreachable' });
+    }
+  }
+}
+
+client.on((state) => {
+  render(state);
+  if (state.site === 'ready') {
+    // 后台切回来时重连成功：会话连接自己会 recover（见 openStream 的重连），列表刷一下
+    if (state !== ui.lastState && ui.view === 'list') client.refreshSessions().catch(() => {});
+  }
+});
+
+// 网络 / 可见性是从浏览器手里抢回来的信息：断开就立刻离线，回来就重连。
+window.addEventListener('offline', () => client.emit({ site: 'unreachable', reason: 'offline' }));
+window.addEventListener('online', () => {
+  if (client.conn && !client.online) boot();
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && client.conn && !client.online) boot();
+});
+
+// ---- 事件绑定 ----
+els.pairForm.addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  els.pairError.hidden = true;
+  let parsed;
+  try {
+    parsed = parsePairLink(els.pairInput.value.trim());
+  } catch {
+    parsed = null;
+  }
+  els.pairInput.value = '';
+  if (!parsed) {
+    els.pairError.hidden = false;
+    els.pairError.textContent = '这不是一条有效的配对链接（以 nomi-phone://pair# 开头）。';
+    return;
+  }
+  pairing = parsed;
+  try {
+    if (location.origin === parsed.origin) {
+      await tryPairFromLocation();
+    } else {
+      try {
+        sessionStorage.setItem('nomi.pair.redirect', els.pairInput.value);
+      } catch {
+        /* 无痕模式 */
+      }
+      location.href = parsed.origin + '/';
+    }
+  } catch (e) {
+    els.pairError.hidden = false;
+    els.pairError.textContent = e && e.message ? e.message : '配对失败';
+  }
+});
+
+els.pairLink.addEventListener('click', () => {
+  if (pairing) location.href = pairing.origin + '/';
+});
+
+els.back.addEventListener('click', () => {
+  if (ui.view === 'session') client.closeStream(ui.sessionId);
+  if (ui.view === 'devices') {
+    show('list');
+    renderList();
+  } else {
+    show('list');
+    renderList();
+  }
+  renderHead(ui.lastState || client.state);
+});
+
+els.menu.addEventListener('click', async () => {
+  show('devices');
+  els.devicesError.hidden = true;
+  renderHead(ui.lastState || client.state);
+  renderDevices();
+  if (client.online) {
+    try {
+      await client.listDevices();
+      renderDevices();
+    } catch {
+      /* 保持缓存 / 空列表 */
+    }
+  }
+});
+
+els.transcript.addEventListener('scroll', () => {
+  const el = els.transcript;
+  ui.scrollAtBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+});
+
+els.compose.addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const st = client.streams.get(ui.sessionId);
+  const text = els.composeText.value.trim();
+  if (!st || !text || !client.online) return;
+  els.send.disabled = true;
+  try {
+    await st.c.request('sessions.send', { sessionId: ui.sessionId, text });
+    els.composeText.value = '';
+  } catch (e) {
+    noteError(e);
+  } finally {
+    renderSession();
+  }
+});
+
+els.composeText.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing) {
+    ev.preventDefault();
+    els.compose.requestSubmit();
+  }
+});
+
+els.cancel.addEventListener('click', async () => {
+  const st = client.streams.get(ui.sessionId);
+  if (!st || !client.online) return;
+  els.cancel.disabled = true;
+  try {
+    await st.c.request('sessions.cancel', { sessionId: ui.sessionId });
+  } catch (e) {
+    noteError(e);
+  } finally {
+    els.cancel.disabled = false;
+    renderSession();
+  }
+});
+
+els.repair.addEventListener('click', () => {
+  show('pair');
+  renderHead(ui.lastState || client.state);
+});
+
+els.forget.addEventListener('click', () => {
+  if (
+    !window.confirm(
+      '在这台手机上断开并清除保存的凭据？电脑上的配对记录仍然存在，可以再从电脑上撤销。',
+    )
+  )
+    return;
+  for (const k of Object.keys(localStorage)) {
+    if (k === STORAGE_KEY || k.startsWith(CACHE_PREFIX)) localStorage.removeItem(k);
+  }
+  client.forget('unpaired');
+  show('pair');
+});
+
+// ---- 开跑 ----
+handleLocation();
+if (!pairing || location.origin !== pairing.origin) {
+  boot();
+} else {
+  tryPairFromLocation().catch((e) => {
+    els.pairError.hidden = false;
+    els.pairError.textContent = e && e.message ? e.message : '配对失败';
+    show('pair');
+  });
+}

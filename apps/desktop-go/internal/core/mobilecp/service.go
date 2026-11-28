@@ -6,9 +6,11 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -290,9 +292,32 @@ func (s *Service) Port() int {
 	return s.port
 }
 
-// serve：每个连接都要认证——要么是配对（唯一允许在认证前调用的方法），要么带设备 token。
-// 升级前就挡掉：没有子协议（浏览器的简单跨站请求带不了）、Origin 是网页、token 不对。
+// serve：同一个 HTTP 服务上两种请求——
+//   - 普通的 GET：就是 PWA 本身（只是界面，没有口令；见 pwa.go）；
+//   - WebSocket 升级：每个连接都要认证——要么是配对（唯一允许在认证前调用的方法），要么带设备 token。
 func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
+	if !isUpgrade(r) {
+		s.servePWA(w, r)
+		return
+	}
+	s.serveWS(w, r)
+}
+
+func isUpgrade(r *http.Request) bool {
+	if r.Header.Get("Sec-WebSocket-Key") != "" || r.Header.Get("Sec-WebSocket-Version") != "" {
+		return true
+	}
+	for _, v := range splitList(r.Header.Get("Connection")) {
+		if strings.EqualFold(v, "upgrade") {
+			return true
+		}
+	}
+	return false
+}
+
+// serveWS：升级前就挡掉：Host 不是自己、没有子协议（浏览器的简单跨站请求带不了）、
+// Origin 不是控制服务自己的来源、token 不对。
+func (s *Service) serveWS(w http.ResponseWriter, r *http.Request) {
 	if !s.hostsHeaderOK(r) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
@@ -313,10 +338,18 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	// 网页永远拿不到设备凭据与配对密钥；浏览器直连只会被挡（PWA 走原生 / 配对流程，见设计稿）
-	if r.Header.Get("Origin") != "" {
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return
+	// 来源白名单：空 Origin = 原生客户端（浏览器总会带 Origin）；非空只放行控制服务自己的来源
+	// （从本服务提供的 PWA 页面连回来），别的网页一律 403。见 originAllowed。
+	opts := &websocket.AcceptOptions{Subprotocols: []string{Protocol}, CompressionMode: websocket.CompressionDisabled}
+	if origin := r.Header.Get("Origin"); origin != "" {
+		own, ok := s.ownOrigin(r)
+		if !ok || !originAllowed(origin, own) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		// 预检已经放行了，给库的是同一个来源（不是 "*"）：OriginPatterns 只认主机部分，
+		// 所以这里带协议一起比（coder/websocket 对含 "://" 的条目按 scheme://host 匹配）。
+		opts.OriginPatterns = []string{own}
 	}
 	var dev *Device
 	if token != "" {
@@ -332,15 +365,13 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
 	s.mu.Lock()
 	s.conns[c] = struct{}{}
 	s.mu.Unlock()
-	c.ws, _ = websocket.Accept(w, r, &websocket.AcceptOptions{
-		Subprotocols:   []string{Protocol},
-		OriginPatterns: []string{"*"}, // 真正的来源校验见上：没有 Origin，且必须带子协议
-	})
-	if c.ws == nil {
+	ws, err := websocket.Accept(w, r, opts)
+	if err != nil {
 		c.cancel()
 		s.forget(c)
 		return
 	}
+	c.ws = ws
 	defer func() {
 		c.cancel()
 		s.forget(c)
@@ -367,6 +398,67 @@ func (s *Service) hostsHeaderOK(r *http.Request) bool {
 		return true
 	}
 	return net.ParseIP(host) != nil
+}
+
+// ownOrigin：这个请求自己的来源，「http://」+ 已经过了 hostsHeaderOK 的 Host（原样，含端口）。
+// 控制服务只有明文 HTTP（同局域网的手机直接打开，证书 / 加密不在这一版里），所以协议固定 http。
+func (s *Service) ownOrigin(r *http.Request) (string, bool) {
+	if !s.hostsHeaderOK(r) || r.Host == "" {
+		return "", false
+	}
+	return "http://" + r.Host, true
+}
+
+// originAllowed：Origin 必须与控制服务自己的来源完全相同（协议 + 主机名 + 端口）：
+//   - https://…、别的端口 / 主机、"null"（沙箱 / file: 页面的 Origin）、带路径的都算不同来源；
+//   - 主机名大小写不敏感、省略默认端口（http://192.168.1.20），WebSocket 拨号时浏览器也可能
+//     把 http 来源写成 ws://，这两种也按同源处理。
+//
+// 随机网站即便偷到了设备 token，发过来的 Origin 也是它自己的域名，在这里被挡。
+func originAllowed(origin, own string) bool {
+	o, err := url.Parse(origin)
+	if err != nil || o.Host == "" || o.User != nil || o.Path != "" || o.RawQuery != "" || o.Fragment != "" {
+		return false
+	}
+	n, err := url.Parse(own)
+	if err != nil || n.Host == "" {
+		return false
+	}
+	os, ns := strings.ToLower(o.Scheme), strings.ToLower(n.Scheme)
+	if os != ns && !(ns == "http" && os == "ws") {
+		return false
+	}
+	return sameHostPort(o, n)
+}
+
+func sameHostPort(a, b *url.URL) bool {
+	ha, pa := hostAndPort(a)
+	hb, pb := hostAndPort(b)
+	if ha == "" || ha != hb {
+		return false
+	}
+	if pa == "" {
+		pa = defaultPort(a.Scheme)
+	}
+	if pb == "" {
+		pb = defaultPort(b.Scheme)
+	}
+	return pa != "" && pa == pb
+}
+
+func hostAndPort(u *url.URL) (string, string) {
+	host := strings.ToLower(trimBrackets(u.Hostname())) // IPv6 字面量统一成不带方括号的形式
+	return host, u.Port()
+}
+
+func defaultPort(scheme string) string {
+	switch strings.ToLower(scheme) {
+	case "http", "ws":
+		return "80"
+	case "https", "wss":
+		return "443"
+	}
+	return ""
 }
 
 // closeConns：断开所有连接（撤销设备、关闭开关时）
