@@ -7,7 +7,7 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
-	<string>Nomi Mobile</string>
+	<string>Nomi</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
@@ -66,5 +66,26 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>NSCameraUsageDescription</key>
+	<string>Scan the pairing QR code shown on your computer. 扫描电脑上显示的配对二维码。</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Connect to your paired computer on this network. 连接同一网络里已配对的电脑。</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_nomimobilecp._tcp</string>
+	</array>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>pairing</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>nomi-phone</string>
+			</array>
+		</dict>
+	</array>
+	<key>FlutterDeepLinkingEnabled</key>
+	<false/>
 </dict>
 </plist>
