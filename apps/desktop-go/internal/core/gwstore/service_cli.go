@@ -181,10 +181,15 @@ var tabReadyTimeout time.Duration
 // config.yaml）里都是标签令牌，网关据此认出标签（tabId / generation / effort），标签关闭或换代时令牌随之作废（#301）。
 // 生成失败时撤销这次登记，不留绑定。
 func (s *Service) CliLaunchForTab(kind, tabID, model, effort string, longContext *bool) (*TabLaunch, error) {
-	if s.Endpoint(kind) == nil {
+	// 先看有没有这个客户端的令牌，再等网关就绪，最后取地址：端口由系统分配时（port=0）网关进入 running
+	// 之前拿不到地址，先取地址会在启动中途直接判为「未就绪」，不等就失败
+	if token, ok := s.Store.View().ClientToken(kind); !ok || token == "" {
 		return nil, nil
 	}
 	if !s.rt.proc.WhenReady(tabReadyTimeout) {
+		return nil, nil
+	}
+	if s.Endpoint(kind) == nil {
 		return nil, nil
 	}
 	mo := s.EffectiveClientModels(kind, model)
