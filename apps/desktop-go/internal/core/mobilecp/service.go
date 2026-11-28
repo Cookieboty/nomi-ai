@@ -170,7 +170,12 @@ func (s *Service) SetAllowPhone(allow bool) error {
 		if !allow {
 			s.closeConns()
 		}
-		s.pairing.cancel() // 开关变了，进行中的配对链接作废
+		// 开关变了，进行中的配对链接作废（只有真的有一份时才推事件：重新打开开关时
+		// 让 UI 先看到监听地址，而不是先收到一次「配对关了」）
+		if s.pairing.active(s.now()) > 0 {
+			s.pairing.cancel()
+			s.changed()
+		}
 		if err := s.bind(allow); err != nil {
 			// 绑不上（比如没有局域网地址）也保留开关：下次对局域网可见的地址出现时要能用
 			log.Printf("[mobilecp] rebind (allowPhone=%v) failed: %v", allow, err)
@@ -394,34 +399,42 @@ func (s *Service) closeDevice(id string) {
 
 // PairingLink：生成配对链接（5 分钟、一次性）。返回的 URL 与 JSON 都是口令：
 // 只交给设置页显示 / 编码成二维码，不写日志、不进诊断、不推送给订阅者。
+// 开关关着 / 没在监听时回 FORBIDDEN / UNAVAILABLE；成功或重新生成后推一次 changed()
+// （状态里只有 pairingOpen / pairingSecs，没有链接本身）。
 func (s *Service) PairingLink() (url, payload string, expiresIn time.Duration, err error) {
 	if !s.Enabled() {
-		return "", "", 0, errors.New("phone access is off")
+		return "", "", 0, errCode(CodeForbidden, "phone access is off")
 	}
-	if s.Port() == 0 {
-		return "", "", 0, errors.New("mobile control service is not running")
+	port := s.Port()
+	if port == 0 || s.Addr() == "" {
+		return "", "", 0, errCode(CodeUnavailable, "mobile control service is not running")
 	}
 	secret, exp := s.pairing.start(s.now)
-	p := PairPayload{Version: PairPayloadVersion, Host: s.preferredHost(), Port: s.Port(), Secret: secret, Hostname: Hostname()}
+	p := PairPayload{Version: PairPayloadVersion, Host: s.preferredHost(), Port: port, Secret: secret, Hostname: Hostname()}
 	payload = EncodePairPayload(p)
 	u := "nomi-phone://pair#" + payload
+	s.changed()
 	return u, payload, exp.Sub(s.now()), nil
 }
 
-// CancelPairing：作废进行中的配对链接
-func (s *Service) CancelPairing() { s.pairing.cancel() }
+// CancelPairing：作废进行中的配对链接（设置页「取消配对」），并推一次 changed()
+func (s *Service) CancelPairing() {
+	s.pairing.cancel()
+	s.changed()
+}
 
 // Devices：已配对的手机（不含任何 token）
 func (s *Service) Devices() []Device { return s.devices.list() }
 
-// RevokeDevice：撤销一台手机；它之后再用 token 连一律被拒
+// RevokeDevice：撤销一台手机；它之后再用 token 连一律被拒。不存在的设备回 NOT_FOUND
+// （与手机协议上的 devices.revoke 一致）。
 func (s *Service) RevokeDevice(id string) error {
 	ok, err := s.devices.revoke(id)
 	if err != nil {
 		return err
 	}
 	if !ok {
-		return errors.New("unknown device")
+		return errCode(CodeNotFound, "unknown device")
 	}
 	s.closeDevice(id)
 	s.changed()

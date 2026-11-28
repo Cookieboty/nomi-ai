@@ -3,7 +3,7 @@
  *
  * 本文件只属于 D2：过程、事件、业务错误码都在这里声明，`app/index.ts` 负责汇总。
  * 命名空间：theme、locale、startup、onboarding、providers、gateway、providerLink、usage、quality、updates、diagnostics、appIcon、
- * migration、conversations、chatWindow、browserWindow、sideTerminal（过程 / 事件名 `<命名空间>.<方法>`，驼峰，不用连字符）。
+ * migration、conversations、chatWindow、browserWindow、sideTerminal、mobileCp（过程 / 事件名 `<命名空间>.<方法>`，驼峰，不用连字符）。
  *
  * 旧面（迁入后由收尾批次删除）：
  * - `ai:theme:*`、`ai:locale:*`（packages/ui 的 theme.ts / i18n.ts）、`ai:startup:*`、`ai:onboarding:*`
@@ -34,6 +34,8 @@ const v = z.void();
 
 /** 原来只在对话窗口 preload（electronAPI.diagnostics / appIcon）里暴露 */
 const CHAT = ['chat'] as const;
+/** 设置页在对话窗口里；与 `computer.*` 一样带上 settings */
+const CHAT_AND_SETTINGS = ['chat', 'settings'] as const;
 
 export const shellProcedures = {
   ...managedConversationProcedures,
@@ -594,6 +596,45 @@ export const shellProcedures = {
     output: ST.SideTerminalSyncResult,
     surfaces: CHAT,
   },
+  // ---- mobileCp（手机控制面，docs/design/mobile-control-plane.md；设置 → 隐私与权限 → 手机）----
+  /** 开关、监听地址、进行中的配对还剩几秒、已配对的手机（不含任何口令） */
+  'mobileCp.state': {
+    kind: 'query',
+    input: v,
+    output: S.MobileCpState,
+    surfaces: CHAT_AND_SETTINGS,
+  },
+  /** 「允许手机连接」：打开 = 绑到局域网（每个连接都必须认证），关闭 = 只听回环并断开所有手机 */
+  'mobileCp.setAllowPhone': {
+    kind: 'mutation',
+    input: S.MobileCpSetAllowPhoneInput,
+    output: S.MobileCpState,
+    surfaces: CHAT_AND_SETTINGS,
+  },
+  /**
+   * 生成配对链接（一次性、5 分钟有效，重新生成会作废上一条）：链接按口令对待，只在结果里返回一次
+   * （连同二维码），视图用完即弃；开关关着或没在监听时返回明确错误
+   */
+  'mobileCp.pairingLink': {
+    kind: 'mutation',
+    input: v,
+    output: S.MobileCpPairingLink,
+    surfaces: CHAT_AND_SETTINGS,
+  },
+  /** 作废进行中的配对链接 */
+  'mobileCp.cancelPairing': {
+    kind: 'mutation',
+    input: v,
+    output: S.MobileCpState,
+    surfaces: CHAT_AND_SETTINGS,
+  },
+  /** 撤销一台手机：删元信息与钥匙串里的 token、断开它的连接；不存在的设备 NOT_FOUND */
+  'mobileCp.revokeDevice': {
+    kind: 'mutation',
+    input: S.MobileCpDeviceIdInput,
+    output: S.MobileCpState,
+    surfaces: CHAT_AND_SETTINGS,
+  },
 } as const satisfies ProcedureMap;
 
 export const shellEvents = {
@@ -632,6 +673,8 @@ export const shellEvents = {
   'sideTerminal.data': ST.SideTerminalData,
   /** 内置终端进程退出 */
   'sideTerminal.exit': ST.SideTerminalExit,
+  /** 手机控制面的状态变了（开关 / 监听 / 配对 / 设备）：整份状态，没有口令 */
+  'mobileCp.changed': S.MobileCpState,
 } as const satisfies EventMap;
 
 /** 只推给对话窗口的事件 */
@@ -645,6 +688,7 @@ export const shellEventSurfaces = {
   'browserWindow.closed': ['chat'],
   'sideTerminal.data': ['chat'],
   'sideTerminal.exit': ['chat'],
+  'mobileCp.changed': ['chat', 'settings'],
 } as const;
 
 /** 业务错误码（UPPER_SNAKE_CASE，不得与其他域重名）；处理函数用 `ctx.fail(code, message)` 抛出 */

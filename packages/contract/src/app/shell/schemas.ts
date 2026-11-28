@@ -566,6 +566,51 @@ export const DiagnosticsExportResult = loose({
   error: z.string().optional(),
 });
 
+// ---------------------------------------------------------------------------
+// mobileCp（手机控制面，docs/design/mobile-control-plane.md）
+// ---------------------------------------------------------------------------
+
+/** 配对过的手机：只有元信息，没有 token、没有指纹 */
+export const MobileCpDevice = loose({
+  id: z.string(),
+  name: z.string(),
+  /** 毫秒时间戳 */
+  createdAt: z.number(),
+  /** 毫秒时间戳（0 = 还没连过） */
+  lastSeenAt: z.number(),
+});
+
+/**
+ * 手机控制面的状态（= Go 内核 `mobilecp.State`，camelCase JSON）。
+ * 没有配对密钥、没有配对链接、没有设备 token、没有指纹：配对链接只在 `pairingLink` 的结果里出现一次。
+ */
+export const MobileCpState = loose({
+  /** 「允许手机连接」；关 = 只听 127.0.0.1，也没有任何可用方法 */
+  enabled: z.boolean(),
+  listening: z.boolean(),
+  /** 正在监听的地址（关着时是 127.0.0.1:<端口>；没在监听为空） */
+  address: z.string(),
+  /** 本机的局域网 IPv4（关着时为空） */
+  lanAddresses: z.array(z.string()),
+  /** 有进行中的配对链接 */
+  pairingOpen: z.boolean(),
+  /** 进行中的配对还剩几秒 */
+  pairingSecs: z.number(),
+  devices: z.array(MobileCpDevice),
+});
+export const MobileCpSetAllowPhoneInput = z.object({ allow: z.boolean() });
+export const MobileCpDeviceIdInput = z.object({ id: z.string().min(1).max(64) });
+/**
+ * 配对链接（口令）：只在这一次的结果里出现，不进 State、不进事件、不进日志。
+ * `qrDataUrl` 是链接编码成的 PNG / SVG data URL。
+ */
+export const MobileCpPairingLink = loose({
+  url: z.string(),
+  /** 有效期（秒） */
+  expiresIn: z.number(),
+  qrDataUrl: z.string().optional(),
+});
+
 export const IconVariant = z.enum(['ink', 'cream', 'sunset']);
 export const AppIconState = loose({
   variant: IconVariant,

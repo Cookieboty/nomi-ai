@@ -1,0 +1,584 @@
+package shellhandlers
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"image/png"
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/zalando/go-keyring"
+
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/mobilecp"
+)
+
+// 手机控制面的设置页过程（mobileCp.*）：临时 userData + 进程内钥匙串，假局域网地址（TEST-NET-2），
+// 经 Router 的会话按界面调用（surfaces 由契约声明，这里只挂 chat / settings 能调的那份判定）。
+
+const mobileCpTestLAN = "198.51.100.23"
+
+type mobileCpFixture struct {
+	t            *testing.T
+	r            *contract.Router
+	svc          *mobilecp.Service
+	settingsFile string
+	seq          int
+	sessions     map[string]*mobileCpCaller // 按界面：chat / settings / mascot……
+}
+
+// mobileCpCaller：一个「窗口」：一份会话 + 收到的帧。
+//
+// 帧只经 pump 一个 goroutine 从 frames 取走（call 与 readEvents 不争同一通道）：
+// 应答（res / err）按 id 交给对应用调用者，事件（mobileCp.changed）留在 events 里等 readEvents。
+// 事件不能丢：处理函数里同步推的事件（changed() 在 res 之前发）先于应答到达。
+type mobileCpCaller struct {
+	surface string
+	sess    *contract.Session
+	frames  chan contract.ServerFrame
+
+	// 由 pump 一个 goroutine 独占（call / readEvents 不碰 frames）
+	mu      sync.Mutex
+	waiters map[string]chan contract.ServerFrame
+	events  []map[string]any       // 已收到、还没被 readEvents 读走的事件（按线上 JSON）
+	errs    []contract.ServerFrame // 没有应答方（id 不对）的错误帧：交给路由给主 goroutine
+	// fix：手工拼的会话（TestMobileCpUnavailable）不影响生产函数，异常经 errs 交给测试
+	fix *mobileCpFixture
+}
+
+// pump：这个窗口唯一的读 frames 者（在拿到 sess 之前起，不会丢帧）。
+func (c *mobileCpCaller) pump() {
+	c.waiters = map[string]chan contract.ServerFrame{}
+	go func() {
+		for fr := range c.frames {
+			switch fr.T {
+			case "event":
+				if fr.Event != "mobileCp.changed" {
+					continue
+				}
+				c.mu.Lock()
+				c.events = append(c.events, frameJSON(c.fix.t, fr.Data))
+				c.mu.Unlock()
+			case "res", "err":
+				c.mu.Lock()
+				w := c.waiters[fr.ID]
+				delete(c.waiters, fr.ID)
+				if w == nil && fr.T == "err" {
+					c.errs = append(c.errs, fr)
+				}
+				c.mu.Unlock()
+				if w != nil {
+					w <- fr
+				}
+			}
+		}
+	}()
+}
+
+// frameJSON：事件数据按线上 JSON 读（State 结构体到了这里要再解一遍）。
+func frameJSON(t *testing.T, data any) map[string]any {
+	t.Helper()
+	b, err := json.Marshal(data)
+	if err != nil {
+		t.Fatalf("mobileCp.changed: %v", err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatalf("mobileCp.changed: %s", b)
+	}
+	return m
+}
+
+func newMobileCpFixture(t *testing.T, allow bool) *mobileCpFixture {
+	t.Helper()
+	keyring.MockInit()
+	dir := t.TempDir()
+	settingsFile := filepath.Join(dir, "settings.json")
+	// 开关与别的设置共用 settings.json：写回时别的键要原样保留
+	seed := `{"mascot":{"enabled":true},"mobileCp":{"allowPhone":false}}`
+	if allow {
+		seed = `{"mascot":{"enabled":true},"mobileCp":{"allowPhone":true}}`
+	}
+	if err := os.WriteFile(settingsFile, []byte(seed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := &mobileCpFixture{t: t, r: contract.NewRouter(), settingsFile: settingsFile, sessions: map[string]*mobileCpCaller{}}
+	f.svc = mobilecp.New(mobilecp.Options{
+		UserData:     dir,
+		SettingsFile: settingsFile,
+		LANAddresses: func() []string { return []string{mobileCpTestLAN} },
+	})
+	InstallMobileCp(f.r, func() *mobilecp.Service { return f.svc })
+	// Router 默认把 call 当 query（不发 res 帧）；按契约的 kind 声明，与生产过程表一致
+	for name := range f.r.Registered() {
+		f.r.Declare(name, "query", false)
+	}
+	for _, name := range []string{"mobileCp.setAllowPhone", "mobileCp.pairingLink", "mobileCp.cancelPairing", "mobileCp.revokeDevice"} {
+		f.r.Declare(name, "mutation", false)
+	}
+	// 契约里声明给 chat / settings；这里按契约的同一份清单限定（不必加载整份契约与生成代码）。
+	// Restrict 传的是同一个切片：表里每一项各有一份，限定一个过程不会把别名带进别的过程。
+	for name := range f.r.Registered() {
+		f.r.Restrict(name, []string{"chat", "settings"})
+	}
+	t.Cleanup(f.svc.Stop)
+	if err := f.svc.Start(); err != nil {
+		t.Fatal(err)
+	}
+	f.caller("chat")
+	return f
+}
+
+// chat：默认的对话窗口（第一个 caller("chat")）
+func (f *mobileCpFixture) chat() *mobileCpCaller { return f.sessions["chat"] }
+
+func (f *mobileCpFixture) caller(surface string) *mobileCpCaller {
+	c := &mobileCpCaller{surface: surface, frames: make(chan contract.ServerFrame, 64)}
+	if f.sessions == nil {
+		f.sessions = map[string]*mobileCpCaller{}
+	}
+	f.sessions[surface] = c
+	c.fix = f
+	c.pump()
+	c.sess = f.r.NewSession(context.Background(), contract.Caller{Surface: surface},
+		func(fr contract.ServerFrame) { c.frames <- fr })
+	f.t.Cleanup(c.sess.Close)
+	return c
+}
+
+// call：走会话的请求路径（surfaces / 类型都按 Router 的判定），等这一条的应答。
+func (f *mobileCpFixture) call(c *mobileCpCaller, name string, input any) (any, string) {
+	f.t.Helper()
+	f.seq++
+	id := strconv.Itoa(f.seq)
+	raw, err := json.Marshal(input)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	// 先登记这一条的应答通道再发：同步推的事件帧由 pump 收进 events，不在这里丢
+	reply := make(chan contract.ServerFrame, 1)
+	c.mu.Lock()
+	c.waiters[id] = reply
+	c.mu.Unlock()
+	req, _ := json.Marshal(contract.ClientFrame{T: "req", ID: id, Kind: "call", Name: name, Input: raw})
+	c.sess.Handle(req)
+	select {
+	case fr := <-reply:
+		if fr.T == "err" || fr.Error != nil {
+			if fr.Error == nil {
+				return nil, "?" // 不会发生：err 帧都带 Error
+			}
+			return nil, fr.Error.Code
+		}
+		// 没有这一条应答的帧（手工拼的会话）：异常被路由成新 id 的错误帧交给主 goroutine（见 routes）
+		c.mu.Lock()
+		others := append([]contract.ServerFrame(nil), c.errs...)
+		c.errs = nil
+		c.mu.Unlock()
+		if len(others) > 0 {
+			f.t.Fatalf("%s: frame without a waiter: %s %s", name, others[0].T, others[0].Error)
+		}
+		return fr.Output, ""
+	case <-time.After(10 * time.Second):
+		f.t.Fatalf("timeout calling %s", name)
+		return nil, ""
+	}
+}
+
+func (f *mobileCpFixture) ok(c *mobileCpCaller, name string, input any) map[string]any {
+	f.t.Helper()
+	out, code := f.call(c, name, input)
+	if code != "" {
+		f.t.Fatalf("%s: %s", name, code)
+	}
+	// Router 把处理函数的返回值原样交给会话，到了这里可能还是结构体：按视图收到的同一份 JSON 比
+	b, err := json.Marshal(out)
+	if err != nil {
+		f.t.Fatalf("%s: marshal output: %v", name, err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		f.t.Fatalf("%s: output is not an object: %s", name, b)
+	}
+	return m
+}
+
+// mobileCpChangedWait：readEvents 等够事件的上限（正常是处理函数同步推完、pump 收进来就到了）。
+const mobileCpChangedWait = 5 * time.Second
+
+// readEvents：取这个窗口还没读过的事件（读走即清空，下一次只看这之后的新事件）。
+// n > 0：等到至少 n 条新事件，不够则失败；n = 0：已经把收到的交出去就返回，不等。
+//
+// 要 n 条时等到「call 的应答已交付（没有在等的请求）且至少 n 条」：处理函数同步推的事件先于
+// 应答发出，而 pump 与 call 并发；应答到了 pump 也可能还没读完事件帧，等它交付后再判。
+func (f *mobileCpFixture) readEvents(c *mobileCpCaller, n int) []map[string]any {
+	f.t.Helper()
+	if n < 0 {
+		f.t.Fatalf("readEvents(%d)", n)
+	}
+	deadline := time.Now().Add(mobileCpChangedWait)
+	var out []map[string]any
+	for {
+		c.mu.Lock()
+		out = append(out, c.events...)
+		c.events = nil
+		settled := len(c.waiters) == 0
+		c.mu.Unlock()
+		if n == 0 || (settled && len(out) >= n) {
+			return out
+		}
+		if !time.Now().Before(deadline) {
+			f.t.Fatalf("mobileCp.changed on %s: got %d event(s) in %s, want at least %d: %#v",
+				c.surface, len(out), mobileCpChangedWait, n, out)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+// wire：宿主的那条线（main.go 里 phoneCtl.OnChanged → router.EmitTo，按契约的 eventSurfaces 只推给
+// chat / settings）。与 main.go 一样在处理函数里同步推（mobilecp.Service.OnChanged），不另起 goroutine。
+// 返回「读事件」的函数（见 readEvents）；先订阅再触发。
+func (f *mobileCpFixture) wire(sess string) func(n int) []map[string]any {
+	f.svc.OnChanged(func() {
+		for _, surface := range []string{"chat", "settings"} {
+			f.r.EmitTo("mobileCp.changed", mobileCpStateJSON(f.t, f.svc), surface)
+		}
+	})
+	c := f.chat()
+	if sess != "" {
+		c = f.sessions[sess]
+	}
+	c.sess.Handle([]byte(`{"t":"sub","event":"mobileCp.changed"}`))
+	return func(n int) []map[string]any { return f.readEvents(c, n) }
+}
+
+// mobileCpStateJSON：线上 JSON（Router 与 WebSocket 都经 EncodeWire 把结构体编码再发）
+func mobileCpStateJSON(t *testing.T, svc *mobilecp.Service) any {
+	t.Helper()
+	b, err := json.Marshal(svc.State())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return json.RawMessage(b)
+}
+
+func pairingURLOf(t *testing.T, out map[string]any) string {
+	t.Helper()
+	u, _ := out["url"].(string)
+	if !strings.HasPrefix(u, "nomi-phone://pair#") {
+		t.Fatalf("url = %q, want a nomi-phone://pair# link", u)
+	}
+	return u
+}
+
+// pairPhone：按手机协议真配一台手机（链接里的密钥 + 电脑局域网地址），返回设备 id 与设备 token。
+func pairPhone(t *testing.T, svc *mobilecp.Service, url string) (string, string) {
+	t.Helper()
+	payload := strings.TrimPrefix(url, "nomi-phone://pair#")
+	raw, err := base64.RawURLEncoding.DecodeString(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p mobilecp.PairPayload
+	if err := json.Unmarshal(raw, &p); err != nil {
+		t.Fatal(err)
+	}
+	if p.Host != mobileCpTestLAN || p.Port != svc.Port() {
+		t.Fatalf("pair payload host:port = %s:%d, want %s:%d", p.Host, p.Port, mobileCpTestLAN, svc.Port())
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	// 链接里广告的是电脑的局域网地址（TEST-NET-2，本机没有这个接口）：像本进程里的手机一样
+	// 连回环上的同一个端口（开关打开时进程听在 0.0.0.0）
+	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(svc.Port()))
+	c, _, err := websocket.Dial(ctx, "ws://"+addr+"/", &websocket.DialOptions{
+		Subprotocols: []string{mobilecp.Protocol},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.CloseNow()
+	req, _ := json.Marshal(map[string]any{"v": 1, "id": "pair-1", "method": "pair.complete",
+		"params": map[string]any{"secret": p.Secret, "name": "Pixel"}})
+	if err := c.Write(ctx, websocket.MessageText, req); err != nil {
+		t.Fatal(err)
+	}
+	_, data, err := c.Read(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var frame struct {
+		Result mobilecp.PairResult `json:"result"`
+		Error  json.RawMessage     `json:"error"`
+	}
+	if err := json.Unmarshal(data, &frame); err != nil || frame.Result.Device.ID == "" || frame.Result.Token == "" {
+		t.Fatalf("pair reply: %s", data)
+	}
+	return frame.Result.Device.ID, frame.Result.Token
+}
+
+// authConn：用设备 token 连上（撤销后这条连接必须被断开、再连必须 401）。
+func authConn(t *testing.T, svc *mobilecp.Service, token string) *websocket.Conn {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	c, _, err := websocket.Dial(ctx, "ws://"+net.JoinHostPort("127.0.0.1", strconv.Itoa(svc.Port()))+"/", &websocket.DialOptions{
+		Subprotocols: []string{mobilecp.Protocol, "mobilecp-token." + token},
+	})
+	if err != nil {
+		t.Fatalf("device token should authenticate: %v", err)
+	}
+	t.Cleanup(func() { c.CloseNow() })
+	return c
+}
+
+func TestMobileCpDefaultOff(t *testing.T) {
+	f := newMobileCpFixture(t, false)
+	st := f.ok(f.chat(), "mobileCp.state", nil)
+	if st["enabled"] != false {
+		t.Fatalf("state.enabled = %v, want false by default", st["enabled"])
+	}
+	if st["pairingOpen"] != false {
+		t.Fatalf("pairingOpen = %v", st["pairingOpen"])
+	}
+	if devs, ok := st["devices"].([]any); !ok || len(devs) != 0 {
+		t.Fatalf("devices = %#v", st["devices"])
+	}
+	if u, _ := st["address"].(string); !strings.HasPrefix(u, "127.0.0.1:") {
+		t.Fatalf("address = %q, want loopback while off", u)
+	}
+	if lans, _ := st["lanAddresses"].([]any); len(lans) != 0 {
+		t.Fatalf("lanAddresses while off = %#v, want empty", st["lanAddresses"])
+	}
+	// 关着：配对链接 FORBIDDEN
+	if _, code := f.call(f.chat(), "mobileCp.pairingLink", nil); code != "FORBIDDEN" {
+		t.Fatalf("pairingLink while off: %q, want FORBIDDEN", code)
+	}
+}
+
+func TestMobileCpSetAllowPhone(t *testing.T) {
+	f := newMobileCpFixture(t, false)
+	events := f.wire("chat")
+
+	on := f.ok(f.chat(), "mobileCp.setAllowPhone", map[string]any{"allow": true})
+	if on["enabled"] != true {
+		t.Fatalf("setAllowPhone(true).enabled = %v", on["enabled"])
+	}
+	if lans, _ := on["lanAddresses"].([]any); len(lans) != 1 || lans[0] != mobileCpTestLAN {
+		t.Fatalf("lanAddresses = %#v", on["lanAddresses"])
+	}
+	got := events(1)
+	if len(got) == 0 || got[len(got)-1]["enabled"] != true {
+		t.Fatalf("mobileCp.changed after on: %#v", got)
+	}
+
+	off := f.ok(f.chat(), "mobileCp.setAllowPhone", map[string]any{"allow": false})
+	if off["enabled"] != false {
+		t.Fatalf("setAllowPhone(false).enabled = %v", off["enabled"])
+	}
+	// 每一步各自一条新事件（上一条已在上面读过）
+	got = events(1)
+	if len(got) == 0 || got[len(got)-1]["enabled"] != false {
+		t.Fatalf("mobileCp.changed after off: %#v", got)
+	}
+	if _, code := f.call(f.chat(), "mobileCp.pairingLink", nil); code != "FORBIDDEN" {
+		t.Fatalf("pairingLink after off: %q, want FORBIDDEN", code)
+	}
+	// 开关写进 settings.json（重启后仍生效），别的键保留
+	// settings.json 里是关（重启后仍关着），文件里别的键原样保留
+	raw, err := os.ReadFile(f.settingsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var settings struct {
+		Mascot   map[string]any `json:"mascot"`
+		MobileCp struct {
+			AllowPhone *bool `json:"allowPhone"`
+		} `json:"mobileCp"`
+	}
+	if err := json.Unmarshal(raw, &settings); err != nil {
+		t.Fatalf("settings.json: %v\n%s", err, raw)
+	}
+	if settings.MobileCp.AllowPhone == nil || *settings.MobileCp.AllowPhone {
+		t.Fatalf("settings.json mobileCp.allowPhone = %v, want false", settings.MobileCp.AllowPhone)
+	}
+	if settings.Mascot["enabled"] != true {
+		t.Fatalf("settings.json lost other keys: %s", raw)
+	}
+	if f.svc.Enabled() {
+		t.Fatal("service still enabled")
+	}
+	if _, code := f.call(f.chat(), "mobileCp.setAllowPhone", map[string]any{}); code != "BAD_INPUT" {
+		t.Fatalf("missing allow: %q, want BAD_INPUT", code)
+	}
+}
+
+func TestMobileCpPairingLinkWhenOn(t *testing.T) {
+	f := newMobileCpFixture(t, true)
+	events := f.wire("chat")
+	st := f.ok(f.chat(), "mobileCp.state", nil)
+	if st["enabled"] != true {
+		t.Fatalf("state.enabled = %v, want true (settings.json)", st["enabled"])
+	}
+
+	out := f.ok(f.chat(), "mobileCp.pairingLink", nil)
+	url := pairingURLOf(t, out)
+	// 配对打开 = 一次 changed（开链接时同步推的）：紧跟着这一次调用读，别让后面的调用掺进来
+	open := events(1)
+	if len(open) != 1 || open[0]["pairingOpen"] != true {
+		t.Fatalf("mobileCp.changed after pairingLink = %#v, want one pairingOpen:true", open)
+	}
+	for _, ev := range open {
+		b, _ := json.Marshal(ev)
+		if strings.Contains(string(b), "nomi-phone://") || strings.Contains(string(b), "secret") {
+			t.Fatalf("mobileCp.changed leaks the pairing link: %s", b)
+		}
+	}
+	if ttl, _ := out["expiresIn"].(float64); ttl <= 0 || ttl > 600 {
+		t.Fatalf("expiresIn = %v", out["expiresIn"])
+	}
+	qr, _ := out["qrDataUrl"].(string)
+	const prefix = "data:image/png;base64,"
+	if !strings.HasPrefix(qr, prefix) {
+		t.Fatalf("qrDataUrl = %.40q…", qr)
+	}
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(qr, prefix))
+	if err != nil {
+		t.Fatalf("qrDataUrl is not base64: %v", err)
+	}
+	if !bytes.HasPrefix(raw, []byte("\x89PNG\r\n\x1a\n")) {
+		t.Fatal("qrDataUrl is not a PNG")
+	}
+	if img, err := png.Decode(bytes.NewReader(raw)); err != nil || img.Bounds().Dx() < 200 {
+		t.Fatalf("qr image: %v", err)
+	}
+
+	// 状态里也没有链接、没有密钥
+	state := f.ok(f.chat(), "mobileCp.state", nil)
+	if b, _ := json.Marshal(state); strings.Contains(string(b), "nomi-phone://") || strings.Contains(string(b), "pair#") {
+		t.Fatalf("state leaks the pairing link: %s", b)
+	}
+
+	// 配一台手机：设备列表出现它；它的 token 能用（撤销后另见 TestMobileCpRevokeDevice）
+	devID, token := pairPhone(t, f.svc, url)
+	_ = authConn(t, f.svc, token)
+	devs, _ := f.ok(f.chat(), "mobileCp.state", nil)["devices"].([]any)
+	if len(devs) != 1 {
+		t.Fatalf("devices = %#v, want one", devs)
+	}
+	dev, _ := devs[0].(map[string]any)
+	if dev["id"] != devID || dev["name"] != "Pixel" {
+		t.Fatalf("device = %#v", dev)
+	}
+	if _, ok := dev["token"]; ok {
+		t.Fatal("state exposes device token")
+	}
+}
+
+func TestMobileCpCancelPairing(t *testing.T) {
+	f := newMobileCpFixture(t, true)
+	events := f.wire("chat")
+	_ = f.ok(f.chat(), "mobileCp.pairingLink", nil)
+	if !f.svc.State().PairingOpen {
+		t.Fatal("pairing should be open")
+	}
+	// 开链接推一次（开着）：紧跟这一次调用读，再取消
+	if got := events(1); len(got) != 1 || got[0]["pairingOpen"] != true {
+		t.Fatalf("mobileCp.changed after pairingLink = %#v, want one pairingOpen:true", got)
+	}
+	st := f.ok(f.chat(), "mobileCp.cancelPairing", nil)
+	if st["pairingOpen"] != false {
+		t.Fatalf("cancelPairing: pairingOpen = %v", st["pairingOpen"])
+	}
+	// 取消再推一次（关了）
+	if got := events(1); len(got) != 1 || got[0]["pairingOpen"] != false {
+		t.Fatalf("mobileCp.changed after cancel = %#v, want one pairingOpen:false", got)
+	}
+}
+
+func TestMobileCpRevokeDevice(t *testing.T) {
+	f := newMobileCpFixture(t, true)
+	events := f.wire("chat")
+	url := pairingURLOf(t, f.ok(f.chat(), "mobileCp.pairingLink", nil))
+	id, token := pairPhone(t, f.svc, url)
+	c := authConn(t, f.svc, token)
+	// 配对那一次推的事件（PairingOpen 仍是 true）先读掉；设备连上（握手 / pair.complete）也会推，
+	// 齐了就一并读走：后面只看撤销那一次
+	paired := events(1)
+	if len(paired) == 0 || paired[0]["pairingOpen"] != true {
+		t.Fatalf("mobileCp.changed after pair = %#v, want pairingOpen:true first", paired)
+	}
+	events(0)
+
+	if _, code := f.call(f.chat(), "mobileCp.revokeDevice", map[string]any{"id": "nope"}); code != "NOT_FOUND" {
+		t.Fatalf("revoke unknown: %q, want NOT_FOUND", code)
+	}
+	if _, code := f.call(f.chat(), "mobileCp.revokeDevice", map[string]any{"id": ""}); code != "BAD_INPUT" {
+		t.Fatalf("revoke empty id: %q, want BAD_INPUT", code)
+	}
+	st := f.ok(f.chat(), "mobileCp.revokeDevice", map[string]any{"id": id})
+	if devs, _ := st["devices"].([]any); len(devs) != 0 {
+		t.Fatalf("devices after revoke = %#v", devs)
+	}
+	got := events(1) // 撤销推一次（配对那一次已在上面读过）
+	if len(got) != 1 {
+		t.Fatalf("revoke should emit exactly one mobileCp.changed, got %#v", got)
+	}
+	if devs, _ := got[0]["devices"].([]any); len(devs) != 0 {
+		t.Fatalf("mobileCp.changed after revoke devices = %#v", got[0]["devices"])
+	}
+	// 撤销后：这条手机连接被断开，再用同一个 token 连一律 401
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, _, err := c.Read(ctx); err == nil {
+		t.Fatal("revoked device connection should be closed")
+	}
+	_, _, err := websocket.Dial(ctx, "ws://"+net.JoinHostPort("127.0.0.1", strconv.Itoa(f.svc.Port()))+"/", &websocket.DialOptions{
+		Subprotocols: []string{mobilecp.Protocol, "mobilecp-token." + token},
+	})
+	if err == nil || !strings.Contains(err.Error(), "401") {
+		t.Fatalf("revoked token dial: %v, want 401", err)
+	}
+}
+
+func TestMobileCpUnavailable(t *testing.T) {
+	r := contract.NewRouter()
+	InstallMobileCp(r, func() *mobilecp.Service { return nil })
+	f := &mobileCpFixture{t: t, r: r}
+	c := &mobileCpCaller{surface: "chat", frames: make(chan contract.ServerFrame, 16), fix: f}
+	c.pump()
+	c.sess = r.NewSession(context.Background(), contract.Caller{Surface: "chat"},
+		func(fr contract.ServerFrame) { c.frames <- fr })
+	defer c.sess.Close()
+	// 先限定 surface，否则（nil 服务之外）调用在表面检查后才会摸到服务：这里只验「没有服务 = UNAVAILABLE」
+	for name := range r.Registered() {
+		r.Restrict(name, []string{"chat", "settings"})
+	}
+	for _, name := range []string{"mobileCp.state", "mobileCp.setAllowPhone", "mobileCp.pairingLink",
+		"mobileCp.cancelPairing", "mobileCp.revokeDevice"} {
+		if _, code := f.call(c, name, map[string]any{"allow": true, "id": "x"}); code != "UNAVAILABLE" {
+			t.Fatalf("%s with nil service: %q, want UNAVAILABLE", name, code)
+		}
+	}
+}
+
+func TestMobileCpSurfaces(t *testing.T) {
+	f := newMobileCpFixture(t, false)
+	mascot := f.caller("mascot")
+	if _, code := f.call(mascot, "mobileCp.state", nil); code != "FORBIDDEN" {
+		t.Fatalf("mascot: %q, want FORBIDDEN", code)
+	}
+	settings := f.caller("settings")
+	if st := f.ok(settings, "mobileCp.state", nil); st["enabled"] != false {
+		t.Fatalf("settings state = %#v", st)
+	}
+}

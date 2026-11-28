@@ -871,6 +871,10 @@ func main() {
 	})
 	defer sideTermMgr.CloseAll()
 	sideterminal.Register(router, sideTermMgr)
+	// 手机控制面（设置 → 隐私与权限 → 手机）：phoneCtl 要等会话适配器，在 procs.Install 之后才构造，
+	// 所以这里只登记过程，用 getter 拿到稍后填好的实例（没填好时回 UNAVAILABLE）
+	var phoneCtlHolder atomic.Pointer[mobilecp.Service]
+	shellhandlers.InstallMobileCp(router, func() *mobilecp.Service { return phoneCtlHolder.Load() })
 	log.Printf("[desktop-go] %d contract procedures stubbed (not implemented yet)", procs.Install(router))
 
 	ctl := os.Getenv("NOMI_POC_CTL")
@@ -889,7 +893,8 @@ func main() {
 	// 手机控制面（internal/core/mobilecp，见 docs/design/mobile-control-plane.md）：默认关闭，
 	// 开关是 settings.json 的 mobileCp.allowPhone（与 settings.Store 同一个文件，它会保留未知键）。
 	// 关着也只听 127.0.0.1；不依赖任何窗口 / 契约 token，也不与契约 WebSocket 共用端口。
-	// 设置页的开关 / 配对链接 / 设备列表留到后续切片（需要先改契约与生成代码）。
+	// 设置页（mobileCp.*，shellhandlers/mobilecp.go）读写同一个开关；状态变化经 mobileCp.changed 推给
+	// 对话窗口与设置页（只带状态：没有配对链接、没有 token）。
 	// 会话真相源（mobilecp_sessions.go）：对话 = convstore + 主会话运行时，CLI = harness 标签。
 	// 先构造适配器（门面要它），再在 phoneCtl 构造好之后接出口与实时事件（wireMobilecpSessions）：
 	// 运行时的变化经 bundle.RuntimeListeners 后挂（与 conversations.runtimeChanged 同一条链），
@@ -900,6 +905,11 @@ func main() {
 		UserData:     userData,
 		SettingsFile: filepath.Join(userData, "settings.json"),
 		Sessions:     sessions,
+	})
+	phoneCtlHolder.Store(phoneCtl)
+	phoneCtl.OnChanged(func() {
+		router.EmitTo("mobileCp.changed", phoneCtl.State(), "chat")
+		router.EmitTo("mobileCp.changed", phoneCtl.State(), "settings")
 	})
 	wireMobilecpSessions(sessions, phoneCtl, bundle.RuntimeListeners, harnessOrch)
 	if err := phoneCtl.Start(); err != nil {

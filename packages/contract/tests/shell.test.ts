@@ -163,6 +163,11 @@ describe('shell · 过程表', () => {
       'sideTerminal.close': 'mutation surfaces=chat',
       'sideTerminal.closeAll': 'mutation surfaces=chat',
       'sideTerminal.sync': 'mutation surfaces=chat',
+      'mobileCp.state': 'query surfaces=chat|settings',
+      'mobileCp.setAllowPhone': 'mutation surfaces=chat|settings',
+      'mobileCp.pairingLink': 'mutation surfaces=chat|settings',
+      'mobileCp.cancelPairing': 'mutation surfaces=chat|settings',
+      'mobileCp.revokeDevice': 'mutation surfaces=chat|settings',
     });
   });
 
@@ -190,6 +195,7 @@ describe('shell · 过程表', () => {
       'browserWindow.closed',
       'sideTerminal.data',
       'sideTerminal.exit',
+      'mobileCp.changed',
     ]);
   });
 
@@ -212,6 +218,7 @@ describe('shell · 过程表', () => {
       'chatWindow',
       'browserWindow',
       'sideTerminal',
+      'mobileCp',
     ]);
     for (const name of [...Object.keys(shellProcedures), ...Object.keys(shellEvents)]) {
       expect(ns.has(name.split('.')[0]!)).toBe(true);
@@ -300,6 +307,36 @@ describe('shell · schema', () => {
     );
     expect(S.PrivacyAllowInput.safeParse({ tag: 't' }).success).toBe(false);
     expect(S.TerminalSetInput.safeParse({ enabled: 'yes' }).success).toBe(false);
+  });
+
+  it('手机控制面：状态没有口令；入参类型不对拒绝；配对链接只在结果里', () => {
+    const state = {
+      enabled: false,
+      listening: true,
+      address: '127.0.0.1:4711',
+      lanAddresses: [],
+      pairingOpen: false,
+      pairingSecs: 0,
+      devices: [{ id: 'd1', name: 'Pixel', createdAt: 1, lastSeenAt: 0 }],
+    };
+    expect(S.MobileCpState.safeParse(state).success).toBe(true);
+    expect(S.MobileCpState.safeParse({ ...state, enabled: 'yes' }).success).toBe(false);
+    expect(
+      S.MobileCpState.safeParse({ ...state, devices: [{ id: 'd1', name: 'Pixel' }] }).success,
+    ).toBe(false);
+    expect(S.MobileCpSetAllowPhoneInput.safeParse({ allow: true }).success).toBe(true);
+    expect(S.MobileCpSetAllowPhoneInput.safeParse({ allow: 'on' }).success).toBe(false);
+    expect(S.MobileCpSetAllowPhoneInput.safeParse({}).success).toBe(false);
+    expect(S.MobileCpDeviceIdInput.safeParse({ id: 'd1' }).success).toBe(true);
+    expect(S.MobileCpDeviceIdInput.safeParse({ id: '' }).success).toBe(false);
+    expect(
+      S.MobileCpPairingLink.safeParse({
+        url: 'nomi-phone://pair#p',
+        expiresIn: 300,
+        qrDataUrl: 'data:image/png;base64,AA==',
+      }).success,
+    ).toBe(true);
+    expect(S.MobileCpPairingLink.safeParse({ url: 'nomi-phone://pair#p' }).success).toBe(false);
   });
 
   it('用量 / 质量：查询参数与结果', () => {
@@ -413,6 +450,15 @@ describe('shell · 端到端（strict 序列化）', () => {
         status: 'ready' as const,
         entries: { 'ai-chat:conversations': '[]' },
       }),
+      'mobileCp.state': () => ({
+        enabled: false,
+        listening: true,
+        address: '127.0.0.1:1',
+        lanAddresses: [],
+        pairingOpen: false,
+        pairingSecs: 0,
+        devices: [],
+      }),
     };
     const mascot = createTestClient(appContract, handlers, {
       caller: { surface: 'mascot', trusted: true },
@@ -433,6 +479,9 @@ describe('shell · 端到端（strict 序列化）', () => {
       await expect(mascot.api.migration.chatHistory()).rejects.toMatchObject({
         code: 'FORBIDDEN',
       });
+      // 手机控制面只在对话窗口 / 设置页，桌面角色窗口不行
+      await expect(mascot.api.mobileCp.state()).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      expect(await chat.api.mobileCp.state()).toMatchObject({ enabled: false });
       expect(await chat.api.migration.chatHistory()).toEqual({
         status: 'ready',
         entries: { 'ai-chat:conversations': '[]' },
@@ -465,11 +514,19 @@ describe('shell · 端到端（strict 序列化）', () => {
   });
 
   it('事件：null 事件与状态事件推给订阅者', async () => {
-    const { api, router, close } = createTestClient(appContract, {});
+    // 带界面白名单的事件（mobileCp.changed）只推给 chat / settings，所以这里用对话窗口身份
+    const { api, router, close } = createTestClient(
+      appContract,
+      {},
+      {
+        caller: { surface: 'chat', trusted: true },
+      },
+    );
     try {
       const got: unknown[] = [];
       const off1 = api.on('gateway.changed', (p) => got.push(['gateway', p]));
       const off2 = api.on('updates.changed', (p) => got.push(['updates', p.status]));
+      const off3 = api.on('mobileCp.changed', (p) => got.push(['mobileCp', p.enabled]));
       await tick();
       router.events.publish('gateway.changed', null);
       router.events.publish('updates.changed', {
@@ -477,13 +534,24 @@ describe('shell · 端到端（strict 序列化）', () => {
         currentVersion: '1',
         autoCheck: false,
       });
+      router.events.publish('mobileCp.changed', {
+        enabled: true,
+        listening: true,
+        address: '0.0.0.0:1',
+        lanAddresses: ['192.168.1.2'],
+        pairingOpen: false,
+        pairingSecs: 0,
+        devices: [],
+      });
       await tick();
       expect(got).toEqual([
         ['gateway', null],
         ['updates', 'downloaded'],
+        ['mobileCp', true],
       ]);
       off1();
       off2();
+      off3();
     } finally {
       close();
     }

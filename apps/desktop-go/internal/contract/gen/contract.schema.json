@@ -34257,6 +34257,357 @@
     "additionalProperties": {}
    }
   },
+  "mobileCp.cancelPairing": {
+   "kind": "mutation",
+   "dangerous": false,
+   "surfaces": [
+    "chat",
+    "settings"
+   ],
+   "input": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema"
+   },
+   "output": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "enabled": {
+      "type": "boolean"
+     },
+     "listening": {
+      "type": "boolean"
+     },
+     "address": {
+      "type": "string"
+     },
+     "lanAddresses": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "pairingOpen": {
+      "type": "boolean"
+     },
+     "pairingSecs": {
+      "type": "number"
+     },
+     "devices": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "id": {
+         "type": "string"
+        },
+        "name": {
+         "type": "string"
+        },
+        "createdAt": {
+         "type": "number"
+        },
+        "lastSeenAt": {
+         "type": "number"
+        }
+       },
+       "required": [
+        "id",
+        "name",
+        "createdAt",
+        "lastSeenAt"
+       ],
+       "additionalProperties": {}
+      }
+     }
+    },
+    "required": [
+     "enabled",
+     "listening",
+     "address",
+     "lanAddresses",
+     "pairingOpen",
+     "pairingSecs",
+     "devices"
+    ],
+    "additionalProperties": {}
+   }
+  },
+  "mobileCp.pairingLink": {
+   "kind": "mutation",
+   "dangerous": false,
+   "surfaces": [
+    "chat",
+    "settings"
+   ],
+   "input": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema"
+   },
+   "output": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "url": {
+      "type": "string"
+     },
+     "expiresIn": {
+      "type": "number"
+     },
+     "qrDataUrl": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "url",
+     "expiresIn"
+    ],
+    "additionalProperties": {}
+   }
+  },
+  "mobileCp.revokeDevice": {
+   "kind": "mutation",
+   "dangerous": false,
+   "surfaces": [
+    "chat",
+    "settings"
+   ],
+   "input": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+     }
+    },
+    "required": [
+     "id"
+    ]
+   },
+   "output": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "enabled": {
+      "type": "boolean"
+     },
+     "listening": {
+      "type": "boolean"
+     },
+     "address": {
+      "type": "string"
+     },
+     "lanAddresses": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "pairingOpen": {
+      "type": "boolean"
+     },
+     "pairingSecs": {
+      "type": "number"
+     },
+     "devices": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "id": {
+         "type": "string"
+        },
+        "name": {
+         "type": "string"
+        },
+        "createdAt": {
+         "type": "number"
+        },
+        "lastSeenAt": {
+         "type": "number"
+        }
+       },
+       "required": [
+        "id",
+        "name",
+        "createdAt",
+        "lastSeenAt"
+       ],
+       "additionalProperties": {}
+      }
+     }
+    },
+    "required": [
+     "enabled",
+     "listening",
+     "address",
+     "lanAddresses",
+     "pairingOpen",
+     "pairingSecs",
+     "devices"
+    ],
+    "additionalProperties": {}
+   }
+  },
+  "mobileCp.setAllowPhone": {
+   "kind": "mutation",
+   "dangerous": false,
+   "surfaces": [
+    "chat",
+    "settings"
+   ],
+   "input": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "allow": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "allow"
+    ]
+   },
+   "output": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "enabled": {
+      "type": "boolean"
+     },
+     "listening": {
+      "type": "boolean"
+     },
+     "address": {
+      "type": "string"
+     },
+     "lanAddresses": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "pairingOpen": {
+      "type": "boolean"
+     },
+     "pairingSecs": {
+      "type": "number"
+     },
+     "devices": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "id": {
+         "type": "string"
+        },
+        "name": {
+         "type": "string"
+        },
+        "createdAt": {
+         "type": "number"
+        },
+        "lastSeenAt": {
+         "type": "number"
+        }
+       },
+       "required": [
+        "id",
+        "name",
+        "createdAt",
+        "lastSeenAt"
+       ],
+       "additionalProperties": {}
+      }
+     }
+    },
+    "required": [
+     "enabled",
+     "listening",
+     "address",
+     "lanAddresses",
+     "pairingOpen",
+     "pairingSecs",
+     "devices"
+    ],
+    "additionalProperties": {}
+   }
+  },
+  "mobileCp.state": {
+   "kind": "query",
+   "dangerous": false,
+   "surfaces": [
+    "chat",
+    "settings"
+   ],
+   "input": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema"
+   },
+   "output": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "enabled": {
+      "type": "boolean"
+     },
+     "listening": {
+      "type": "boolean"
+     },
+     "address": {
+      "type": "string"
+     },
+     "lanAddresses": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "pairingOpen": {
+      "type": "boolean"
+     },
+     "pairingSecs": {
+      "type": "number"
+     },
+     "devices": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "id": {
+         "type": "string"
+        },
+        "name": {
+         "type": "string"
+        },
+        "createdAt": {
+         "type": "number"
+        },
+        "lastSeenAt": {
+         "type": "number"
+        }
+       },
+       "required": [
+        "id",
+        "name",
+        "createdAt",
+        "lastSeenAt"
+       ],
+       "additionalProperties": {}
+      }
+     }
+    },
+    "required": [
+     "enabled",
+     "listening",
+     "address",
+     "lanAddresses",
+     "pairingOpen",
+     "pairingSecs",
+     "devices"
+    ],
+    "additionalProperties": {}
+   }
+  },
   "nav.openVoiceSettings": {
    "kind": "mutation",
    "dangerous": false,
@@ -47643,6 +47994,70 @@
    },
    "required": [
     "busy"
+   ],
+   "additionalProperties": {}
+  },
+  "mobileCp.changed": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "enabled": {
+     "type": "boolean"
+    },
+    "listening": {
+     "type": "boolean"
+    },
+    "address": {
+     "type": "string"
+    },
+    "lanAddresses": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "pairingOpen": {
+     "type": "boolean"
+    },
+    "pairingSecs": {
+     "type": "number"
+    },
+    "devices": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "id": {
+        "type": "string"
+       },
+       "name": {
+        "type": "string"
+       },
+       "createdAt": {
+        "type": "number"
+       },
+       "lastSeenAt": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "id",
+       "name",
+       "createdAt",
+       "lastSeenAt"
+      ],
+      "additionalProperties": {}
+     }
+    }
+   },
+   "required": [
+    "enabled",
+    "listening",
+    "address",
+    "lanAddresses",
+    "pairingOpen",
+    "pairingSecs",
+    "devices"
    ],
    "additionalProperties": {}
   },

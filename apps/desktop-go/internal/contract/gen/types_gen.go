@@ -11491,6 +11491,88 @@ type MigrationChatHistoryOutput struct {
 	Error   *string                          `json:"error,omitempty"`
 }
 
+type MobileCpCancelPairingOutputDevicesItem struct {
+	Id         string  `json:"id"`
+	Name       string  `json:"name"`
+	CreatedAt  float64 `json:"createdAt"`
+	LastSeenAt float64 `json:"lastSeenAt"`
+}
+
+type MobileCpCancelPairingOutput struct {
+	Enabled      bool                                     `json:"enabled"`
+	Listening    bool                                     `json:"listening"`
+	Address      string                                   `json:"address"`
+	LanAddresses []string                                 `json:"lanAddresses"`
+	PairingOpen  bool                                     `json:"pairingOpen"`
+	PairingSecs  float64                                  `json:"pairingSecs"`
+	Devices      []MobileCpCancelPairingOutputDevicesItem `json:"devices"`
+}
+
+type MobileCpPairingLinkOutput struct {
+	Url       string  `json:"url"`
+	ExpiresIn float64 `json:"expiresIn"`
+	QrDataUrl *string `json:"qrDataUrl,omitempty"`
+}
+
+type MobileCpRevokeDeviceInput struct {
+	Id string `json:"id"`
+}
+
+type MobileCpRevokeDeviceOutputDevicesItem struct {
+	Id         string  `json:"id"`
+	Name       string  `json:"name"`
+	CreatedAt  float64 `json:"createdAt"`
+	LastSeenAt float64 `json:"lastSeenAt"`
+}
+
+type MobileCpRevokeDeviceOutput struct {
+	Enabled      bool                                    `json:"enabled"`
+	Listening    bool                                    `json:"listening"`
+	Address      string                                  `json:"address"`
+	LanAddresses []string                                `json:"lanAddresses"`
+	PairingOpen  bool                                    `json:"pairingOpen"`
+	PairingSecs  float64                                 `json:"pairingSecs"`
+	Devices      []MobileCpRevokeDeviceOutputDevicesItem `json:"devices"`
+}
+
+type MobileCpSetAllowPhoneInput struct {
+	Allow bool `json:"allow"`
+}
+
+type MobileCpSetAllowPhoneOutputDevicesItem struct {
+	Id         string  `json:"id"`
+	Name       string  `json:"name"`
+	CreatedAt  float64 `json:"createdAt"`
+	LastSeenAt float64 `json:"lastSeenAt"`
+}
+
+type MobileCpSetAllowPhoneOutput struct {
+	Enabled      bool                                     `json:"enabled"`
+	Listening    bool                                     `json:"listening"`
+	Address      string                                   `json:"address"`
+	LanAddresses []string                                 `json:"lanAddresses"`
+	PairingOpen  bool                                     `json:"pairingOpen"`
+	PairingSecs  float64                                  `json:"pairingSecs"`
+	Devices      []MobileCpSetAllowPhoneOutputDevicesItem `json:"devices"`
+}
+
+type MobileCpStateOutputDevicesItem struct {
+	Id         string  `json:"id"`
+	Name       string  `json:"name"`
+	CreatedAt  float64 `json:"createdAt"`
+	LastSeenAt float64 `json:"lastSeenAt"`
+}
+
+type MobileCpStateOutput struct {
+	Enabled      bool                             `json:"enabled"`
+	Listening    bool                             `json:"listening"`
+	Address      string                           `json:"address"`
+	LanAddresses []string                         `json:"lanAddresses"`
+	PairingOpen  bool                             `json:"pairingOpen"`
+	PairingSecs  float64                          `json:"pairingSecs"`
+	Devices      []MobileCpStateOutputDevicesItem `json:"devices"`
+}
+
 // NavTakePendingOutputEvent 枚举：providers.openPanel | nav.desktopPanelRequested | nav.scheduleRequested | nav.voiceSettingsRequested
 type NavTakePendingOutputEvent = string
 
@@ -15621,6 +15703,23 @@ type EventMemStatus struct {
 	Busy []string `json:"busy"`
 }
 
+type EventMobileCpChangedDevicesItem struct {
+	Id         string  `json:"id"`
+	Name       string  `json:"name"`
+	CreatedAt  float64 `json:"createdAt"`
+	LastSeenAt float64 `json:"lastSeenAt"`
+}
+
+type EventMobileCpChanged struct {
+	Enabled      bool                              `json:"enabled"`
+	Listening    bool                              `json:"listening"`
+	Address      string                            `json:"address"`
+	LanAddresses []string                          `json:"lanAddresses"`
+	PairingOpen  bool                              `json:"pairingOpen"`
+	PairingSecs  float64                           `json:"pairingSecs"`
+	Devices      []EventMobileCpChangedDevicesItem `json:"devices"`
+}
+
 // EventNavOpenItemRequestedTarget 枚举：task | tab | nomi
 type EventNavOpenItemRequestedTarget = string
 
@@ -17420,6 +17519,26 @@ type MemUpsertFactOutputT = MemUpsertFactOutput
 type MigrationChatHistoryInputT = any
 type MigrationChatHistoryOutputT = MigrationChatHistoryOutput
 
+// MobileCpCancelPairingInputT 是 mobileCp.cancelPairing 的入参
+type MobileCpCancelPairingInputT = any
+type MobileCpCancelPairingOutputT = MobileCpCancelPairingOutput
+
+// MobileCpPairingLinkInputT 是 mobileCp.pairingLink 的入参
+type MobileCpPairingLinkInputT = any
+type MobileCpPairingLinkOutputT = MobileCpPairingLinkOutput
+
+// MobileCpRevokeDeviceInputT 是 mobileCp.revokeDevice 的入参
+type MobileCpRevokeDeviceInputT = MobileCpRevokeDeviceInput
+type MobileCpRevokeDeviceOutputT = MobileCpRevokeDeviceOutput
+
+// MobileCpSetAllowPhoneInputT 是 mobileCp.setAllowPhone 的入参
+type MobileCpSetAllowPhoneInputT = MobileCpSetAllowPhoneInput
+type MobileCpSetAllowPhoneOutputT = MobileCpSetAllowPhoneOutput
+
+// MobileCpStateInputT 是 mobileCp.state 的入参
+type MobileCpStateInputT = any
+type MobileCpStateOutputT = MobileCpStateOutput
+
 // NavOpenVoiceSettingsInputT 是 nav.openVoiceSettings 的入参
 type NavOpenVoiceSettingsInputT = any
 type NavOpenVoiceSettingsOutputT = any
@@ -18093,6 +18212,7 @@ type EventMascotScaleChangedT = EventMascotScaleChanged
 type EventMascotScreenT = EventMascotScreen
 type EventMemChangedT = any
 type EventMemStatusT = EventMemStatus
+type EventMobileCpChangedT = EventMobileCpChanged
 type EventNavDesktopPanelRequestedT = map[string]any
 type EventNavOpenItemRequestedT = EventNavOpenItemRequested
 type EventNavScheduleRequestedT = map[string]any

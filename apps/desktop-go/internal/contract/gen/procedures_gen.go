@@ -13,7 +13,7 @@ type Procedure struct {
 	Surfaces  []string
 }
 
-// 合计 521：mutation 374 / query 142 / stream 5
+// 合计 526：mutation 378 / query 143 / stream 5
 var Procedures = []Procedure{
 	{Name: "agents.scan", Kind: "mutation", Dangerous: false, Surfaces: nil},
 	{Name: "agents.setSettings", Kind: "mutation", Dangerous: false, Surfaces: nil},
@@ -384,6 +384,11 @@ var Procedures = []Procedure{
 	{Name: "mem.updateEpisode", Kind: "mutation", Dangerous: false, Surfaces: nil},
 	{Name: "mem.upsertFact", Kind: "mutation", Dangerous: false, Surfaces: nil},
 	{Name: "migration.chatHistory", Kind: "query", Dangerous: false, Surfaces: []string{"chat"}},
+	{Name: "mobileCp.cancelPairing", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat", "settings"}},
+	{Name: "mobileCp.pairingLink", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat", "settings"}},
+	{Name: "mobileCp.revokeDevice", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat", "settings"}},
+	{Name: "mobileCp.setAllowPhone", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat", "settings"}},
+	{Name: "mobileCp.state", Kind: "query", Dangerous: false, Surfaces: []string{"chat", "settings"}},
 	{Name: "nav.openVoiceSettings", Kind: "mutation", Dangerous: false, Surfaces: []string{"mascot"}},
 	{Name: "nav.takePending", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat", "settings"}},
 	{Name: "onboarding.complete", Kind: "mutation", Dangerous: false, Surfaces: nil},
@@ -606,6 +611,7 @@ var Events = []string{
 	"mascot.screen",
 	"mem.changed",
 	"mem.status",
+	"mobileCp.changed",
 	"nav.desktopPanelRequested",
 	"nav.openItemRequested",
 	"nav.scheduleRequested",
