@@ -45,6 +45,8 @@ type Settings struct {
 	// 广告里只有端口、电脑名、非秘密实例 id、公钥固定值与地址提示：没有配对密钥、设备 token、私钥，
 	// 看到广告也不能省掉配对。见 discovery.go。
 	Discoverable bool `json:"discoverable"`
+	// Relay：可选中继（默认关，见 relayconfig.go）
+	Relay RelaySettings `json:"relay"`
 }
 
 // SettingsStore：userData/settings.json 的一个分区（`mobileCp`），与其他设置共用同一个文件；
@@ -76,6 +78,7 @@ func (s *SettingsStore) Load() Settings {
 	if v, ok := top["discoverable"].(bool); ok {
 		out.Discoverable = v
 	}
+	out.Relay = loadRelaySettings(top)
 	return out
 }
 

@@ -67,6 +67,8 @@ type Service struct {
 	sessions *sessionFacade
 	// discovery：可选的 mDNS 广告（只公布公开信息；新手机仍然要配对链接，见 discovery.go）
 	discovery *Discovery
+	// relay：可选中继的设置（默认关；由 mu 保护，见 relayconfig.go / relay.go）
+	relay RelaySettings
 
 	mu      sync.Mutex
 	enabled bool
@@ -110,6 +112,7 @@ func New(o Options) *Service {
 	settings := s.settings.Load()
 	s.enabled = settings.AllowPhone
 	s.advertised = settings.AdvertisedHost
+	s.relay = settings.Relay
 	d.intent = settings.Discoverable
 	d.refreshFn = s.refreshDiscovery
 	return s
