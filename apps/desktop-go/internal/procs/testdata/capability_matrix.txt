@@ -2,7 +2,7 @@
 # 列：状态(IMPL=已注册处理器 / STUB=procs.Install 补的 UNAVAILABLE 桩)  kind  过程名。
 # 规则：STUB 集合只减不增（shrink-only）；新增契约过程必须在 Go 端实现，禁止新增桩。
 # 更新：go test ./internal/procs/ -run TestCapabilityMatrix -update
-# 合计 521：已实现 511，桩 10。
+# 合计 523：已实现 513，桩 10。
 
 [agents] 已实现 3 / 桩 0
 IMPL	mutation	agents.scan
@@ -267,7 +267,7 @@ IMPL	mutation	gateway.terminalSet
 IMPL	query	gateway.terminalState
 IMPL	mutation	gateway.upsertProvider
 
-[harness] 已实现 67 / 桩 0
+[harness] 已实现 69 / 桩 0
 IMPL	mutation	harness.geminiTrustFolder
 IMPL	query	harness.gitBranch
 IMPL	query	harness.gitBranches
@@ -286,6 +286,7 @@ IMPL	query	harness.gitSummary
 IMPL	query	harness.gitSyncStatus
 IMPL	mutation	harness.gitUnstage
 IMPL	mutation	harness.gitWorktrees
+IMPL	query	harness.listAcpSessions
 IMPL	mutation	harness.messageAgent
 IMPL	query	harness.modelCatalog
 IMPL	mutation	harness.openTerminal
@@ -315,6 +316,7 @@ IMPL	mutation	harness.tabBackend
 IMPL	mutation	harness.tabCancel
 IMPL	mutation	harness.tabCarryClear
 IMPL	mutation	harness.tabClose
+IMPL	query	harness.tabCommands
 IMPL	query	harness.tabContext
 IMPL	mutation	harness.tabCreate
 IMPL	mutation	harness.tabEffort
