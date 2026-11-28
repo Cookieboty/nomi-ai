@@ -12,6 +12,8 @@
  * - 对外公布的地址（`mobileCp.setAdvertisedHost`，docs/features/mobile-control-reachability.md）：
  *   只在开着时显示，留空 = 用本机局域网 IP；当前链接实际公布的地址与可达路径来自 `pairingHost` /
  *   `pairingReachability`，失败原因原样显示在输入框下面。
+ * - 「让已配对的手机在局域网里找到这台电脑」（`mobileCp.setDiscoverable`，mDNS 广告）：只在开着时显示，
+ *   跟着状态里的 `discoverable`（缺省开）走；广告里没有口令，新手机照样要配对链接。
  */
 import {
   Button,
@@ -217,6 +219,12 @@ export const MobileCpSettings: React.FC = () => {
       setState(await mobileCpClient.setAllowPhone(on));
     });
 
+  // 发现开关：失败只显示在底部那条消息里，状态不变（开关仍跟内核回来的值走）
+  const toggleDiscoverable = (on: boolean) =>
+    run(async () => {
+      setState(await mobileCpClient.setDiscoverable(on));
+    });
+
   const pair = () =>
     run(async () => {
       const link = await mobileCpClient.pairingLink();
@@ -301,6 +309,21 @@ export const MobileCpSettings: React.FC = () => {
               {t('ui.chat-settings.mobile-listening-on', state.address)}
             </Notice>
           )
+        )}
+        {/* 只在允许手机连接时才有意义：关着的时候什么都不广告（见 discovery.go） */}
+        {enabled && (
+          <SettingRow
+            title={t('ui.chat-settings.mobile-discoverable-title')}
+            description={t('ui.chat-settings.mobile-discoverable-desc')}
+          >
+            <Switch
+              checked={state?.discoverable ?? true}
+              disabled={busy || state === null}
+              onChange={(on) => void toggleDiscoverable(on)}
+              aria-label={t('ui.chat-settings.mobile-discoverable-title')}
+              data-testid="mobile-discoverable-switch"
+            />
+          </SettingRow>
         )}
         {/* 一直显示：agent 不跑在云端，电脑睡了手机就只能看缓存 */}
         <SettingRow

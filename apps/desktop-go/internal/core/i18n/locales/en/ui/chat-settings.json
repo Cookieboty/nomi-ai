@@ -325,6 +325,8 @@
   "ui.chat-settings.mobile-copy-link": "Copy link",
   "ui.chat-settings.mobile-device-list": "Paired phones",
   "ui.chat-settings.mobile-device-list-desc": "These phones are paired and can connect to this computer, read conversations and approve actions. Revoked phones must pair again.",
+  "ui.chat-settings.mobile-discoverable-desc": "When on, this computer announces its address on the local network so paired phones can find it again after its IP changes. The announcement only carries the address, computer name and certificate public key, never the pairing secret or device credentials; new phones still need a pairing link. The browser version of the phone page cannot use it (browsers cannot browse mDNS); native shells can.",
+  "ui.chat-settings.mobile-discoverable-title": "Let paired phones find this computer on the LAN (mDNS)",
   "ui.chat-settings.mobile-device-last-seen": "Last connected: {0}",
   "ui.chat-settings.mobile-device-never-seen": "Not connected yet",
   "ui.chat-settings.mobile-device-paired-at": "Paired: {0}",

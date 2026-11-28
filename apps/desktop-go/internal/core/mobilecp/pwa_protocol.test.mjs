@@ -307,6 +307,231 @@ test('connect：hello 的固定值与保存的一致（或两边有一边没有�
   }
 });
 
+// ---- 局域网发现（discover / adoptDiscovery）----
+// 只有原地址连不上时才去发现；候选的 pin 必须与保存的固定值一样，hello 里的固定值也要一样才算数。
+
+/** 只让 cands 里的 host:port 能连上（别的地址拨号就 onerror / onclose，模拟电脑换了 IP）；hello 回广告里的 pin */
+function lanServer(cands) {
+  const srv = fakeServer();
+  const open = srv.open;
+  const factory = (url, protos) => {
+    const m = /^wss:\/\/([^:/]+):(\d+)\/$/.exec(url);
+    const cand = m && cands.find((c) => c.host === m[1] && c.port === Number(m[2]));
+    if (!cand) {
+      // 不可达：浏览器里先 onerror 再 onclose，拿不到状态码
+      const dead = {
+        readyState: 0,
+        send() {},
+        close() {
+          dead.readyState = 3;
+        },
+        onopen: null,
+        onmessage: null,
+        onclose: null,
+        onerror: null,
+      };
+      setTimeout(() => {
+        if (dead.readyState !== 0) return;
+        dead.readyState = 3;
+        if (dead.onerror) dead.onerror({});
+        if (dead.onclose) dead.onclose({});
+      }, 0);
+      return dead;
+    }
+    srv.handlers['hello'] = () => ({
+      protocol: 1,
+      deviceId: 'dev1',
+      tls: { spkiSha256: cand.pin },
+    });
+    return open(url, protos);
+  };
+  return { srv, factory };
+}
+
+function discoveryClient(lan, { discover, conn }) {
+  const store = withCache(memoryStore(), memoryStore());
+  const dialed = [];
+  const c = new PhoneClient({
+    store,
+    wsFactory: (u, p) => {
+      dialed.push(u);
+      return lan.factory(u, p);
+    },
+    discover,
+    timeoutMs: 500,
+  });
+  c.configure(
+    Object.assign({ host: '192.168.1.20', port: 47800, token: 'tok', deviceId: 'dev1' }, conn),
+  );
+  return { c, store, dialed };
+}
+
+test('discover：默认是空操作（浏览器浏览不了 mDNS）；原地址连不上时就报「连不上」', async () => {
+  let dials = 0;
+  const c = new PhoneClient({
+    store: withCache(memoryStore(), memoryStore()),
+    wsFactory: () => {
+      dials++;
+      throw new Error('no network');
+    },
+    timeoutMs: 500,
+  });
+  assert.equal(typeof c.discover, 'function');
+  assert.deepEqual(await c.discover(), []);
+  c.configure({ host: '192.168.1.20', port: 47800, token: 'tok', tlsPin: PIN });
+  await assert.rejects(c.connect(), (e) => e.code === 'UNREACHABLE');
+  assert.equal(dials, 1, '没有发现就没有第二次拨号');
+  assert.equal(c.state.reason, 'unreachable');
+  assert.equal(c.discovered, null);
+});
+
+test('discover：原地址连不上，发现到 pin 对得上的候选：换地址连上，保存新的 host/port', async () => {
+  const cand = { host: '192.168.1.77', port: 47901, pin: PIN, instance: 'studio' };
+  const lan = lanServer([cand]);
+  let calls = 0;
+  const { c, store, dialed } = discoveryClient(lan, {
+    conn: { tlsPin: PIN },
+    discover: async () => {
+      calls++;
+      assert.equal(c.conn.host, '192.168.1.20');
+      return [cand];
+    },
+  });
+  // 地址变了：原来的 host/port 上没人
+  const before = JSON.parse(store.get('nomi.mobilecp.v1')).conn;
+  assert.equal(before.host, '192.168.1.20');
+  const hello = await c.connect();
+  assert.equal(hello.deviceId, 'dev1');
+  assert.equal(c.state.site, 'ready');
+  assert.equal(c.online, true);
+  assert.equal(calls, 1);
+  assert.deepEqual(c.discovered, { host: '192.168.1.77', port: 47901, via: 'mdns' });
+  // 新地址写回存储，其余字段（token / 固定值 / 设备名）不动
+  const saved = JSON.parse(store.get('nomi.mobilecp.v1')).conn;
+  assert.deepEqual(saved, Object.assign({}, before, { host: '192.168.1.77', port: 47901 }));
+  assert.equal(c.origin(), 'https://192.168.1.77:47901');
+  assert.equal(dialed[0], 'wss://192.168.1.20:47800/');
+  assert.ok(dialed.length >= 2);
+  assert.equal(dialed[dialed.length - 1], 'wss://192.168.1.77:47901/');
+  assert.equal(c.pinMismatch, null);
+});
+
+test('discover：pin 不一样的候选不试；全都不行就报「连不上」，保存的地址不变', async () => {
+  const other = { host: '192.168.1.99', port: 47902, pin: 'b'.repeat(64) };
+  const dead = { host: '192.168.1.88', port: 47903, pin: PIN }; // 固定值对，但连不上
+  const lan = lanServer([other]);
+  const { c, store, dialed } = discoveryClient(lan, {
+    conn: { tlsPin: PIN },
+    discover: async () => [
+      other,
+      dead,
+      { host: '', port: 1, pin: PIN },
+      { host: 'x', port: 0, pin: PIN },
+    ],
+  });
+  const before = store.get('nomi.mobilecp.v1');
+  await assert.rejects(c.connect(), (e) => e.code !== 'PIN_MISMATCH');
+  assert.equal(c.state.reason, 'unreachable');
+  assert.equal(c.discovered, null);
+  assert.ok(!dialed.includes('wss://192.168.1.99:47902/'), 'pin 不一样的候选根本不该拨');
+  assert.ok(!dialed.some((u) => u.includes('192.168.1.99')));
+  assert.ok(dialed.includes('wss://192.168.1.88:47903/'), 'pin 对得上的候选要试一次');
+  assert.equal(store.get('nomi.mobilecp.v1'), before, '没连上就不改保存的连接信息');
+});
+
+test('discover：钉住的候选握手后 hello 的固定值不对 → pinMismatch，不保存新地址', async () => {
+  // 广告里写着我们的 pin，但那台电脑实际报的是另一把：adoptDiscovery 读到 hello 才发现
+  const liar = { host: '192.168.1.66', port: 47904, pin: PIN };
+  const srv = fakeServer();
+  srv.handlers.hello = () => ({
+    protocol: 1,
+    deviceId: 'dev9',
+    tls: { spkiSha256: 'c'.repeat(64) },
+  });
+  const store = withCache(memoryStore(), memoryStore());
+  // 原地址（192.168.1.20）拨不通
+  const lanFail = () => {
+    throw new Error('ECONNREFUSED');
+  };
+  const c = new PhoneClient({
+    store,
+    wsFactory: (u, p) => (u.includes('192.168.1.66') ? srv.open(u, p) : lanFail()),
+    discover: async () => [liar],
+    timeoutMs: 500,
+  });
+  c.configure({ host: '192.168.1.20', port: 47800, token: 'tok', deviceId: 'dev1', tlsPin: PIN });
+  const before = store.get('nomi.mobilecp.v1');
+  let err = null;
+  try {
+    await c.connect();
+  } catch (e) {
+    err = e;
+  }
+  assert.ok(err instanceof RpcError);
+  assert.equal(err.code, 'PIN_MISMATCH');
+  assert.deepEqual(err.pinMismatch, { saved: PIN, reported: 'c'.repeat(64) });
+  assert.equal(err.found, true);
+  assert.equal(c.state.site, 'unreachable');
+  assert.equal(c.state.reason, 'pinMismatch');
+  // 保存的连接信息一个字节都不改：还是原来的地址与固定值
+  assert.equal(store.get('nomi.mobilecp.v1'), before);
+  assert.deepEqual([c.conn.host, c.conn.port, c.conn.tlsPin], ['192.168.1.20', 47800, PIN]);
+  assert.equal(c.discovered, null);
+  await flush();
+  assert.equal(srv.sockets[0].readyState, 3, '对不上的连接要关掉');
+});
+
+test('discover：未配对（没有 token）或没有固定值的手机，发现永远不用', async () => {
+  // [保存的连接信息（null = 没配过对 / 已被撤销）, 手机算不算已配对]
+  for (const [conn, paired] of [
+    [null, false],
+    [{ tlsPin: PIN }, false], // 只有固定值、没有 token：configure 当成没配对
+    [{ token: 'tok', tlsPin: '' }, true], // 旧链接配的对，没固定值
+    [{ token: 'tok' }, true],
+  ]) {
+    const lan = lanServer([]);
+    let calls = 0;
+    const store = withCache(memoryStore(), memoryStore());
+    const c = new PhoneClient({
+      store,
+      wsFactory: (u, p) => lan.factory(u, p),
+      discover: async () => {
+        calls++;
+        return [{ host: '192.168.1.77', port: 47901, pin: PIN }];
+      },
+      timeoutMs: 500,
+    });
+    if (conn) c.configure(Object.assign({ host: '192.168.1.20', port: 47800 }, conn));
+    if (!paired) {
+      await assert.rejects(c.connect(), (e) => e.code === 'UNPAIRED');
+    } else {
+      // 连不上（假服务器那边回了 CLOSED / DISCONNECTED 也算），但不是因为发现
+      await assert.rejects(c.connect(), (e) => e instanceof RpcError && e.code !== 'PIN_MISMATCH');
+    }
+    assert.equal(calls, 0, `conn=${JSON.stringify(conn)} 不该调用 discover`);
+    assert.equal(c.discovered, null);
+    assert.equal(await c.adoptDiscovery(), null);
+    assert.equal(calls, 0);
+  }
+});
+
+test('discover：原地址就连得上时不发现', async () => {
+  const cand = { host: '192.168.1.77', port: 47901, pin: PIN };
+  const lan = lanServer([cand]);
+  let calls = 0;
+  const { c, dialed } = discoveryClient(lan, {
+    conn: { tlsPin: PIN, host: '192.168.1.77', port: 47901 },
+    discover: async () => {
+      calls++;
+      return [cand];
+    },
+  });
+  await c.connect();
+  assert.equal(calls, 0);
+  assert.deepEqual(dialed, ['wss://192.168.1.77:47901/']);
+  assert.equal(c.discovered, null);
+});
+
 test('connect：握手 hello 之后才是在线；订阅带 after 水位，replay 去重并补历史', async () => {
   const srv = fakeServer();
   srv.handlers.hello = () => ({ protocol: 1, deviceId: 'dev1', hostname: 'studio', methods: {} });

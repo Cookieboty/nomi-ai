@@ -325,6 +325,8 @@
   "ui.chat-settings.mobile-copy-link": "复制链接",
   "ui.chat-settings.mobile-device-list": "已配对的手机",
   "ui.chat-settings.mobile-device-list-desc": "这些手机已经配对，可以连接这台电脑、查看对话与审批操作。撤销后对方需要重新配对。",
+  "ui.chat-settings.mobile-discoverable-desc": "打开后，这台电脑会在局域网里公布自己的地址，已配对的手机换了 IP 也能自己找回来。公布的只有地址、电脑名和证书公钥，没有配对密钥或设备凭据；新手机仍然要用配对链接。网页版手机页用不上（浏览器浏览不了 mDNS），原生外壳可以。",
+  "ui.chat-settings.mobile-discoverable-title": "让已配对的手机在局域网里找到这台电脑（mDNS）",
   "ui.chat-settings.mobile-device-last-seen": "最近连接：{0}",
   "ui.chat-settings.mobile-device-never-seen": "还没连接过",
   "ui.chat-settings.mobile-device-paired-at": "配对时间：{0}",

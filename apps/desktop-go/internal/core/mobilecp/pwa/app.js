@@ -55,6 +55,8 @@ const ui = {
   view: 'pair', // pair | list | session | devices
   sessionId: null,
   lastState: null,
+  // 局域网发现到的那台电脑固定值对不上：重新配对之前不再自动重连（见 boot / adoptDiscovery）
+  pinMismatch: false,
   scrollAtBottom: true,
 };
 
@@ -120,7 +122,13 @@ function renderHead(state) {
   }
   els.subtitle.textContent = sub;
 
-  if (site === 'unreachable') {
+  if (site === 'unreachable' && state.reason === 'pinMismatch') {
+    // 局域网里发现的那台电脑，证书公钥和配对的不是同一个：不连、不换地址，请重新配对
+    setBanner(
+      'error',
+      '局域网里发现的这台电脑和配对时的不一样，请在电脑上重新生成配对码并重新配对。',
+    );
+  } else if (site === 'unreachable') {
     const now = ui.view === 'session' || ui.view === 'list';
     setBanner(
       'offline',
@@ -300,6 +308,7 @@ function isThisPhone(d) {
 
 function render(state) {
   ui.lastState = state;
+  if (state && state.site !== 'unreachable') ui.pinMismatch = false;
   if (state.site === 'unpaired' || state.site === 'revoked') {
     if (ui.view !== 'pair') show('pair');
     els.pairError.hidden = true;
@@ -420,9 +429,12 @@ async function boot() {
   }
   try {
     await client.connect();
-  } catch {
+  } catch (e) {
+    // 固定值对不上：同一台「电脑」再试多少次都一样，重新配对之前不再自动重连（见 adoptDiscovery）
+    if (e && e.found) ui.pinMismatch = true;
     return; // state 已经反映「连不上」
   }
+  ui.pinMismatch = false;
   await refreshAll();
 }
 
@@ -445,12 +457,13 @@ client.on((state) => {
 });
 
 // 网络 / 可见性是从浏览器手里抢回来的信息：断开就立刻离线，回来就重连。
+const canReboot = () => !!client.conn && !client.online && !ui.pinMismatch;
 window.addEventListener('offline', () => client.emit({ site: 'unreachable', reason: 'offline' }));
 window.addEventListener('online', () => {
-  if (client.conn && !client.online) boot();
+  if (canReboot()) boot();
 });
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && client.conn && !client.online) boot();
+  if (document.visibilityState === 'visible' && canReboot()) boot();
 });
 
 // ---- 事件绑定 ----

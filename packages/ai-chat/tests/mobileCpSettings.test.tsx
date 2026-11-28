@@ -31,6 +31,7 @@ const off: MobileCpState = {
   pairingReachability: 'loopback',
   pairingOpen: false,
   pairingSecs: 0,
+  discoverable: true,
   devices: [],
 };
 
@@ -57,6 +58,7 @@ interface Handlers {
   cancel?: () => unknown;
   revoke?: (id: string) => unknown;
   advertised?: (host: string) => unknown;
+  discoverable?: (on: boolean) => unknown;
 }
 
 function mount(h: Handlers) {
@@ -83,11 +85,15 @@ function mount(h: Handlers) {
             pairingReachability: host ? 'tunnel' : 'lan',
           },
     ),
+    setDiscoverable: vi.fn(async ({ on: value }: { on: boolean }) =>
+      h.discoverable ? h.discoverable(value) : { ...on, discoverable: value },
+    ),
   };
   const fake = installFakeApi({
     'mobileCp.state': api.state,
     'mobileCp.setAllowPhone': api.setAllowPhone,
     'mobileCp.setAdvertisedHost': api.setAdvertisedHost,
+    'mobileCp.setDiscoverable': api.setDiscoverable,
     'mobileCp.pairingLink': api.pairingLink,
     'mobileCp.cancelPairing': api.cancelPairing,
     'mobileCp.revokeDevice': api.revokeDevice,
@@ -361,6 +367,50 @@ describe('MobileCpSettings：对外公布的地址', () => {
     await fake.emit('mobileCp.changed', off);
     await waitFor(() => expect(switchOf(r).getAttribute('aria-checked')).toBe('false'));
     expect(r.getByTestId('mobile-keep-awake').textContent).toContain('缓存');
+  });
+});
+
+describe('MobileCpSettings：在局域网里被发现（mDNS）', () => {
+  it('「允许手机连接」关着时不显示发现开关', async () => {
+    const { r } = mount({ state: off });
+    await waitFor(() => expect(switchOf(r).hasAttribute('disabled')).toBe(false));
+    expect(r.queryByTestId('mobile-discoverable-switch')).toBeNull();
+  });
+
+  it('开着时显示，跟着 state.discoverable 走；关掉时调 setDiscoverable(false) 并跟着结果变', async () => {
+    const confirm = confirmMock(true);
+    const { api, fake, r } = mount({ state: off });
+    await waitFor(() => expect(switchOf(r).hasAttribute('disabled')).toBe(false));
+    fireEvent.click(switchOf(r)); // 打开「允许手机连接」（先确认）
+    await waitFor(() => expect(switchOf(r).getAttribute('aria-checked')).toBe('true'));
+    expect(confirm).toHaveBeenCalledTimes(1);
+    const sw = await r.findByTestId('mobile-discoverable-switch');
+    expect(sw.getAttribute('aria-checked')).toBe('true');
+    expect(sw.hasAttribute('disabled')).toBe(false);
+    fireEvent.click(sw);
+    await waitFor(() => expect(api.setDiscoverable).toHaveBeenCalledWith({ on: false }));
+    await waitFor(() => expect(sw.getAttribute('aria-checked')).toBe('false'));
+    expect(api.setAllowPhone).toHaveBeenCalledTimes(1);
+    expect(confirm).toHaveBeenCalledTimes(1); // 发现开关不需要再确认
+    // 内核事件里的值说了算
+    await fake.emit('mobileCp.changed', { ...on, discoverable: true });
+    await waitFor(() => expect(sw.getAttribute('aria-checked')).toBe('true'));
+  });
+
+  it('打开时调 setDiscoverable(true)；失败显示原因，开关留在原状', async () => {
+    const { api, r } = mount({
+      state: { ...on, discoverable: false },
+      discoverable: () => {
+        throw new Error('组播起不来');
+      },
+    });
+    const sw = await r.findByTestId('mobile-discoverable-switch');
+    expect(sw.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(sw);
+    await waitFor(() => expect(api.setDiscoverable).toHaveBeenCalledWith({ on: true }));
+    expect((await r.findByTestId('mobile-message')).textContent).toContain('组播起不来');
+    await waitFor(() => expect(sw.hasAttribute('disabled')).toBe(false));
+    expect(sw.getAttribute('aria-checked')).toBe('false');
   });
 });
 

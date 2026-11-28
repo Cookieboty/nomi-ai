@@ -36,6 +36,8 @@ export interface MobileCpState {
   pairingOpen: boolean;
   /** 进行中的配对还剩几秒 */
   pairingSecs: number;
+  /** 「在局域网里被发现」（mDNS 广告，缺省 = 开）：只给已配对的手机找回电脑的新地址 */
+  discoverable: boolean;
   devices: MobileCpDevice[];
 }
 
@@ -59,6 +61,12 @@ export const mobileCpClient = {
   /** 配对链接对外公布的地址（主机名或 IP，空 = 自动用局域网 IPv4）；之后生成的链接改用它 */
   setAdvertisedHost: (host: string): Promise<MobileCpState> =>
     api.mobileCp.setAdvertisedHost({ host }) as Promise<MobileCpState>,
+  /**
+   * 「在局域网里被发现」：只决定「允许手机连接」开着时要不要组播 `_nomimobilecp._tcp`。
+   * 广告里没有口令 / token / 私钥，新手机仍然要用配对链接；关掉立刻撤回广告。
+   */
+  setDiscoverable: (on: boolean): Promise<MobileCpState> =>
+    api.mobileCp.setDiscoverable({ on }) as Promise<MobileCpState>,
   pairingLink: (): Promise<MobileCpPairingLink> =>
     api.mobileCp.pairingLink() as Promise<MobileCpPairingLink>,
   cancelPairing: (): Promise<MobileCpState> =>

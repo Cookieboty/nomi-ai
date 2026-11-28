@@ -157,19 +157,25 @@ export function withCache(store, cacheStore) {
 
 // ---- 客户端 ----
 export class PhoneClient {
-  // opts: {store, wsFactory?, now?, name?, timeoutMs?}
+  // opts: {store, wsFactory?, now?, name?, timeoutMs?, discover?}
   //
   // wsFactory(url, protocols)：拨号 `wss://host:port/` 的地方。原生外壳在这里按保存的固定值（conn.tlsPin）
   // 做证书固定：url 之外先拨一条自己的、校验证书的 TLS 连接，再交给外壳内部的 WebSocket（见 tls.go 的 PinnedTLSConfig）。
   // 浏览器里做不到：JS 拿不到服务器的证书 / 公钥，也不能给 WebSocket 设校验函数，所以 PWA 里 wsFactory 就是
   // 原生的 `new WebSocket`——第一次访问要靠用户在手机 / 浏览器里信任这张自签证书（GET /cert.pem），
   // 证书对不上时浏览器直接让连接失败，不会连上一个冒充的地址。固定值照样保存下来，交给原生外壳用。
+  //
+  // discover()：可选的 mDNS 浏览（`_nomimobilecp._tcp`，见 discovery.go），返回候选地址
+  // [{host, port, pin, instance?}]。浏览器里 JS 浏览不了 mDNS，默认就是「没发现」：异步空操作，返回 []。
+  // 原生外壳可以注入自己的实现；只在已配对手机的原地址连不上时用（见 adoptDiscovery）。
   constructor(opts = {}) {
     this.store = opts.store;
     this.wsFactory = opts.wsFactory || ((url, protos) => new WebSocket(url, protos));
     this.now = opts.now || (() => Date.now());
     this.timeoutMs = opts.timeoutMs || 12000;
     this.name = opts.name || 'Nomi phone';
+    this.discover = typeof opts.discover === 'function' ? opts.discover : async () => [];
+    this.discovered = null; // {host, port, via: 'mdns'}：最近一次经发现换掉的地址（见 adoptDiscovery）
     this.conn = null; // {host, port, token, deviceId, deviceName, hostname, pairedAt, tlsPin}
     this.nextId = 1;
     this.pending = new Map(); // id -> {resolve, reject, timer}
@@ -467,6 +473,9 @@ export class PhoneClient {
   }
 
   // connect()：用保存的 token 握手，成功返回 hello。失败抛错（调用方决定是「未配对」还是「连不上」）。
+  //
+  // 原地址连不上（电脑换了 IP / 端口）时再用 discover() 找一次（见 adoptDiscovery）：只有保存了 token 与
+  // 证书固定值的已配对手机才会走这条路，找到的地址也要等 hello 里的固定值对上了才算数。
   async connect() {
     this.load();
     if (!this.conn) {
@@ -475,13 +484,33 @@ export class PhoneClient {
     }
     this.emit({ site: 'connecting', reason: '' });
     this.closeLink();
+    this.discovered = null;
     let link;
     try {
       link = await this.openLink(this.conn.token);
     } catch (e) {
-      this.lastError = e;
-      this.emit({ site: 'unreachable', reason: 'unreachable', error: e.code });
-      throw e;
+      let found;
+      try {
+        found = await this.adoptDiscovery();
+      } catch (disc) {
+        // 发现了、但固定值对不上（pinMismatch）：不是「网络抖动」，不再试原地址，原因直接交给界面；
+        // 保存的连接信息一个字节都不改。
+        this.lastError = disc;
+        this.emit({
+          site: 'unreachable',
+          reason: 'pinMismatch',
+          error: disc.code,
+          pinMismatch: disc.pinMismatch,
+        });
+        disc.found = true; // 调用方据此收掉 seen 里的定时轮询（见 index.html / app.js）
+        throw disc;
+      }
+      if (!found) {
+        this.lastError = e;
+        this.emit({ site: 'unreachable', reason: 'unreachable', error: e.code });
+        throw e;
+      }
+      link = found.link;
     }
     try {
       const info = await this.hello(link);
@@ -498,6 +527,78 @@ export class PhoneClient {
       this.emit({ site, reason: 'unreachable', error: e && e.code });
       throw e;
     }
+  }
+
+  // adoptDiscovery()：原地址连不上时，在一次发现结果里挨个试，找到固定值对得上的那台就换过去。
+  //
+  // 规则：
+  //   - 只给已配对的手机用：保存的连接信息里没有 token 或没有证书固定值（tlsPin），就不发现、直接返回 null；
+  //   - 只认 pin 与保存的固定值完全一样的候选（广告里的 pin 是公共信息，见 discovery.go）；不一样的干脆不试；
+  //   - 候选带着保存的 token 去 openLink，握手成功后还要 hello.tls.spkiSha256 也等于保存的固定值才算数。
+  //     浏览器里这个检查走的是 hello；原生外壳的 wsFactory 还会先按固定值校验证书；
+  //   - 对上了才把 host / port 写进保存的连接信息（其余字段不动），记下 this.discovered 并返回 {link, ...}；
+  //     没有候选、全都连不上 / 握手失败 → null（调用方照旧报「连不上」）；
+  //   - 连上了但固定值对不上 → 抛 pinMismatch（不保存新地址，也不再去试后面的候选：可能有人在中途冒充）。
+  async adoptDiscovery() {
+    const c = this.conn;
+    if (!c || !c.token || !c.tlsPin) return null;
+    const want = c.tlsPin;
+    let found;
+    try {
+      found = await this.discover();
+    } catch {
+      return null; // 发现本身失败（没有权限 / 组播不通）：就当没发现
+    }
+    const seen = new Set();
+    const candidates = (Array.isArray(found) ? found : []).filter((h) => {
+      if (!h || typeof h.host !== 'string' || !h.host) return false;
+      if (!Number.isInteger(h.port) || h.port < 1 || h.port > 65535) return false;
+      if (tlsPin(h.pin) !== want) return false;
+      const key = `${h.host}:${h.port}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+    // 顺序试，不并发：一条对上了就换过去，后面的不再拨
+    for (const cand of candidates) {
+      const conn = this.conn;
+      if (!conn || conn.tlsPin !== want) return null; // 期间被撤销 / 重新配过对
+      let link;
+      try {
+        link = await this.openLink(conn.token, { url: `wss://${cand.host}:${cand.port}/` });
+      } catch {
+        continue; // 这台连不上：试下一个
+      }
+      let info;
+      try {
+        info = await link.request('hello');
+      } catch {
+        link.close();
+        continue;
+      }
+      const reported = tlsPin(info && info.tls && info.tls.spkiSha256);
+      if (reported !== want) {
+        link.close();
+        // 连上了但公钥不是保存的那一把：不是这台电脑（或证书换了），地址不保存
+        const err = new RpcError(
+          'PIN_MISMATCH',
+          'the computer at the discovered address is not the paired one',
+        );
+        err.pinMismatch = { saved: want, reported };
+        throw err;
+      }
+      this.helloInfo = info || null;
+      this.pinMismatch = null;
+      if (info && info.deviceId && conn.deviceId && info.deviceId !== conn.deviceId) {
+        conn.deviceId = info.deviceId; // 与 hello() 一致：设备被撤销后重新配对，按新身份记下
+      }
+      conn.host = cand.host;
+      conn.port = cand.port;
+      this.save();
+      this.discovered = { host: cand.host, port: cand.port, via: 'mdns' };
+      return { link, hello: info || null, host: cand.host, port: cand.port, via: 'mdns' };
+    }
+    return null;
   }
 
   // ---- 设备 ----
