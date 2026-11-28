@@ -9,6 +9,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk/rpc"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/secretredact"
 )
 
 const AcpPromptIdleMs = 10 * 60_000
@@ -260,7 +261,8 @@ func (d *AcpDriver) onRequest(method string, params Json) *jsrt.Promise[any] {
 		req.Set("toolName", tn)
 	}
 	if ri := getp(call, "rawInput"); ri != nil {
-		if preview := clip(util.Stringify(ri), 2000); preview != "" && preview != "{}" {
+		// 预览会显示在审批卡上并随受管会话的检查点落盘：先把凭据 / 密钥打码
+		if preview := clip(util.Stringify(secretredact.Value(ri)), 2000); preview != "" && preview != "{}" {
 			req.Set("argsPreview", preview)
 		}
 	}
