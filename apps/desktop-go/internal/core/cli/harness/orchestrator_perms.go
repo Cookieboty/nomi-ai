@@ -142,6 +142,13 @@ func (o *Orchestrator) ReplyPermissionOption(tabID, requestID string, allow bool
 	}
 	if gl := o.live.acp[tabID]; gl != nil {
 		if acpReply := gl.perms[requestID]; acpReply != nil {
+			// 精确 optionId 必须是这次请求下发的选项且与 allow 一致；不合格就不答复，请求保持待定
+			if optionID != "" && gl.driver != nil {
+				if _, err := gl.driver.CheckPermissionOption(requestID, optionID, &allow); err != nil {
+					o.d.Logger.Warn("harness rejected ACP permission option", err)
+					return false
+				}
+			}
 			o.clearOnePermissionTimeout(tabID, requestID)
 			a := allow
 			acpReply(&a, optionID)

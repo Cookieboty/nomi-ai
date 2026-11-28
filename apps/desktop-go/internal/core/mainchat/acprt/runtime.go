@@ -1343,8 +1343,13 @@ func (r *Runtime) Approve(ctx context.Context, a cr.ApprovalDecision) error {
 			return
 		}
 		var ans *util.Obj
-		if strings.TrimSpace(a.OptionID) != "" {
-			ans = util.NewObj("optionId", strings.TrimSpace(a.OptionID))
+		if optionID := strings.TrimSpace(a.OptionID); optionID != "" {
+			allow := a.Allow
+			if _, cerr := w.driver.CheckPermissionOption(a.ApprovalID, optionID, &allow); cerr != nil {
+				err = cerr
+				return
+			}
+			ans = util.NewObj("optionId", optionID, "allow", a.Allow)
 		} else {
 			dec := "deny"
 			if a.Allow {

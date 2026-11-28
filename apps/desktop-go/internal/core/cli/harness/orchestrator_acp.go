@@ -284,7 +284,11 @@ func (o *Orchestrator) ensureAcpLive(tab *util.Obj, signal *jsrt.AbortSignal) *j
 					live.turn.denied = true
 				}
 				if optionID != "" {
-					driver.RespondPermission(pid, util.NewObj("optionId", optionID))
+					ans := util.NewObj("optionId", optionID)
+					if allow != nil {
+						ans.Set("allow", *allow)
+					}
+					driver.RespondPermission(pid, ans)
 					return
 				}
 				dec := "cancel"

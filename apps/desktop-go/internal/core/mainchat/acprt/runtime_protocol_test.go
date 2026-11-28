@@ -3,6 +3,7 @@ package acprt
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk/drivers"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/cli"
 	cr "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/conversationruntime"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
@@ -186,6 +188,61 @@ func TestRuntimeApproveOptionAndRuntimeEvents(t *testing.T) {
 	}
 	if last := <-done; last.Kind != cr.EventCompleted {
 		t.Fatalf("expected EventCompleted, got %+v", last)
+	}
+}
+
+func TestRuntimeApproveOptionRejectsUnofferedOrContradictoryOption(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX script fixture")
+	}
+	r, release := newHelperRuntime(t, "gemini", "approval_deny")
+	defer release()
+
+	ctx := context.Background()
+	tok := cr.AttemptToken{ConversationID: "conv-opt-deny", AttemptID: "a1", Generation: 1}
+	rec := r.Recover(ctx, cr.RecoveryRequest{Token: tok})
+	if rec.Kind != cr.RecoveryNew {
+		t.Fatalf("recover = %+v", rec)
+	}
+	approvalCh := make(chan string, 1)
+	done := make(chan cr.Event, 1)
+	sub := r.Start(ctx, cr.RuntimeRequest{
+		Token:           tok,
+		NativeSessionID: rec.NativeSessionID,
+		Plan:            cr.Plan{ID: "p-1", RequestBody: "need permission"},
+	}, func(e cr.Event) error {
+		if e.Kind == cr.EventApproval {
+			select {
+			case approvalCh <- e.ApprovalID:
+			default:
+			}
+		}
+		if e.Kind == cr.EventCompleted || e.Kind == cr.EventFailed {
+			done <- e
+		}
+		return nil
+	})
+	if sub.Kind != cr.SubmitAccepted {
+		t.Fatalf("Start = %+v", sub)
+	}
+	approvalID := <-approvalCh
+	decide := func(allow bool, optionID string) error {
+		return r.Approve(ctx, cr.ApprovalDecision{Token: tok, NativeSessionID: rec.NativeSessionID, ApprovalID: approvalID, Allow: allow, OptionID: optionID})
+	}
+	if err := decide(true, "made-up"); !errors.Is(err, drivers.ErrPermissionOption) {
+		t.Fatalf("unoffered optionId: err = %v, want ErrPermissionOption", err)
+	}
+	if err := decide(false, "allow-once"); !errors.Is(err, drivers.ErrPermissionOption) {
+		t.Fatalf("allow=false with allow_* option: err = %v, want ErrPermissionOption", err)
+	}
+	if err := decide(true, "deny-once"); !errors.Is(err, drivers.ErrPermissionOption) {
+		t.Fatalf("allow=true with reject_* option: err = %v, want ErrPermissionOption", err)
+	}
+	if err := decide(false, "deny-once"); err != nil {
+		t.Fatalf("matching reject option: %v", err)
+	}
+	if last := <-done; last.Kind != cr.EventFailed {
+		t.Fatalf("rejected approval must fail the turn, got %+v", last)
 	}
 }
 

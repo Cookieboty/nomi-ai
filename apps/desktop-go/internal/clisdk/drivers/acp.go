@@ -278,6 +278,12 @@ func (d *AcpDriver) onRequest(method string, params Json) *jsrt.Promise[any] {
 		if answer.Has("optionId") {
 			optionID, has = answer.Get("optionId").(string)
 			has = has && optionID != ""
+			// 精确选项也要记拒绝：受管运行时据 turn.denied 判定这一轮没有成功
+			if has && d.turn != nil {
+				if allows, known := acpOptionAllows(optionKind(options, optionID)); known && !allows {
+					d.turn.denied = true
+				}
+			}
 		} else if answer.Get("decision") == "cancel" {
 			has = false
 		} else {
@@ -310,8 +316,71 @@ func (d *AcpDriver) RespondPermission(id string, answer Json) bool {
 	if p == nil {
 		return false
 	}
+	if answer != nil && answer.Has("optionId") {
+		optionID, _ := answer.Get("optionId").(string)
+		var allow *bool
+		if v, ok := answer.Get("allow").(bool); ok {
+			allow = &v
+		}
+		if _, err := d.CheckPermissionOption(id, optionID, allow); err != nil {
+			return false
+		}
+	}
 	p.p.Resolve(answer)
 	return true
+}
+
+// ErrPermissionOption：答复里的 optionId 不属于这次请求下发的选项，或与 allow 语义相反。
+var ErrPermissionOption = errors.New("ACP permission option is not offered for this request or contradicts allow")
+
+// CheckPermissionOption 校验 optionId 属于这次权限请求下发的 options；allow 非 nil 时，
+// 选项的已知语义（allow_* / reject_*）必须与之一致。返回该选项是否表示拒绝。
+func (d *AcpDriver) CheckPermissionOption(id, optionID string, allow *bool) (rejects bool, err error) {
+	p := d.perms[id]
+	if p == nil || optionID == "" {
+		return false, ErrPermissionOption
+	}
+	found := false
+	kind := ""
+	for _, o := range p.options {
+		if oid, _ := getp(o, "id").(string); oid == optionID {
+			found = true
+			kind, _ = getp(o, "kind").(string)
+			break
+		}
+	}
+	if !found {
+		return false, ErrPermissionOption
+	}
+	allows, known := acpOptionAllows(kind)
+	if allow != nil && known && allows != *allow {
+		return false, ErrPermissionOption
+	}
+	return known && !allows, nil
+}
+
+// acpOptionAllows：按 ACP kind（allow_once / allow_always / reject_once / reject_always）判断选项语义，
+// 与渲染进程卡片的判定一致（kind 含 reject / deny 为拒绝，含 allow 为允许）。kind 缺失或自定义时 known=false：
+// 不做 allow 一致性校验，也不据此标记拒绝。
+func acpOptionAllows(kind string) (allows, known bool) {
+	k := strings.ToLower(strings.TrimSpace(kind))
+	switch {
+	case strings.Contains(k, "reject"), strings.Contains(k, "deny"):
+		return false, true
+	case strings.Contains(k, "allow"):
+		return true, true
+	}
+	return false, false
+}
+
+func optionKind(options []any, optionID string) string {
+	for _, o := range options {
+		if oid, _ := getp(o, "id").(string); oid == optionID {
+			k, _ := getp(o, "kind").(string)
+			return k
+		}
+	}
+	return ""
 }
 
 func (d *AcpDriver) HasPermission(id string) bool { return d.perms[id] != nil }
