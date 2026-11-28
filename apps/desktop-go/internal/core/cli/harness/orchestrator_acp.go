@@ -352,6 +352,9 @@ func (o *Orchestrator) ensureAcpLive(tab *util.Obj, signal *jsrt.AbortSignal) *j
 				if v, ok := r.Get("resumed").(bool); ok {
 					live.resumed = &v
 				}
+				if why, _ := r.Get("resumeError").(string); why != "" {
+					o.d.Logger.Warn("harness ACP resume failed, started a new session", errors.New(why))
+				}
 				modeNow = r.Get("currentModeId")
 			} else if err.Error() != "ACP agent returned no session" {
 				// 没登录（ACP 的 auth_required）：内置的告诉用户去哪里登录，别只给一句英文报错

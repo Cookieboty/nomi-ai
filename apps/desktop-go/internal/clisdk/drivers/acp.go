@@ -689,24 +689,39 @@ func (d *AcpDriver) Start(o clisdk.StartOptions) *jsrt.Promise[StartResult] {
 		var modes any
 		resumed := false
 		hadResume := o.ResumeID != nil && *o.ResumeID != ""
+		// 续接失败不静默：原因随结果的 resumeError 返回，由调用方记日志 / 提示，再退回 session/new
+		var resumeErrs []string
 		if hadResume && d.supportsLoadSession() {
 			resumeID := *o.ResumeID
 			r, err := jsrt.Await(d.Conn.Request("session/load", d.withSessionDirs(O("sessionId", resumeID, "cwd", o.Cwd, "mcpServers", mcp), o.AdditionalDirectories), opts))
 			if err == nil {
-				modes = getp(r, "modes")
-				d.SessionRaw = util.AsObj(r)
-				resumed = true
-				sid = resumeID
+				if ret := parseReturnedSessionID(r); ret != "" && ret != resumeID {
+					resumeErrs = append(resumeErrs, "session/load returned mismatched sessionId")
+				} else {
+					modes = getp(r, "modes")
+					d.SessionRaw = util.AsObj(r)
+					resumed = true
+					sid = resumeID
+				}
+			} else {
+				resumeErrs = append(resumeErrs, "session/load: "+err.Error())
 			}
 		}
 		if sid == "" && hadResume && d.SupportsResumeSession() {
 			resumeID := *o.ResumeID
 			r, err := jsrt.Await(d.Conn.Request("session/resume", d.withSessionDirs(O("sessionId", resumeID, "cwd", o.Cwd, "mcpServers", mcp), o.AdditionalDirectories), opts))
+			// 与 ResumeSession 一致：返回的 sessionId 不同视为续接失败
 			if err == nil {
-				modes = getp(r, "modes")
-				d.SessionRaw = util.AsObj(r)
-				resumed = true
-				sid = resumeID
+				if ret := parseReturnedSessionID(r); ret != "" && ret != resumeID {
+					resumeErrs = append(resumeErrs, "session/resume returned mismatched sessionId")
+				} else {
+					modes = getp(r, "modes")
+					d.SessionRaw = util.AsObj(r)
+					resumed = true
+					sid = resumeID
+				}
+			} else {
+				resumeErrs = append(resumeErrs, "session/resume: "+err.Error())
 			}
 		}
 		if sid == "" {
@@ -725,7 +740,15 @@ func (d *AcpDriver) Start(o clisdk.StartOptions) *jsrt.Promise[StartResult] {
 		if initV != nil {
 			pv = initV.Get("protocolVersion")
 		}
-		return d.finishSession(sid, modes, resumed, hadResume, pv), nil
+		res := d.finishSession(sid, modes, resumed, hadResume, pv)
+		if hadResume && !resumed {
+			reason := strings.Join(resumeErrs, "; ")
+			if reason == "" {
+				reason = "agent supports neither session/load nor session/resume"
+			}
+			res.Set("resumeError", reason)
+		}
+		return res, nil
 	})
 }
 
