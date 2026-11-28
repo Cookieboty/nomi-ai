@@ -15,10 +15,14 @@ type conn struct {
 	// t：底下的消息管道（直连 WebSocket 或可选中继，见 transport.go）
 	t   transport
 	dev *Device // nil = 只在配对
-	// reason：这条连接走的路（hello.reachability：lan / tunnel / loopback；只用于显示，不参与认证）
+	// reason：这条连接走的路（hello.reachability：lan / tunnel / relay / loopback；只用于显示，不参与认证）
 	reason string
-	cancel context.CancelFunc
-	frames chan []byte
+	// relay：这条逻辑连接在中继上（见 relay.go）。dev == nil 时只允许 relay.auth；中继上不做配对。
+	relay bool
+	// relayDevID：中继逻辑连接所属的设备（worker 的）；relay.auth 的 token 必须属于它
+	relayDevID string
+	cancel     context.CancelFunc
+	frames     chan []byte
 
 	wmu sync.Mutex // 写帧串行
 	// live：当前订阅的会话（切片 2；一条连接一个会话）。只经 atomic 读写，推送方不用拿锁。
@@ -62,6 +66,9 @@ func (c *conn) sendErr(id string, err error) {
 // 写帧由 wmu 串行。
 func (c *conn) loop(ctx context.Context) {
 	defer c.s.sessions.hub.unsubscribe(c) // 连接结束就不再往这里推
+	// 下层的帧读完 = 连接结束：通知传输（直连 = 关掉 socket，让中继 / 手机上立刻知道；中继上
+	// 只结束这条逻辑连接，见 relayTransport.Close）
+	defer c.t.Close()
 	for {
 		b, err := c.t.Read(ctx)
 		if err != nil {
@@ -77,6 +84,22 @@ func (c *conn) loop(ctx context.Context) {
 		}
 		if f.V != 0 && f.V != ProtocolVersion {
 			c.sendErr(f.ID, errCode(CodeBadInput, "unsupported protocol version"))
+			continue
+		}
+		if c.relay && f.Method == "pair.complete" {
+			// 中继上没有配对：新手机必须先经局域网配对链接拿到 token + relayKey，再用 relay.auth 认证
+			c.sendErr(f.ID, errNoPairOverRelay)
+			continue
+		}
+		if c.relay && f.Method == relayAuthMethod && c.dev == nil {
+			// 中继上的第一条会话：设备 token 只认这台 worker 自己的设备（同一邮箱就是这一台手机）
+			err := c.s.handleRelayAuth(c, f.Params)
+			if err != nil {
+				c.sendErr(f.ID, err)
+				c.cancel()
+				return
+			}
+			c.send(serverFrame{ID: f.ID, Result: map[string]any{"ok": true}})
 			continue
 		}
 		if c.dev == nil && f.Method != "pair.complete" {
@@ -108,8 +131,9 @@ func (c *conn) loop(ctx context.Context) {
 		}
 		c.send(serverFrame{ID: f.ID, Result: out})
 		if self {
-			// 手机撤销了自己：响应发出后断开
+			// 手机撤销了自己：响应发出后断开；中继 worker 也在响应之后再停（先停会把响应一起丢掉）
 			c.cancel()
+			c.s.refreshRelay()
 			return
 		}
 	}

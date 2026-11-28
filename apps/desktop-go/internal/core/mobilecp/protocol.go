@@ -170,6 +170,31 @@ type revokeResult struct {
 
 var errNotAuthed = errCode(CodeUnauthorized, "device token required")
 
+// relayAuthMethod：中继上的逻辑连接先用它换设备 token（见 conn.go / relay.go）。每条连接只能用一次。
+const relayAuthMethod = "relay.auth"
+
+// errNoPairOverRelay：中继上不做配对（新手机要先经局域网配对链接）
+var errNoPairOverRelay = errCode(CodeForbidden, "pairing is not available over the relay")
+
+type relayAuthParams struct {
+	Token string `json:"token"`
+}
+
+// handleRelayAuth：中继上的 token 认证。token 必须对得上，而且就是这条中继 worker 那台设备的
+// （别的已配对手机的 token 在这个邮箱上不算数）。
+func (s *Service) handleRelayAuth(c *conn, params json.RawMessage) error {
+	var in relayAuthParams
+	if len(params) == 0 || json.Unmarshal(params, &in) != nil || in.Token == "" {
+		return errNotAuthed
+	}
+	dev, ok := s.devices.authenticate(in.Token)
+	if !ok || dev == nil || c.relayDevID == "" || dev.ID != c.relayDevID {
+		return errNotAuthed
+	}
+	c.dev = dev
+	return nil
+}
+
 // dispatch：认证后按白名单分发（ctx 随连接关闭取消；c 是这条连接，订阅事件推给它）
 func (s *Service) dispatch(ctx context.Context, c *conn, method string, params json.RawMessage) (any, error) {
 	dev := c.dev
@@ -237,6 +262,7 @@ func (s *Service) handlePair(ctx context.Context, params json.RawMessage) (any, 
 		return nil, errCode(CodeInternal, "could not store the device credential")
 	}
 	s.changed()
+	s.refreshRelay() // 中继开着时，新配对的设备也要有自己的 worker
 	return PairResult{Device: dev, Token: token, Protocol: ProtocolVersion, Relay: relay}, nil
 }
 

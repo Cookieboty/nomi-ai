@@ -69,6 +69,8 @@ type Service struct {
 	discovery *Discovery
 	// relay：可选中继的设置（默认关；由 mu 保护，见 relayconfig.go / relay.go）
 	relay RelaySettings
+	// relaySched：中继的调度表（每台设备一个 worker；由 mu 保护，见 relay.go 的 relays）
+	relaySched *relayScheduler
 
 	mu      sync.Mutex
 	enabled bool
@@ -163,6 +165,7 @@ func (s *Service) Start() error {
 	}
 	err := s.bind(allow)
 	s.refreshDiscovery()
+	s.refreshRelay()
 	return err
 }
 
@@ -179,6 +182,7 @@ func (s *Service) Stop() {
 		_ = ln.Close()
 	}
 	s.closeConns()
+	s.stopRelay()
 	if s.discovery != nil {
 		s.discovery.Close()
 	}
@@ -202,6 +206,7 @@ func (s *Service) SetAllowPhone(allow bool) error {
 		// 切换监听地址时也一样：旧地址上活着的连接不能再继续用（见 bind）。
 		if !allow {
 			s.closeConns()
+			s.stopRelay()
 		}
 		// 开关变了，进行中的配对链接作废（只有真的有一份时才推事件：重新打开开关时
 		// 让 UI 先看到监听地址，而不是先收到一次「配对关了」）
@@ -213,6 +218,8 @@ func (s *Service) SetAllowPhone(allow bool) error {
 			// 绑不上（比如没有局域网地址）也保留开关：下次对局域网可见的地址出现时要能用
 			log.Printf("[mobilecp] rebind (allowPhone=%v) failed: %v", allow, err)
 		}
+		// 中继跟着开关走：关 = 断开所有中继 worker，开 = 按已配对的设备重新连上
+		s.refreshRelay()
 		s.changed()
 	}
 	return nil
@@ -546,6 +553,7 @@ func (s *Service) serveWS(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	c := &conn{s: s, dev: dev, reason: s.reachabilityForRequest(r), cancel: cancel, frames: make(chan []byte, 16)}
+	// 先登记再升级：升级期间关掉「允许手机连接」也能被 closeConns 叫停（它只 cancel，不碰 c.t）
 	s.mu.Lock()
 	s.conns[c] = struct{}{}
 	s.mu.Unlock()
@@ -556,6 +564,11 @@ func (s *Service) serveWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.t = newWSTransport(ws)
+	if ctx.Err() != nil {
+		// 升级期间被叫停了：不进读循环
+		s.forget(c)
+		return
+	}
 	defer func() {
 		c.cancel()
 		s.forget(c)
@@ -737,6 +750,8 @@ func (s *Service) RevokeDevice(id string) error {
 		return errCode(CodeNotFound, "unknown device")
 	}
 	s.closeDevice(id)
+	// 中继 worker 跟着设备走：撤销后这个邮箱不再连（钥匙串里的 relayKey 也已经删了）
+	s.refreshRelay()
 	s.changed()
 	return nil
 }
