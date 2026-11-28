@@ -16,6 +16,7 @@ import (
 
 	"github.com/zalando/go-keyring"
 
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/mobilecp/relaycrypto"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/utils"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/hostports"
 )
@@ -38,6 +39,10 @@ type Device struct {
 	Name       string `json:"name"`
 	CreatedAt  int64  `json:"createdAt"`  // 毫秒时间戳
 	LastSeenAt int64  `json:"lastSeenAt"` // 毫秒时间戳（0 = 还没连过）
+	// RelayMailbox：可选中继的邮箱名（relaycrypto.Derive 从 relayKey 派生的 mailboxId），公开给中继。
+	// 空 = 这台设备没有 relayKey（本切片之前配的对，或写钥匙串失败那一次的旧记录）：
+	// 它照常用设备 token 直连，只是用不了中继，要重新配对才会生成。
+	RelayMailbox string `json:"relayMailbox,omitempty"`
 }
 
 // deviceRecord：devices.json 里的一行 = Device + token 指纹
@@ -151,9 +156,21 @@ func (d *deviceStore) save() error {
 // keyringAccount：钥匙串里的条目名（服务名沿用应用名，与其他机密一致）
 func keyringAccount(id string) string { return "mobile-control-device:" + id }
 
+// keyringRelayAccount：这台设备的 relayKey 在钥匙串里的条目名（与 token 同一服务名，条目分开）。
+// relayKey 只在这里与配对的手机里各存一份，devices.json 里只有公开的 RelayMailbox。
+func keyringRelayAccount(id string) string { return "mobile-control-relay:" + id }
+
+// RelayCredential：配对结果里的中继凭据（手机把它和 token 一起存）。
+// Key 是 relayKey 的 base64url（无补位），Mailbox 是它的 mailboxId；两者都不进 devices.json。
+type RelayCredential struct {
+	Key     string `json:"key"`
+	Mailbox string `json:"mailbox"`
+}
+
 // issue：配对成功，生成设备凭据。token 明文只写钥匙串；钥匙串写不进去就不发凭据（失败关闭）。
+// 同时生成这台设备的 relayKey（可选中继，默认关闭）：明文写钥匙串，devices.json 只记公开的 mailboxId。
 // pairDigest：用掉的那次配对密钥的指纹（记下来，方便以后审计「哪次配对发的」，不含密钥本身）。
-func (d *deviceStore) issue(name string, pairDigest [32]byte) (Device, string, error) {
+func (d *deviceStore) issue(name string, pairDigest [32]byte) (Device, string, RelayCredential, error) {
 	if name == "" {
 		name = "phone"
 	}
@@ -163,18 +180,34 @@ func (d *deviceStore) issue(name string, pairDigest [32]byte) (Device, string, e
 	id := newDeviceID()
 	token := newToken()
 	if err := keyring.Set(hostports.GoProductName, keyringAccount(id), token); err != nil {
-		return Device{}, "", err
+		return Device{}, "", RelayCredential{}, err
 	}
+	// relayKey 失败不废掉这次配对：没有中继凭据的设备照样能直连（改天重新配对再拿）。
+	relayKey, kerr := relaycrypto.NewRelayKey()
+	var relay RelayCredential
 	dev := Device{ID: id, Name: name, CreatedAt: d.now().UnixMilli()}
+	if kerr == nil {
+		if mailbox, _, derr := relaycrypto.Derive(relayKey); derr == nil {
+			if err := keyring.Set(hostports.GoProductName, keyringRelayAccount(id), base64.RawURLEncoding.EncodeToString(relayKey)); err != nil {
+				relayKey = nil // 钥匙串里没有就不发给手机：两边必须各存一份
+			} else {
+				dev.RelayMailbox = mailbox
+				relay = RelayCredential{Key: base64.RawURLEncoding.EncodeToString(relayKey), Mailbox: mailbox}
+			}
+		}
+	}
 	d.mu.Lock()
 	d.records = append(d.records, deviceRecord{Device: dev, TokenHash: tokenHash(token), PairSecretHash: hex.EncodeToString(pairDigest[:])})
 	err := d.save()
 	d.mu.Unlock()
 	if err != nil {
 		_ = keyring.Delete(hostports.GoProductName, keyringAccount(id))
-		return Device{}, "", err
+		if relayKey != nil {
+			_ = keyring.Delete(hostports.GoProductName, keyringRelayAccount(id))
+		}
+		return Device{}, "", RelayCredential{}, err
 	}
-	return dev, token, nil
+	return dev, token, relay, nil
 }
 
 // authenticate：逐个定长比较 token 指纹，命中返回设备并记一次 lastSeen。
@@ -223,7 +256,7 @@ func (d *deviceStore) list() []Device {
 	return out
 }
 
-// revoke：删元信息 + 钥匙串里的 token；之后用这个 token 连接一律被拒。
+// revoke：删元信息 + 钥匙串里的 token 与 relayKey；之后用这个 token 连接一律被拒，中继也进不去这个邮箱。
 func (d *deviceStore) revoke(id string) (bool, error) {
 	d.mu.Lock()
 	idx := -1
@@ -240,6 +273,9 @@ func (d *deviceStore) revoke(id string) (bool, error) {
 	err := d.save()
 	d.mu.Unlock()
 	if kerr := keyring.Delete(hostports.GoProductName, keyringAccount(id)); kerr != nil && !errors.Is(kerr, keyring.ErrNotFound) && err == nil {
+		err = kerr
+	}
+	if kerr := keyring.Delete(hostports.GoProductName, keyringRelayAccount(id)); kerr != nil && !errors.Is(kerr, keyring.ErrNotFound) && err == nil {
 		err = kerr
 	}
 	return true, err

@@ -176,6 +176,8 @@ mDNS 发现、隧道、中继、推送通知都不在阶段 1。手机只用配�
 ### 密钥与邮箱
 
 - `relayKey`：配对时生成的 32 个随机字节，桌面与**这台**手机各存一份，与设备 token 完全分开。中继从来看不到它。
+  - 桌面：`pair.complete` 生成，明文存 OS 钥匙串（条目 `mobile-control-relay:<deviceId>`，与 token 同一服务名），`devices.json` 只记公开的 `relayMailbox`（mailboxId），不存 key 也不存 `relayAuth`；返回值 `relay: {key, mailbox}` 与 token 一起交给手机。撤销（`devices.revoke` / `revokeAll`）连钥匙串条目一起删。
+  - 本机制之前配对的设备没有 `relayKey`（`devices.json` 里没有 `relayMailbox`）：它们照常用 token 直连，只是**用不了中继**，要重新配对才会生成。
 - HKDF-SHA256（salt 为空，ikm = `relayKey`）派生：
   - `mailboxId`（info `nomi-mobilecp-relay/v1/mailbox`，16 字节，base64url 无补位）—— 邮箱名，公开给中继；
   - `relayAuth`（info `nomi-mobilecp-relay/v1/auth`，32 字节，base64url 无补位）—— 加入邮箱的能力，发给中继；中继只知道它，推不出 `relayKey`。

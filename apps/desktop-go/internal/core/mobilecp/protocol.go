@@ -149,9 +149,12 @@ type pairCompleteParams struct {
 
 // PairResult：配对成功 = 设备凭据。token 这里之后不再回显给任何桌面界面。
 type PairResult struct {
-	Device   Device `json:"device"`
-	Token    string `json:"token"`
-	Protocol int    `json:"protocol"`
+	Device   Device          `json:"device"`
+	Token    string          `json:"token"`
+	Protocol int             `json:"protocol"`
+	// Relay：可选中继的凭据（手机与 token 一起存）。零值（两字段都空）= 这次没生成 relayKey
+	// （钥匙串写不进去），这台设备只能直连，重新配对再拿。
+	Relay RelayCredential `json:"relay"`
 }
 
 type devicesRevokeParams struct {
@@ -229,12 +232,12 @@ func (s *Service) handlePair(ctx context.Context, params json.RawMessage) (any, 
 	if !ok {
 		return nil, errCode(CodeUnauthorized, "pairing link is expired or already used")
 	}
-	dev, token, err := s.devices.issue(cleanName(in.Name), digest)
+	dev, token, relay, err := s.devices.issue(cleanName(in.Name), digest)
 	if err != nil {
 		return nil, errCode(CodeInternal, "could not store the device credential")
 	}
 	s.changed()
-	return PairResult{Device: dev, Token: token, Protocol: ProtocolVersion}, nil
+	return PairResult{Device: dev, Token: token, Protocol: ProtocolVersion, Relay: relay}, nil
 }
 
 // cleanName：手机自报的名字只当显示用：去掉控制字符、压掉空白、限长。

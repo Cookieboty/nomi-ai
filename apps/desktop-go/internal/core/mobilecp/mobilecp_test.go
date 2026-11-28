@@ -666,13 +666,18 @@ func TestDevicesListDoesNotLeakTokens(t *testing.T) {
 	if len(list.Devices) != 2 {
 		t.Fatalf("devices.list = %+v, want both paired phones", list.Devices)
 	}
+	mailboxes := map[string]string{a.Device.ID: a.Relay.Mailbox, b.Device.ID: b.Relay.Mailbox}
 	for _, d := range list.Devices {
 		for k := range d {
 			switch k {
-			case "id", "name", "createdAt", "lastSeenAt":
+			case "id", "name", "createdAt", "lastSeenAt",
+				"relayMailbox": // 可选中继的公开邮箱名（relaycrypto.Derive(key) 的 mailboxId），不是机密
 			default:
 				t.Fatalf("devices.list exposes an unexpected field %q: %+v", k, d)
 			}
+		}
+		if mb, _ := d["relayMailbox"].(string); mb == "" || mb != mailboxes[d["id"].(string)] {
+			t.Fatalf("devices.list relayMailbox = %q, want the device's public mailbox: %+v", mb, d)
 		}
 	}
 }
