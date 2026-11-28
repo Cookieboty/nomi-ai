@@ -46,6 +46,16 @@ func (e *Error) Error() string { return e.Code + ": " + e.Message }
 
 func errCode(code, msg string) error { return &Error{Code: code, Message: msg} }
 
+// NewError：真相源（宿主的会话适配器）用门面已有的码直接报错（mapSourceErr 原样保留）。
+// 只接受上面这几种码；别的（契约 / 运行时内部的码）不要在手机协议上出现。
+func NewError(code, msg string) error {
+	switch code {
+	case CodeBadInput, CodeUnauthorized, CodeForbidden, CodeNotFound, CodeUnavailable, CodeInternal:
+		return errCode(code, msg)
+	}
+	return errCode(CodeInternal, msg)
+}
+
 // request / response 帧
 type clientFrame struct {
 	V      int             `json:"v,omitempty"`

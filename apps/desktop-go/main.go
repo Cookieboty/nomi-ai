@@ -890,10 +890,18 @@ func main() {
 	// 开关是 settings.json 的 mobileCp.allowPhone（与 settings.Store 同一个文件，它会保留未知键）。
 	// 关着也只听 127.0.0.1；不依赖任何窗口 / 契约 token，也不与契约 WebSocket 共用端口。
 	// 设置页的开关 / 配对链接 / 设备列表留到后续切片（需要先改契约与生成代码）。
+	// 会话真相源（mobilecp_sessions.go）：对话 = convstore + 主会话运行时，CLI = harness 标签。
+	// 先构造适配器（门面要它），再在 phoneCtl 构造好之后接出口与实时事件（wireMobilecpSessions）：
+	// 运行时的变化经 bundle.RuntimeListeners 后挂（与 conversations.runtimeChanged 同一条链），
+	// 标签事件挂 harnessOrch.Events()。都接上之后会话方法才不再是 UNAVAILABLE。
+	sessions := newMobilecpSessionSource(bundle.Conversations, bundle.ConversationRuntime,
+		func() *harness.Orchestrator { return harnessOrch })
 	phoneCtl := mobilecp.New(mobilecp.Options{
 		UserData:     userData,
 		SettingsFile: filepath.Join(userData, "settings.json"),
+		Sessions:     sessions,
 	})
+	wireMobilecpSessions(sessions, phoneCtl, bundle.RuntimeListeners, harnessOrch)
 	if err := phoneCtl.Start(); err != nil {
 		log.Printf("[mobilecp] start failed: %v", err)
 	}

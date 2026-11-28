@@ -110,6 +110,15 @@ func (s *Service) changed() {
 // SetPublisher：把状态变化推给对话窗口（= router.Emit("mobilecp.changed", …)）
 func (s *Service) SetPublisher(publish func(event string, data any)) { s.publish = publish }
 
+// SourceEvent：把电脑上的一件事交给门面——toSession 的会话记进水位、推给订阅了它的手机
+// （见 sessions.go 的 SourceEvent）。可以在任意 goroutine 上调；门面没接真相源 / 会话 id 不对时什么也不做。
+func (s *Service) SourceEvent(toSession string, ev SourceEvent) {
+	if s == nil || s.sessions == nil {
+		return
+	}
+	s.sessions.sourceEvent(toSession, ev)
+}
+
 // Enabled：开关（「允许手机连接」）
 func (s *Service) Enabled() bool {
 	s.mu.Lock()

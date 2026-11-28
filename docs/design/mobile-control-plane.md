@@ -1,6 +1,6 @@
 # 手机控制面（mobile control plane）
 
-状态：切片 1（内核服务 + 进程接线）已落地，设置页入口、会话方法与 PWA 客户端是后续切片。代码在 `apps/desktop-go/internal/core/mobilecp`。
+状态：内核服务（配对 / 认证 / 设备 / 监听）、会话真相源适配器（`mobilecp.SessionSource`）与进程接线都已落地；设置页入口、PWA 客户端与浏览器 `Origin` 的放行是后续切片。门面代码在 `apps/desktop-go/internal/core/mobilecp`，会话适配器在 `apps/desktop-go/mobilecp_sessions.go`。
 
 ## 产品意图
 
@@ -43,10 +43,45 @@
 
 - 独立的 WebSocket 子协议 `mobilecp.v1`，JSON 行 RPC：`{id, method, params}` → `{id, result}` 或 `{id, error:{code, message}}`，帧带 `v: 1`。错误码：`BAD_INPUT` / `UNAUTHORIZED` / `FORBIDDEN` / `NOT_FOUND` / `UNAVAILABLE` / `INTERNAL`。
 - 这是**白名单门面**，不是 `internal/contract` 的界面契约：桌面契约的过程不会转发到手机上（`meta.version`、`gateway.state`、`startup.set`、`conversations.runtimeSend`、`theme.set` 等在这里都是 `NOT_FOUND`）。契约 WebSocket 继续保持只听回环、只认每窗口一次性 token，`internal/contract/websocket.go` 不为此放宽。
-- 切片 1 ready：`hello`（自报协议版本、设备、电脑名、可用方法与能力）、`pair.complete`、`devices.list`、`devices.revoke`。
-- 会话方法先在 `hello.methods` 里声明为 `planned`，调用回 `UNAVAILABLE`：`sessions.list`、`sessions.history`、`sessions.subscribe`、`sessions.send`、`sessions.cancel`、`sessions.approve`、`sessions.reject`。切片 2 把它们接到电脑上已有的真相源（对话存储 convstore / 标签转录 / 运行时过程），**不另建一套会话存储**；历史分页推送，不塞进一帧。
+- `hello`（自报协议版本、设备、电脑名、可用方法与能力）、`pair.complete`、`devices.list`、`devices.revoke`。
+- 会话方法：`sessions.list`、`sessions.history`、`sessions.subscribe`、`sessions.send`、`sessions.cancel`、`sessions.approve`、`sessions.reject`。它们在 `hello.methods` 里声明为 `ready`，落到电脑上已有的真相源上（见下一节），**不另建一套会话存储**；历史与实时事件分帧推送（历史最多 200 条，单条文本有上限，`more` 表示电脑上还有更早的），不塞进一帧。
+- 门面只认 `Options.Sessions` 交进来的 `mobilecp.SessionSource`：桌面接线了适配器时这些方法是 `ready`；宿主没交真相源（`Options.Sessions` 为 nil）时它们仍是 `ready`，但调用回 `UNAVAILABLE`（不是 `NOT_FOUND`），配对与设备管理照常可用。
 - 手机拿不到的：供应商 API Key、网关配置、工作区写入、git、主题、CLI 登录状态。手机不持有任何 CLI / 供应商 token。
 - `hello.reachability` 现在永远是 `"lan"`（同一局域网，电脑必须开着）。以后若有隧道 / 中继，是同一条认证模型下的另一条可达路径，由手机选，不改认证。
+
+## 会话真相源适配器
+
+适配器在 `apps/desktop-go/mobilecp_sessions.go`（`mobilecpSessionSource`），由 `main.go` 接线：
+
+- `sessions := newMobilecpSessionSource(bundle.Conversations, bundle.ConversationRuntime, func() *harness.Orchestrator { … })` 造适配器，作为 `mobilecp.Options.Sessions` 交给 `mobilecp.New`；
+- `phoneCtl` 构造好之后调 `wireMobilecpSessions(sessions, phoneCtl, bundle.RuntimeListeners, harnessOrch)`：把适配器的出口接到 `phoneCtl.SourceEvent`，再挂上运行时与编排器的事件。之前门面拿到的就只有 `UNAVAILABLE`。
+
+会话 id 的两种形状（前缀同时挡住同名对话与标签）：
+
+- `c:<convstore id>`：Nomi 对话。索引与消息来自 `bundle.Conversations`，发送 / 中断 / 批准走 `bundle.ConversationRuntime`，参数与 `conversations.runtimeSend` / `runtimeCancel` / `runtimeApprove` 相同。归档的对话不列、不可调。
+- `t:<harness tabId>`：CLI 标签。跳过 `nomi` / `main` 标签——它们跑的就是 Nomi 对话，已经在 `c:` 那一侧；从没说过话的空标签也不列。
+
+电脑是**唯一**的会话存储：对话在 convstore（索引 + `messages/*.jsonl`），CLI 标签在 harness 的转录里。适配器不另建存储，手机侧没有第二份持久化。
+
+### 实时事件
+
+不轮询文件：
+
+- 主会话运行时的变化经 `bundle.RuntimeListeners.AddChanged` 进来，与推给对话窗口的 `conversations.runtimeChanged` 是同一条链（`InstallConversationRuntime` 留的后挂口）。同一条会话的事件合并成 50ms 一拍，只推新的消息 id、半截回答、状态与批准卡。
+- CLI 标签经编排器 `Events()` 的 `event` / `tabs` / `tab-finished`：流式文本、工具调用与权限卡，标签状态，一轮结束时的最后一条完整消息与错误。
+- 两者都翻成 `mobilecp.SourceEvent`，交给 `phoneCtl.SourceEvent`：门面给该会话的事件记水位（`seq` 单调递增）并推给订阅了它的连接。手机带 `after` 订阅即可拿到漏掉的、还留在日志里的事件，按 `seq` 去重。
+- 水位与事件日志**只在内存里**（有界：每个会话最多 500 条 / 1MB）。桌面进程重启后水位从头开始，手机不能假设自己的旧水位还有意义——重连后要重新 `sessions.history` 补齐历史，再从返回的水位往后订阅。
+
+### 图片
+
+消息里只带图片**数量**（`images`），不带图片字节：手机协议上没有任何图片内容，`sessions.send` 带 `images` 一律回 `BAD_INPUT`。图片本身只在电脑上。
+
+### 审批
+
+- 普通工具审批（`kind: tool`）：允许 / 拒绝原样回到电脑的同一个入口（对话是 `runtime.Approve`，标签是 `ReplyPermission`），与在桌面上点的一样。
+- 计划 / 恢复卡（`kind: plan`）在手机上**没有安全的默认答案**：
+  - 标签的批准计划（`approve-plan`）：`sessions.approve` 回 `BAD_INPUT`，要在电脑上选（自动编辑 / 每次询问 / 继续编辑）；`sessions.reject` 是明确的「拒绝」= deny，照常下发。
+  - 对话的恢复提示（恢复失败时的提示卡）：`sessions.approve` 与 `sessions.reject` 都回 `BAD_INPUT`，只能在电脑上处理（开新会话 / 回滚 / 放弃）；手机不把「拒绝」解释成回滚或放弃。
 
 ## 阶段 1 不做
 
@@ -54,7 +89,7 @@ mDNS 发现、隧道、中继、推送通知都不在阶段 1。手机只用配�
 
 ## 客户端
 
-阶段 1 先用跨平台 PWA 证明协议与体验（host 地址手填 / 从配对链接读，token 存在手机的浏览器存储里），再决定 iOS / Android 原生外壳。内核侧不为任何单一平台设计：协议、认证、配对载荷都与客户端形态无关。
+PWA 客户端本身还没开始写。阶段 1 先用跨平台 PWA 证明协议与体验（host 地址手填 / 从配对链接读，token 存在手机的浏览器存储里），再决定 iOS / Android 原生外壳。内核侧不为任何单一平台设计：协议、认证、配对载荷都与客户端形态无关。
 
 ## 已知残留：浏览器 `Origin`
 
@@ -69,4 +104,4 @@ mDNS 发现、隧道、中继、推送通知都不在阶段 1。手机只用配�
 
 ## 设置页（后续切片）
 
-需要在 `packages/contract` 新增过程并重新生成 Go 侧契约、补 i18n 文案与视图之后再做：开关、配对链接 / 二维码、设备列表与撤销。切片 1 只有内核服务与进程接线，默认关闭。
+还没做。需要在 `packages/contract` 新增过程并重新生成 Go 侧契约、补 i18n 文案与视图：开关、配对链接 / 二维码、设备列表与撤销。内核侧已经全部就绪（默认关闭），缺的只是契约与界面。

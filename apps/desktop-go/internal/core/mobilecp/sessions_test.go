@@ -3,12 +3,15 @@ package mobilecp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
+
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
 )
 
 // fakeSource：会话门面的测试真相源（不碰 convstore / 编排器 / 任何用户数据）。
@@ -380,5 +383,82 @@ func TestSessionsGatedWhilePhoneAccessOff(t *testing.T) {
 	c, _ := dial(t, url, "", "")
 	if _, code := call(t, c, "1", "sessions.list", nil); code != CodeUnauthorized {
 		t.Fatalf("sessions.list while off: %q", code)
+	}
+}
+
+// errSource：会话方法一律返回固定的错误（测码映射）。
+type errSource struct {
+	fakeSource
+	err error
+}
+
+func (e *errSource) Send(context.Context, string, string) error           { return e.err }
+func (e *errSource) Cancel(context.Context, string) error                 { return e.err }
+func (e *errSource) Approval(context.Context, string, string, bool) error { return e.err }
+
+func TestSessionsMapSourceErrorsKeepCodes(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want string
+	}{
+		// 宿主适配器用门面自己的码报的错：原样保留（不发明新码，也不降级成 INTERNAL）
+		{"facade forbidden", NewError(CodeForbidden, "still answering"), CodeForbidden},
+		{"facade bad input", NewError(CodeBadInput, "approve the plan on the desktop"), CodeBadInput},
+		{"facade unavailable", NewError(CodeUnavailable, "nope"), CodeUnavailable},
+		// 契约错误（runtimeFail 的形状）按码映射
+		{"contract busy", &contract.Error{Code: "RUNTIME_BUSY", Message: "busy"}, CodeForbidden},
+		{"contract unavailable", &contract.Error{Code: "RUNTIME_UNAVAILABLE", Message: "nope"}, CodeUnavailable},
+		{"contract bad input", &contract.Error{Code: "BAD_INPUT", Message: "bad"}, CodeBadInput},
+		{"contract not found", &contract.Error{Code: "CONVERSATION_NOT_FOUND", Message: "gone"}, CodeNotFound},
+		{"internal", errors.New("boom"), CodeInternal},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _ := newTestService(t, true)
+			s.sessions.src = &errSource{err: tc.err}
+			url := startService(t, s)
+			out := pair(t, url, decodeSecret(t, s))
+			c, _ := dial(t, url, out.Token, "")
+			for _, m := range []string{"sessions.send", "sessions.cancel", "sessions.approve"} {
+				if _, code := call(t, c, m, m, map[string]any{"sessionId": "c:chat1", "text": "hi", "approvalId": "ap1"}); code != tc.want {
+					t.Fatalf("%s: %q, want %q", m, code, tc.want)
+				}
+			}
+		})
+	}
+}
+
+// kindSource：实现了可选扩展 approvalExtensions 的真相源。
+type kindSource struct {
+	fakeSource
+}
+
+func (k *kindSource) ApprovalKind(string, string) string { return "plan" }
+
+func TestSourceApprovalKindGoesThroughExtensions(t *testing.T) {
+	s, _ := newTestService(t, true)
+	s.sessions.src = &kindSource{fakeSource: *newFakeSource()}
+	if got := s.SourceApprovalKind("c:chat1", "ap1"); got != "plan" {
+		t.Fatalf("kind = %q", got)
+	}
+	s.sessions.src = newFakeSource()
+	if got := s.SourceApprovalKind("c:chat1", "ap1"); got != "tool" {
+		t.Fatalf("plain source kind = %q", got)
+	}
+	var none *Service
+	if got := none.SourceApprovalKind("c:chat1", "ap1"); got != "none" {
+		t.Fatalf("nil service kind = %q", got)
+	}
+}
+
+func TestNewErrorRejectsUnknownCodes(t *testing.T) {
+	err := NewError("RUNTIME_BUSY", "busy")
+	var e *Error
+	if !errors.As(err, &e) || e.Code != CodeInternal {
+		t.Fatalf("unknown code leaked: %v", err)
+	}
+	if got := NewError(CodeForbidden, "x"); !errors.Is(got, got) || got.(*Error).Code != CodeForbidden {
+		t.Fatalf("known code: %v", got)
 	}
 }

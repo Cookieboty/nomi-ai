@@ -156,6 +156,14 @@ type SessionSource interface {
 	Approval(ctx context.Context, id, approvalID string, allow bool) error
 }
 
+// approvalExtensions：真相源可选的窄扩展：批准卡是哪种（tool 普通工具 / plan 批准计划）。
+//
+// 没实现的真相源不受影响：所有卡都按 tool。plan 卡在手机上只能拒绝（见 SessionSource.Approval
+// 与 docs/design/mobile-control-plane.md）；这里只让宿主知道该画成什么、怎么提示。
+type approvalExtensions interface {
+	ApprovalKind(sessionID, approvalID string) string
+}
+
 // ErrSessionNotFound：会话（或那张批准卡）在电脑上已经不存在。
 var ErrSessionNotFound = errors.New("session not found")
 
@@ -359,11 +367,31 @@ type sessionFacade struct {
 	hub *liveHub
 }
 
-// SourceEvent：把电脑上的一件事交给门面——toSession 的会话记进水位、推给订阅了它的手机。
+// SourceApprovalKind：宿主的真相源说一张批准卡是什么（"tool" | "plan" | "none"；
+// 见 sessionFacade 里的 approvalKind）。不在手机协议上，只给宿主画卡片用。
+func (s *Service) SourceApprovalKind(sessionID, approvalID string) string {
+	if s == nil || s.sessions == nil || s.sessions.src == nil {
+		return "none"
+	}
+	return s.sessions.approvalKind(sessionID, approvalID)
+}
+
+// approvalKind：真相源实现了 ApprovalSource（approvalExtensions）就问它，否则一律按 tool。
+func (f *sessionFacade) approvalKind(sessionID, approvalID string) string {
+	if f == nil || f.src == nil {
+		return "none"
+	}
+	if ext, ok := f.src.(approvalExtensions); ok {
+		return ext.ApprovalKind(sessionID, approvalID)
+	}
+	return "tool"
+}
+
+// sourceEvent：把电脑上的一件事交给门面——toSession 的会话记进水位、推给订阅了它的手机。
 // 其它会话上的事直接丢掉（一条连接一个会话；不在订阅列表里的不占水位）。
-// 会话不存在 / 门面没有真相源时什么也不做。
-func (s *Service) SourceEvent(toSession string, ev SourceEvent) {
-	if s.sessions == nil || !validSessionID(toSession) {
+// 会话不存在 / 门面没有真相源时什么也不做（入口见 Service.SourceEvent）。
+func (f *sessionFacade) sourceEvent(toSession string, ev SourceEvent) {
+	if f == nil || f.hub == nil || !validSessionID(toSession) {
 		return
 	}
 	var kind string
@@ -398,7 +426,7 @@ func (s *Service) SourceEvent(toSession string, ev SourceEvent) {
 	default:
 		return
 	}
-	s.sessions.hub.append(toSession, kind, data, size)
+	f.hub.append(toSession, kind, data, size)
 }
 
 func (s *Service) source() (SessionSource, error) {
@@ -415,6 +443,15 @@ func mapSourceErr(err error) error {
 	}
 	if errors.Is(err, ErrSessionNotFound) {
 		return errCode(CodeNotFound, "session not found")
+	}
+	// 真相源用门面自己的码报的错：原样回去（适配器只在这几种码里选）
+	var pe *Error
+	if errors.As(err, &pe) {
+		switch pe.Code {
+		case CodeBadInput, CodeForbidden, CodeNotFound, CodeUnavailable:
+			return errCode(pe.Code, pe.Message)
+		}
+		return errCode(CodeInternal, pe.Message)
 	}
 	var ce *contract.Error
 	if errors.As(err, &ce) {
