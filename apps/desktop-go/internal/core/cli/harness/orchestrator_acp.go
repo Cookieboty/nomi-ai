@@ -1058,7 +1058,8 @@ func (o *Orchestrator) ListAcpSessions(backend, cwd, cursor string) *jsrt.Promis
 		if useNode {
 			cmd, args = nodeExecPath(), append([]string{bin}, args...)
 		}
-		child := gate(o.spawnCLI(util.NewObj("backend", backend), cmd, args, cwd, o.childEnv(useNode, &tabLaunch{sig: "list-sessions", official: true}, nil)))
+		// 临时进程不属于任何标签：spawnCLI 要求已注册的标签（否则报「标签已关闭」），这里与模型目录探测一样直接起
+		child := gate(SpawnHarness(cmd, args, cwd, o.childEnv(useNode, &tabLaunch{sig: "list-sessions", official: true}, nil), "list-sessions:"+backend))
 		driverOpts := drivers.AcpDriverOptions{
 			Child:              child,
 			Kill:               killTree,

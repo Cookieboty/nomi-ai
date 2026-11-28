@@ -905,6 +905,18 @@ rl.on('line', (line) => {
 	})
 	defer jsrt.Run(o.Dispose)
 
+	// 还没有任何标签（冷启动）：临时起一个 ACP 进程列举，不依赖已注册的标签
+	cold, err := jsrt.Block(jsrt.Call(func() *jsrt.Promise[*util.Obj] {
+		return o.ListAcpSessions("antigravity", work, "")
+	}))
+	if err != nil {
+		t.Fatalf("cold ListAcpSessions: %v", err)
+	}
+	if coldSessions, _ := cold.Get("sessions").([]any); cold.Get("supported") != true || len(coldSessions) != 1 ||
+		util.AsObj(coldSessions[0]).Get("sessionId") != "s-hist-1" {
+		t.Fatalf("cold ListAcpSessions = %v", cold)
+	}
+
 	tab := jsrt.Call(func() *util.Obj {
 		return o.CreateTab(util.NewObj("backend", "antigravity", "source", "local", "activate", false))
 	})
