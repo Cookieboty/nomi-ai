@@ -95,7 +95,7 @@ type Hello struct {
 	DeviceName   string `json:"deviceName"`
 	Hostname     string `json:"hostname"`
 	Reachability string `json:"reachability"`
-	// TLS：控制服务证书公钥的固定值（与配对链接里的 tls 相同），原生外壳第一次连上用得上
+	// TLS：控制服务证书公钥的固定值（与配对链接里的 tls 相同），手机 App 每次连上都核对
 	TLS          TLSInfo        `json:"tls"`
 	Methods      map[string]any `json:"methods"` // method → {"status":"ready"} | {"status":"planned"}
 	Capabilities []string       `json:"capabilities"`

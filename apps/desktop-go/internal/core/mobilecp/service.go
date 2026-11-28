@@ -7,7 +7,6 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -234,7 +233,7 @@ func (s *Service) SetAllowPhone(allow bool) error {
 // SetAdvertisedHost：设置页的「配对链接用的地址」。host 是主机名或 IP（空 = 自动用本机局域网 IPv4），
 // 先经 CleanAdvertisedHost 校验：带协议、端口、路径、用户信息、通配符的一律 BAD_INPUT。
 //
-// 生效范围：之后生成的配对链接（与状态里的 certUrl）改用这个地址；它同时进 Host 白名单（只认这一个名字）
+// 生效范围：之后生成的配对链接改用这个地址；它同时进 Host 白名单（只认这一个名字）
 // 与证书的 SAN（用同一把密钥重签，公钥不变，已配对手机的固定值不变）。认证模型不变：
 // 设备 token、一次性配对密钥、Origin / Host 校验、TLS 全部照旧。
 func (s *Service) SetAdvertisedHost(host string) error {
@@ -406,8 +405,8 @@ func (s *Service) bind(allow bool) error {
 
 // certSANs：当前证书要覆盖的地址：开关开着 = 本机现在的局域网 IPv4（加上回环与 localhost），
 // 关着 = 只有回环与 localhost（方案要求：TLS 在两种监听上都开，证书不必广告局域网地址）。
-// 用户填了「对外公布的地址」时也放进去（主机名进 DNS SAN，IP 进 IP SAN）：浏览器（PWA）靠它少了
-// 「证书名字不匹配」一类的问题；原生外壳 / 测试本来只固定公钥，重签用同一把密钥，固定值不变。
+// 用户填了「对外公布的地址」时也放进去（主机名进 DNS SAN，IP 进 IP SAN），让证书如实描述它服务的地址；
+// 手机 App / 测试只固定公钥，重签用同一把密钥，固定值不变。
 func (s *Service) certSANs() []string {
 	s.mu.Lock()
 	allow, advertised := s.enabled, s.advertised
@@ -437,7 +436,8 @@ func (s *Service) RefreshCert() error {
 // 公钥不变就一直是这个值（重签证书、换 SAN 都不变）；恢复公钥不涉及任何秘密，可以显示。
 func (s *Service) TLSPin() string { return s.certs.pin() }
 
-// CertPEM：当前的自签证书（只有公钥证书，没有私钥）。给 GET /cert.pem 与设置页 / 用户安装用。
+// CertPEM：当前的自签证书（只有公钥证书，没有私钥）。不经网络提供（手机按配对链接里的公钥固定），
+// 留给测试与诊断核对。
 func (s *Service) CertPEM() []byte { return s.certs.certBytes() }
 
 // PreferredHost：配对链接里手机该连的地址：用户填了「对外公布的地址」就用它（用户自己搭的通道，
@@ -487,14 +487,17 @@ func (s *Service) Port() int {
 	return s.port
 }
 
-// serve：同一个 HTTPS 服务上两种请求——
-//   - 普通的 GET：就是 PWA 本身与 /cert.pem（只是界面与公共证书，没有口令；见 pwa.go）；
-//   - WebSocket 升级：每个连接都要认证——要么是配对（唯一允许在认证前调用的方法），要么带设备 token。
+// serve：这个 HTTPS 服务只说 WebSocket（mobilecp.v1）：每个连接都要认证——要么是配对（唯一允许在认证前
+// 调用的方法），要么带设备 token。手机端只有原生 App（apps/mobile），不提供任何网页、静态文件或证书下载：
+// 普通 HTTP 请求一律 404（不暴露版本、不设缓存）。
 //
 // 明文 HTTP 到不了这里：监听上就是 TLS（见 bind）。
 func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
 	if !isUpgrade(r) {
-		s.servePWA(w, r)
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Cache-Control", "no-store")
+		http.NotFound(w, r)
 		return
 	}
 	s.serveWS(w, r)
@@ -513,7 +516,7 @@ func isUpgrade(r *http.Request) bool {
 }
 
 // serveWS：升级前就挡掉：Host 不是自己、没有子协议（浏览器的简单跨站请求带不了）、
-// Origin 不是控制服务自己的来源、token 不对。
+// 带了 Origin（只有浏览器里的网页会带）、token 不对。
 func (s *Service) serveWS(w http.ResponseWriter, r *http.Request) {
 	if !s.hostsHeaderOK(r) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
@@ -535,19 +538,13 @@ func (s *Service) serveWS(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	// 来源白名单：空 Origin = 原生客户端（浏览器总会带 Origin）；非空只放行控制服务自己的来源
-	// （从本服务提供的 PWA 页面连回来），别的网页一律 403。见 originAllowed。
-	opts := &websocket.AcceptOptions{Subprotocols: []string{Protocol}, CompressionMode: websocket.CompressionDisabled}
-	if origin := r.Header.Get("Origin"); origin != "" {
-		own, ok := s.ownOrigin(r)
-		if !ok || !originAllowed(origin, own) {
-			http.Error(w, "forbidden", http.StatusForbidden)
-			return
-		}
-		// 预检已经放行了，给库的是同一个来源（不是 "*"）：OriginPatterns 只认主机部分，
-		// 所以这里带协议一起比（coder/websocket 对含 "://" 的条目按 scheme://host 匹配）。
-		opts.OriginPatterns = []string{own}
+	// 来源：手机只有原生 App，它不带 Origin。任何带 Origin 的握手都来自浏览器里的网页（这里不提供网页），
+	// 一律 403，哪怕 token 有效：偷到 token 的网页也连不进来。
+	if r.Header.Get("Origin") != "" {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
 	}
+	opts := &websocket.AcceptOptions{Subprotocols: []string{Protocol}, CompressionMode: websocket.CompressionDisabled}
 	var dev *Device
 	if token != "" {
 		d, ok := s.devices.authenticate(token)
@@ -613,69 +610,6 @@ func (s *Service) hostsHeaderOK(r *http.Request) bool {
 	// 主机名：只认用户填的那一个（大小写不敏感，别的名字不解析、不放行）。
 	// 开关关着时不认：那时只监听回环，手机上根本到不了（与以前一样只认回环）。
 	return enabled && advertised != "" && sameHostName(host, advertised)
-}
-
-// ownOrigin：这个请求自己的来源，「https://」+ 已经过了 hostsHeaderOK 的 Host（原样，含端口）。
-// 控制服务只说 TLS（回环与局域网都一样，见 tls.go），所以协议固定 https：浏览器从本服务的页面
-// 发起的 WebSocket 带的就是 https 来源（拨号时也可能写成 wss://），http / ws 来源一律不是同源。
-func (s *Service) ownOrigin(r *http.Request) (string, bool) {
-	if !s.hostsHeaderOK(r) || r.Host == "" {
-		return "", false
-	}
-	return "https://" + r.Host, true
-}
-
-// originAllowed：Origin 必须与控制服务自己的来源完全相同（协议 + 主机名 + 端口）：
-//   - 控制服务自己的来源是 https；http://… / ws://…（同一个主机与端口也不行）、别的端口 / 主机、
-//     "null"（沙箱 / file: 页面的 Origin）、带路径 / 用户信息的都算不同来源；
-//   - 主机名大小写不敏感、省略默认端口（https://192.168.1.20 = 443）；WebSocket 拨号时浏览器也可能
-//     把 https 来源写成 wss://，这两种按同源处理。
-//
-// 随机网站即便偷到了设备 token，发过来的 Origin 也是它自己的域名，在这里被挡。
-func originAllowed(origin, own string) bool {
-	o, err := url.Parse(origin)
-	if err != nil || o.Host == "" || o.User != nil || o.Path != "" || o.RawQuery != "" || o.Fragment != "" {
-		return false
-	}
-	n, err := url.Parse(own)
-	if err != nil || n.Host == "" {
-		return false
-	}
-	os, ns := strings.ToLower(o.Scheme), strings.ToLower(n.Scheme)
-	if os != ns && !(ns == "https" && os == "wss") {
-		return false
-	}
-	return sameHostPort(o, n)
-}
-
-func sameHostPort(a, b *url.URL) bool {
-	ha, pa := hostAndPort(a)
-	hb, pb := hostAndPort(b)
-	if ha == "" || ha != hb {
-		return false
-	}
-	if pa == "" {
-		pa = defaultPort(a.Scheme)
-	}
-	if pb == "" {
-		pb = defaultPort(b.Scheme)
-	}
-	return pa != "" && pa == pb
-}
-
-func hostAndPort(u *url.URL) (string, string) {
-	host := strings.ToLower(trimBrackets(u.Hostname())) // IPv6 字面量统一成不带方括号的形式
-	return host, u.Port()
-}
-
-func defaultPort(scheme string) string {
-	switch strings.ToLower(scheme) {
-	case "http", "ws":
-		return "80"
-	case "https", "wss":
-		return "443"
-	}
-	return ""
 }
 
 // closeConns：断开所有连接（撤销设备、关闭开关时）
@@ -783,10 +717,8 @@ type State struct {
 	PairingSecs         int64    `json:"pairingSecs"` // 还剩几秒
 	Devices             []Device `json:"devices"`
 	// TLSPin：控制服务证书公钥的固定值（SPKI 的 SHA-256 hex）。公共信息，配对链接里也是它；
-	// 设置页用它说明「手机第一次访问要吃一次本地证书」，原生外壳用它校验。
+	// 设置页显示指纹给用户核对，手机 App 按它固定证书。
 	TLSPin string `json:"tlsPin"`
-	// CertURL：下载自签证书的地址（https://<配对用的地址>:<端口>/cert.pem），只在监听时才有。
-	CertURL string `json:"certUrl,omitempty"`
 	// Relay：可选的自托管中继（默认关；只转发密文，不是真相源）：设置 + 连接状态
 	Relay RelayState `json:"relay"`
 	// Push：可选的推送提醒（默认关；只发到用户自己的 ntfy，正文不带会话内容）
@@ -801,7 +733,7 @@ type RelayState struct {
 
 func (s *Service) State() State {
 	s.mu.Lock()
-	enabled, addr, port := s.enabled, "", s.port
+	enabled, addr := s.enabled, ""
 	if s.ln != nil {
 		addr = s.ln.Addr().String()
 	}
@@ -820,9 +752,6 @@ func (s *Service) State() State {
 	}
 	if enabled {
 		st.LANAddresses = s.lan()
-	}
-	if addr != "" && port > 0 {
-		st.CertURL = "https://" + net.JoinHostPort(host, strconv.Itoa(port)) + "/cert.pem"
 	}
 	return st
 }
@@ -907,7 +836,7 @@ func (s *Service) hello(dev Device, reachability string) Hello {
 		DeviceName:   dev.Name,
 		Hostname:     Hostname(),
 		Reachability: reachability,
-		// TLS：这一版只走局域网 + 固定公钥；原生外壳在第一次握手后也该核对 hello.tlsPin 与配对链接里的一致
+		// TLS：这一版只走局域网 + 固定公钥；手机 App 在第一次握手后也核对 hello.tlsPin 与配对链接里的一致
 		TLS:          TLSInfo{SPKISHA256: s.TLSPin()},
 		Methods:      methodPlan(),
 		Capabilities: []string{"devices.list", "devices.revoke"},

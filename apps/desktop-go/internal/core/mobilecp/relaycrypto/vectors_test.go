@@ -1,11 +1,11 @@
 package relaycrypto
 
-// vectors_test.go：共享测试向量 testdata/vectors.json 的读写、生成/校验与 Go↔JS 互通。
+// vectors_test.go：共享测试向量 testdata/vectors.json 的读写、生成/校验与 Go↔Dart 互通。
 //
 //   go test ./internal/core/mobilecp/relaycrypto -run 'Vectors'            # 校验提交的文件
 //   go test ./internal/core/mobilecp/relaycrypto -run 'Vectors' -update    # 重新生成（工具变了才用）
 //
-// 这个文件同时被 relaycrypto.js 的 node --test 读取（apps/desktop-go/internal/core/mobilecp/relaycrypto.test.mjs）：
+// 这个文件同时被手机 App 的 Dart 实现读取（apps/mobile/test/relay_crypto_test.dart，flutter test）：
 // 两边用同一份 relayKey、盐与明文，必须封出逐字节相同的帧、派生相同的 mailboxId / relayAuth。
 
 import (
@@ -25,7 +25,7 @@ import (
 
 var updateVectors = flag.Bool("update", false, "重新生成 relaycrypto/testdata/vectors.json")
 
-// 固定的测试输入（JS 测试里照抄同一组十六进制）。
+// 固定的测试输入（Dart 测试直接读 vectors.json）。
 const (
 	testRelayKeyHex    = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
 	testDesktopSaltHex = "f0e1d2c3b4a5968778695a4b3c2d1e0f00ffeeddccbbaa998877665544332211"
@@ -110,7 +110,8 @@ func buildVectors(t *testing.T) testVectors {
 		return out
 	}
 	return testVectors{
-		Note: "nomi mobilecp relay v1 end-to-end crypto vectors; Go relaycrypto.go and pwa/relaycrypto.js must " +
+		Note: "nomi mobilecp relay v1 end-to-end crypto vectors; Go relaycrypto.go and the phone app's Dart " +
+			"lib/core/relay_crypto.dart must " +
 			"produce these byte-for-byte. Regenerate with: go test -run Vectors -update",
 		RelayKeyHex:   testRelayKeyHex,
 		DesktopSalt:   testDesktopSaltHex,
@@ -200,25 +201,27 @@ func TestVectorsOpen(t *testing.T) {
 	check("p2d", desktop, v.P2DFrames)
 }
 
-// goNode 找 node；本地没有就跳过（CI 必须失败）。
-func goNode(t *testing.T) string {
-	t.Helper()
-	node, err := exec.LookPath("node")
-	if err != nil {
-		repotest.SkipOrFail(t, "node not found in PATH")
+// TestVectorsInteropDart 跑手机 App 的 Dart 实现对同一份向量的测试（dart test，apps/mobile）：
+// 同样的 relayKey / 盐 / 明文必须派生出同样的 mailboxId / relayAuth、封出逐字节相同的帧，并能解开。
+// 没装 Dart（NOMI_DART 或 PATH 上的 dart）或 apps/mobile 没取过依赖时跳过：桌面 CI 不要求装 Flutter；
+// 手机 App 自己的 flutter test 也跑这组测试。
+func TestVectorsInteropDart(t *testing.T) {
+	app := repotest.RepoPath("apps", "mobile")
+	if _, err := os.Stat(filepath.Join(app, ".dart_tool", "package_config.json")); err != nil {
+		t.Skip("apps/mobile has no resolved packages (run flutter pub get)")
 	}
-	return node
-}
-
-// TestVectorsInteropJS 跑 relaycrypto.test.mjs（node --test）：JS 从同一份向量读，封同样的帧、
-// 解 Go 封的帧，并把 JS 封的帧交回 Go 解（互通两个方向）。
-func TestVectorsInteropJS(t *testing.T) {
-	node := goNode(t)
-	script := repotest.RepoPath("apps", "desktop-go", "internal", "core", "mobilecp", "relaycrypto.test.mjs")
-	cmd := exec.Command(node, "--test", script)
-	cmd.Dir = repotest.RepoRoot()
+	dart := os.Getenv("NOMI_DART")
+	if dart == "" {
+		p, err := exec.LookPath("dart")
+		if err != nil {
+			t.Skip("no dart toolchain (set NOMI_DART)")
+		}
+		dart = p
+	}
+	cmd := exec.Command(dart, "test", filepath.Join("test", "relay_crypto_test.dart"))
+	cmd.Dir = app
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("node --test %s: %v\n%s", filepath.Base(script), err, strings.TrimSpace(string(out)))
+		t.Fatalf("dart test relay_crypto_test.dart: %v\n%s", err, strings.TrimSpace(string(out)))
 	}
 }

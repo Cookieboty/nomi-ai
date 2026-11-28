@@ -1,17 +1,13 @@
 package mobilecp
 
 import (
-	"bytes"
 	"context"
 	"crypto/tls"
-	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
-	"encoding/pem"
 	"io"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -121,7 +117,7 @@ func dialWith(t *testing.T, s *Service, pin, scheme, token, origin string) (*web
 	return c, http.StatusSwitchingProtocols
 }
 
-// pinnedClient：像手机 / 原生外壳那样按证书固定值连（https + PinnedTLSConfig）；PWA 与 /cert.pem 用它取。
+// pinnedClient：像手机 App 那样按证书固定值连（https + PinnedTLSConfig）；用来确认普通 HTTP 请求一律 404。
 func pinnedClient(s *Service) *http.Client {
 	return &http.Client{
 		Timeout:   5 * time.Second,
@@ -129,7 +125,7 @@ func pinnedClient(s *Service) *http.Client {
 	}
 }
 
-// httpsURL：控制服务自己的来源（https://127.0.0.1:端口）——PWA、Open、pair 配对都从这里来。
+// httpsURL：控制服务的地址（https://127.0.0.1:端口）
 func httpsURL(s *Service) string { return "https://" + url2(s) }
 
 // call：发一帧请求、读一帧响应；code 是错误码（成功时为空）
@@ -453,10 +449,9 @@ func TestPairingLinkPayload(t *testing.T) {
 	if p.TLS == nil || p.TLS.SPKISHA256 != s.TLSPin() || len(p.TLS.SPKISHA256) != 64 {
 		t.Fatalf("payload tls = %+v, want spkiSha256 %q", p.TLS, s.TLSPin())
 	}
-	// 状态里同一个固定值，证书下载地址是配对用的地址（https）上的 /cert.pem
-	wantCertURL := "https://" + net.JoinHostPort(p.Host, itoa(p.Port)) + certPath
-	if st := s.State(); st.TLSPin != p.TLS.SPKISHA256 || st.CertURL != wantCertURL {
-		t.Fatalf("state tls = %q certUrl = %q, want pin %q certUrl %q", st.TLSPin, st.CertURL, p.TLS.SPKISHA256, wantCertURL)
+	// 状态里同一个固定值（设置页显示给用户核对）
+	if st := s.State(); st.TLSPin != p.TLS.SPKISHA256 {
+		t.Fatalf("state tls = %q, want pin %q", st.TLSPin, p.TLS.SPKISHA256)
 	}
 	// 链接里的密钥确实能配对；hello 里也是同一个固定值（原生外壳连上后核对）
 	out := pair(t, s, p.Secret)
@@ -863,194 +858,71 @@ func TestUpgradeRequiresSubprotocolAndRejectsBrowserOrigins(t *testing.T) {
 	if !s.hostsHeaderOK(req) {
 		t.Fatal("IP Host rejected")
 	}
-	// 普通 HTTPS GET 不是 WebSocket：给的是 PWA 界面（只是界面，没有任何口令）
+	// 普通 HTTPS GET 不是 WebSocket：没有网页，404
 	resp, err := pinnedClient(s).Get(httpsURL(s) + "/")
 	if err != nil {
 		t.Fatal(err)
 	}
-	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") ||
-		!strings.Contains(string(body), "Nomi") {
-		t.Fatalf("plain GET: %d %q", resp.StatusCode, resp.Header.Get("Content-Type"))
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("plain GET: %d, want 404", resp.StatusCode)
 	}
 }
 
-// TestOriginAllowlist：Origin 非空时只放行控制服务自己的来源（https:// + 已经校验过的 Host）；
-// 空 Origin 照旧（原生客户端）；别人的网页、别的端口 / 主机、http:// 与 ws://（同一个主机也不行）、
-// null 一律 403，哪怕 token 有效。浏览器从本服务的 PWA 发起的 WebSocket 可能写成 wss://，
-// 按 https 的同源处理（见 originAllowed）。
-func TestOriginAllowlist(t *testing.T) {
+// TestBrowserOriginsRejected：手机只有原生 App，它不带 Origin。带了 Origin 的握手都来自浏览器里的网页，
+// 一律 403，哪怕 token 有效、哪怕 Origin 写的就是控制服务自己的地址（这里不再提供网页）。
+func TestBrowserOriginsRejected(t *testing.T) {
 	s, _ := newTestService(t, true)
 	startService(t, s)
 	out := pair(t, s, decodeSecret(t, s))
-	own := httpsURL(s)
-	cases := []struct {
-		origin string
-		want   int
-	}{
-		{"", http.StatusSwitchingProtocols}, // 原生客户端
-		{own, http.StatusSwitchingProtocols},
-		{"wss://" + url2(s), http.StatusSwitchingProtocols},                       // 浏览器拨号时对 https 来源的另一种写法
-		{own + "0", http.StatusForbidden},                                         // 别人占用着别的端口
-		{strings.Replace(own, "127.0.0.1", "localhost", 1), http.StatusForbidden}, // Host 是 127.0.0.1，Origin 写 localhost：不同来源
-		{"https://evil.example", http.StatusForbidden},
-		{"http://" + url2(s), http.StatusForbidden}, // 控制服务不说明文 http
-		{"ws://" + url2(s), http.StatusForbidden},   // 明文 WebSocket 也不是同源
-		{"null", http.StatusForbidden},              // 沙箱 / file: 页面
-		{"https://127.0.0.1:1", http.StatusForbidden},
-		{own + "/pwa", http.StatusForbidden},
-		{"https://127.0.0.1", http.StatusForbidden}, // 端口不同
+	if _, status := dial(t, s, out.Token, ""); status != http.StatusSwitchingProtocols {
+		t.Fatalf("native client (no Origin): %d, want 101", status)
 	}
-	for _, tc := range cases {
-		if _, status := dial(t, s, out.Token, tc.origin); status != tc.want {
-			t.Errorf("origin %q: %d, want %d", tc.origin, status, tc.want)
+	for _, origin := range []string{
+		httpsURL(s), "wss://" + url2(s), "https://evil.example", "http://" + url2(s), "null", "https://127.0.0.1",
+	} {
+		if _, status := dial(t, s, out.Token, origin); status != http.StatusForbidden {
+			t.Errorf("origin %q: %d, want 403", origin, status)
 		}
 	}
-	// 偷到 token 的网页也一样挡：配对密钥同样不会从网页里漏出去
+	// 网页也拿不到配对：没有 token 的握手带 Origin 同样 403
 	if _, status := dial(t, s, "", "https://evil.example"); status != http.StatusForbidden {
 		t.Fatalf("pairing attempt from a page: %d, want 403", status)
 	}
-	// 来源判断本身（知道端口默认值的等价写法）
-	checks := []struct {
-		origin, own string
-		ok          bool
-	}{
-		{"https://192.168.1.20", "https://192.168.1.20", true},
-		{"https://127.0.0.1:443", "https://localhost:443", false},
-		{"https://192.168.1.20:47800", "https://192.168.1.20:47800", true},
-		{"HTTPS://192.168.1.20:47800", "https://192.168.1.20:47800", true},
-		{"wss://192.168.1.20:47800", "https://192.168.1.20:47800", true},
-		{"https://192.168.1.20:47801", "https://192.168.1.20:47800", false},
-		{"http://192.168.1.20:47800", "https://192.168.1.20:47800", false},
-		{"ws://192.168.1.20:47800", "https://192.168.1.20:47800", false},
-		{"https://evil.example", "https://192.168.1.20:47800", false},
-		{"https://user@192.168.1.20:47800", "https://192.168.1.20:47800", false},
-		{"null", "https://192.168.1.20:47800", false},
-	}
-	for _, c := range checks {
-		if got := originAllowed(c.origin, c.own); got != c.ok {
-			t.Errorf("originAllowed(%q, %q) = %v, want %v", c.origin, c.own, got, c.ok)
-		}
-	}
 }
 
-// TestPWAServedFromOwnOrigin：PWA 就在控制服务自己的 HTTPS 来源上：同源页面拿到的 Origin 是指向自己的
-// WebSocket 握手唯一放行的来源（不用 "*"）；静态文件里没有任何口令，垃圾路径 404。
-func TestPWAServedFromOwnOrigin(t *testing.T) {
+// TestNoBrowserPages：控制服务不提供网页、静态文件或证书下载（以前的 PWA 路由都没了）：
+// 任何普通 HTTP 请求都是 404，没有 CSP / 页面缓存头那一套；开关关着时同样只听回环。
+func TestNoBrowserPages(t *testing.T) {
 	s, _ := newTestService(t, true)
 	startService(t, s)
-	get := func(path string) (*http.Response, string) {
-		t.Helper()
+	for _, path := range []string{"/", "/index.html", "/app.js", "/protocol.js", "/sw.js",
+		"/manifest.webmanifest", "/icon.svg", "/styles.css", "/cert.pem", "/../go.mod", "/pwa"} {
 		resp, err := pinnedClient(s).Get(httpsURL(s) + path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		b, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
-		return resp, string(b)
-	}
-	resp, index := get("/")
-	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") {
-		t.Fatalf("index: %d %q", resp.StatusCode, resp.Header.Get("Content-Type"))
-	}
-	for _, want := range []string{"protocol.js", "app.js", "manifest.webmanifest"} {
-		if !strings.Contains(index, want) {
-			t.Fatalf("index does not load %s", want)
-		}
-	}
-	if strings.Contains(index, "serviceWorker") || strings.Contains(index, "nomi-phone://pair#") {
-		t.Fatal("index should not register a service worker or embed a pairing link")
-	}
-	for path, ctype := range map[string]string{
-		"/protocol.js":          "text/javascript",
-		"/app.js":               "text/javascript",
-		"/styles.css":           "text/css",
-		"/manifest.webmanifest": "application/manifest+json",
-		"/icon.svg":             "image/svg+xml",
-	} {
-		resp, body := get(path)
-		if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), ctype) || body == "" {
-			t.Fatalf("%s: %d %q", path, resp.StatusCode, resp.Header.Get("Content-Type"))
-		}
-		if resp.Header.Get("Etag") == "" {
-			t.Fatalf("%s: no ETag", path)
-		}
-	}
-	if _, js := get("/protocol.js"); !strings.Contains(js, "mobilecp.v1") {
-		t.Fatal("protocol client does not speak mobilecp.v1")
-	}
-	// 测试文件不在嵌入的界面里：单元测试在 pwa/ 之外（pwa_protocol.test.mjs），
-	// 即使有人把它放回 pwa/，pwaFile 也不会让它被服务出去。
-	for _, path := range []string{
-		"/../go.mod", "/pwa", "/nope.js", "/.env", "//etc/passwd",
-		"/protocol.test.mjs", "/pwa_protocol.test.mjs", "/pwa/protocol.test.mjs",
-		"/app.test.mjs", "/protocol.js.map",
-	} {
-		if resp, _ := get(path); resp.StatusCode != http.StatusNotFound {
+		if resp.StatusCode != http.StatusNotFound {
 			t.Errorf("GET %s: %d, want 404", path, resp.StatusCode)
 		}
-	}
-	for name := range pwaFiles() {
-		if strings.HasSuffix(name, ".test.mjs") || strings.HasSuffix(name, ".test.js") || strings.HasSuffix(name, ".map") {
-			t.Errorf("pwaFiles serves a test / source map file: %s", name)
+		if resp.Header.Get("Content-Security-Policy") != "" || resp.Header.Get("Etag") != "" {
+			t.Errorf("GET %s still sends page headers: %v", path, resp.Header)
 		}
 	}
-	// 页面只连自己的来源：CSP 的 connect-src 只有 'self'，不放 http: / ws: 这类通配
-	for _, path := range []string{"/", "/protocol.js"} {
-		resp, _ := get(path)
-		csp := resp.Header.Get("Content-Security-Policy")
-		if !strings.Contains(csp, "connect-src 'self';") {
-			t.Fatalf("%s CSP: %q", path, csp)
-		}
-		if strings.Contains(csp, "ws:") || strings.Contains(csp, "http:") {
-			t.Fatalf("%s CSP allows more than its own origin: %q", path, csp)
-		}
-	}
-	if resp, _ := get("/%2e%2e/go.mod"); resp.StatusCode == http.StatusOK {
-		t.Fatal("path traversal served a file")
-	}
-	// 非 GET：405（只读界面）
 	resp, err := pinnedClient(s).Post(httpsURL(s)+"/", "text/plain", strings.NewReader("x"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusMethodNotAllowed {
-		t.Fatalf("POST: %d", resp.StatusCode)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("POST: %d, want 404", resp.StatusCode)
 	}
-	// Host 不是自己：401（与 WebSocket 同一规则）
-	req, _ := http.NewRequest(http.MethodGet, httpsURL(s)+"/", nil)
-	req.Host = "evil.example"
-	rr := httptest.NewRecorder()
-	s.serve(rr, req)
-	if rr.Code != http.StatusUnauthorized {
-		t.Fatalf("evil Host GET: %d", rr.Code)
-	}
-	// 从 PWA 自己的来源连回来：101；再从别人的网页连：403
-	out := pair(t, s, decodeSecret(t, s))
-	if _, status := dial(t, s, out.Token, httpsURL(s)); status != http.StatusSwitchingProtocols {
-		t.Fatalf("own-origin dial: %d, want 101", status)
-	}
-	if _, status := dial(t, s, out.Token, "https://192.168.1.20:47800"); status != http.StatusForbidden {
-		t.Fatalf("foreign-origin dial: %d, want 403", status)
-	}
-}
 
-// TestPWALoopbackOnlyWhenSwitchOff：开关关着时，同一个 HTTPS 服务（包括 PWA）只听回环。
-func TestPWALoopbackOnlyWhenSwitchOff(t *testing.T) {
-	s, _ := newTestService(t, false)
-	startService(t, s)
-	if !strings.HasPrefix(s.Addr(), "127.0.0.1:") {
-		t.Fatalf("off bind %q", s.Addr())
-	}
-	resp, err := pinnedClient(s).Get(httpsURL(s) + "/")
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("PWA on loopback: %d", resp.StatusCode)
+	off, _ := newTestService(t, false)
+	startService(t, off)
+	if !strings.HasPrefix(off.Addr(), "127.0.0.1:") {
+		t.Fatalf("off bind %q", off.Addr())
 	}
 }
 
@@ -1163,7 +1035,7 @@ func TestPairingPinStableAcrossSANRefresh(t *testing.T) {
 }
 
 // TestWrongPinRejectedAndPlaintextFails：错固定值（别的密钥）= 握手失败，没有任何 HTTP 状态；
-// 正确固定值 = 101。明文 http / ws 打到 TLS 口：拿不到 WebSocket 升级，也拿不到 PWA 页面。
+// 正确固定值 = 101。明文 http / ws 打到 TLS 口：拿不到 WebSocket 升级。
 func TestWrongPinRejectedAndPlaintextFails(t *testing.T) {
 	s, _ := newTestService(t, true)
 	startService(t, s)
@@ -1201,13 +1073,12 @@ func TestWrongPinRejectedAndPlaintextFails(t *testing.T) {
 	if c, status := dialWith(t, s, "", "ws", out.Token, ""); c != nil || status == http.StatusSwitchingProtocols {
 		t.Fatalf("plaintext ws got %v %d", c, status)
 	}
-	// 明文 HTTP GET：拿不到 PWA（TLS 层就断了；Go 的 TLS 服务器回 400，随后关闭连接）
+	// 明文 HTTP GET：TLS 层就断了（Go 的 TLS 服务器回 400，随后关闭连接）
 	resp, err := http.Get("http://" + url2(s) + "/")
 	if err == nil {
-		body, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
-		if resp.StatusCode == http.StatusOK || strings.Contains(string(body), "Nomi") {
-			t.Fatalf("plaintext HTTP got the PWA: %d %q", resp.StatusCode, body)
+		if resp.StatusCode == http.StatusOK {
+			t.Fatalf("plaintext HTTP got %d", resp.StatusCode)
 		}
 	}
 	// 明文 POST 到 /pair 一类的方式同样进不来：直接往监听上写 HTTP 请求，读到的是 TLS 报警 / 400，不是 101
@@ -1221,81 +1092,6 @@ func TestWrongPinRejectedAndPlaintextFails(t *testing.T) {
 	reply, _ := io.ReadAll(conn)
 	if strings.Contains(string(reply), "101") || strings.Contains(string(reply), "Switching Protocols") {
 		t.Fatalf("plaintext upgrade accepted: %q", reply)
-	}
-}
-
-// TestCertPEMIsPublicOnly：GET /cert.pem 给的是当前那张自签证书的 PEM：没有私钥、不是口令；
-// 内容与握手时拿到的证书一致，换 SAN 重签后跟着变（ETag 也随之变）。
-func TestCertPEMIsPublicOnly(t *testing.T) {
-	s, _ := newTestService(t, true)
-	startService(t, s)
-	resp, err := pinnedClient(s).Get(httpsURL(s) + certPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	body, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("/cert.pem: %d", resp.StatusCode)
-	}
-	if !strings.Contains(resp.Header.Get("Content-Type"), "pem") || !strings.Contains(resp.Header.Get("Content-Disposition"), "attachment") {
-		t.Fatalf("/cert.pem headers %v", resp.Header)
-	}
-	text := string(body)
-	if strings.Contains(text, "PRIVATE KEY") || strings.Contains(text, "EC PARAMETERS") {
-		t.Fatal("/cert.pem leaks key material")
-	}
-	block, rest := pem.Decode(body)
-	if block == nil || block.Type != "CERTIFICATE" || len(strings.TrimSpace(string(rest))) != 0 {
-		t.Fatalf("/cert.pem is not exactly one CERTIFICATE block: %q", text)
-	}
-	leaf, err := x509.ParseCertificate(block.Bytes)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if SPKIPin(leaf) != s.TLSPin() {
-		t.Fatalf("served certificate pin %s, want %s", SPKIPin(leaf), s.TLSPin())
-	}
-	raw, err := tls.Dial("tcp", url2(s), PinnedTLSConfig(s.TLSPin()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(raw.ConnectionState().PeerCertificates[0].Raw, leaf.Raw) {
-		t.Fatal("/cert.pem differs from the certificate served on the wire")
-	}
-	raw.Close()
-	// 重签（换 LAN 地址）之后再取：新证书、新 ETag，公钥不变
-	etag := resp.Header.Get("Etag")
-	s.lan = func() []string { return []string{"198.51.100.99"} }
-	if err := s.RefreshCert(); err != nil {
-		t.Fatal(err)
-	}
-	resp2, err := pinnedClient(s).Get(httpsURL(s) + certPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	body2, _ := io.ReadAll(resp2.Body)
-	resp2.Body.Close()
-	if bytes.Equal(body2, body) || resp2.Header.Get("Etag") == etag || etag == "" {
-		t.Fatal("/cert.pem did not change after the re-issue")
-	}
-	// HEAD 只给头，不给内容
-	req, _ := http.NewRequest(http.MethodHead, httpsURL(s)+certPath, nil)
-	hresp, err := pinnedClient(s).Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	hbody, _ := io.ReadAll(hresp.Body)
-	hresp.Body.Close()
-	if hresp.StatusCode != http.StatusOK || len(hbody) != 0 {
-		t.Fatalf("HEAD /cert.pem: %d %q", hresp.StatusCode, hbody)
-	}
-	// 没有证书时不服务（不是 500，也不是空文件）
-	empty := &Service{certs: newCertStore(t.TempDir(), "", time.Now)}
-	rr := httptest.NewRecorder()
-	empty.serveCert(rr, &http.Request{Method: http.MethodGet})
-	if rr.Code != http.StatusNotFound {
-		t.Fatalf("no certificate: %d", rr.Code)
 	}
 }
 
@@ -1578,7 +1374,7 @@ func TestAdvertisedHostPairingPayloadAndReachability(t *testing.T) {
 	}
 	st := s.State()
 	if st.AdvertisedHost != "nomi.example.com" || st.PairingHost != "nomi.example.com" ||
-		st.PairingReachability != ReachabilityTunnel || st.CertURL != "https://nomi.example.com:"+itoa(s.Port())+certPath {
+		st.PairingReachability != ReachabilityTunnel {
 		t.Fatalf("state after set = %+v", st)
 	}
 	out := pair(t, s, p.Secret)
@@ -1613,9 +1409,13 @@ func TestAdvertisedHostPairingPayloadAndReachability(t *testing.T) {
 	if _, res, err := dialHost(t, s, "nomi.example.com", out.Token, "https://evil.example"); err == nil || res == nil || res.StatusCode != http.StatusForbidden {
 		t.Fatalf("foreign origin over the advertised host: %v %v, want 403", err, res)
 	}
-	// 从隧道主机名自己的来源连回来：同源，放行
-	if _, res, err := dialHost(t, s, "nomi.example.com:"+itoa(s.Port()), out.Token, "https://nomi.example.com:"+itoa(s.Port())); err != nil {
-		t.Fatalf("own-origin dial over the advertised host: %v (%v)", err, res)
+	// 写的是隧道主机名自己的地址也一样挡：控制服务不提供网页，任何带 Origin 的握手都 403
+	if _, res, err := dialHost(t, s, "nomi.example.com:"+itoa(s.Port()), out.Token, "https://nomi.example.com:"+itoa(s.Port())); err == nil || res == nil || res.StatusCode != http.StatusForbidden {
+		t.Fatalf("own-origin dial over the advertised host: %v %v, want 403", err, res)
+	}
+	// 手机 App（不带 Origin）经隧道主机名照常连
+	if _, res, err := dialHost(t, s, "nomi.example.com:"+itoa(s.Port()), out.Token, ""); err != nil {
+		t.Fatalf("app dial over the advertised host: %v (%v)", err, res)
 	}
 }
 

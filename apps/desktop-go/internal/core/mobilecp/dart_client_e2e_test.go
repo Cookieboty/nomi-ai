@@ -3,6 +3,7 @@ package mobilecp
 import (
 	"bufio"
 	"encoding/json"
+	"net"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -12,15 +13,25 @@ import (
 	"time"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/mobilecprelay"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/repotest"
 )
+
+// deadPort：一个此刻没人在听的本机端口（模拟「手机离开了局域网，保存的地址连不上」）
+func deadPort(t *testing.T) int {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	return port
+}
 
 // dartForE2E：Flutter / Dart 工具链（NOMI_DART 或 PATH 上的 dart）。没有就跳过：桌面 CI 不要求装 Flutter。
 func dartForE2E(t *testing.T) (string, string) {
 	t.Helper()
-	app, err := filepath.Abs(filepath.Join("..", "..", "..", "..", "mobile"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	app := repotest.RepoPath("apps", "mobile")
 	if _, err := os.Stat(filepath.Join(app, ".dart_tool", "package_config.json")); err != nil {
 		t.Skip("apps/mobile has no resolved packages (run flutter pub get)")
 	}
@@ -48,6 +59,8 @@ func TestDartClientEndToEnd(t *testing.T) {
 	t.Cleanup(func() { rs.CloseAll(); hs.Close() })
 
 	s, _ := newTestService(t, true)
+	// 「局域网」就是本机回环：配对链接里的地址手机（这里是同一台机器上的 Dart）真的连得上
+	s.lan = func() []string { return []string{"127.0.0.1"} }
 	f := newFakeSource()
 	f.sessions = []SessionSummary{
 		{ID: convID("chat1"), Kind: KindConversation, Title: "计划", Status: StatusIdle, UpdatedAt: 1},
@@ -60,14 +73,26 @@ func TestDartClientEndToEnd(t *testing.T) {
 	if err := s.SetRelay(true, relayWSURL(hs), &secret); err != nil {
 		t.Fatal(err)
 	}
-	pairSecret := decodeSecret(t, s)
+	// 设置页二维码里的那条链接本身（nomi-phone://pair#…），Dart 端按它解析、固定证书、配对
+	link, payload, _, err := s.PairingLink()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(link, "nomi-phone://pair#") {
+		t.Fatalf("pairing link %q", link)
+	}
+	var pp PairPayload
+	if err := json.Unmarshal(mustDecode(t, payload), &pp); err != nil {
+		t.Fatal(err)
+	}
+	pairSecret := pp.Secret
 
 	cmd := exec.Command(dart, "run", filepath.Join("tool", "e2e_client.dart"))
 	cmd.Dir = app
 	cmd.Env = append(os.Environ(),
 		"E2E_PORT="+itoa(s.Port()),
 		"E2E_DEAD_PORT="+itoa(deadPort(t)),
-		"E2E_SECRET="+pairSecret,
+		"E2E_LINK="+link,
 		"E2E_PIN="+s.TLSPin(),
 	)
 	stdout, err := cmd.StdoutPipe()
@@ -111,7 +136,7 @@ loop:
 		}
 	}
 	_ = cmd.Wait()
-	for _, leak := range []string{pairSecret, secret} {
+	for _, leak := range []string{pairSecret, payload, secret} {
 		if strings.Contains(last, leak) {
 			t.Fatalf("client output leaks a secret: %s", last)
 		}
@@ -131,6 +156,8 @@ loop:
 		HasRelayKey       bool     `json:"hasRelayKey"`
 		PinSaved          bool     `json:"pinSaved"`
 		WrongPin          string   `json:"wrongPin"`
+		LinkHost          string   `json:"linkHost"`
+		LinkPinMatches    bool     `json:"linkPinMatches"`
 	}
 	if err := json.Unmarshal([]byte(last), &out); err != nil {
 		t.Fatalf("output %q: %v", last, err)
@@ -138,7 +165,10 @@ loop:
 	if out.Error != "" || strings.Join(out.Steps, ",") != "paired,direct,relay" {
 		t.Fatalf("dart client flow: %s", last)
 	}
-	if out.DirectRoute != "direct" || out.DirectReach != "loopback" || out.RelayRoute != "relay" || out.RelayReachability != "relay" {
+	if out.LinkHost != "127.0.0.1" || !out.LinkPinMatches {
+		t.Fatalf("pairing link as parsed by the app: %s", last)
+	}
+	if out.DirectRoute != "direct" || (out.DirectReach != "lan" && out.DirectReach != "loopback") || out.RelayRoute != "relay" || out.RelayReachability != "relay" {
 		t.Fatalf("routes: %s", last)
 	}
 	if strings.Join(out.Sessions, ",") != "t:tab1,c:chat1" {

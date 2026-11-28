@@ -2,7 +2,7 @@ package mobilecprelay
 
 // handshake.go：子协议里的认证。
 //
-// 浏览器（手机页面是 WebSocket，PWA 里没法设请求头）只能通过 Sec-WebSocket-Protocol 带东西，
+// 认证只走 Sec-WebSocket-Protocol（任何 WebSocket 客户端都能设，不依赖自定义请求头；协议 v1 起就是这样），
 // 所以一条连接要带三个（配了访问口令时四个）子协议：
 //
 //	Sec-WebSocket-Protocol: nomi-relay.v1,

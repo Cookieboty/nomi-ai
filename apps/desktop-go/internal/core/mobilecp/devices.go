@@ -63,7 +63,7 @@ type devicesFile struct {
 // 除了把它塞进 payload，它也是 hello 里的同一个对象。
 type TLSInfo struct {
 	// SPKISHA256：控制服务证书公钥的固定值：SHA-256(SubjectPublicKeyInfo)，小写 hex（64 个字符）。
-	// 手机 / 原生外壳用 tls.Config.VerifyPeerCertificate 比它；换证书、换 SAN 都不变，只有换密钥才变。
+	// 手机 App / 测试在 TLS 握手里比它；换证书、换 SAN 都不变，只有换密钥才变。
 	SPKISHA256 string `json:"spkiSha256"`
 }
 

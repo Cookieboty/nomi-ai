@@ -8,7 +8,7 @@ package mobilecp
 //   instance=<随机 id>       这台电脑的非秘密标识（userData/mobile-control/discovery.json，0600）
 //   host=<配对链接会用的地址>  只是提示（局域网 IPv4 / 用户填的「对外公布的地址」）；端口在 SRV 记录里
 //   hostname=<电脑名>        显示用（与实例名相同）
-//   pin=<SPKI 指纹>          TLS 公钥固定值：公共信息，配对链接与 /cert.pem 里本来就有
+//   pin=<SPKI 指纹>          TLS 公钥固定值：公共信息，配对链接里本来就有
 //
 // 这里**没有**配对密钥、设备 token、私钥，也没有任何能当凭据用的东西：广告本身不是认证，
 // 看到广告不等于连得上（连接照样要设备 token），也不等于能配对（新手机仍然要扫 / 粘配对链接）。

@@ -1,6 +1,6 @@
 # 手机控制面（mobile control plane）
 
-状态：内核服务（配对 / 认证 / 设备 / 监听）、会话真相源适配器（`mobilecp.SessionSource`）与进程接线都已落地；设置页「手机」标签（契约 `mobileCp.*` 过程与界面）也已落地，默认关闭。协议证明用的 PWA（原版 JavaScript、无构建步骤）由控制服务在自己的 HTTPS 来源上提供，浏览器 `Origin` 只放行这个来源。门面代码在 `apps/desktop-go/internal/core/mobilecp`，会话适配器在 `apps/desktop-go/mobilecp_sessions.go`，PWA 在 `apps/desktop-go/internal/core/mobilecp/pwa/`。
+状态：内核服务（配对 / 认证 / 设备 / 监听）、会话真相源适配器（`mobilecp.SessionSource`）与进程接线都已落地；设置页「手机」标签（契约 `mobileCp.*` 过程与界面）也已落地，默认关闭。手机端只有原生渲染的 Flutter App（`apps/mobile`）：控制服务只说 WebSocket，不提供网页、静态文件或证书下载，带 `Origin` 的握手（只有浏览器里的网页会带）一律拒绝。门面代码在 `apps/desktop-go/internal/core/mobilecp`，会话适配器在 `apps/desktop-go/mobilecp_sessions.go`。
 
 ## 产品意图
 
@@ -23,8 +23,9 @@
 
 - 不存在「只听局域网、不认证」的形态，也不存在「URL 里藏个秘密当密码」的形态：地址本身不是凭据，连接必须先过握手校验。
 - 两种监听都只说 TLS（HTTPS + 明文 WebSocket 都没有，见下面的「TLS 与证书固定」）：0.0.0.0 上没有任何明文 HTTP 口，TLS 起不来就不监听，**不回退到明文**。
-- 握手（升级成 WebSocket 之前）就挡掉：必须带子协议 `mobilecp.v1`；`Origin` 非空时只放行控制服务**自己的来源**（`https://` + 本服务的 `Host`，拨号时写成 `wss://` 的同一个也算），别的网页来源一律 403（网页永远拿不到设备凭据与配对密钥）；`Host` 必须是 IP 字面量或 `localhost`（挡 DNS 重绑定）；带 token 的连接再逐个定长比对设备记录与钥匙串。
-- `Origin` 的两种形态：空的（原生客户端、命令行与测试）照常放行，认证仍由 token / 配对密钥决定；非空的（浏览器一定会带）只认本服务自己的来源。**永远不用 `OriginPatterns: ["*"]`**：那等于让任意网站直接连上控制端口。放行规则见下面的「客户端」与「`Origin` 放行」两节，实现是 `service.go` 的 `originAllowed`。
+- 握手（升级成 WebSocket 之前）就挡掉：必须带子协议 `mobilecp.v1`；`Origin` 非空一律 403（手机 App 不带 Origin，带了就是浏览器里的网页，哪怕 token 有效；网页永远拿不到设备凭据与配对密钥）；`Host` 必须是 IP 字面量或 `localhost`（挡 DNS 重绑定）；带 token 的连接再逐个定长比对设备记录与钥匙串。
+- `Origin` 的两种形态：空的（手机 App、命令行与测试）照常放行，认证仍由 token / 配对密钥决定；非空的（浏览器一定会带）一律拒绝。见下面的「`Origin`」一节。
+- 普通 HTTP 请求（不是 WebSocket 升级）一律 404：没有页面、没有 `/cert.pem`、没有 CSP 之类只为页面服务的头。
 - 切换开关 = 换绑监听地址并**断开所有活连接**（只关监听不会断开已升级的 WebSocket）。设备记录与钥匙串里的 token 保留：重新打开后手机直接用原 token 连回来，不用重新配对。换绑尽量保持同一个端口（有重试），配过对的手机不会因为开关切换就找不到电脑。
 - 控制面进程退出（`OnShutdown` / `defer Stop`）时断开所有手机并关监听。控制服务不依赖任何窗口或契约 token：窗口都关了也不影响它。
   - 关窗口不会停控制服务，也不会停正在跑的 agent：关掉桌面角色窗口 = 收起桌面角色（持久化 `showMascot=false`，主界面不可见时打开它），不再退出应用（早先的版本里关桌面角色窗口会让整个进程退出）。只有主界面 + `closeMain=quit`、托盘「退出」或「关闭应用」才退出。退出决策由 `apps/desktop-go/internal/shell/closepolicy` 给出（有单测），窗口关闭事件本身不做任何鉴权或隐藏入口。
@@ -33,7 +34,7 @@
 
 - 设置页「配对新手机」生成一条链接：`nomi-phone://pair#<base64url(JSON)>`，JSON 是 `{v, host, port, secret, hostname, tls: {spkiSha256}}`。分片（fragment）不会发给任何服务器，也不进 Referer。
 - 密钥 16 字节随机（hex），**一次性、5 分钟有效**。成功用掉一次即作废；重新生成会立刻作废上一条；猜错一次也会作废当前这一条（同一时间只允许一个「正在配对的手机」）。
-- `tls.spkiSha256` 是控制服务证书公钥的固定值（见「TLS 与证书固定」）。它**不是**口令：可以公开，`mobileCp.state` 里同样的 `tlsPin` 与 `certUrl` 也是公共信息。分片之外不另发固定值。
+- `tls.spkiSha256` 是控制服务证书公钥的固定值（见「TLS 与证书固定」）。它**不是**口令：可以公开，`mobileCp.state` 里同样的 `tlsPin` 也是公共信息（设置页显示给用户核对）。分片之外不另发固定值。
 - 整条链接按**口令**对待：只交给设置页显示 / 编码成二维码，不写日志、不进诊断、不推送给任何订阅者、不出现在 `State()` 里。内存里只留密钥的 SHA-256。
 - 配对走控制端口上的一次性连接：连上后唯一能用的是 `pair.complete`，成功即回设备凭据并断开，手机随后用 token 重新连。
 - 开关关闭、切换、控制面未监听时不能生成配对链接；进行中的配对在开关变化时作废。
@@ -45,8 +46,8 @@
 - **只用 TLS**：控制端口在监听上就包了 TLS（`tls.NewListener`，TLS 1.2 起），连接的第一个字节必须是 ClientHello，明文 HTTP / `ws://` 在握手前就被拒。开关关着的回环监听也一样。**不做「TLS 失败就退回明文」**。
 - **长期密钥、可换证书**：私钥第一次运行时生成（ECDSA P-256）在 `userData/mobile-control/tls/key.pem`（0600），之后每次复用；自签证书（5 年）的 SAN 是 127.0.0.1、localhost 与当前局域网 IPv4。局域网地址变了就用**同一把密钥**重签，写 `cert.pem` 并记下 `cert.sans.json`。
 - **固定的是公钥**：配对载荷 `tls.spkiSha256`、`hello.tls.spkiSha256`、`State().TLSPin`（契约 `mobileCp.state.tlsPin`）都是 SHA-256(SubjectPublicKeyInfo) 的小写 hex。重签证书（换 SAN / 有效期 / 地址）公钥不变，**固定值不变**，已配对的手机照常连；只有换密钥（`key.pem` 丢了 / 坏了只能重新生成）才会变，那时手机侧会看到固定值与 `hello` 不一致，应当重新配对。
-- **`/cert.pem`**：`GET /cert.pem` 给**公共的证书**（PEM，不含私钥），用户可以把它装进手机 / 系统的信任里，让浏览器愿意在不跳「不安全」的情况下打开 PWA。`mobileCp.state.certUrl` 是这个地址（`https://<配对用的地址>:<端口>/cert.pem`，只在监听时才有）。换证书后 ETag 会变，手机能拿到新的那张。
-- **谁能固定**：原生外壳（以后的 iOS / Android）在拨号的地方按固定值校验证书（`pinnedClient` / `PinnedTLSConfig` 是同一做法），对不上直接失败。**浏览器里的 PWA 固定不了**：JS 拿不到证书 / 公钥，也不能给 WebSocket 设校验；它只能在用户先信任这张证书之后才连得上。PWA 照样把固定值与设备 token 一起保存（`nomi.mobilecp.v1` 的 `conn.tlsPin`），供原生外壳用；`hello` 里的固定值与保存的不一样时页面提示重新配对，不在浏览器的失败握手之后再放宽。
+- **不提供证书下载**：手机 App 只按配对链接里的固定值校验证书（不信任系统根证书，也不需要用户把证书装进手机），所以控制服务不经网络提供证书文件，状态里也没有证书下载地址。
+- **谁能固定**：手机 App（`apps/mobile/lib/core/transport.dart`：`SecurityContext(withTrustedRoots: false)` + 握手回调里比 SPKI）与 Go 测试 / 命令行（`PinnedTLSConfig`）在拨号的地方按固定值校验证书，对不上直接失败（`PIN_MISMATCH`）。没有固定值的配对链接，App 拒绝配对。App 把固定值与设备 token 一起只存在系统钥匙串里；`hello` 里的固定值与保存的不一样时提示重新配对，不放宽。
 - 没有 HTTP 回退，也没有公网隧道 / 中转（ngrok 等）：阶段 1 只走局域网。
 
 ## 设备凭据
@@ -55,7 +56,7 @@
 - `userData/mobile-control/devices.json`（0600，原子写）只放元信息：`id`、名称、创建 / 最后出现时间，以及 token 与配对密钥的 SHA-256 指纹（用于定长比对与审计，不含可用的明文）。设备名只做显示：去控制字符、压空白、限长。
 - 钥匙串写不进去就不发凭据（失败关闭）。撤销设备 = 删元信息 + 删钥匙串条目 + 断开该设备的活连接；之后再拿这个 token 连一律 401。
 - **撤销范围**：电脑是唯一能撤销任意设备的一方（设置 → 隐私与权限 → 手机，契约 `mobileCp.revokeDevice` → `Service.RevokeDevice`）。手机上的设备 token **只能撤销它自己**（`devices.revoke` 的 `id` 必须等于这条连接认证到的设备 id）；撤销别的设备（不管那个 id 有没有配对过）一律 `FORBIDDEN`，不透露对方是否存在。一台手机因此不能把别的手机踢下线。
-- `devices.list` 对手机仍列出全部已配对的手机，但只有名字与时间（`id` / `name` / `createdAt` / `lastSeenAt`），没有 token、没有指纹；手机页面把「这台」标出来。
+- `devices.list` 对手机仍列出全部已配对的手机，但只有名字与时间（`id` / `name` / `createdAt` / `lastSeenAt`），没有 token、没有指纹；手机 App 把「这台」标出来。
 - 开发构建（`nomi_dev`）的钥匙串服务名是 `Nomi Dev`，与正式版 `Nomi` 分开，避免开发实例与正式版共用设备凭据。
 
 ## 协议 `mobilecp.v1`（受限门面，不是界面契约）
@@ -104,32 +105,23 @@
 
 ## 阶段 1 不做
 
-mDNS 发现、隧道、中继、推送通知都不在阶段 1。手机只用配对链接里的地址连接；`hello` 里的电脑名只用于显示「哪台电脑」。
+mDNS 发现、隧道、中继、推送通知都不在阶段 1。手机只用配对链接里的地址连接；`hello` 里的电脑名只用于显示「哪台电脑」。（之后的阶段都已加上，见下文。）
 
 ## 客户端
 
-阶段 1 用跨平台 PWA 证明协议与体验，再决定 iOS / Android 原生外壳。内核侧不为任何单一平台设计：协议、认证、配对载荷都与客户端形态无关。
+手机端只有一个客户端：Flutter 写的原生 App（`apps/mobile`，见文末「Flutter 手机 App」）。最早用来证明协议的 PWA（由控制服务在自己的 HTTPS 来源上提供的网页）因为在手机上不够流畅，已经整个删掉；之前基于 WebView 的原生外壳也删了。内核侧仍然不为任何单一平台设计：协议、认证、配对载荷都与客户端形态无关。
 
-**协议证明用的 PWA**（`apps/desktop-go/internal/core/mobilecp/pwa/`，Go 侧 `//go:embed` 进程序，由 `pwa.go` 服务）：
+- 手机只留两样东西：设备 token 与连接信息（host / port、token、设备与电脑名字、配对时间、`tlsPin`、中继钥匙），只在系统钥匙串里；不存配对密钥、不存供应商 Key。界面缓存只是「上次看到的样子」，断线时只读。
+- 设备页只提供「撤销这台」：别的已配对设备照常列出（名字与上次连接时间），但写着去电脑上撤销。这和协议上的范围一致——手机不能撤别人。
 
-- 由控制服务自己的 HTTPS 服务提供（`https://<控制服务地址>:<端口>/`，证书见上一节），所以页面的来源就是控制服务的来源；开关关着时同一个服务只听 `127.0.0.1`，手机上打不开。
-- **第一次访问要先信任证书**：自签证书不在手机 / 浏览器的信任里，第一次打开 `https://<地址>:<端口>/` 会提示「连接不安全」；装好 `https://<地址>:<端口>/cert.pem`（或在提示里选择只信任这一次）之后才能用。PWA 自己没法替用户做这一步，也不提供 `http://` 的旁路（系统 / 浏览器信任的是**那张证书**，固定值是给原生外壳用的另一层校验）。
-- 页面里的一切连接都是 TLS：WebSocket 是 `wss://<地址>:<端口>/`（`protocol.js` 的 `wsURL()`），页面来源固定 `https://`（`origin()`），配对链接解析出来的来源也是 `https://`。浏览器 JS 固定不了证书公钥（见「TLS 与证书固定」），固定值随连接信息保存，交给原生外壳在 `wsFactory` 里校验。
-- 原版 JavaScript，没有构建步骤、没有外部依赖；`protocol.js` 与 DOM 无关（只管连接、配对、水位、补历史、发 / 停 / 批准），`app.js` 只做界面。以后的原生外壳可以原样复用 `protocol.js`（`wsFactory` / `store` 注入），单元测试在 `pwa_protocol.test.mjs`（`node --test`），放在嵌入目录之外，不会被当静态文件服务出去。
-- 静态文件没有口令、没有设置、没有 token：没有 cookie、没有会话、没有 service worker，响应带 CSP（`connect-src 'self'`）、`no-referrer` 与 `nosniff`。
-- 手机只留两样东西：设备 token 与连接信息（`nomi.mobilecp.v1`：host / port、token、设备与电脑名字、配对时间、`tlsPin`），不存配对密钥、不存供应商 Key；，界面缓存只是「上次看到的样子」，断线时只读并带断线标记。供应商 API Key / CLI 登录凭据本来就不在这条协议上。
-- 设备页只提供「撤销这台」：只有正在用的这台手机有撤销按钮，别的已配对设备照常列出（名字与上次连接时间），但写着「在电脑『设置 → 隐私与权限 → 手机』撤销」，没有按钮。这和协议上的范围一致——手机不能撤别人。
-- 不是「放在固定域名上的网页」：PWA 由控制服务自己提供，不另部署到云端。
+## `Origin`
 
-## `Origin` 放行
+`serveWS` 在升级成 WebSocket 之前看 `Origin`：
 
-`serve` 在升级成 WebSocket 之前看 `Origin`：
+- 空 `Origin`：放行（手机 App、命令行与测试）。认证仍靠设备 token 或一次性配对密钥。
+- 非空 `Origin`：一律 403，哪怕 token 有效、哪怕写的就是控制服务自己的地址。控制服务不提供网页，没有任何网页来源需要放行；偷到 token 的网页也连不进来。
 
-- 空 `Origin`：放行（原生客户端、命令行与测试）。认证仍靠设备 token 或一次性配对密钥。
-- 非空 `Origin`：只放行控制服务自己的来源，也就是 `https://` + 本服务的 `Host`（浏览器从本服务的页面发起的连接带的就是它）。同一个主机与端口的 `http://` / `ws://` 来源、不同主机 / 端口、`null`、带认证信息或路径的 URL 一律 403。
-- 永远不用 `OriginPatterns: ["*"]`。现在不维护「明确列出的应用 origin」白名单：PWA 与协议同源，没有第二个要放行的网页来源。以后若要支持别的来源，只能一个个列出来，并且和这里一样有测试覆盖。
-
-实现与测试：`service.go` 的 `originAllowed`，`mobilecp_test.go` 的 `TestOriginAllowlist` / `TestPWAServedFromOwnOrigin` / `TestUpgradeRequiresSubprotocolAndRejectsBrowserOrigins`。
+实现与测试：`service.go` 的 `serveWS`，`mobilecp_test.go` 的 `TestBrowserOriginsRejected` / `TestNoBrowserPages` / `TestUpgradeRequiresSubprotocolAndRejectsBrowserOrigins`。
 
 ## 设置页
 
@@ -152,18 +144,18 @@ mDNS 发现、隧道、中继、推送通知都不在阶段 1。手机只用配�
 - 没有契约传输（浏览器预览）时不渲染这一页。
 - 文案在 `packages/i18n/src/locales/{zh,en}/ui/chat-settings.json`（`ui.chat-settings.mobile-*`），Go 侧词典经 `pnpm i18n:sync` 同步。
 
-还没做：原生外壳（iOS / Android）、推送通知 / 隧道（阶段 1 都不做）。已做：背景驻留 —— 关闭桌面角色（mascot）窗口不再退出进程，只收起桌面角色，控制服务与正在跑的 agent 继续运行（`internal/shell/closepolicy`，见上文「默认关闭」一节）。
+手机端的 Flutter App 见文末；推送与自建通道见后面几节。已做：背景驻留 —— 关闭桌面角色（mascot）窗口不再退出进程，只收起桌面角色，控制服务与正在跑的 agent 继续运行（`internal/shell/closepolicy`，见上文「默认关闭」一节）。
 
 ## mDNS（仅已配对发现，可选）
 
 - 服务类型 `_nomimobilecp._tcp.local.`，实例名 = 电脑名。只有在「允许手机连接」开着、`mobileCp.discoverable` 没关（缺键 = 开，显式 `false` = 关；契约 `mobileCp.setDiscoverable`）、控制服务确实在局域网上监听且没停的时候才广告；任何一条不满足就立刻撤回。实现见 `internal/core/mobilecp/discovery.go`（`github.com/libp2p/zeroconf/v2`）。
-- TXT 只有公开信息：`role`、`proto=1`、非秘密实例 id、地址提示、电脑名、TLS 公钥固定值（配对链接与 `/cert.pem` 里本来就有）。没有配对密钥、设备 token、私钥。
+- TXT 只有公开信息：`role`、`proto=1`、非秘密实例 id、地址提示、电脑名、TLS 公钥固定值（配对链接里本来就有）。没有配对密钥、设备 token、私钥。
 - 广告不是凭据：看到广告连不上（照样要设备 token），也不能省掉配对（新手机仍然要扫 / 粘配对链接）。已配对的手机只用它在电脑换了 IP / 端口后刷新 host:port，然后用保存的 token + 公钥固定值重连；固定值对不上就拒绝，不因为 mDNS 而信任新地址。
-- 浏览器里的 PWA 浏览不了 mDNS：`protocol.js` 的 `discover()` 默认是空操作，只有原生外壳会注入真实实现。
+- 手机 App 用 `multicast_dns` 查找（`apps/mobile/lib/core/discovery.dart`），只接受 TXT 里 `role` / `proto` 对得上、固定值与保存的一样的候选；Android 查找期间持有 MulticastLock。
 
-## 手机页内的实时提示与离线文案
+## 手机 App 内的实时提示与离线文案
 
-- 页内提示（toast），不是系统通知，也不申请通知权限（系统推送见三期）。来源只有已经订阅的 `mobilecp.v1` 事件流：`PhoneClient` 的可选 `streamEvents` 回调把去重后的新事件交给 `createHintTracker()`（`pwa/protocol.js`，纯函数，有单测）。
+- App 内提示，不是系统通知，也不申请通知权限（系统推送见三期）。来源只有已经订阅的 `mobilecp.v1` 事件流（App 界面还在等界面原则确认，下面是要遵守的规则）。
 - 规则：某张审批卡（`session.approval`）按卡片 id 只提示一次；`session.update` 从 running / waitingApproval 回到 idle 时提示「这一轮结束了」；`session.error` 提示出错。只在流活着且在线时提示：断线后补回来的旧事件不当作「刚刚」，也不显示「还在跑」。只有手机订阅着的会话才会提示（列表里没订阅的会话不会）。
 - 离线 / 连接中的横幅与连接说明统一写明：电脑可能已经休眠、断网或关机；会话、工具与 agent 都在电脑上，不在云端运行；断线时手机只能看缓存（只读）。
 
@@ -171,7 +163,7 @@ mDNS 发现、隧道、中继、推送通知都不在阶段 1。手机只用配�
 
 三期加一个**可选中继**：用户在任意地方自托管，本地网络连不上时，桌面与手机经它转发字节。中继只是转发管道，**默认关闭**，**不存任何东西**，**永远不是真相源**。电脑必须在线（休眠 / 断网 / 关机 = 连不上）；会话、工具、agent 仍在电脑上跑，手机经中继看到的还是同一套 `mobilecp.v1`（解密后一字节不变）。
 
-加密层：Go `internal/core/mobilecp/relaycrypto` 与浏览器 `pwa/relaycrypto.js`，两边用同一份测试向量（`relaycrypto/testdata/vectors.json`）互相校验。`Session` 的 Seal / Open 都串行执行（Go 用互斥锁，JS 用 Promise 链），并发解同一帧也只有一次能通过。
+加密层：Go `internal/core/mobilecp/relaycrypto` 与手机 App 的 Dart `apps/mobile/lib/core/relay_crypto.dart`，两边用同一份测试向量（`relaycrypto/testdata/vectors.json`）互相校验。`Session` 的 Seal / Open 都串行执行（Go 用互斥锁，Dart 用 Future 链），并发解同一帧也只有一次能通过。
 
 ### 密钥与邮箱
 
@@ -200,12 +192,12 @@ mDNS 发现、隧道、中继、推送通知都不在阶段 1。手机只用配�
 ### 实现与测试
 
 - Go：`apps/desktop-go/internal/core/mobilecp/relaycrypto`（`relaycrypto.go`，只用标准库：`crypto/hkdf`、`crypto/aes`、`crypto/cipher`、`crypto/sha256`、`crypto/rand`）。API：`NewRelayKey`、`Derive`、`NewHandshake`、`ParseHandshake`、`NewSession` → `Session.Seal` / `Session.Open`；错误是 sentinel `ErrReplay` / `ErrBadFrame` / `ErrAuth`（`ErrKey`）。
-- JS：`apps/desktop-go/internal/core/mobilecp/pwa/relaycrypto.js`（ES module，只用 `crypto.subtle`；浏览器与 Node ≥ 20 都能跑）。同上 API 的 async 版本：`newRelayKey()`、`derive()`、`newHandshake()`、`parseHandshake()`、`newSession()` → `{seal, open}`，字节一律 `Uint8Array`，错误是 `RelayCryptoError`（code `BAD_FRAME` / `AUTH` / `REPLAY` / `KEY`）。
-- 共享测试向量 `relaycrypto/testdata/vectors.json`：固定 `relayKey`、两边盐、预期的 `mailboxId` / `relayAuth`，以及两个方向 counter 0..2 的整帧。Go 测试校验该文件（`go test ... -run Vectors -update` 重新生成），`relaycrypto.test.mjs`（`node --test`）用同一份文件验证 JS 封出的帧与 Go 逐字节相同、能解开 Go 的帧；Go 测试 `TestVectorsInteropJS` 反过来跑这个 JS 测试。
+- Dart：`apps/mobile/lib/core/relay_crypto.dart`（`package:cryptography` 的纯 Dart 实现：HKDF-SHA256、AES-256-GCM）。`deriveRelayIds`、`newHandshake`、`parseHandshake`、`RelaySession.create` → `seal` / `open`，错误码 `BAD_FRAME` / `AUTH` / `REPLAY` / `KEY`。
+- 共享测试向量 `relaycrypto/testdata/vectors.json`：固定 `relayKey`、两边盐、预期的 `mailboxId` / `relayAuth`，以及两个方向 counter 0..2 的整帧。Go 测试校验该文件（`go test ... -run Vectors -update` 重新生成），`apps/mobile/test/relay_crypto_test.dart` 用同一份文件验证 Dart 封出的帧与 Go 逐字节相同、能解开 Go 的帧；Go 测试 `TestVectorsInteropDart` 反过来跑这个 Dart 测试（没装 Dart 时跳过）。
 
 ## Flutter 手机 App（原生渲染）
 
-桌面自带的手机网页（PWA）在手机上不够流畅，iOS / Android 端改用 Flutter 重写（`apps/mobile`），界面原生渲染，不套 WebView、不复用 PWA 的页面。协议不变（`mobilecp.v1`、中继 v1），Dart 重新实现客户端。桌面端控制服务里那份 PWA 暂时保留（见验收缺口说明）。
+桌面自带的手机网页（PWA）在手机上不够流畅，iOS / Android 端改用 Flutter 重写（`apps/mobile`），界面原生渲染，不套 WebView。协议不变（`mobilecp.v1`、中继 v1），Dart 重新实现客户端。桌面端控制服务里的 PWA 已经删掉（2026-11-29 用户决定），手机以后只用这个 App 连电脑。
 
 ### 界面调研（2026-11）
 
@@ -228,3 +220,10 @@ mDNS 发现、隧道、中继、推送通知都不在阶段 1。手机只用配�
 7. **少层级、少装饰。** 没有卡片阴影、没有分隔线以外的边框；留白按 8 的倍数；标题一个字号、正文一个字号、辅助一个字号。
 8. **流畅优先。** 列表与会话流都用懒加载的虚拟列表；流式增量只更新单条消息；过场用系统默认的页面转场，不加自定义动画；缓存优先，先画缓存再同步。
 9. **中英双语。** 跟随系统语言，设置里可改；文案短，动词开头。
+
+### 实现现状
+
+- `lib/core`（纯 Dart，可 `dart run`）：只认 `nomi-phone://pair#…` 配对链接（没有固定值的链接拒绝）；直连 wss 只信固定的 SPKI（不信系统根证书）；mDNS 找回已配对的电脑；可选中继（HKDF + AES-256-GCM，首条 `relay.auth`，发送严格有序）；回退顺序「保存的地址 → mDNS 同指纹候选 → 中继」；断线退避 1s 翻倍到 30s 加抖动；打开会话先拉历史再按水位订阅，期间事件缓冲、按 `seq` 合并去重；被吊销就清凭据回到配对页。状态管理不用第三方库（一个小的监听器类），核心因此能脱离 Flutter 跑集成测试。
+- `lib/platform`：凭据只进系统钥匙串（iOS「首次解锁后、仅本机」、不同步；Android Keystore，关闭备份与换机迁移；iOS 删 App 后残留的钥匙串项在首次安装时清掉）；缓存放系统缓存目录（不进备份），原子写，只留最近 30 个会话，本地回显不落盘。
+- 界面：只有启动页，等界面原则确认后再做。
+- 测试：`flutter test`（共用加密向量、链接与证书指纹、客户端状态机、存储）；Go 侧 `TestDartClientEndToEnd` 用真实控制服务与中继跑 Dart 客户端（按设置页那条真实链接配对、直连批准、错指纹被拒、离开局域网后经中继连回、实时事件、拒绝）；`TestVectorsInteropDart` 跑 Dart 的向量测试。没装 Dart 时这两个 Go 测试跳过。

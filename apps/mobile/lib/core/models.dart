@@ -144,13 +144,9 @@ class PairLink {
     final text = href.trim();
     final u = Uri.tryParse(text);
     if (u == null) return null;
-    final isLink = (u.scheme == 'nomi-phone' && u.host == 'pair') ||
-        RegExp(r'[?&#]pair=').hasMatch(text);
-    if (!isLink) return null;
-    var raw = u.fragment;
-    if (raw.startsWith('pair=')) raw = raw.substring(5);
-    if (raw.isEmpty) raw = u.queryParameters['pair'] ?? '';
-    final bytes = b64urlDecode(raw);
+    // the desktop only ever shows nomi-phone://pair#<base64url payload> (link and QR code)
+    if (u.scheme != 'nomi-phone' || u.host != 'pair') return null;
+    final bytes = b64urlDecode(u.fragment);
     Object? p;
     try {
       p = bytes == null ? null : _json(bytes);

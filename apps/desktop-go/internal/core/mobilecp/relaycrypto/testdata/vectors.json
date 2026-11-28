@@ -1,5 +1,5 @@
 {
-  "note": "nomi mobilecp relay v1 end-to-end crypto vectors; Go relaycrypto.go and pwa/relaycrypto.js must produce these byte-for-byte. Regenerate with: go test -run Vectors -update",
+  "note": "nomi mobilecp relay v1 end-to-end crypto vectors; Go relaycrypto.go and the phone app's Dart lib/core/relay_crypto.dart must produce these byte-for-byte. Regenerate with: go test -run Vectors -update",
   "relayKeyHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
   "desktopSaltHex": "f0e1d2c3b4a5968778695a4b3c2d1e0f00ffeeddccbbaa998877665544332211",
   "phoneSaltHex": "102132435465768798a9bacbdcedfe0f00112233445566778899aabbccddeeff",

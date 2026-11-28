@@ -746,8 +746,8 @@ func TestMobileCpAdvertisedHost(t *testing.T) {
 	if f.svc.TLSPin() != pinBefore {
 		t.Fatalf("tls pin changed across the advertised host: %s -> %s", pinBefore, f.svc.TLSPin())
 	}
-	if got := f.svc.State().CertURL; got != "https://studio.tail1abc.ts.net:"+strconv.Itoa(f.svc.Port())+"/cert.pem" {
-		t.Fatalf("certUrl = %q", got)
+	if _, has := on["certUrl"]; has {
+		t.Fatalf("state still offers a certificate download for browsers: %#v", on)
 	}
 	p = pairingPayload(t, pairingURLOf(t, f.ok(f.chat(), "mobileCp.pairingLink", nil)))
 	if p.Host != "studio.tail1abc.ts.net" || p.Port != f.svc.Port() || p.TLS == nil || p.TLS.SPKISHA256 != pinBefore {

@@ -34,6 +34,10 @@ void main() {
     });
     test('not a link → null; broken link → FormatException that does not echo the secret', () {
       expect(PairLink.parse('https://example.com/'), isNull);
+      // the old browser-page forms are not pairing links any more
+      final payload = _link({'host': 'h', 'port': 1, 'secret': 'x'}).split('#').last;
+      expect(PairLink.parse('https://192.168.1.20:47800/#pair=$payload'), isNull);
+      expect(PairLink.parse('https://192.168.1.20:47800/?pair=$payload'), isNull);
       expect(() => PairLink.parse('nomi-phone://pair#!!!'), throwsFormatException);
       expect(() => PairLink.parse(_link({'host': 'h', 'port': 0, 'secret': 'x'})), throwsFormatException);
       expect(() => PairLink.parse(_link({'host': 'h', 'port': 1, 'secret': ''})), throwsFormatException);

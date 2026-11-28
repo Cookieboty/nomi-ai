@@ -42,7 +42,11 @@ Future<void> main() async {
     }
     var c = NomiClient(secrets: secrets, cache: MemoryCache(), discover: () async => [], deviceName: 'Dart e2e');
     await c.start();
-    await c.pair(PairLink(host: '127.0.0.1', port: port, secret: env['E2E_SECRET']!, tlsPin: env['E2E_PIN']!));
+    // the exact link the desktop puts in its QR code (nomi-phone://pair#...)
+    final link = PairLink.parse(env['E2E_LINK']!)!;
+    out['linkHost'] = link.host;
+    out['linkPinMatches'] = link.tlsPin == env['E2E_PIN'];
+    await c.pair(link);
     steps.add('paired');
     await waitFor(() => c.phase == Phase.online, 'direct online');
     await waitFor(() => (c.conn?.relay?.url ?? '').isNotEmpty, 'relay.info');

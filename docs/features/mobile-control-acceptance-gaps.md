@@ -7,17 +7,18 @@
 
 ## 已经自动验证的
 
-都在开发机的自动化测试里跑（Linux，`go test -race`、`node --test`、Vitest），没有真机、没有真实的桌面窗口：
+都在开发机的自动化测试里跑（Linux，`go test -race`、`flutter test`、Vitest），没有真机、没有真实的桌面窗口：
 
-| 范围                                                                                                            | 测试                                                             |
-| --------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| 控制服务：仅 TLS、配对与短时口令、token 鉴权、会话列表 / 历史 / 订阅 / 发送 / 审批 / 中断、只能撤销本机设备     | `apps/desktop-go/internal/core/mobilecp/*_test.go`               |
-| 对外公布的地址、mDNS 广告（只给已配对手机，仍核对 token 与公钥固定值）                                          | `mobilecp_test.go`、`discovery_test.go`、`pwa_protocol.test.mjs` |
-| 中继加密层：Go 与 JS 共用测试向量，逐字节一致；重放 / 篡改 / 错邮箱被拒                                         | `relaycrypto`、`relaycrypto.test.mjs`                            |
-| 中继服务只转发密文、访问口令、一个邮箱一条手机连接                                                              | `apps/desktop-go/internal/mobilecprelay`                         |
-| **手机页 → 真实中继 → 真实电脑**：配对 → 直连 → 离开局域网经中继连回、`relay.auth`、经中继禁止 `pair.complete`  | `TestPWAOverRelayEndToEnd`                                       |
-| ntfy 推送：默认关、只发固定提示、不含内容；批准去重、60 秒 / 5 秒限流；有手机正看着这个会话时不推；不跟随重定向 | `push_test.go`（假的 ntfy）                                      |
-| 设置页：开关、配对、撤销、对外地址、可发现、中继、推送的契约 / 处理函数与界面组件                               | `shellhandlers` 测试、`packages/ai-chat` 的 Vitest               |
+| 范围                                                                                                                                                                                  | 测试                                                                                    |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| 控制服务：仅 TLS、配对与短时口令、token 鉴权、会话列表 / 历史 / 订阅 / 发送 / 审批 / 中断、只能撤销本机设备                                                                           | `apps/desktop-go/internal/core/mobilecp/*_test.go`                                      |
+| 对外公布的地址、mDNS 广告（只给已配对手机，仍核对 token 与公钥固定值）                                                                                                                | `mobilecp_test.go`、`discovery_test.go`、`apps/mobile/test`                             |
+| 中继加密层：Go 与 Dart 共用测试向量，逐字节一致；重放 / 篡改 / 错邮箱被拒                                                                                                             | `relaycrypto`（含 `TestVectorsInteropDart`）、`apps/mobile/test/relay_crypto_test.dart` |
+| 中继服务只转发密文、访问口令、一个邮箱一条手机连接                                                                                                                                    | `apps/desktop-go/internal/mobilecprelay`                                                |
+| **手机 App 的 Dart 客户端 → 真实中继 → 真实电脑**：按设置页那条 `nomi-phone://pair#…` 链接配对 → 直连批准 → 错指纹被拒 → 离开局域网经中继连回（`relay.auth`、实时事件、拒绝、发消息） | `TestDartClientEndToEnd`                                                                |
+| 控制服务不提供网页：普通 HTTP 请求一律 404，带 `Origin` 的握手一律 403                                                                                                                | `TestNoBrowserPages`、`TestBrowserOriginsRejected`                                      |
+| ntfy 推送：默认关、只发固定提示、不含内容；批准去重、60 秒 / 5 秒限流；有手机正看着这个会话时不推；不跟随重定向                                                                       | `push_test.go`（假的 ntfy）                                                             |
+| 设置页：开关、配对、撤销、对外地址、可发现、中继、推送的契约 / 处理函数与界面组件                                                                                                     | `shellhandlers` 测试、`packages/ai-chat` 的 Vitest                                      |
 
 ## 还没有验收的
 
@@ -35,10 +36,13 @@
 设备 token、中继密钥、中继访问口令、推送令牌都存在系统钥匙串（`go-keyring`）；测试里用的是内存替身。
 没验过：macOS Keychain、Windows 凭据管理器、Linux Secret Service（以及没有 Secret Service 的桌面）上的真实读写与报错。
 
-### 3. 真机上的手机页（浏览器）
+### 3. 真机上的手机 App
 
-没在真实的 iOS Safari / Android Chrome 上验收：安装 `/cert.pem` 并真正信任、离线外壳（service worker）只在证书被信任时才注册、
-切后台 / 锁屏后的重连、Wi-Fi 与蜂窝网络之间切换、添加到主屏幕。
+手机 App（`apps/mobile`）**没有在任何真机或模拟器上运行过**，只在 Linux 上编出了 Android debug APK（目前只有启动页）。
+没验过：扫码 / 深链接配对、Keychain / Keystore 的真实读写（含 iOS 删 App 重装后清掉残留凭据）、Android 的 MulticastLock 与 iOS
+本地网络权限弹窗下的 mDNS、证书固定回调在真机 TLS 栈上的行为、切后台 / 锁屏后的重连、Wi-Fi 与蜂窝网络之间切换。
+
+验收：界面做完后在 iPhone 与 Android 真机上各装一次，按「配对 → 局域网 → 换网络走中继 → 撤销」走一遍。
 
 ### 4. 真实网络
 
@@ -56,9 +60,16 @@
 
 **APNs / FCM 没有实现**：按约定只能经用户自己的中继、用用户自己的推送凭据转发，还没有写。
 
-### 6. 原生 App
+### 6. 原生 App（Flutter）
 
-之前基于 WebView 的原生外壳已删除，改为 Flutter 原生渲染的 App（进行中）。这一节在 Flutter App 落地后更新。
+之前基于 WebView 的原生外壳与桌面端自带的手机网页（PWA）都已删除，手机只用 Flutter 原生渲染的 App。现状：
+
+- 已做：Dart 客户端（`lib/core`）、系统钥匙串与文件缓存（`lib/platform`）、Android / iOS 应用配置；`flutter test` 与 Go 侧 `TestDartClientEndToEnd` 通过。
+- **界面还没做**：等界面原则确认，现在只有启动页。
+- **iOS 没有构建**：Linux 上编不了 iOS，Info.plist 只做了静态检查；要在 macOS + Xcode 上构建、签名、真机运行。
+- **没有签名、没有上架**：包名 / Bundle ID 还是占位（`ai.nomi.nomi_mobile`），等定下商店包名；Android 只编了 debug APK（调试签名）。
+- **没有系统推送**：APNs / FCM 没有实现（见上一节）。
+- 之前用浏览器打开手机页的用户：电脑升级后那个页面没有了，要装 App、重新配对一次（浏览器里存的设备凭据不会迁移到 App）。
 
 ### 7. 已知的测试不稳定
 

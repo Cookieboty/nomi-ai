@@ -1,5 +1,5 @@
-// The Dart relay crypto must match Go (relaycrypto.go) and JS (relaycrypto.js) byte for byte:
-// it reads the same vectors file the Go and JS tests use.
+// The Dart relay crypto must match Go (relaycrypto.go) byte for byte: it reads the shared vectors
+// file the Go tests generate (also run from Go as TestVectorsInteropDart).
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';

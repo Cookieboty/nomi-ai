@@ -14,8 +14,8 @@ package mobilecp
 //   - 手机固定的是公钥（SPKI 的 SHA-256），不是整张证书：重签证书、换 SAN、换有效期，公钥不变，手机上的
 //     固定照样有效；只有换密钥（key.pem 丢了 / 坏了时只能重新生成）才会变。
 //
-// 手机 / 测试 / 原生外壳校验这张证书：固定的公钥必须对得上（见 PinnedTLSConfig）。浏览器（PWA）
-// 没法在 JS 里固定公钥，第一次访问要先在浏览器里接受这张证书（文档里写清楚了）。
+// 手机 App / 测试校验这张证书：固定的公钥必须对得上（见 PinnedTLSConfig）；不信任系统根证书，
+// 也不需要用户把证书装进手机。
 
 import (
 	"crypto/ecdsa"
@@ -69,7 +69,7 @@ type certStore struct {
 	key     *ecdsa.PrivateKey
 	cert    *tls.Certificate
 	sans    []string
-	certPEM []byte // 当前的 cert.pem（GET /cert.pem 原样给公共证书用）
+	certPEM []byte // 当前的 cert.pem（只有公共证书；不经网络提供）
 }
 
 func newCertStore(dir, host string, now func() time.Time) *certStore {
@@ -338,7 +338,7 @@ func (c *certStore) issue(key *ecdsa.PrivateKey, keyPEM []byte, sans []string) (
 }
 
 // spkiPin：证书公钥的固定值 = SHA-256(SubjectPublicKeyInfo) 的小写 hex（64 个字符）。
-// 配对载荷的 tls.spkiSha256 与原生外壳校验用的是同一个值；换证书、换 SAN 都不变，只有换密钥才变。
+// 配对载荷的 tls.spkiSha256 与手机 App 校验用的是同一个值；换证书、换 SAN 都不变，只有换密钥才变。
 func spkiPin(cert *tls.Certificate) string {
 	if cert == nil {
 		return ""
@@ -389,7 +389,7 @@ func PinnedLeaf(leaf *x509.Certificate, pin string) error {
 	return nil
 }
 
-// PinnedTLSConfig：给非浏览器客户端（测试、原生外壳、命令行）的 tls.Config。证书是自签的，
+// PinnedTLSConfig：给 Go 客户端（测试、命令行）的 tls.Config；手机 App 的 Dart 客户端按同一规则固定。证书是自签的，
 // 不按系统 CA 验链，而是**只认固定的公钥**：VerifyPeerCertificate 里比 SPKI 的 SHA-256，对不上就失败。
 // 这正是「固定」而不是「不验」：没有对得上的 pin，任何证书都过不去。
 func PinnedTLSConfig(pin string) *tls.Config {
