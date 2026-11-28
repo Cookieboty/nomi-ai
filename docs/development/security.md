@@ -150,12 +150,13 @@ Agents 自带的沙箱（如 Codex 的 Seatbelt）照常生效；这一层只解
 的「回环 + 每窗口一次性 token」不因手机放宽。
 
 - **绑定**：只由 `userData/settings.json` 的 `mobileCp.allowPhone` 决定（缺省或不是布尔值 = 关，`SettingsStore`）。关：听 `127.0.0.1`（本机仍可用已有设备 token；`pair` 回 `FORBIDDEN`）；开：听 `0.0.0.0`（tcp4，不额外覆盖 IPv6），改开关不用重启，`SetAllowPhone` 立即重新绑定。
-  不存在「不听回环只听局域网又不认证」或「URL 当密码」的形态。
+  不存在「不听回环只听局域网又不认证」或「URL 当密码」的形态。两种监听都**只说 TLS**（HTTPS + WSS，`tls.go`）：监听上就包了 TLS 1.2 起，
+  明文 HTTP / `ws://` 在握手前就被拒，TLS 起不来就不监听、**不回退到明文**，也没有公网隧道 / 中转（ngrok 等）。
 - **认证**：升级前挡掉没有子协议 `mobilecp.v1`、`Origin` 不对（`403`）或 token 不对的连接；`Host` 头也要校验（必须是 IP 字面量或 `localhost`，挡 DNS 重绑定）。唯一允许认证前调用的是 `pair`，
   它只认一次性配对密钥（`pairing.go`：16 字节随机、`PairingTTL` 5 分钟、内存里只存 SHA-256、用掉即作废，重新生成让旧的失效）；
   之后每次连接都带设备 token（`devices.authenticate`）。
-- **`Origin` 只放行控制服务自己的来源**（`service.go` 的 `ownOrigin` / `originAllowed`）：PWA 由控制服务同一端口提供，从它发起的 WebSocket 带的 `Origin` 就是 `http://` + 本服务的 `Host`；
-  只有和它完全相同（协议 + 主机 + 端口）的才放行，别的网页（不同主机 / 端口、`null`、带认证信息的 URL）都 `403`。空 `Origin` 仍是原生客户端、命令行与测试的路径。
+- **`Origin` 只放行控制服务自己的来源**（`service.go` 的 `ownOrigin` / `originAllowed`）：PWA 由控制服务同一端口提供，从它发起的 WebSocket 带的 `Origin` 就是 `https://` + 本服务的 `Host`；
+  只有和它完全相同（协议 + 主机 + 端口；拨号时写成 `wss://` 的同一个算同源）的才放行，同一个主机端口的 `http://` / `ws://` 来源、别的网页（不同主机 / 端口、`null`、带认证信息的 URL）都 `403`。空 `Origin` 仍是原生客户端、命令行与测试的路径。
   **永远不用 `OriginPatterns: ["*"]`**：库收到的就是这一个自己的来源。CSP 的 `connect-src` 也只有 `'self'`（`pwa.go`）；测试文件不在嵌入的静态目录里，`*.test.mjs` 不会被服务出去。
 - **落盘**：设备元信息（id、名称、创建 / 最后出现时间）加 token 与配对密钥的 SHA-256 指纹，在 `userData/mobile-control/devices.json`（0600，没有明文）；
   token 明文只在 go-keyring 的 `hostports.GoProductName` 服务下，按设备 id 一条（`mobile-control-device:<id>`），认证时两处都比对。钥匙串写不进去就不发凭据，
@@ -164,6 +165,10 @@ Agents 自带的沙箱（如 Codex 的 Seatbelt）照常生效；这一层只解
 - **撤销范围**：设备 token 只能撤销它自己——`devices.revoke` 的 `id` 必须等于这条连接认证到的设备（`dispatch` 先比 id 再看是否存在），
   撤销别的设备（存在的或不存在的）一律 `FORBIDDEN`，一台手机不能把另一台踢下线。撤销任意设备只有电脑上的 `Service.RevokeDevice`
   （契约 `mobileCp.revokeDevice`）一个入口；`devices.list` 给手机的仍只有名字与时间，没有 token 或指纹。
+- **TLS 与证书固定**（`tls.go`）：私钥长期（ECDSA P-256，`userData/mobile-control/tls/key.pem`，0600，不进日志 / 诊断）；自签证书的 SAN 覆盖 `127.0.0.1`、
+  `localhost` 与当前局域网 IPv4，地址变了就用**同一把密钥**重签，所以固定值不变。配对载荷的 `tls.spkiSha256`、`hello.tls.spkiSha256`、`mobileCp.state.tlsPin` 都是
+  SHA-256(SPKI) 的小写 hex；`GET /cert.pem` 只给公共证书（`mobileCp.state.certUrl`），供用户装进手机 / 系统信任。原生外壳按固定值校验证书（`PinnedTLSConfig`）；
+  浏览器 JS 固定不了公钥，PWA 第一次访问要用户先信任这张证书——这是已知的浏览器信任 UX，文档与页面都写明，不为此加 `http://` 旁路。
 - 第一阶段仅局域网：没有中转、推送或公网隧道（ngrok 等）。
 
 ## 密钥与隐私

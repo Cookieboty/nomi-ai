@@ -54,14 +54,28 @@ type devicesFile struct {
 	Devices []deviceRecord `json:"devices"`
 }
 
+// TLSInfo：配对载荷里的 TLS 信息（docs/design/mobile-control-plane.md「TLS 与证书固定」）。
+// 除了把它塞进 payload，它也是 hello 里的同一个对象。
+type TLSInfo struct {
+	// SPKISHA256：控制服务证书公钥的固定值：SHA-256(SubjectPublicKeyInfo)，小写 hex（64 个字符）。
+	// 手机 / 原生外壳用 tls.Config.VerifyPeerCertificate 比它；换证书、换 SAN 都不变，只有换密钥才变。
+	SPKISHA256 string `json:"spkiSha256"`
+}
+
 // PairPayload：配对链接里的内容（也是二维码的内容）。
-// #p= 后面是 base64url(JSON)：{v, host, port, secret, hostname}。整条链接按口令对待。
+// #p= 后面是 base64url(JSON)：{v, host, port, secret, hostname, tls:{spkiSha256}}。整条链接按口令对待
+// （其中 tls.spkiSha256 是公钥指纹，不是秘密；它让手机知道该固定哪把公钥）。
+// 连接一律是 TLS：手机连 https://host:port/ 与 wss://host:port/，第一次访问先接受这张自签证书，
+// 之后按公钥固定校验（固定值对不上就拒绝，不退回 HTTP）。
 type PairPayload struct {
 	Version  int    `json:"v"`
 	Host     string `json:"host"` // 手机该连的地址（通常就是电脑的局域网 IPv4）
 	Port     int    `json:"port"`
 	Secret   string `json:"secret"`
 	Hostname string `json:"hostname,omitempty"` // 电脑名，给手机显示「哪台电脑」，不参与认证
+	// TLS：控制服务的 TLS 固定值（可选：旧链接 / 不固定公钥的客户端没有它时按「不固定」处理，
+	// 但连接仍是 TLS，不会退回明文）
+	TLS *TLSInfo `json:"tls,omitempty"`
 }
 
 // EncodePairPayload：base64url（无填充）的 JSON，放进链接的 fragment

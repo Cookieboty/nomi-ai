@@ -107,7 +107,10 @@ function pairedClient(srv) {
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 
-test('parsePairLink 读 nomi-phone://pair# 的 base64url JSON', () => {
+// 控制服务证书公钥的固定值（SPKI 的 SHA-256，小写 hex 64 位）——和 Go 侧 PairPayload.TLS.SPKISHA256 同一个值
+const PIN = 'a'.repeat(64);
+
+test('parsePairLink 读 nomi-phone://pair# 的 base64url JSON：来源是 https，载荷里的 tls.spkiSha256 被解析', () => {
   const payload = b64urlEncode(
     JSON.stringify({
       v: 1,
@@ -115,13 +118,37 @@ test('parsePairLink 读 nomi-phone://pair# 的 base64url JSON', () => {
       port: 47800,
       secret: 's3cret',
       hostname: 'studio',
+      tls: { spkiSha256: PIN },
     }),
   );
   const p = parsePairLink('nomi-phone://pair#' + payload);
   assert.equal(p.host, '192.168.1.20');
   assert.equal(p.port, 47800);
   assert.equal(p.secret, 's3cret');
-  assert.equal(p.origin, 'http://192.168.1.20:47800');
+  assert.equal(p.tlsSpkiSha256, PIN);
+  assert.equal(p.origin, 'https://192.168.1.20:47800');
+  // 大写 / 带冒号的写法规范成小写 hex；不规范的值算没带（浏览器本来就固定不了，不能存一个错的值）
+  const upper = parsePairLink(
+    'nomi-phone://pair#' +
+      b64urlEncode(
+        JSON.stringify({
+          host: '10.0.0.5',
+          port: 47800,
+          secret: 's',
+          tls: { spkiSha256: PIN.toUpperCase() },
+        }),
+      ),
+  );
+  assert.equal(upper.tlsSpkiSha256, PIN);
+  assert.equal(upper.origin, 'https://10.0.0.5:47800');
+  const bad = parsePairLink(
+    'nomi-phone://pair#' +
+      b64urlEncode(
+        JSON.stringify({ host: '10.0.0.5', port: 47800, secret: 's', tls: { spkiSha256: 'nope' } }),
+      ),
+  );
+  assert.equal(bad.tlsSpkiSha256, '');
+  // http:// 页面不是配对链接（控制服务只说 TLS）
   assert.equal(parsePairLink('http://192.168.1.20:47800/'), null);
   // 坏链接：报错但不回显链接内容
   try {
@@ -131,14 +158,87 @@ test('parsePairLink 读 nomi-phone://pair# 的 base64url JSON', () => {
     assert.equal(e.code, 'BAD_PAIR_LINK');
     assert.ok(!String(e.message).includes('garbage'));
   }
+  // 载荷里没带口令：报错也不回显载荷
+  try {
+    parsePairLink(
+      'nomi-phone://pair#' + b64urlEncode(JSON.stringify({ host: '10.0.0.5', port: 1 })),
+    );
+    assert.fail('should throw');
+  } catch (e) {
+    assert.equal(e.code, 'BAD_PAIR_LINK');
+    assert.ok(!String(e.message).includes('10.0.0.5'));
+  }
 });
 
-test('pair：同源页面直接换凭据，只保存 token 与连接信息', async () => {
+test('parsePairLink 没有 tls 的旧载荷照样解析：固定值为空', () => {
+  const p = parsePairLink(
+    'nomi-phone://pair#' +
+      b64urlEncode(JSON.stringify({ host: '192.168.1.20', port: 47800, secret: 's3cret' })),
+  );
+  assert.equal(p.origin, 'https://192.168.1.20:47800');
+  assert.equal(p.tlsSpkiSha256, '');
+});
+
+test('pair：同源页面直接换凭据，只保存 token 与连接信息（含证书固定值，不含口令）', async () => {
   const srv = fakeServer();
+  srv.handlers['hello'] = () => ({ protocol: 1, tls: { spkiSha256: PIN } });
   srv.handlers['pair.complete'] = (p) => {
     assert.equal(p.secret, 's3cret');
     return { protocol: 1, token: 'tok-new', device: { id: 'dev9', name: 'iPhone' } };
   };
+  const store = withCache(memoryStore(), memoryStore());
+  let dialed = [];
+  const c = new PhoneClient({
+    store,
+    wsFactory: (u, p) => {
+      dialed.push(u);
+      return srv.open(u, p);
+    },
+    timeoutMs: 500,
+  });
+  c.configure({ host: '192.168.1.20', port: 47800, token: 'x' });
+  // 带 tls 的链接：拨号走 wss，固定值随连接保存
+  const parsed = parsePairLink(
+    'nomi-phone://pair#' +
+      b64urlEncode(
+        JSON.stringify({
+          host: '192.168.1.20',
+          port: 47800,
+          secret: 's3cret',
+          tls: { spkiSha256: PIN },
+        }),
+      ),
+  );
+  const res = await c.pair(parsed, { onOwnOrigin: true });
+  assert.equal(res.token, 'tok-new');
+  assert.equal(res.tlsPin, PIN);
+  assert.deepEqual(dialed, ['wss://192.168.1.20:47800/']);
+  const saved = JSON.parse(store.get('nomi.mobilecp.v1'));
+  assert.deepEqual(
+    Object.keys(saved.conn).sort(),
+    ['deviceId', 'deviceName', 'host', 'hostname', 'pairedAt', 'port', 'tlsPin', 'token'].sort(),
+  );
+  assert.equal(saved.conn.tlsPin, PIN);
+  assert.equal(c.savedPin(), PIN);
+  assert.ok(!JSON.stringify(saved).includes('s3cret'), 'pairing secret must not be stored');
+  // 重新载入是从存储里读回同一个固定值
+  const c2 = new PhoneClient({ store, wsFactory: (u, p) => srv.open(u, p), timeoutMs: 500 });
+  assert.equal(c2.load().tlsPin, PIN);
+  assert.equal(c2.origin(), 'https://192.168.1.20:47800');
+  assert.equal(c2.wsURL(), 'wss://192.168.1.20:47800/');
+  // 不在控制服务自己的来源上：不连，交给调用方去那个 https 来源
+  const r2 = await c.pair(parsed, { onOwnOrigin: false });
+  assert.equal(r2.redirect, 'https://192.168.1.20:47800');
+});
+
+test('pair：载荷没有 tls 的旧链接照样能配（固定值先空着，连上后 hello 里再对上）', async () => {
+  const srv = fakeServer();
+  srv.handlers['hello'] = () => ({ protocol: 1, deviceId: 'dev9', tls: { spkiSha256: PIN } });
+  srv.handlers['pair.complete'] = () => ({
+    protocol: 1,
+    token: 'tok-new',
+    device: { id: 'dev9', name: 'iPhone' },
+  });
   const store = withCache(memoryStore(), memoryStore());
   const c = new PhoneClient({ store, wsFactory: (u, p) => srv.open(u, p), timeoutMs: 500 });
   c.configure({ host: '192.168.1.20', port: 47800, token: 'x' });
@@ -146,17 +246,65 @@ test('pair：同源页面直接换凭据，只保存 token 与连接信息', asy
     'nomi-phone://pair#' +
       b64urlEncode(JSON.stringify({ host: '192.168.1.20', port: 47800, secret: 's3cret' })),
   );
+  assert.equal(parsed.tlsSpkiSha256, '');
   const res = await c.pair(parsed, { onOwnOrigin: true });
-  assert.equal(res.token, 'tok-new');
-  const saved = JSON.parse(store.get('nomi.mobilecp.v1'));
-  assert.deepEqual(
-    Object.keys(saved.conn).sort(),
-    ['deviceId', 'deviceName', 'host', 'hostname', 'pairedAt', 'port', 'token'].sort(),
-  );
-  assert.ok(!JSON.stringify(saved).includes('s3cret'), 'pairing secret must not be stored');
-  // 不在控制服务自己的来源上：不连，交给调用方去那个来源
-  const r2 = await c.pair(parsed, { onOwnOrigin: false });
-  assert.equal(r2.redirect, 'http://192.168.1.20:47800');
+  assert.equal(res.tlsPin, '');
+  assert.equal(JSON.parse(store.get('nomi.mobilecp.v1')).conn.tlsPin, '');
+  // 用新 token 连上：hello 里的固定值与「空」不算不一致，也不悄悄补写进保存的连接信息
+  await c.connect();
+  assert.equal(c.pinMismatch, null);
+  assert.equal(c.savedPin(), '');
+});
+
+test('connect：拨号走 wss；hello 的固定值与保存的不一致时只报告，不悄悄改写', async () => {
+  const srv = fakeServer();
+  srv.handlers['hello'] = () => ({
+    protocol: 1,
+    deviceId: 'dev1',
+    tls: { spkiSha256: 'b'.repeat(64) },
+  });
+  const dialed = [];
+  const store = withCache(memoryStore(), memoryStore());
+  const c = new PhoneClient({
+    store,
+    wsFactory: (u, p) => {
+      dialed.push(u);
+      return srv.open(u, p);
+    },
+    timeoutMs: 500,
+  });
+  c.configure({ host: '192.168.1.20', port: 47800, token: 'tok', tlsPin: PIN });
+  assert.equal(c.origin(), 'https://192.168.1.20:47800');
+  assert.equal(c.wsURL(), 'wss://192.168.1.20:47800/');
+  await c.connect();
+  assert.deepEqual(dialed, ['wss://192.168.1.20:47800/']);
+  // 不一致：保存的还是原来的固定值（不跟着 hello 改写），由界面提示重新配对
+  assert.deepEqual(c.pinMismatch, { saved: PIN, reported: 'b'.repeat(64) });
+  assert.equal(c.savedPin(), PIN);
+  assert.equal(JSON.parse(store.get('nomi.mobilecp.v1')).conn.tlsPin, PIN);
+});
+
+test('connect：hello 的固定值与保存的一致（或两边有一边没有）不算不一致', async () => {
+  for (const [saved, reported, mismatch] of [
+    [PIN, PIN, false],
+    [PIN, undefined, false],
+    ['', PIN, false],
+  ]) {
+    const srv = fakeServer();
+    srv.handlers['hello'] = () => ({
+      protocol: 1,
+      deviceId: 'dev1',
+      tls: reported ? { spkiSha256: reported } : undefined,
+    });
+    const c = new PhoneClient({
+      store: withCache(memoryStore(), memoryStore()),
+      wsFactory: (u, p) => srv.open(u, p),
+      timeoutMs: 500,
+    });
+    c.configure({ host: '192.168.1.20', port: 47800, token: 'tok', tlsPin: saved });
+    await c.connect();
+    assert.equal(!!c.pinMismatch, mismatch, `saved=${saved} reported=${reported}`);
+  }
 });
 
 test('connect：握手 hello 之后才是在线；订阅带 after 水位，replay 去重并补历史', async () => {

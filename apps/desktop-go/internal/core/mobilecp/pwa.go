@@ -1,11 +1,11 @@
 package mobilecp
 
-// pwa.go：控制服务自己的 HTTP 来源上，直接提供手机用的 PWA（docs/design/mobile-control-plane.md 方案 1）。
+// pwa.go：控制服务自己的 HTTPS 来源上，直接提供手机用的 PWA（docs/design/mobile-control-plane.md 方案 1）。
 //
-// 这里只给静态文件（界面；测试文件不在这里，见 pwaFile）：没有口令、没有设置、没有 token，
-// 认证全部在 WebSocket 握手与首帧上（见 service.go 的 serveWS 与 protocol.go）。因为页面与
-// 本服务同源，浏览器从它发起的 WebSocket 会带 Origin = 本服务的来源，这正是 originAllowed
-// 唯一放行的那个。
+// 这里只给静态文件（界面；测试文件不在这里，见 pwaFile）与公共的自签证书（/cert.pem）：没有口令、
+// 没有设置、没有 token、没有私钥，认证全部在 WebSocket 握手与首帧上（见 service.go 的 serveWS 与
+// protocol.go）。因为页面与本服务同源，浏览器从它发起的 WebSocket 会带 Origin = 本服务的来源，
+// 这正是 originAllowed 唯一放行的那个。
 
 import (
 	"crypto/sha256"
@@ -62,8 +62,14 @@ func pwaFiles() map[string][]byte {
 	return out
 }
 
+// certPath：下载控制服务自签证书的路径（GET /cert.pem）。只给公共证书，用户把它装进手机 /
+// 系统信任后，浏览器（PWA）才愿意打开 https 页面；原生外壳不靠它，直接按配对载荷里的公钥固定。
+const certPath = "/cert.pem"
+
 func contentType(name string) string {
 	switch {
+	case strings.HasSuffix(name, ".pem"):
+		return "application/x-pem-file"
 	case strings.HasSuffix(name, ".js"):
 		return "text/javascript; charset=utf-8"
 	case strings.HasSuffix(name, ".webmanifest"):
@@ -98,6 +104,10 @@ func (s *Service) servePWA(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
+	if r.URL.Path == certPath {
+		s.serveCert(w, r)
+		return
+	}
 	name := "index.html"
 	if p := strings.TrimPrefix(r.URL.Path, "/"); p != "" {
 		if strings.Contains(p, "/") || p != path.Base(p) || strings.HasPrefix(p, ".") {
@@ -113,6 +123,31 @@ func (s *Service) servePWA(w http.ResponseWriter, r *http.Request) {
 	}
 	sum := sha256.Sum256(body)
 	h.Set("Content-Type", contentType(name))
+	h.Set("ETag", `"`+hex.EncodeToString(sum[:8])+`"`)
+	if r.Header.Get("If-None-Match") == h.Get("ETag") {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	if r.Method == http.MethodHead {
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	_, _ = w.Write(body)
+}
+
+// serveCert：GET /cert.pem —— 控制服务的自签证书（只有公钥证书）。它能让用户把证书装进手机的系统 /
+// 浏览器信任里，PWA 才能在不跳「不安全」的情况下打开；私钥与配对密钥都不在这里。
+// 缓存策略与页面一致（no-cache + ETag）：换证书后手机能拿到新的那张。
+func (s *Service) serveCert(w http.ResponseWriter, r *http.Request) {
+	body := s.CertPEM()
+	if len(body) == 0 {
+		http.Error(w, "no certificate", http.StatusNotFound)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Disposition", `attachment; filename="mobile-control-cert.pem"`)
+	sum := sha256.Sum256(body)
+	h.Set("Content-Type", "application/x-pem-file")
 	h.Set("ETag", `"`+hex.EncodeToString(sum[:8])+`"`)
 	if r.Header.Get("If-None-Match") == h.Get("ETag") {
 		w.WriteHeader(http.StatusNotModified)

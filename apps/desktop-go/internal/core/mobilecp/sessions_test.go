@@ -123,13 +123,13 @@ func newSessionService(t *testing.T) (*Service, *fakeSource, string, string) {
 	f.approve[convID("chat1")] = []PendingApproval{{ID: "ap1", Kind: "plan", Summary: "改两个文件"}}
 	s.sessions.src = f
 	url := startService(t, s)
-	out := pair(t, url, decodeSecret(t, s))
+	out := pair(t, s, decodeSecret(t, s))
 	return s, f, url, out.Token
 }
 
 func TestSessionsListBothKinds(t *testing.T) {
-	_, _, url, token := newSessionService(t)
-	c, _ := dial(t, url, token, "")
+	svc, _, _, token := newSessionService(t)
+	c, _ := dial(t, svc, token, "")
 	raw, code := call(t, c, "1", "sessions.list", nil)
 	if code != "" {
 		t.Fatal(code)
@@ -162,8 +162,8 @@ func TestSessionsListBothKinds(t *testing.T) {
 }
 
 func TestSessionsHistoryWatermarkBackfill(t *testing.T) {
-	s, f, url, token := newSessionService(t)
-	c, _ := dial(t, url, token, "")
+	s, f, _, token := newSessionService(t)
+	c, _ := dial(t, s, token, "")
 	raw, code := call(t, c, "1", "sessions.history", map[string]any{"sessionId": "c:chat1"})
 	if code != "" {
 		t.Fatal(code)
@@ -210,8 +210,8 @@ func TestSessionsHistoryWatermarkBackfill(t *testing.T) {
 }
 
 func TestSessionsSubscribeReplayAndLive(t *testing.T) {
-	s, f, url, token := newSessionService(t)
-	sub, _ := dial(t, url, token, "")
+	s, f, _, token := newSessionService(t)
+	sub, _ := dial(t, s, token, "")
 	// 先订阅、电脑上再发生要推的事
 	raw, code := call(t, sub, "1", "sessions.subscribe", map[string]any{"sessionId": "c:chat1", "after": 0})
 	if code != "" {
@@ -223,7 +223,7 @@ func TestSessionsSubscribeReplayAndLive(t *testing.T) {
 		t.Fatalf("subscribe %+v", r)
 	}
 	// 另一条连接也要收到同一条会话的事件（每条手机各自的订阅）
-	other, _ := dial(t, url, token, "")
+	other, _ := dial(t, s, token, "")
 	if _, code := call(t, other, "9", "sessions.subscribe", map[string]any{"sessionId": "c:chat1"}); code != "" {
 		t.Fatal(code)
 	}
@@ -292,8 +292,8 @@ func readEvent(t *testing.T, c *websocket.Conn) (map[string]any, uint64) {
 }
 
 func TestSessionsSendCancelApproveReject(t *testing.T) {
-	_, f, url, token := newSessionService(t)
-	c, _ := dial(t, url, token, "")
+	svc, f, _, token := newSessionService(t)
+	c, _ := dial(t, svc, token, "")
 	if _, code := call(t, c, "1", "sessions.send", map[string]any{"sessionId": "c:chat1", "text": "  继续  "}); code != "" {
 		t.Fatal(code)
 	}
@@ -333,9 +333,9 @@ func TestSessionsSendCancelApproveReject(t *testing.T) {
 }
 
 func TestSessionsUnknownSessionAndAuth(t *testing.T) {
-	_, _, url, token := newSessionService(t)
+	svc, _, _, token := newSessionService(t)
 	// 没有设备凭据：会话方法一条都调不了
-	anon, status := dial(t, url, "", "")
+	anon, status := dial(t, svc, "", "")
 	if status != http.StatusSwitchingProtocols {
 		t.Fatalf("dial %d", status)
 	}
@@ -346,7 +346,7 @@ func TestSessionsUnknownSessionAndAuth(t *testing.T) {
 		}
 	}
 	// 有凭据，但会话在电脑上不存在 / id 形状不对
-	c, _ := dial(t, url, token, "")
+	c, _ := dial(t, svc, token, "")
 	for _, params := range []map[string]any{
 		{"sessionId": "c:gone"},
 		{"sessionId": "t:gone"},
@@ -378,9 +378,9 @@ func TestSessionsGatedWhilePhoneAccessOff(t *testing.T) {
 	s, _ := newTestService(t, false)
 	f := newFakeSource()
 	s.sessions.src = f
-	url := startService(t, s)
+	startService(t, s)
 	// 开关关着也仍要设备凭据（这里没有配对的可能），会话方法一律 UNAUTHORIZED
-	c, _ := dial(t, url, "", "")
+	c, _ := dial(t, s, "", "")
 	if _, code := call(t, c, "1", "sessions.list", nil); code != CodeUnauthorized {
 		t.Fatalf("sessions.list while off: %q", code)
 	}
@@ -417,9 +417,9 @@ func TestSessionsMapSourceErrorsKeepCodes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s, _ := newTestService(t, true)
 			s.sessions.src = &errSource{err: tc.err}
-			url := startService(t, s)
-			out := pair(t, url, decodeSecret(t, s))
-			c, _ := dial(t, url, out.Token, "")
+			startService(t, s)
+			out := pair(t, s, decodeSecret(t, s))
+			c, _ := dial(t, s, out.Token, "")
 			for _, m := range []string{"sessions.send", "sessions.cancel", "sessions.approve"} {
 				if _, code := call(t, c, m, m, map[string]any{"sessionId": "c:chat1", "text": "hi", "approvalId": "ap1"}); code != tc.want {
 					t.Fatalf("%s: %q, want %q", m, code, tc.want)

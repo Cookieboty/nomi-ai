@@ -1,15 +1,20 @@
 package mobilecp
 
 import (
+	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -79,7 +84,17 @@ func itoa(n int) string {
 }
 
 // dial：模拟手机。带 token 时按设备凭据连；不带时只能配对。
-func dial(t *testing.T, url, token, origin string) (*websocket.Conn, int) {
+// 控制服务只说 TLS（见 tls.go）：连 wss://，按服务当前的证书公钥固定（PinnedTLSConfig(s.TLSPin())，
+// 正是配对载荷里 tls.spkiSha256 那个值）。status 是握手后的 HTTP 状态（101 = 连上了）；
+// TLS 本身没通过（错误固定值 / 明文连 TLS 口）时返回 0。
+func dial(t *testing.T, s *Service, token, origin string) (*websocket.Conn, int) {
+	t.Helper()
+	return dialWith(t, s, s.TLSPin(), "wss", token, origin)
+}
+
+// dialWith：按给定的证书固定值与 URL 前缀连（测试用错的固定值 / 明文 http 时用）。
+// scheme 是 "wss" 或 "ws"；固定值为空 = 不固定（错误的写法，测试里用来证明它连不上）。
+func dialWith(t *testing.T, s *Service, pin, scheme, token, origin string) (*websocket.Conn, int) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -91,16 +106,31 @@ func dial(t *testing.T, url, token, origin string) (*websocket.Conn, int) {
 	if origin != "" {
 		hdr.Set("Origin", origin)
 	}
-	c, res, err := websocket.Dial(ctx, "ws://"+url+"/", &websocket.DialOptions{HTTPHeader: hdr, Subprotocols: protos})
+	opts := &websocket.DialOptions{HTTPHeader: hdr, Subprotocols: protos}
+	if pin != "" {
+		opts.HTTPClient = &http.Client{Transport: &http.Transport{TLSClientConfig: PinnedTLSConfig(pin)}}
+	}
+	c, res, err := websocket.Dial(ctx, scheme+"://"+url2(s)+"/", opts)
 	if err != nil {
 		if res == nil {
-			t.Fatalf("dial: %v", err)
+			return nil, 0 // TLS 没过（错的固定值 / 明文打到 TLS 口）：没有 HTTP 状态
 		}
 		return nil, res.StatusCode
 	}
 	t.Cleanup(func() { c.CloseNow() })
 	return c, http.StatusSwitchingProtocols
 }
+
+// pinnedClient：像手机 / 原生外壳那样按证书固定值连（https + PinnedTLSConfig）；PWA 与 /cert.pem 用它取。
+func pinnedClient(s *Service) *http.Client {
+	return &http.Client{
+		Timeout:   5 * time.Second,
+		Transport: &http.Transport{TLSClientConfig: PinnedTLSConfig(s.TLSPin())},
+	}
+}
+
+// httpsURL：控制服务自己的来源（https://127.0.0.1:端口）——PWA、Open、pair 配对都从这里来。
+func httpsURL(s *Service) string { return "https://" + url2(s) }
 
 // call：发一帧请求、读一帧响应；code 是错误码（成功时为空）
 func call(t *testing.T, c *websocket.Conn, id, method string, params any) (json.RawMessage, string) {
@@ -140,9 +170,9 @@ func call(t *testing.T, c *websocket.Conn, id, method string, params any) (json.
 }
 
 // pair：用配对链接里的密钥换设备凭据
-func pair(t *testing.T, url, secret string) PairResult {
+func pair(t *testing.T, s *Service, secret string) PairResult {
 	t.Helper()
-	c, status := dial(t, url, "", "")
+	c, status := dial(t, s, "", "")
 	if status != http.StatusSwitchingProtocols {
 		t.Fatalf("pairing dial: status %d", status)
 	}
@@ -184,7 +214,7 @@ func TestDefaultIsOffAndOutOfTheBoxSettingsAreUntouched(t *testing.T) {
 	if _, err := os.Stat(f); !os.IsNotExist(err) {
 		t.Fatal("reading the switch must not create settings.json")
 	}
-	url := startService(t, s)
+	startService(t, s)
 	// 开关关着：只听回环
 	if got := s.Addr(); !strings.HasPrefix(got, "127.0.0.1:") {
 		t.Fatalf("bind address = %q, want loopback", got)
@@ -193,7 +223,7 @@ func TestDefaultIsOffAndOutOfTheBoxSettingsAreUntouched(t *testing.T) {
 		t.Fatalf("state %+v must not advertise LAN when off", st)
 	}
 	// 没有配对密钥、没有设备 token：带子协议也连不上、没有任何方法可用
-	c, status := dial(t, url, "", "")
+	c, status := dial(t, s, "", "")
 	if status != http.StatusSwitchingProtocols {
 		t.Fatalf("dial status %d", status)
 	}
@@ -243,12 +273,12 @@ func TestSwitchOffRejectsLanConnections(t *testing.T) {
 
 func TestPairingIssuesDeviceCredentialAndInvalidatesSecret(t *testing.T) {
 	s, _ := newTestService(t, true)
-	url := startService(t, s)
+	startService(t, s)
 	if _, err := os.Stat(filepath.Join(s.dir, "devices.json")); !os.IsNotExist(err) {
 		t.Fatal("no device file before pairing")
 	}
 	secret := decodeSecret(t, s)
-	out := pair(t, url, secret)
+	out := pair(t, s, secret)
 	if !strings.HasPrefix(out.Token, DeviceTokenPrefix) || out.Device.ID == "" {
 		t.Fatalf("bad credential %+v", out)
 	}
@@ -271,15 +301,15 @@ func TestPairingIssuesDeviceCredentialAndInvalidatesSecret(t *testing.T) {
 		t.Fatalf("devices = %d, want 1", len(n.Devices))
 	}
 	// 同一个密钥再用：失败
-	if _, status := dial(t, url, "", ""); status != http.StatusSwitchingProtocols {
+	if _, status := dial(t, s, "", ""); status != http.StatusSwitchingProtocols {
 		t.Fatalf("dial %d", status)
 	}
-	c, _ := dial(t, url, "", "")
+	c, _ := dial(t, s, "", "")
 	if _, code := call(t, c, "1", "pair.complete", map[string]any{"secret": secret}); code != CodeUnauthorized {
 		t.Fatalf("reused secret: %q, want UNAUTHORIZED", code)
 	}
 	// 设备 token 能重连
-	dc, status := dial(t, url, out.Token, "")
+	dc, status := dial(t, s, out.Token, "")
 	if status != http.StatusSwitchingProtocols {
 		t.Fatalf("device dial %d", status)
 	}
@@ -307,18 +337,18 @@ func TestPairingIssuesDeviceCredentialAndInvalidatesSecret(t *testing.T) {
 
 func TestPairingWrongSecret(t *testing.T) {
 	s, _ := newTestService(t, true)
-	url := startService(t, s)
+	startService(t, s)
 	secret := decodeSecret(t, s)
 	bad := "0000" + secret[4:]
 	if bad == secret {
 		bad = "1111" + secret[4:]
 	}
-	c, _ := dial(t, url, "", "")
+	c, _ := dial(t, s, "", "")
 	if _, code := call(t, c, "1", "pair.complete", map[string]any{"secret": bad}); code != CodeUnauthorized {
 		t.Fatalf("wrong secret: %q, want UNAUTHORIZED", code)
 	}
 	// 猜错一次，当前链接就作废：拿到真密钥的人也配不上，要重新生成
-	c2, _ := dial(t, url, "", "")
+	c2, _ := dial(t, s, "", "")
 	if _, code := call(t, c2, "1", "pair.complete", map[string]any{"secret": secret}); code != CodeUnauthorized {
 		t.Fatalf("secret after a failed attempt: %q, want UNAUTHORIZED", code)
 	}
@@ -329,19 +359,19 @@ func TestPairingWrongSecret(t *testing.T) {
 
 func TestPairingExpires(t *testing.T) {
 	s, clk := newTestService(t, true)
-	url := startService(t, s)
+	startService(t, s)
 	secret := decodeSecret(t, s)
 	clk.Advance(PairingTTL + time.Second)
 	if st := s.State(); st.PairingOpen {
 		t.Fatalf("pairing still open after expiry: %+v", st)
 	}
-	c, _ := dial(t, url, "", "")
+	c, _ := dial(t, s, "", "")
 	if _, code := call(t, c, "1", "pair.complete", map[string]any{"secret": secret}); code != CodeUnauthorized {
 		t.Fatalf("expired secret: %q, want UNAUTHORIZED", code)
 	}
 	// 过期后重新生成可以正常配对
 	secret2 := decodeSecret(t, s)
-	out := pair(t, url, secret2)
+	out := pair(t, s, secret2)
 	if out.Token == "" {
 		t.Fatal("no credential")
 	}
@@ -349,10 +379,10 @@ func TestPairingExpires(t *testing.T) {
 
 func TestPairingCancelAndRegenerate(t *testing.T) {
 	s, _ := newTestService(t, true)
-	url := startService(t, s)
+	startService(t, s)
 	first := decodeSecret(t, s)
 	s.CancelPairing()
-	c, _ := dial(t, url, "", "")
+	c, _ := dial(t, s, "", "")
 	if _, code := call(t, c, "1", "pair.complete", map[string]any{"secret": first}); code != CodeUnauthorized {
 		t.Fatalf("cancelled secret: %q", code)
 	}
@@ -364,10 +394,10 @@ func TestPairingCancelAndRegenerate(t *testing.T) {
 	if old == fresh {
 		t.Fatal("regenerated pairings must use a new secret")
 	}
-	if out := pair(t, url, fresh); out.Token == "" {
+	if out := pair(t, s, fresh); out.Token == "" {
 		t.Fatal("fresh secret did not pair")
 	}
-	c, _ = dial(t, url, "", "")
+	c, _ = dial(t, s, "", "")
 	if _, code := call(t, c, "1", "pair.complete", map[string]any{"secret": old}); code != CodeUnauthorized {
 		t.Fatalf("regenerated-over secret: %q, want UNAUTHORIZED", code)
 	}
@@ -378,7 +408,7 @@ func TestPairingCancelAndRegenerate(t *testing.T) {
 
 func TestPairingCancelVoidsSecret(t *testing.T) {
 	s, _ := newTestService(t, true)
-	url := startService(t, s)
+	startService(t, s)
 	secret := decodeSecret(t, s)
 	if st := s.State(); !st.PairingOpen {
 		t.Fatalf("pairing must be open after PairingLink: %+v", st)
@@ -387,7 +417,7 @@ func TestPairingCancelVoidsSecret(t *testing.T) {
 	if st := s.State(); st.PairingOpen || st.PairingSecs != 0 {
 		t.Fatalf("cancel must close the pairing: %+v", st)
 	}
-	c, _ := dial(t, url, "", "")
+	c, _ := dial(t, s, "", "")
 	if _, code := call(t, c, "1", "pair.complete", map[string]any{"secret": secret}); code != CodeUnauthorized {
 		t.Fatalf("cancelled secret: %q, want UNAUTHORIZED", code)
 	}
@@ -417,9 +447,29 @@ func TestPairingLinkPayload(t *testing.T) {
 	if p.Version != PairPayloadVersion || len(p.Secret) != pairingSecretBytes*2 || p.Host != "198.51.100.23" || p.Port != s.Port() || p.Hostname == "" {
 		t.Fatalf("payload %+v", p)
 	}
-	// 链接里的密钥确实能配对
-	if out := pair(t, url2(s), p.Secret); out.Token == "" {
+	// 载荷里带 TLS 固定值：就是服务当前证书公钥的 SPKI SHA-256（手机据此固定，连接只说 TLS）
+	if p.TLS == nil || p.TLS.SPKISHA256 != s.TLSPin() || len(p.TLS.SPKISHA256) != 64 {
+		t.Fatalf("payload tls = %+v, want spkiSha256 %q", p.TLS, s.TLSPin())
+	}
+	// 状态里同一个固定值，证书下载地址是配对用的地址（https）上的 /cert.pem
+	wantCertURL := "https://" + net.JoinHostPort(p.Host, itoa(p.Port)) + certPath
+	if st := s.State(); st.TLSPin != p.TLS.SPKISHA256 || st.CertURL != wantCertURL {
+		t.Fatalf("state tls = %q certUrl = %q, want pin %q certUrl %q", st.TLSPin, st.CertURL, p.TLS.SPKISHA256, wantCertURL)
+	}
+	// 链接里的密钥确实能配对；hello 里也是同一个固定值（原生外壳连上后核对）
+	out := pair(t, s, p.Secret)
+	if out.Token == "" {
 		t.Fatal("payload secret did not pair")
+	}
+	hc, _ := dial(t, s, out.Token, "")
+	raw, code := call(t, hc, "1", "hello", nil)
+	if code != "" {
+		t.Fatalf("hello: %s", code)
+	}
+	var h Hello
+	_ = json.Unmarshal(raw, &h)
+	if h.TLS.SPKISHA256 != p.TLS.SPKISHA256 {
+		t.Fatalf("hello tls %+v, want %q", h.TLS, p.TLS.SPKISHA256)
 	}
 	// 配对链接 / 状态里都不出现密钥本身
 	if st := s.State(); strings.Contains(stJSON(st), p.Secret) {
@@ -431,15 +481,15 @@ func TestPairingLinkPayload(t *testing.T) {
 
 func TestRevokedDeviceTokenRejected(t *testing.T) {
 	s, _ := newTestService(t, true)
-	url := startService(t, s)
-	a := pair(t, url, decodeSecret(t, s))
-	b := pair(t, url, decodeSecret(t, s))
+	startService(t, s)
+	a := pair(t, s, decodeSecret(t, s))
+	b := pair(t, s, decodeSecret(t, s))
 	// 两台都在
 	if n := len(s.Devices()); n != 2 {
 		t.Fatalf("devices = %d", n)
 	}
 	// 已连着的连接被撤销后立刻断开
-	live, _ := dial(t, url, a.Token, "")
+	live, _ := dial(t, s, a.Token, "")
 	if _, code := call(t, live, "0", "hello", nil); code != "" {
 		t.Fatal(code)
 	}
@@ -451,14 +501,14 @@ func TestRevokedDeviceTokenRejected(t *testing.T) {
 	if _, _, err := live.Read(ctx); err == nil {
 		t.Fatal("revoked device's live connection must be closed")
 	}
-	if _, status := dial(t, url, a.Token, ""); status != http.StatusUnauthorized {
+	if _, status := dial(t, s, a.Token, ""); status != http.StatusUnauthorized {
 		t.Fatalf("revoked token dial status %d, want 401", status)
 	}
 	if _, err := keyring.Get(hostports.GoProductName, keyringAccount(a.Device.ID)); err == nil {
 		t.Fatal("revoked device's keychain entry must be deleted")
 	}
 	// 别的设备不受影响
-	c, status := dial(t, url, b.Token, "")
+	c, status := dial(t, s, b.Token, "")
 	if status != http.StatusSwitchingProtocols {
 		t.Fatalf("other device dial %d", status)
 	}
@@ -484,7 +534,7 @@ func TestRevokedDeviceTokenRejected(t *testing.T) {
 	if _, code := call(t, c, "3", "devices.revoke", map[string]any{"id": b.Device.ID}); code != "" {
 		t.Fatalf("self revoke: %q", code)
 	}
-	if _, status := dial(t, url, b.Token, ""); status != http.StatusUnauthorized {
+	if _, status := dial(t, s, b.Token, ""); status != http.StatusUnauthorized {
 		t.Fatalf("self-revoked token dial %d", status)
 	}
 }
@@ -494,19 +544,19 @@ func TestRevokedDeviceTokenRejected(t *testing.T) {
 // B 连着的时候电脑也能撤掉 A。
 func TestPhoneCannotRevokeAnotherDevice(t *testing.T) {
 	s, _ := newTestService(t, true)
-	url := startService(t, s)
-	a := pair(t, url, decodeSecret(t, s))
-	b := pair(t, url, decodeSecret(t, s))
+	startService(t, s)
+	a := pair(t, s, decodeSecret(t, s))
+	b := pair(t, s, decodeSecret(t, s))
 
 	// A 一直在连着（会话用的就是这条连接）
-	connA, status := dial(t, url, a.Token, "")
+	connA, status := dial(t, s, a.Token, "")
 	if status != http.StatusSwitchingProtocols {
 		t.Fatalf("A dial %d", status)
 	}
 	if _, code := call(t, connA, "a1", "hello", nil); code != "" {
 		t.Fatalf("A hello: %q", code)
 	}
-	connB, status := dial(t, url, b.Token, "")
+	connB, status := dial(t, s, b.Token, "")
 	if status != http.StatusSwitchingProtocols {
 		t.Fatalf("B dial %d", status)
 	}
@@ -539,7 +589,7 @@ func TestPhoneCannotRevokeAnotherDevice(t *testing.T) {
 	if _, code := call(t, connA, "a2", "hello", nil); code != "" {
 		t.Fatalf("A must stay connected after B's refused revoke: %q", code)
 	}
-	if _, status := dial(t, url, a.Token, ""); status != http.StatusSwitchingProtocols {
+	if _, status := dial(t, s, a.Token, ""); status != http.StatusSwitchingProtocols {
 		t.Fatalf("A re-dial after refused revoke: %d", status)
 	}
 	if _, code := call(t, connB, "b4", "hello", nil); code != "" {
@@ -550,7 +600,7 @@ func TestPhoneCannotRevokeAnotherDevice(t *testing.T) {
 	if err := s.RevokeDevice(a.Device.ID); err != nil {
 		t.Fatalf("desktop revoke: %v", err)
 	}
-	if _, status := dial(t, url, a.Token, ""); status != http.StatusUnauthorized {
+	if _, status := dial(t, s, a.Token, ""); status != http.StatusUnauthorized {
 		t.Fatalf("A's token after desktop revoke: %d, want 401", status)
 	}
 	if _, err := keyring.Get(hostports.GoProductName, keyringAccount(a.Device.ID)); err == nil {
@@ -574,7 +624,7 @@ func TestPhoneCannotRevokeAnotherDevice(t *testing.T) {
 	if _, ok := out["self"]; ok {
 		t.Fatalf("self must not be sent on the wire: %s", raw)
 	}
-	if _, status := dial(t, url, b.Token, ""); status != http.StatusUnauthorized {
+	if _, status := dial(t, s, b.Token, ""); status != http.StatusUnauthorized {
 		t.Fatalf("self-revoked B's token: %d, want 401", status)
 	}
 	if _, err := keyring.Get(hostports.GoProductName, keyringAccount(b.Device.ID)); err == nil {
@@ -585,10 +635,10 @@ func TestPhoneCannotRevokeAnotherDevice(t *testing.T) {
 // TestDevicesListDoesNotLeakTokens：手机上的 devices.list 只给名字与时间，不给 token / 指纹。
 func TestDevicesListDoesNotLeakTokens(t *testing.T) {
 	s, _ := newTestService(t, true)
-	url := startService(t, s)
-	a := pair(t, url, decodeSecret(t, s))
-	b := pair(t, url, decodeSecret(t, s))
-	connB, status := dial(t, url, b.Token, "")
+	startService(t, s)
+	a := pair(t, s, decodeSecret(t, s))
+	b := pair(t, s, decodeSecret(t, s))
+	connB, status := dial(t, s, b.Token, "")
 	if status != http.StatusSwitchingProtocols {
 		t.Fatalf("B dial %d", status)
 	}
@@ -627,19 +677,19 @@ func TestDevicesListDoesNotLeakTokens(t *testing.T) {
 
 func TestUnknownAndMalformedTokens(t *testing.T) {
 	s, _ := newTestService(t, true)
-	url := startService(t, s)
-	_ = pair(t, url, decodeSecret(t, s))
+	startService(t, s)
+	_ = pair(t, s, decodeSecret(t, s))
 	for _, tok := range []string{
 		DeviceTokenPrefix + strings.Repeat("ab", 32), // 形状对、没见过
 		"nomi-token." + strings.Repeat("ab", 24),     // 契约的每窗口 token 不是设备凭据
 		"short", strings.Repeat("0", 65),
 	} {
-		if _, status := dial(t, url, tok, ""); status != http.StatusUnauthorized {
+		if _, status := dial(t, s, tok, ""); status != http.StatusUnauthorized {
 			t.Fatalf("token %q: status %d, want 401", tok, status)
 		}
 	}
 	// 只带子协议、不带 token 的连接什么也调不了
-	c, _ := dial(t, url, "", "")
+	c, _ := dial(t, s, "", "")
 	for _, m := range []string{"hello", "devices.list", "sessions.list"} {
 		if _, code := call(t, c, m, m, nil); code != CodeUnauthorized {
 			t.Fatalf("%s without token: %q", m, code)
@@ -649,8 +699,8 @@ func TestUnknownAndMalformedTokens(t *testing.T) {
 
 func TestDevicesPersistAcrossRestart(t *testing.T) {
 	s, _ := newTestService(t, true)
-	url := startService(t, s)
-	out := pair(t, url, decodeSecret(t, s))
+	startService(t, s)
+	out := pair(t, s, decodeSecret(t, s))
 	s.Stop()
 	s2 := New(Options{UserData: filepath.Dir(s.dir), SettingsFile: filepath.Join(filepath.Dir(s.dir), "settings.json"),
 		LANAddresses: func() []string { return []string{"198.51.100.23"} }})
@@ -662,7 +712,11 @@ func TestDevicesPersistAcrossRestart(t *testing.T) {
 		t.Fatalf("devices after restart %+v", devs)
 	}
 	startService(t, s2)
-	if _, status := dial(t, url2(s2), out.Token, ""); status != http.StatusSwitchingProtocols {
+	// 重启不换密钥：配对时固定的公钥在重启后照旧有效
+	if s2.TLSPin() != s.TLSPin() {
+		t.Fatalf("pin changed across restart: %q -> %q", s.TLSPin(), s2.TLSPin())
+	}
+	if _, status := dial(t, s2, out.Token, ""); status != http.StatusSwitchingProtocols {
 		t.Fatalf("token after restart: %d", status)
 	}
 }
@@ -673,7 +727,8 @@ func url2(s *Service) string { return net.JoinHostPort("127.0.0.1", itoa(s.Port(
 
 func TestSwitchOnBindsAllInterfacesAndBackToLoopback(t *testing.T) {
 	s, _ := newTestService(t, false)
-	url := startService(t, s)
+	startService(t, s)
+	url := url2(s) // 开关切换前后手机用的同一个地址（https://127.0.0.1:端口，见 httpsURL）
 	if got := s.Addr(); !strings.HasPrefix(got, "127.0.0.1:") {
 		t.Fatalf("off bind %q", got)
 	}
@@ -705,9 +760,9 @@ func TestSwitchOnBindsAllInterfacesAndBackToLoopback(t *testing.T) {
 
 func TestSwitchOffClosesLivePhonesButKeepsCredentials(t *testing.T) {
 	s, _ := newTestService(t, true)
-	url := startService(t, s)
-	out := pair(t, url, decodeSecret(t, s))
-	live, _ := dial(t, url, out.Token, "")
+	startService(t, s)
+	out := pair(t, s, decodeSecret(t, s))
+	live, _ := dial(t, s, out.Token, "")
 	if _, code := call(t, live, "0", "hello", nil); code != "" {
 		t.Fatal(code)
 	}
@@ -725,7 +780,7 @@ func TestSwitchOffClosesLivePhonesButKeepsCredentials(t *testing.T) {
 	if err := s.SetAllowPhone(true); err != nil {
 		t.Fatal(err)
 	}
-	if _, status := dial(t, url2(s), out.Token, ""); status != http.StatusSwitchingProtocols {
+	if _, status := dial(t, s, out.Token, ""); status != http.StatusSwitchingProtocols {
 		t.Fatalf("token after re-enable: %d", status)
 	}
 }
@@ -733,15 +788,15 @@ func TestSwitchOffClosesLivePhonesButKeepsCredentials(t *testing.T) {
 func TestSwitchOnRebindsAndDropsOldLivePhones(t *testing.T) {
 	// 从关到开也是换绑：旧监听上的连接不能留在旧地址上继续用，手机要重新连（token 仍然有效）
 	s, _ := newTestService(t, true)
-	url := startService(t, s)
-	out := pair(t, url, decodeSecret(t, s))
+	startService(t, s)
+	out := pair(t, s, decodeSecret(t, s))
 	if err := s.SetAllowPhone(false); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(s.Addr(), "127.0.0.1:") {
 		t.Fatalf("off bind %q", s.Addr())
 	}
-	live, _ := dial(t, url, out.Token, "")
+	live, _ := dial(t, s, out.Token, "")
 	if _, code := call(t, live, "0", "hello", nil); code != "" {
 		t.Fatal(code)
 	}
@@ -756,7 +811,7 @@ func TestSwitchOnRebindsAndDropsOldLivePhones(t *testing.T) {
 	if _, _, err := live.Read(ctx); err == nil {
 		t.Fatal("connection from the old listener must be dropped on rebind")
 	}
-	if _, status := dial(t, url2(s), out.Token, ""); status != http.StatusSwitchingProtocols {
+	if _, status := dial(t, s, out.Token, ""); status != http.StatusSwitchingProtocols {
 		t.Fatalf("token after rebind: %d", status)
 	}
 }
@@ -764,10 +819,10 @@ func TestSwitchOnRebindsAndDropsOldLivePhones(t *testing.T) {
 func TestServiceSurvivesWithoutAnyWindowToken(t *testing.T) {
 	// 控制服务不依赖任何窗口 / 契约 token：只知道它自己的开关与设备存储
 	s, _ := newTestService(t, true)
-	url := startService(t, s)
-	out := pair(t, url, decodeSecret(t, s))
+	startService(t, s)
+	out := pair(t, s, decodeSecret(t, s))
 	// 「窗口都关了」= 这里什么也没做；设备令牌照样能连
-	if _, status := dial(t, url, out.Token, ""); status != http.StatusSwitchingProtocols {
+	if _, status := dial(t, s, out.Token, ""); status != http.StatusSwitchingProtocols {
 		t.Fatalf("dial %d", status)
 	}
 }
@@ -776,21 +831,23 @@ func TestServiceSurvivesWithoutAnyWindowToken(t *testing.T) {
 
 func TestUpgradeRequiresSubprotocolAndRejectsBrowserOrigins(t *testing.T) {
 	s, _ := newTestService(t, true)
-	url := startService(t, s)
-	out := pair(t, url, decodeSecret(t, s))
+	startService(t, s)
+	out := pair(t, s, decodeSecret(t, s))
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	// 没有子协议（浏览器简单跨站请求的样子）：401
-	_, res, err := websocket.Dial(ctx, "ws://"+url+"/", nil)
+	// 没有子协议（浏览器简单跨站请求的样子）：401（TLS 先过：按固定值连）
+	_, res, err := websocket.Dial(ctx, "wss://"+url2(s)+"/", &websocket.DialOptions{
+		HTTPClient: &http.Client{Transport: &http.Transport{TLSClientConfig: PinnedTLSConfig(s.TLSPin())}},
+	})
 	if err == nil || res == nil || res.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("no subprotocol: %v %v", err, res)
 	}
 	// 带 Origin（别人的网页）：403，即使是有效 token
-	if _, status := dial(t, url, out.Token, "https://evil.example"); status != http.StatusForbidden {
+	if _, status := dial(t, s, out.Token, "https://evil.example"); status != http.StatusForbidden {
 		t.Fatalf("browser origin: %d, want 403", status)
 	}
 	// Host 不是 IP / localhost（DNS 重绑定）：401
-	req, _ := http.NewRequest(http.MethodGet, "http://evil.example/", nil)
+	req, _ := http.NewRequest(http.MethodGet, "https://evil.example/", nil)
 	req.Host = "evil.example"
 	if s.hostsHeaderOK(req) {
 		t.Fatal("non-IP Host accepted")
@@ -799,8 +856,8 @@ func TestUpgradeRequiresSubprotocolAndRejectsBrowserOrigins(t *testing.T) {
 	if !s.hostsHeaderOK(req) {
 		t.Fatal("IP Host rejected")
 	}
-	// 普通 HTTP GET 不是 WebSocket：给的是 PWA 界面（只是界面，没有任何口令）
-	resp, err := http.Get("http://" + url + "/")
+	// 普通 HTTPS GET 不是 WebSocket：给的是 PWA 界面（只是界面，没有任何口令）
+	resp, err := pinnedClient(s).Get(httpsURL(s) + "/")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -812,35 +869,39 @@ func TestUpgradeRequiresSubprotocolAndRejectsBrowserOrigins(t *testing.T) {
 	}
 }
 
-// TestOriginAllowlist：Origin 非空时只放行控制服务自己的来源（http:// + 已经校验过的 Host）；
-// 空 Origin 照旧（原生客户端）；别人的网页、别的端口 / 主机、https、null 一律 403，哪怕 token 有效。
+// TestOriginAllowlist：Origin 非空时只放行控制服务自己的来源（https:// + 已经校验过的 Host）；
+// 空 Origin 照旧（原生客户端）；别人的网页、别的端口 / 主机、http:// 与 ws://（同一个主机也不行）、
+// null 一律 403，哪怕 token 有效。浏览器从本服务的 PWA 发起的 WebSocket 可能写成 wss://，
+// 按 https 的同源处理（见 originAllowed）。
 func TestOriginAllowlist(t *testing.T) {
 	s, _ := newTestService(t, true)
-	url := startService(t, s)
-	out := pair(t, url, decodeSecret(t, s))
-	own := "http://" + url
+	startService(t, s)
+	out := pair(t, s, decodeSecret(t, s))
+	own := httpsURL(s)
 	cases := []struct {
 		origin string
 		want   int
 	}{
 		{"", http.StatusSwitchingProtocols}, // 原生客户端
 		{own, http.StatusSwitchingProtocols},
+		{"wss://" + url2(s), http.StatusSwitchingProtocols}, // 浏览器拨号时对 https 来源的另一种写法
 		{own + "0", http.StatusForbidden},                                         // 别人占用着别的端口
 		{strings.Replace(own, "127.0.0.1", "localhost", 1), http.StatusForbidden}, // Host 是 127.0.0.1，Origin 写 localhost：不同来源
 		{"https://evil.example", http.StatusForbidden},
-		{"https://" + url, http.StatusForbidden}, // 控制服务只有 http
-		{"null", http.StatusForbidden},           // 沙箱 / file: 页面
-		{"http://127.0.0.1:1", http.StatusForbidden},
-		{"http://" + url + "/pwa", http.StatusForbidden},
-		{"http://127.0.0.1", http.StatusForbidden}, // 端口不同
+		{"http://" + url2(s), http.StatusForbidden}, // 控制服务不说明文 http
+		{"ws://" + url2(s), http.StatusForbidden},   // 明文 WebSocket 也不是同源
+		{"null", http.StatusForbidden},              // 沙箱 / file: 页面
+		{"https://127.0.0.1:1", http.StatusForbidden},
+		{own + "/pwa", http.StatusForbidden},
+		{"https://127.0.0.1", http.StatusForbidden}, // 端口不同
 	}
 	for _, tc := range cases {
-		if _, status := dial(t, url, out.Token, tc.origin); status != tc.want {
+		if _, status := dial(t, s, out.Token, tc.origin); status != tc.want {
 			t.Errorf("origin %q: %d, want %d", tc.origin, status, tc.want)
 		}
 	}
 	// 偷到 token 的网页也一样挡：配对密钥同样不会从网页里漏出去
-	if _, status := dial(t, url, "", "https://evil.example"); status != http.StatusForbidden {
+	if _, status := dial(t, s, "", "https://evil.example"); status != http.StatusForbidden {
 		t.Fatalf("pairing attempt from a page: %d, want 403", status)
 	}
 	// 来源判断本身（知道端口默认值的等价写法）
@@ -848,16 +909,17 @@ func TestOriginAllowlist(t *testing.T) {
 		origin, own string
 		ok          bool
 	}{
-		{"http://192.168.1.20", "http://192.168.1.20", true},
-		{"http://127.0.0.1:80", "http://localhost:80", false},
-		{"http://192.168.1.20:47800", "http://192.168.1.20:47800", true},
-		{"HTTP://192.168.1.20:47800", "http://192.168.1.20:47800", true},
-		{"ws://192.168.1.20:47800", "http://192.168.1.20:47800", true},
-		{"http://192.168.1.20:47801", "http://192.168.1.20:47800", false},
-		{"https://192.168.1.20:47800", "http://192.168.1.20:47800", false},
-		{"http://evil.example", "http://192.168.1.20:47800", false},
-		{"http://user@192.168.1.20:47800", "http://192.168.1.20:47800", false},
-		{"null", "http://192.168.1.20:47800", false},
+		{"https://192.168.1.20", "https://192.168.1.20", true},
+		{"https://127.0.0.1:443", "https://localhost:443", false},
+		{"https://192.168.1.20:47800", "https://192.168.1.20:47800", true},
+		{"HTTPS://192.168.1.20:47800", "https://192.168.1.20:47800", true},
+		{"wss://192.168.1.20:47800", "https://192.168.1.20:47800", true},
+		{"https://192.168.1.20:47801", "https://192.168.1.20:47800", false},
+		{"http://192.168.1.20:47800", "https://192.168.1.20:47800", false},
+		{"ws://192.168.1.20:47800", "https://192.168.1.20:47800", false},
+		{"https://evil.example", "https://192.168.1.20:47800", false},
+		{"https://user@192.168.1.20:47800", "https://192.168.1.20:47800", false},
+		{"null", "https://192.168.1.20:47800", false},
 	}
 	for _, c := range checks {
 		if got := originAllowed(c.origin, c.own); got != c.ok {
@@ -866,14 +928,14 @@ func TestOriginAllowlist(t *testing.T) {
 	}
 }
 
-// TestPWAServedFromOwnOrigin：PWA 就在控制服务自己的 HTTP 来源上：同源页面拿到的 Origin 是指向自己的
+// TestPWAServedFromOwnOrigin：PWA 就在控制服务自己的 HTTPS 来源上：同源页面拿到的 Origin 是指向自己的
 // WebSocket 握手唯一放行的来源（不用 "*"）；静态文件里没有任何口令，垃圾路径 404。
 func TestPWAServedFromOwnOrigin(t *testing.T) {
 	s, _ := newTestService(t, true)
-	url := startService(t, s)
+	startService(t, s)
 	get := func(path string) (*http.Response, string) {
 		t.Helper()
-		resp, err := http.Get("http://" + url + path)
+		resp, err := pinnedClient(s).Get(httpsURL(s) + path)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -942,7 +1004,7 @@ func TestPWAServedFromOwnOrigin(t *testing.T) {
 		t.Fatal("path traversal served a file")
 	}
 	// 非 GET：405（只读界面）
-	resp, err := http.Post("http://"+url+"/", "text/plain", strings.NewReader("x"))
+	resp, err := pinnedClient(s).Post(httpsURL(s)+"/", "text/plain", strings.NewReader("x"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -951,7 +1013,7 @@ func TestPWAServedFromOwnOrigin(t *testing.T) {
 		t.Fatalf("POST: %d", resp.StatusCode)
 	}
 	// Host 不是自己：401（与 WebSocket 同一规则）
-	req, _ := http.NewRequest(http.MethodGet, "http://"+url+"/", nil)
+	req, _ := http.NewRequest(http.MethodGet, httpsURL(s)+"/", nil)
 	req.Host = "evil.example"
 	rr := httptest.NewRecorder()
 	s.serve(rr, req)
@@ -959,23 +1021,23 @@ func TestPWAServedFromOwnOrigin(t *testing.T) {
 		t.Fatalf("evil Host GET: %d", rr.Code)
 	}
 	// 从 PWA 自己的来源连回来：101；再从别人的网页连：403
-	out := pair(t, url, decodeSecret(t, s))
-	if _, status := dial(t, url, out.Token, "http://"+url); status != http.StatusSwitchingProtocols {
+	out := pair(t, s, decodeSecret(t, s))
+	if _, status := dial(t, s, out.Token, httpsURL(s)); status != http.StatusSwitchingProtocols {
 		t.Fatalf("own-origin dial: %d, want 101", status)
 	}
-	if _, status := dial(t, url, out.Token, "http://192.168.1.20:47800"); status != http.StatusForbidden {
+	if _, status := dial(t, s, out.Token, "https://192.168.1.20:47800"); status != http.StatusForbidden {
 		t.Fatalf("foreign-origin dial: %d, want 403", status)
 	}
 }
 
-// TestPWALoopbackOnlyWhenSwitchOff：开关关着时，同一个 HTTP 服务（包括 PWA）只听回环。
+// TestPWALoopbackOnlyWhenSwitchOff：开关关着时，同一个 HTTPS 服务（包括 PWA）只听回环。
 func TestPWALoopbackOnlyWhenSwitchOff(t *testing.T) {
 	s, _ := newTestService(t, false)
-	url := startService(t, s)
+	startService(t, s)
 	if !strings.HasPrefix(s.Addr(), "127.0.0.1:") {
 		t.Fatalf("off bind %q", s.Addr())
 	}
-	resp, err := http.Get("http://" + url + "/")
+	resp, err := pinnedClient(s).Get(httpsURL(s) + "/")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -985,11 +1047,256 @@ func TestPWALoopbackOnlyWhenSwitchOff(t *testing.T) {
 	}
 }
 
+// ---- TLS（见 tls.go）----
+
+// TestServicePresentsTLS：两种监听（开关关 = 回环，开 = 0.0.0.0）的第一个字节都是 TLS：
+// 按配对载荷里固定的公钥能握手，拿到的就是控制服务自己的自签证书（SAN 覆盖回环与 localhost，
+// 开关开着时还有本机局域网地址），hello 里的固定值与之一致。
+func TestServicePresentsTLS(t *testing.T) {
+	for _, allow := range []bool{false, true} {
+		s, _ := newTestService(t, allow)
+		startService(t, s)
+		raw, err := tls.Dial("tcp", url2(s), PinnedTLSConfig(s.TLSPin()))
+		if err != nil {
+			t.Fatalf("allowPhone=%v: TLS handshake: %v", allow, err)
+		}
+		leaf := raw.ConnectionState().PeerCertificates[0]
+		raw.Close()
+		if leaf.Subject.CommonName == "" || !leaf.NotAfter.After(time.Now()) || !leaf.NotBefore.Before(time.Now()) {
+			t.Fatalf("allowPhone=%v: odd certificate %+v", allow, leaf)
+		}
+		if SPKIPin(leaf) != s.TLSPin() {
+			t.Fatalf("allowPhone=%v: served key %s, pin %s", allow, SPKIPin(leaf), s.TLSPin())
+		}
+		dns := strings.Join(leaf.DNSNames, ",")
+		if dns != "localhost" {
+			t.Fatalf("allowPhone=%v: DNS SANs = %q, want localhost only", allow, dns)
+		}
+		var ips []string
+		for _, ip := range leaf.IPAddresses {
+			ips = append(ips, ip.String())
+		}
+		if !slices.Contains(ips, "127.0.0.1") {
+			t.Fatalf("allowPhone=%v: certificate does not cover 127.0.0.1: %v", allow, ips)
+		}
+		if allow != slices.Contains(ips, "198.51.100.23") {
+			t.Fatalf("allowPhone=%v: certificate IPs = %v", allow, ips)
+		}
+		// 开关关着时配对链接是 FORBIDDEN；开着时链接里的固定值就是握手时拿到的公钥
+		_, payload, _, err := s.PairingLink()
+		if !allow {
+			if err == nil {
+				t.Fatal("pairing link while off must fail")
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		var p PairPayload
+		if err := json.Unmarshal(mustDecode(t, payload), &p); err != nil {
+			t.Fatal(err)
+		}
+		if p.TLS == nil || p.TLS.SPKISHA256 != SPKIPin(leaf) {
+			t.Fatalf("payload pin %+v, served key %s", p.TLS, SPKIPin(leaf))
+		}
+	}
+}
+
+// TestPairingPinStableAcrossSANRefresh：局域网地址变了 → 用同一把密钥重签证书（SAN 变了），
+// 但公钥不变，所以配对载荷里的 tls.spkiSha256 纹丝不动：已经固定的手机不受影响；
+// 新地址也进了新证书。
+func TestPairingPinStableAcrossSANRefresh(t *testing.T) {
+	s, _ := newTestService(t, true)
+	lan := []string{"198.51.100.23"}
+	s.lan = func() []string { return append([]string(nil), lan...) }
+	startService(t, s)
+	pinOf := func() string {
+		t.Helper()
+		_, payload, _, err := s.PairingLink()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var p PairPayload
+		if err := json.Unmarshal(mustDecode(t, payload), &p); err != nil {
+			t.Fatal(err)
+		}
+		if p.TLS == nil || len(p.TLS.SPKISHA256) != 64 {
+			t.Fatalf("payload without a pin: %+v", p)
+		}
+		return p.TLS.SPKISHA256
+	}
+	before := pinOf()
+	certBefore := s.CertPEM()
+	lan = []string{"198.51.100.99"}
+	if err := s.RefreshCert(); err != nil {
+		t.Fatal(err)
+	}
+	certAfter := s.CertPEM()
+	if string(certBefore) == string(certAfter) {
+		t.Fatal("certificate was not re-issued after the LAN address changed")
+	}
+	if after := pinOf(); after != before {
+		t.Fatalf("pin changed across a SAN refresh: %s -> %s", before, after)
+	}
+	// 新证书覆盖新地址、公钥还是那一把：旧 pin 照样能连
+	raw, err := tls.Dial("tcp", url2(s), PinnedTLSConfig(before))
+	if err != nil {
+		t.Fatalf("old pin after the re-issue: %v", err)
+	}
+	leaf := raw.ConnectionState().PeerCertificates[0]
+	raw.Close()
+	var ips []string
+	for _, ip := range leaf.IPAddresses {
+		ips = append(ips, ip.String())
+	}
+	if !slices.Contains(ips, "198.51.100.99") || slices.Contains(ips, "198.51.100.23") {
+		t.Fatalf("re-issued certificate IPs = %v", ips)
+	}
+}
+
+// TestWrongPinRejectedAndPlaintextFails：错固定值（别的密钥）= 握手失败，没有任何 HTTP 状态；
+// 正确固定值 = 101。明文 http / ws 打到 TLS 口：拿不到 WebSocket 升级，也拿不到 PWA 页面。
+func TestWrongPinRejectedAndPlaintextFails(t *testing.T) {
+	s, _ := newTestService(t, true)
+	startService(t, s)
+	out := pair(t, s, decodeSecret(t, s))
+
+	// 另一把密钥的固定值（另一个 store，模拟别的机器 / 中间人）
+	other := newCertStore(filepath.Join(t.TempDir(), TLSDir), "elsewhere", time.Now)
+	if _, err := other.load(nil); err != nil {
+		t.Fatal(err)
+	}
+	wrong := other.pin()
+	if wrong == "" || wrong == s.TLSPin() {
+		t.Fatalf("bad fixture pin %q", wrong)
+	}
+	if c, status := dialWith(t, s, wrong, "wss", out.Token, ""); c != nil || status != 0 {
+		t.Fatalf("wrong pin: conn %v status %d, want TLS failure", c, status)
+	}
+	// 不固定（空固定值）也一样连不上：TLS 配置里 pin 形状不对，VerifyPeerCertificate 直接拒
+	if c, status := dialWith(t, s, "", "wss", out.Token, ""); c != nil || status != 0 {
+		t.Fatalf("unpinned: conn %v status %d, want TLS failure", c, status)
+	}
+	if _, err := (&http.Client{Transport: &http.Transport{TLSClientConfig: PinnedTLSConfig(wrong)}}).Get(httpsURL(s) + "/"); err == nil {
+		t.Fatal("https GET with a wrong pin must fail")
+	}
+	// 正确固定值：能连、能用
+	c, status := dialWith(t, s, s.TLSPin(), "wss", out.Token, "")
+	if status != http.StatusSwitchingProtocols {
+		t.Fatalf("correct pin: status %d", status)
+	}
+	if _, code := call(t, c, "1", "hello", nil); code != "" {
+		t.Fatalf("hello with the correct pin: %q", code)
+	}
+
+	// 明文 WebSocket（ws://）打到 TLS 口：没有 101
+	if c, status := dialWith(t, s, "", "ws", out.Token, ""); c != nil || status == http.StatusSwitchingProtocols {
+		t.Fatalf("plaintext ws got %v %d", c, status)
+	}
+	// 明文 HTTP GET：拿不到 PWA（TLS 层就断了；Go 的 TLS 服务器回 400，随后关闭连接）
+	resp, err := http.Get("http://" + url2(s) + "/")
+	if err == nil {
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode == http.StatusOK || strings.Contains(string(body), "Nomi") {
+			t.Fatalf("plaintext HTTP got the PWA: %d %q", resp.StatusCode, body)
+		}
+	}
+	// 明文 POST 到 /pair 一类的方式同样进不来：直接往监听上写 HTTP 请求，读到的是 TLS 报警 / 400，不是 101
+	conn, err := net.Dial("tcp", url2(s))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+	_, _ = conn.Write([]byte("GET / HTTP/1.1\r\nHost: " + url2(s) + "\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n"))
+	reply, _ := io.ReadAll(conn)
+	if strings.Contains(string(reply), "101") || strings.Contains(string(reply), "Switching Protocols") {
+		t.Fatalf("plaintext upgrade accepted: %q", reply)
+	}
+}
+
+// TestCertPEMIsPublicOnly：GET /cert.pem 给的是当前那张自签证书的 PEM：没有私钥、不是口令；
+// 内容与握手时拿到的证书一致，换 SAN 重签后跟着变（ETag 也随之变）。
+func TestCertPEMIsPublicOnly(t *testing.T) {
+	s, _ := newTestService(t, true)
+	startService(t, s)
+	resp, err := pinnedClient(s).Get(httpsURL(s) + certPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("/cert.pem: %d", resp.StatusCode)
+	}
+	if !strings.Contains(resp.Header.Get("Content-Type"), "pem") || !strings.Contains(resp.Header.Get("Content-Disposition"), "attachment") {
+		t.Fatalf("/cert.pem headers %v", resp.Header)
+	}
+	text := string(body)
+	if strings.Contains(text, "PRIVATE KEY") || strings.Contains(text, "EC PARAMETERS") {
+		t.Fatal("/cert.pem leaks key material")
+	}
+	block, rest := pem.Decode(body)
+	if block == nil || block.Type != "CERTIFICATE" || len(strings.TrimSpace(string(rest))) != 0 {
+		t.Fatalf("/cert.pem is not exactly one CERTIFICATE block: %q", text)
+	}
+	leaf, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if SPKIPin(leaf) != s.TLSPin() {
+		t.Fatalf("served certificate pin %s, want %s", SPKIPin(leaf), s.TLSPin())
+	}
+	raw, err := tls.Dial("tcp", url2(s), PinnedTLSConfig(s.TLSPin()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(raw.ConnectionState().PeerCertificates[0].Raw, leaf.Raw) {
+		t.Fatal("/cert.pem differs from the certificate served on the wire")
+	}
+	raw.Close()
+	// 重签（换 LAN 地址）之后再取：新证书、新 ETag，公钥不变
+	etag := resp.Header.Get("Etag")
+	s.lan = func() []string { return []string{"198.51.100.99"} }
+	if err := s.RefreshCert(); err != nil {
+		t.Fatal(err)
+	}
+	resp2, err := pinnedClient(s).Get(httpsURL(s) + certPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body2, _ := io.ReadAll(resp2.Body)
+	resp2.Body.Close()
+	if bytes.Equal(body2, body) || resp2.Header.Get("Etag") == etag || etag == "" {
+		t.Fatal("/cert.pem did not change after the re-issue")
+	}
+	// HEAD 只给头，不给内容
+	req, _ := http.NewRequest(http.MethodHead, httpsURL(s)+certPath, nil)
+	hresp, err := pinnedClient(s).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hbody, _ := io.ReadAll(hresp.Body)
+	hresp.Body.Close()
+	if hresp.StatusCode != http.StatusOK || len(hbody) != 0 {
+		t.Fatalf("HEAD /cert.pem: %d %q", hresp.StatusCode, hbody)
+	}
+	// 没有证书时不服务（不是 500，也不是空文件）
+	empty := &Service{certs: newCertStore(t.TempDir(), "", time.Now)}
+	rr := httptest.NewRecorder()
+	empty.serveCert(rr, &http.Request{Method: http.MethodGet})
+	if rr.Code != http.StatusNotFound {
+		t.Fatalf("no certificate: %d", rr.Code)
+	}
+}
+
 func TestSessionMethodsAreGated(t *testing.T) {
 	s, _ := newTestService(t, true)
-	url := startService(t, s)
-	out := pair(t, url, decodeSecret(t, s))
-	c, _ := dial(t, url, out.Token, "")
+	startService(t, s)
+	out := pair(t, s, decodeSecret(t, s))
+	c, _ := dial(t, s, out.Token, "")
 	// 宿主没接会话真相源：会话方法是 ready（协议已知），但调用回 UNAVAILABLE（不是 NOT_FOUND）
 	if _, code := call(t, c, "0", "sessions.list", nil); code != CodeUnavailable {
 		t.Fatalf("sessions.list without a source: %q, want UNAVAILABLE", code)
@@ -1013,9 +1320,9 @@ func TestSessionMethodsAreGated(t *testing.T) {
 
 func TestBadFrames(t *testing.T) {
 	s, _ := newTestService(t, true)
-	url := startService(t, s)
-	out := pair(t, url, decodeSecret(t, s))
-	c, _ := dial(t, url, out.Token, "")
+	startService(t, s)
+	out := pair(t, s, decodeSecret(t, s))
+	c, _ := dial(t, s, out.Token, "")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = c.Write(ctx, websocket.MessageText, []byte("{not json"))
@@ -1032,9 +1339,9 @@ func TestBadFrames(t *testing.T) {
 
 // ---- 工具 ----
 
-func mustDial(t *testing.T, url string) *websocket.Conn {
+func mustDial(t *testing.T, s *Service) *websocket.Conn {
 	t.Helper()
-	c, status := dial(t, url, "", "")
+	c, status := dial(t, s, "", "")
 	if status != http.StatusSwitchingProtocols {
 		t.Fatalf("dial %d", status)
 	}

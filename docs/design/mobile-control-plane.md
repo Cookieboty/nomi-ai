@@ -1,6 +1,6 @@
 # 手机控制面（mobile control plane）
 
-状态：内核服务（配对 / 认证 / 设备 / 监听）、会话真相源适配器（`mobilecp.SessionSource`）与进程接线都已落地；设置页「手机」标签（契约 `mobileCp.*` 过程与界面）也已落地，默认关闭。协议证明用的 PWA（原版 JavaScript、无构建步骤）由控制服务在自己的 HTTP 来源上提供，浏览器 `Origin` 只放行这个来源。门面代码在 `apps/desktop-go/internal/core/mobilecp`，会话适配器在 `apps/desktop-go/mobilecp_sessions.go`，PWA 在 `apps/desktop-go/internal/core/mobilecp/pwa/`。
+状态：内核服务（配对 / 认证 / 设备 / 监听）、会话真相源适配器（`mobilecp.SessionSource`）与进程接线都已落地；设置页「手机」标签（契约 `mobileCp.*` 过程与界面）也已落地，默认关闭。协议证明用的 PWA（原版 JavaScript、无构建步骤）由控制服务在自己的 HTTPS 来源上提供，浏览器 `Origin` 只放行这个来源。门面代码在 `apps/desktop-go/internal/core/mobilecp`，会话适配器在 `apps/desktop-go/mobilecp_sessions.go`，PWA 在 `apps/desktop-go/internal/core/mobilecp/pwa/`。
 
 ## 产品意图
 
@@ -20,7 +20,8 @@
 | 开         | `0.0.0.0`（`tcp4`，不额外覆盖 IPv6） | 局域网里任何能连到的人，但**每个连接都必须认证**：配对密钥，或设备 token |
 
 - 不存在「只听局域网、不认证」的形态，也不存在「URL 里藏个秘密当密码」的形态：地址本身不是凭据，连接必须先过握手校验。
-- 握手（升级成 WebSocket 之前）就挡掉：必须带子协议 `mobilecp.v1`；`Origin` 非空时只放行控制服务**自己的来源**（`http://` + 本服务的 `Host`），别的网页来源一律 403（网页永远拿不到设备凭据与配对密钥）；`Host` 必须是 IP 字面量或 `localhost`（挡 DNS 重绑定）；带 token 的连接再逐个定长比对设备记录与钥匙串。
+- 两种监听都只说 TLS（HTTPS + 明文 WebSocket 都没有，见下面的「TLS 与证书固定」）：0.0.0.0 上没有任何明文 HTTP 口，TLS 起不来就不监听，**不回退到明文**。
+- 握手（升级成 WebSocket 之前）就挡掉：必须带子协议 `mobilecp.v1`；`Origin` 非空时只放行控制服务**自己的来源**（`https://` + 本服务的 `Host`，拨号时写成 `wss://` 的同一个也算），别的网页来源一律 403（网页永远拿不到设备凭据与配对密钥）；`Host` 必须是 IP 字面量或 `localhost`（挡 DNS 重绑定）；带 token 的连接再逐个定长比对设备记录与钥匙串。
 - `Origin` 的两种形态：空的（原生客户端、命令行与测试）照常放行，认证仍由 token / 配对密钥决定；非空的（浏览器一定会带）只认本服务自己的来源。**永远不用 `OriginPatterns: ["*"]`**：那等于让任意网站直接连上控制端口。放行规则见下面的「客户端」与「`Origin` 放行」两节，实现是 `service.go` 的 `originAllowed`。
 - 切换开关 = 换绑监听地址并**断开所有活连接**（只关监听不会断开已升级的 WebSocket）。设备记录与钥匙串里的 token 保留：重新打开后手机直接用原 token 连回来，不用重新配对。换绑尽量保持同一个端口（有重试），配过对的手机不会因为开关切换就找不到电脑。
 - 控制面进程退出（`OnShutdown` / `defer Stop`）时断开所有手机并关监听。控制服务不依赖任何窗口或契约 token：窗口都关了也不影响它。
@@ -28,11 +29,23 @@
 
 ## 配对
 
-- 设置页「配对新手机」生成一条链接：`nomi-phone://pair#<base64url(JSON)>`，JSON 是 `{v, host, port, secret, hostname}`。分片（fragment）不会发给任何服务器，也不进 Referer。
+- 设置页「配对新手机」生成一条链接：`nomi-phone://pair#<base64url(JSON)>`，JSON 是 `{v, host, port, secret, hostname, tls: {spkiSha256}}`。分片（fragment）不会发给任何服务器，也不进 Referer。
 - 密钥 16 字节随机（hex），**一次性、5 分钟有效**。成功用掉一次即作废；重新生成会立刻作废上一条；猜错一次也会作废当前这一条（同一时间只允许一个「正在配对的手机」）。
+- `tls.spkiSha256` 是控制服务证书公钥的固定值（见「TLS 与证书固定」）。它**不是**口令：可以公开，`mobileCp.state` 里同样的 `tlsPin` 与 `certUrl` 也是公共信息。分片之外不另发固定值。
 - 整条链接按**口令**对待：只交给设置页显示 / 编码成二维码，不写日志、不进诊断、不推送给任何订阅者、不出现在 `State()` 里。内存里只留密钥的 SHA-256。
 - 配对走控制端口上的一次性连接：连上后唯一能用的是 `pair.complete`，成功即回设备凭据并断开，手机随后用 token 重新连。
 - 开关关闭、切换、控制面未监听时不能生成配对链接；进行中的配对在开关变化时作废。
+
+## TLS 与证书固定
+
+设计见 `tls.go`，用户可见说明见 [隐私与安全「手机连接」](../features/privacy-security.md#手机连接可选默认关)。
+
+- **只用 TLS**：控制端口在监听上就包了 TLS（`tls.NewListener`，TLS 1.2 起），连接的第一个字节必须是 ClientHello，明文 HTTP / `ws://` 在握手前就被拒。开关关着的回环监听也一样。**不做「TLS 失败就退回明文」**。
+- **长期密钥、可换证书**：私钥第一次运行时生成（ECDSA P-256）在 `userData/mobile-control/tls/key.pem`（0600），之后每次复用；自签证书（5 年）的 SAN 是 127.0.0.1、localhost 与当前局域网 IPv4。局域网地址变了就用**同一把密钥**重签，写 `cert.pem` 并记下 `cert.sans.json`。
+- **固定的是公钥**：配对载荷 `tls.spkiSha256`、`hello.tls.spkiSha256`、`State().TLSPin`（契约 `mobileCp.state.tlsPin`）都是 SHA-256(SubjectPublicKeyInfo) 的小写 hex。重签证书（换 SAN / 有效期 / 地址）公钥不变，**固定值不变**，已配对的手机照常连；只有换密钥（`key.pem` 丢了 / 坏了只能重新生成）才会变，那时手机侧会看到固定值与 `hello` 不一致，应当重新配对。
+- **`/cert.pem`**：`GET /cert.pem` 给**公共的证书**（PEM，不含私钥），用户可以把它装进手机 / 系统的信任里，让浏览器愿意在不跳「不安全」的情况下打开 PWA。`mobileCp.state.certUrl` 是这个地址（`https://<配对用的地址>:<端口>/cert.pem`，只在监听时才有）。换证书后 ETag 会变，手机能拿到新的那张。
+- **谁能固定**：原生外壳（以后的 iOS / Android）在拨号的地方按固定值校验证书（`pinnedClient` / `PinnedTLSConfig` 是同一做法），对不上直接失败。**浏览器里的 PWA 固定不了**：JS 拿不到证书 / 公钥，也不能给 WebSocket 设校验；它只能在用户先信任这张证书之后才连得上。PWA 照样把固定值与设备 token 一起保存（`nomi.mobilecp.v1` 的 `conn.tlsPin`），供原生外壳用；`hello` 里的固定值与保存的不一样时页面提示重新配对，不在浏览器的失败握手之后再放宽。
+- 没有 HTTP 回退，也没有公网隧道 / 中转（ngrok 等）：阶段 1 只走局域网。
 
 ## 设备凭据
 
@@ -97,10 +110,12 @@ mDNS 发现、隧道、中继、推送通知都不在阶段 1。手机只用配�
 
 **协议证明用的 PWA**（`apps/desktop-go/internal/core/mobilecp/pwa/`，Go 侧 `//go:embed` 进程序，由 `pwa.go` 服务）：
 
-- 由控制服务自己的 HTTP 服务提供（`http://<控制服务地址>:<端口>/`），所以页面的来源就是控制服务的来源；开关关着时同一个服务只听 `127.0.0.1`，手机上打不开。
+- 由控制服务自己的 HTTPS 服务提供（`https://<控制服务地址>:<端口>/`，证书见上一节），所以页面的来源就是控制服务的来源；开关关着时同一个服务只听 `127.0.0.1`，手机上打不开。
+- **第一次访问要先信任证书**：自签证书不在手机 / 浏览器的信任里，第一次打开 `https://<地址>:<端口>/` 会提示「连接不安全」；装好 `https://<地址>:<端口>/cert.pem`（或在提示里选择只信任这一次）之后才能用。PWA 自己没法替用户做这一步，也不提供 `http://` 的旁路（系统 / 浏览器信任的是**那张证书**，固定值是给原生外壳用的另一层校验）。
+- 页面里的一切连接都是 TLS：WebSocket 是 `wss://<地址>:<端口>/`（`protocol.js` 的 `wsURL()`），页面来源固定 `https://`（`origin()`），配对链接解析出来的来源也是 `https://`。浏览器 JS 固定不了证书公钥（见「TLS 与证书固定」），固定值随连接信息保存，交给原生外壳在 `wsFactory` 里校验。
 - 原版 JavaScript，没有构建步骤、没有外部依赖；`protocol.js` 与 DOM 无关（只管连接、配对、水位、补历史、发 / 停 / 批准），`app.js` 只做界面。以后的原生外壳可以原样复用 `protocol.js`（`wsFactory` / `store` 注入），单元测试在 `pwa_protocol.test.mjs`（`node --test`），放在嵌入目录之外，不会被当静态文件服务出去。
 - 静态文件没有口令、没有设置、没有 token：没有 cookie、没有会话、没有 service worker，响应带 CSP（`connect-src 'self'`）、`no-referrer` 与 `nosniff`。
-- 手机只留两样东西：设备 token 与连接信息（`nomi.mobilecp.v1`），界面缓存只是「上次看到的样子」，断线时只读并带断线标记。供应商 API Key / CLI 登录凭据本来就不在这条协议上。
+- 手机只留两样东西：设备 token 与连接信息（`nomi.mobilecp.v1`：host / port、token、设备与电脑名字、配对时间、`tlsPin`），不存配对密钥、不存供应商 Key；，界面缓存只是「上次看到的样子」，断线时只读并带断线标记。供应商 API Key / CLI 登录凭据本来就不在这条协议上。
 - 设备页只提供「撤销这台」：只有正在用的这台手机有撤销按钮，别的已配对设备照常列出（名字与上次连接时间），但写着「在电脑『设置 → 隐私与权限 → 手机』撤销」，没有按钮。这和协议上的范围一致——手机不能撤别人。
 - 不是「放在固定域名上的网页」：PWA 由控制服务自己提供，不另部署到云端。
 
@@ -109,7 +124,7 @@ mDNS 发现、隧道、中继、推送通知都不在阶段 1。手机只用配�
 `serve` 在升级成 WebSocket 之前看 `Origin`：
 
 - 空 `Origin`：放行（原生客户端、命令行与测试）。认证仍靠设备 token 或一次性配对密钥。
-- 非空 `Origin`：只放行控制服务自己的来源，也就是 `http://` + 本服务的 `Host`（浏览器从本服务的页面发起的连接带的就是它）。别的网页（不同主机 / 端口 / 协议、`null`、带认证信息的 URL）一律 403。
+- 非空 `Origin`：只放行控制服务自己的来源，也就是 `https://` + 本服务的 `Host`（浏览器从本服务的页面发起的连接带的就是它）。同一个主机与端口的 `http://` / `ws://` 来源、不同主机 / 端口、`null`、带认证信息或路径的 URL 一律 403。
 - 永远不用 `OriginPatterns: ["*"]`。现在不维护「明确列出的应用 origin」白名单：PWA 与协议同源，没有第二个要放行的网页来源。以后若要支持别的来源，只能一个个列出来，并且和这里一样有测试覆盖。
 
 实现与测试：`service.go` 的 `originAllowed`，`mobilecp_test.go` 的 `TestOriginAllowlist` / `TestPWAServedFromOwnOrigin` / `TestUpgradeRequiresSubprotocolAndRejectsBrowserOrigins`。

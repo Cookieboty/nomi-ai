@@ -128,6 +128,9 @@ function renderHead(state) {
         ? '未连接到电脑：以下是上次看到的内容（只读）。电脑上的会话可能已经继续了。'
         : '未连接到电脑。',
     );
+  } else if (site === 'ready' && client.pinMismatch) {
+    // 电脑的证书公钥和配对的不是同一个（换过密钥，或这个地址换了台电脑）：连接能用，但请重新配对
+    setBanner('error', '这台电脑的证书和配对时的不一样，请在电脑上重新生成配对码并重新配对。');
   } else if (site === 'connecting') {
     setBanner('offline', '正在连接电脑…');
   } else {

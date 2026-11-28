@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"image/png"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -280,6 +281,16 @@ func pairingURLOf(t *testing.T, out map[string]any) string {
 	return u
 }
 
+// phoneDial：像手机一样连控制服务：wss:// + 按配对载荷里的 tls.spkiSha256 固定公钥（PinnedTLSConfig）。
+// 控制服务只在 TLS 上说话，拨号必须带回环上的地址（证书覆盖 127.0.0.1）。
+func phoneDial(ctx context.Context, svc *mobilecp.Service, protos ...string) (*websocket.Conn, *http.Response, error) {
+	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(svc.Port()))
+	return websocket.Dial(ctx, "wss://"+addr+"/", &websocket.DialOptions{
+		Subprotocols: protos,
+		HTTPClient:   &http.Client{Transport: &http.Transport{TLSClientConfig: mobilecp.PinnedTLSConfig(svc.TLSPin())}},
+	})
+}
+
 // pairPhone：按手机协议真配一台手机（链接里的密钥 + 电脑局域网地址），返回设备 id 与设备 token。
 func pairPhone(t *testing.T, svc *mobilecp.Service, url string) (string, string) {
 	t.Helper()
@@ -295,14 +306,15 @@ func pairPhone(t *testing.T, svc *mobilecp.Service, url string) (string, string)
 	if p.Host != mobileCpTestLAN || p.Port != svc.Port() {
 		t.Fatalf("pair payload host:port = %s:%d, want %s:%d", p.Host, p.Port, mobileCpTestLAN, svc.Port())
 	}
+	// 手机固定的公钥就是服务当前的公钥（第一次连上之前就知道该信谁）；控制服务只说 TLS。
+	if p.TLS == nil || p.TLS.SPKISHA256 != svc.TLSPin() || svc.TLSPin() == "" {
+		t.Fatalf("pair payload tls = %+v, want spkiSha256 %q", p.TLS, svc.TLSPin())
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	// 链接里广告的是电脑的局域网地址（TEST-NET-2，本机没有这个接口）：像本进程里的手机一样
 	// 连回环上的同一个端口（开关打开时进程听在 0.0.0.0）
-	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(svc.Port()))
-	c, _, err := websocket.Dial(ctx, "ws://"+addr+"/", &websocket.DialOptions{
-		Subprotocols: []string{mobilecp.Protocol},
-	})
+	c, _, err := phoneDial(ctx, svc, mobilecp.Protocol)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -331,9 +343,7 @@ func authConn(t *testing.T, svc *mobilecp.Service, token string) *websocket.Conn
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	c, _, err := websocket.Dial(ctx, "ws://"+net.JoinHostPort("127.0.0.1", strconv.Itoa(svc.Port()))+"/", &websocket.DialOptions{
-		Subprotocols: []string{mobilecp.Protocol, "mobilecp-token." + token},
-	})
+	c, _, err := phoneDial(ctx, svc, mobilecp.Protocol, "mobilecp-token."+token)
 	if err != nil {
 		t.Fatalf("device token should authenticate: %v", err)
 	}
@@ -542,9 +552,7 @@ func TestMobileCpRevokeDevice(t *testing.T) {
 	if _, _, err := c.Read(ctx); err == nil {
 		t.Fatal("revoked device connection should be closed")
 	}
-	_, _, err := websocket.Dial(ctx, "ws://"+net.JoinHostPort("127.0.0.1", strconv.Itoa(f.svc.Port()))+"/", &websocket.DialOptions{
-		Subprotocols: []string{mobilecp.Protocol, "mobilecp-token." + token},
-	})
+	_, _, err := phoneDial(ctx, f.svc, mobilecp.Protocol, "mobilecp-token."+token)
 	if err == nil || !strings.Contains(err.Error(), "401") {
 		t.Fatalf("revoked token dial: %v, want 401", err)
 	}
@@ -586,9 +594,7 @@ func TestMobileCpRevokeDeviceWhileAnotherPhoneIsConnected(t *testing.T) {
 	if _, _, err := connA.Read(ctx); err == nil {
 		t.Fatal("revoked device connection should be closed")
 	}
-	if _, _, err := websocket.Dial(ctx, "ws://"+net.JoinHostPort("127.0.0.1", strconv.Itoa(f.svc.Port()))+"/", &websocket.DialOptions{
-		Subprotocols: []string{mobilecp.Protocol, "mobilecp-token." + aToken},
-	}); err == nil || !strings.Contains(err.Error(), "401") {
+	if _, _, err := phoneDial(ctx, f.svc, mobilecp.Protocol, "mobilecp-token."+aToken); err == nil || !strings.Contains(err.Error(), "401") {
 		t.Fatalf("revoked token dial: %v, want 401", err)
 	}
 	if res := phoneCall(t, connB, "devices.list", nil); res.Code != "" || len(res.Devices) != 1 || res.Devices[0].ID != bID {
@@ -599,9 +605,7 @@ func TestMobileCpRevokeDeviceWhileAnotherPhoneIsConnected(t *testing.T) {
 	if res := phoneCall(t, connB, "devices.revoke", map[string]any{"id": bID}); res.Code != "" {
 		t.Fatalf("self revoke: %s", res.Code)
 	}
-	if _, _, err := websocket.Dial(ctx, "ws://"+net.JoinHostPort("127.0.0.1", strconv.Itoa(f.svc.Port()))+"/", &websocket.DialOptions{
-		Subprotocols: []string{mobilecp.Protocol, "mobilecp-token." + bToken},
-	}); err == nil || !strings.Contains(err.Error(), "401") {
+	if _, _, err := phoneDial(ctx, f.svc, mobilecp.Protocol, "mobilecp-token."+bToken); err == nil || !strings.Contains(err.Error(), "401") {
 		t.Fatalf("self-revoked token dial: %v, want 401", err)
 	}
 }

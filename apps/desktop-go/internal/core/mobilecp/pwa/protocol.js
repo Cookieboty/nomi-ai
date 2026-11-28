@@ -6,6 +6,11 @@
 //   store: {get(key), set(key, value), remove(key)}   只存设备 token 与连接信息，不存别的
 //
 // 关键约定（见 sessions.go 的 SubscribeResult）：
+//   - 控制服务只说 TLS（HTTPS + WSS，见 tls.go）：页面来源是 `https://host:port`，WebSocket 是 `wss://host:port/`，
+//     永远是这两个协议，没有 `http://` / `ws://` 的回退；
+//   - 手机固定的是证书公钥（SPKI 的 SHA-256）：配对链接里的 `tls.spkiSha256`、`hello.tls.spkiSha256` 是同一个值，
+//     连同设备 token 一起按「连接信息」保存。浏览器（JS）没法在校验证书时看公钥，所以固定只能由原生外壳经
+//     `wsFactory` 做（见 PhoneClient 的注释）；页面本身靠手机 / 浏览器先信任这张自签证书。
 //   - 每个会话一条连接，订阅后只收这个会话的事件；
 //   - 事件 data.seq 单调递增；> watermark（或 replay 里最大 seq）的是新的，小的按 seq 去重；
 //   - 移动端切后台时浏览器会掐断 WebSocket：断了就是「连不上」，这条连接上的会话不再算在跑、
@@ -24,9 +29,18 @@ export class RpcError extends Error {
 }
 
 // ---- 配对链接 ----
-// nomi-phone://pair#<base64url(JSON {v,host,port,secret,hostname})>。
+// nomi-phone://pair#<base64url(JSON {v,host,port,secret,hostname,tls:{spkiSha256}})>。
 // 链接是口令：这里只在内存里解析，错误信息里永远不带链接 / 密钥原文。
 const PAIR_SCHEME = 'nomi-phone:';
+const PIN_RE = /^[0-9a-f]{64}$/;
+
+// tlsPin：固定的公钥 = SHA-256(SPKI) 的小写 hex（64 个字符）。别的写法（大写、带冒号 / 空格、长度不对）一律算没带：
+// 固定值不对时宁可「没有固定」（浏览器里本来就固定不了），也不能把一个错的值当成真的存下来。
+function tlsPin(v) {
+  if (typeof v !== 'string') return '';
+  const s = v.trim().toLowerCase();
+  return PIN_RE.test(s) ? s : '';
+}
 
 function b64urlDecode(s) {
   s = String(s).replace(/-/g, '+').replace(/_/g, '/');
@@ -44,8 +58,11 @@ export function b64urlEncode(text) {
   return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-// parsePairLink(href)：认链接的话返回 {v, host, port, secret, hostname, origin}；不是配对链接返回 null；
+// parsePairLink(href)：认链接的话返回 {v, host, port, secret, hostname, tlsSpkiSha256, origin}；不是配对链接返回 null；
 // 是配对链接但格式不对抛 RpcError('BAD_PAIR_LINK')（不带原文）。
+//   - origin 固定是 `https://host:port`（控制服务只说 TLS）；
+//   - tlsSpkiSha256 来自载荷的可选 `tls.spkiSha256`（JSON 字段就是这个小写开头的形式），规范成小写 hex；
+//     没有 tls / 值不规范时是空串——没有固定值的旧链接照样能配对（PWA 只能靠浏览器先去信任证书）。
 export function parsePairLink(href) {
   let u;
   try {
@@ -85,12 +102,15 @@ export function parsePairLink(href) {
     port: p.port,
     secret: p.secret,
     hostname: typeof p.hostname === 'string' ? p.hostname : '',
-    origin: `http://${p.host}:${p.port}`,
+    tlsSpkiSha256: tlsPin(p.tls && p.tls.spkiSha256),
+    origin: `https://${p.host}:${p.port}`,
   };
 }
 
 // ---- 存储 ----
 // 只允许「设备 token + 连接信息」；供应商 API Key / CLI 令牌本来就不在这条协议上，这里也不留别的。
+// 连接信息 = 地址（host / port）、设备 token、设备与电脑的名字、配对时间，以及证书公钥的固定值 tlsPin
+// （公共信息，不是口令；配对密钥 secret 永远不进这里）。
 export function cleanConn(conn) {
   if (
     !conn ||
@@ -109,6 +129,7 @@ export function cleanConn(conn) {
     deviceName: conn.deviceName ? String(conn.deviceName) : '',
     hostname: conn.hostname ? String(conn.hostname) : '',
     pairedAt: Number(conn.pairedAt) || Date.now(),
+    tlsPin: tlsPin(conn.tlsPin),
   };
 }
 
@@ -137,18 +158,25 @@ export function withCache(store, cacheStore) {
 // ---- 客户端 ----
 export class PhoneClient {
   // opts: {store, wsFactory?, now?, name?, timeoutMs?}
+  //
+  // wsFactory(url, protocols)：拨号 `wss://host:port/` 的地方。原生外壳在这里按保存的固定值（conn.tlsPin）
+  // 做证书固定：url 之外先拨一条自己的、校验证书的 TLS 连接，再交给外壳内部的 WebSocket（见 tls.go 的 PinnedTLSConfig）。
+  // 浏览器里做不到：JS 拿不到服务器的证书 / 公钥，也不能给 WebSocket 设校验函数，所以 PWA 里 wsFactory 就是
+  // 原生的 `new WebSocket`——第一次访问要靠用户在手机 / 浏览器里信任这张自签证书（GET /cert.pem），
+  // 证书对不上时浏览器直接让连接失败，不会连上一个冒充的地址。固定值照样保存下来，交给原生外壳用。
   constructor(opts = {}) {
     this.store = opts.store;
     this.wsFactory = opts.wsFactory || ((url, protos) => new WebSocket(url, protos));
     this.now = opts.now || (() => Date.now());
     this.timeoutMs = opts.timeoutMs || 12000;
     this.name = opts.name || 'Nomi phone';
-    this.conn = null; // {host, port, token, deviceId, deviceName, hostname, pairedAt}
+    this.conn = null; // {host, port, token, deviceId, deviceName, hostname, pairedAt, tlsPin}
     this.nextId = 1;
     this.pending = new Map(); // id -> {resolve, reject, timer}
     this.listeners = new Set();
     this.link = null; // 配对 / 最近一次握手的那条连接
     this.helloInfo = null;
+    this.pinMismatch = null; // {saved, reported}：保存的固定值与电脑自报的不一样（见 hello）
     this.devices = [];
     this.sessions = [];
     this.streams = new Map(); // sessionId -> stream（见 openStream）
@@ -196,14 +224,20 @@ export class PhoneClient {
   }
 
   // ---- 连接信息 ----
+  // 页面来源与 WebSocket 地址都固定是 TLS（控制服务没有明文口）：https + wss，没有回退。
   origin() {
     const c = this.conn;
-    return c ? `http://${c.host}:${c.port}` : '';
+    return c ? `https://${c.host}:${c.port}` : '';
   }
 
   wsURL() {
     const c = this.conn;
-    return c ? `ws://${c.host}:${c.port}/` : '';
+    return c ? `wss://${c.host}:${c.port}/` : '';
+  }
+
+  // savedPin：保存的证书固定值（没有就是空串）
+  savedPin() {
+    return (this.conn && this.conn.tlsPin) || '';
   }
 
   load() {
@@ -238,6 +272,7 @@ export class PhoneClient {
     this.sessions = [];
     this.devices = [];
     this.helloInfo = null;
+    this.pinMismatch = null;
     this.emit({ site: 'unpaired', reason: reason || 'unpaired' });
   }
 
@@ -374,14 +409,27 @@ export class PhoneClient {
       this.conn.deviceId = info.deviceId;
       this.save();
     }
+    // hello 里的固定值与保存的不一样（换过密钥，或这个地址换了台电脑）：不在这里悄悄改写。
+    // 浏览器没固定证书，握手成功只说明「用户信任的那张证书」能连上；原生外壳的 wsFactory 会先按保存的
+    // 固定值校验，对不上根本到不了 hello。这里只把差异交给界面，让人重新配对（见 pinMismatch）。
+    this.pinMismatch = this.pinMismatchOf(info);
     return info;
+  }
+
+  // pinMismatchOf(hello)：保存的固定值与 hello 里的不一样时返回 {saved, reported}（都是小写 hex），否则 null。
+  // 有一边没有就不算不一致（没有固定值的旧链接 / 旧服务端）。
+  pinMismatchOf(info) {
+    const saved = this.savedPin();
+    const reported = tlsPin(info && info.tls && info.tls.spkiSha256);
+    if (!saved || !reported || saved === reported) return null;
+    return { saved, reported };
   }
 
   // pair(opts)：用配对链接里的密钥换设备凭据并保存。两种形态：
   //   - 页面已经由控制服务自己提供（opts.onOwnOrigin = true）：直接在当前来源上握手，不跳转；
   //   - 否则（例如从聊天 / 二维码里打开、页面不在控制服务上）：去配对链接指向的来源，
   //     PWA 自己会在那边打开并继续（见 index.html）。
-  // 返回 {token, origin, device}。
+  // 返回 {token, origin, device, conn}（conn.tlsPin 是载荷里的证书固定值，没有 tls 的旧链接为空）。
   async pair(parsed, opts = {}) {
     if (!parsed || !parsed.secret)
       throw new RpcError('BAD_PAIR_LINK', 'pairing link is incomplete');
@@ -400,6 +448,9 @@ export class PhoneClient {
         deviceName: res && res.device && res.device.name,
         hostname: parsed.hostname,
         pairedAt: this.now(),
+        // 配对载荷里的固定值（原生外壳下一次拨号就按它校验证书）；载荷没有 tls 的旧链接是空串，
+        // 配对之后第一次 connect 时 hello 会带上同一个值，界面那时再提示 / 交给原生外壳
+        tlsPin: parsed.tlsSpkiSha256,
       });
       if (!conn) throw new RpcError('INTERNAL', 'the computer did not return a device credential');
       this.configure(conn);
@@ -408,6 +459,7 @@ export class PhoneClient {
         origin: this.origin(),
         device: (res && res.device) || null,
         conn,
+        tlsPin: conn.tlsPin,
       };
     } finally {
       link.close();

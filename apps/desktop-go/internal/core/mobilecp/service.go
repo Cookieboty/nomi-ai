@@ -2,6 +2,7 @@ package mobilecp
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"log"
 	"net"
@@ -47,6 +48,9 @@ type Options struct {
 // 监听地址只由开关决定：关闭 = 127.0.0.1（连通了也没有任何方法可用，pair 回 FORBIDDEN），
 // 开启 = 0.0.0.0（每个连接都要认证：配对密钥，或设备 token）。
 // 不存在「只听局域网不认证」或「藏着 URL 当密码」的形态。
+//
+// 两种监听都只说 TLS（HTTPS + WSS，见 tls.go）：0.0.0.0 上没有任何明文 HTTP / WebSocket 口，
+// TLS 起不来就不监听，不回退到明文。
 type Service struct {
 	dir      string
 	settings *SettingsStore
@@ -57,6 +61,8 @@ type Service struct {
 
 	pairing *pairingStore
 	devices *deviceStore
+	// certs：控制端口的长期密钥与自签证书（userData/mobile-control/tls/；见 tls.go）
+	certs *certStore
 	// sessions：会话门面（列表 / 历史 / 订阅 / 发送 / 取消 / 批准）；src 可以为 nil
 	sessions *sessionFacade
 
@@ -89,6 +95,7 @@ func New(o Options) *Service {
 		lan:      lan,
 		pairing:  &pairingStore{},
 		devices:  newDeviceStore(filepath.Join(dir, deviceStoreFile), now),
+		certs:    newCertStore(filepath.Join(dir, TLSDir), Hostname(), now),
 		conns:    map[*conn]struct{}{},
 		port:     o.Port,
 		sessions: &sessionFacade{src: o.Sessions, hub: newLiveHub()},
@@ -136,6 +143,9 @@ func (s *Service) Start() error {
 	s.mu.Unlock()
 	if stopped {
 		return errors.New("mobile control service is stopped")
+	}
+	if err := s.RefreshCert(); err != nil {
+		return err
 	}
 	return s.bind(allow)
 }
@@ -218,7 +228,8 @@ func bindKeepingPort(host string, port int) (net.Listener, error) {
 }
 
 // bind：换监听先关旧的再开新的（同一端口上两者不能并存），并尽量保持同一个端口，
-// 这样配过对的手机不会因为开关切换就找不到电脑。
+// 这样配过对的手机不会因为开关切换就找不到电脑。证书覆盖的地址随监听一起更新：
+// 开 = 局域网地址，关 = 回环（见 RefreshCert）。
 func (s *Service) bind(allow bool) error {
 	host := Loopback
 	if allow {
@@ -234,6 +245,11 @@ func (s *Service) bind(allow bool) error {
 	s.ln, s.srv = nil, nil
 	s.mu.Unlock()
 
+	// 证书必须先就位：没有证书就根本不监听（不回退到明文 HTTP）。
+	if err := s.RefreshCert(); err != nil {
+		return err
+	}
+
 	// 换绑地址：旧地址上活着的连接一律断开（开关关闭时 SetAllowPhone 已经断过，这里只管重新绑定）。
 	// 先断连接再关监听：反过来的话，仍连着旧监听的新握手会落在一个已经要丢弃的监听上。
 	s.closeConns()
@@ -242,11 +258,18 @@ func (s *Service) bind(allow bool) error {
 	} else if old != nil {
 		_ = old.Close()
 	}
-	ln, err := bindKeepingPort(host, port)
+	raw, err := bindKeepingPort(host, port)
 	if err != nil {
 		return err
 	}
-	srv := &http.Server{Handler: http.HandlerFunc(s.serve), ReadHeaderTimeout: 10 * time.Second}
+	// TLS 就在监听上做：连接的第一个字节必须是 ClientHello，明文 HTTP 在这之前就被拒掉，
+	// 没有任何请求会进到 serve。
+	ln := tls.NewListener(raw, s.certs.tlsConfig())
+	srv := &http.Server{
+		Handler:           http.HandlerFunc(s.serve),
+		ReadHeaderTimeout: 10 * time.Second,
+		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS12},
+	}
 	s.mu.Lock()
 	// 期间 Stop 过：不再起新的监听（否则 Stop 之后又多出一个口子）
 	if s.stopped {
@@ -254,14 +277,56 @@ func (s *Service) bind(allow bool) error {
 		s.mu.Unlock()
 		return errors.New("mobile control service is stopped")
 	}
-	if fresh, ok := ln.Addr().(*net.TCPAddr); ok && (port == 0 || fresh.Port == port) {
+	if fresh, ok := raw.Addr().(*net.TCPAddr); ok && (port == 0 || fresh.Port == port) {
 		s.port = fresh.Port
 	}
 	s.ln, s.srv = ln, srv
 	s.mu.Unlock()
 	go func() { _ = srv.Serve(ln) }()
-	log.Printf("[mobilecp] listening on %s (allowPhone=%v)", ln.Addr(), allow)
+	// 只记地址与开关：私钥、配对密钥都不进日志。
+	log.Printf("[mobilecp] listening on %s over TLS (allowPhone=%v)", raw.Addr(), allow)
 	return nil
+}
+
+// certSANs：当前证书要覆盖的地址：开关开着 = 本机现在的局域网 IPv4（加上回环与 localhost），
+// 关着 = 只有回环与 localhost（方案要求：TLS 在两种监听上都开，证书不必广告局域网地址）。
+func (s *Service) certSANs() []string {
+	s.mu.Lock()
+	allow := s.enabled
+	s.mu.Unlock()
+	sans := []string{"127.0.0.1", "localhost"}
+	if allow {
+		sans = append(sans, s.lan()...)
+	}
+	return normalizeSANs(sans)
+}
+
+// RefreshCert：按当前开关与本机的局域网地址核对证书，必要时用同一把密钥重签（SAN 变了 / 证书快到期）。
+// 公钥不变，所以已经配对、固定了公钥的手机不受影响；只是新地址能继续被证书覆盖。
+// 宿主在开机 / 唤醒 / 网络切换时调用它（main.go），不必重启服务。
+func (s *Service) RefreshCert() error {
+	_, err := s.certs.load(s.certSANs())
+	if err != nil {
+		log.Printf("[mobilecp] tls: %v", err)
+	}
+	return err
+}
+
+// TLSPin：配对载荷里的 TLS 固定值 = 当前证书公钥（SPKI）的 SHA-256，小写 hex（64 字符）。
+// 公钥不变就一直是这个值（重签证书、换 SAN 都不变）；恢复公钥不涉及任何秘密，可以显示。
+func (s *Service) TLSPin() string { return s.certs.pin() }
+
+// CertPEM：当前的自签证书（只有公钥证书，没有私钥）。给 GET /cert.pem 与设置页 / 用户安装用。
+func (s *Service) CertPEM() []byte { return s.certs.certBytes() }
+
+// PreferredHost：配对链接里手机该连的地址：本机非回环 IPv4 里第一个；没有就退回回环。
+func (s *Service) PreferredHost() string {
+	if s.Enabled() {
+		if ips := s.lan(); len(ips) > 0 {
+			return ips[0]
+		}
+	}
+	return Loopback
 }
 
 func sameHost(a net.Addr, host string) bool {
@@ -292,9 +357,10 @@ func (s *Service) Port() int {
 	return s.port
 }
 
-// serve：同一个 HTTP 服务上两种请求——
-//   - 普通的 GET：就是 PWA 本身（只是界面，没有口令；见 pwa.go）；
+// serve：同一个 HTTPS 服务上两种请求——
+//   - 普通的 GET：就是 PWA 本身与 /cert.pem（只是界面与公共证书，没有口令；见 pwa.go）；
 //   - WebSocket 升级：每个连接都要认证——要么是配对（唯一允许在认证前调用的方法），要么带设备 token。
+// 明文 HTTP 到不了这里：监听上就是 TLS（见 bind）。
 func (s *Service) serve(w http.ResponseWriter, r *http.Request) {
 	if !isUpgrade(r) {
 		s.servePWA(w, r)
@@ -400,19 +466,21 @@ func (s *Service) hostsHeaderOK(r *http.Request) bool {
 	return net.ParseIP(host) != nil
 }
 
-// ownOrigin：这个请求自己的来源，「http://」+ 已经过了 hostsHeaderOK 的 Host（原样，含端口）。
-// 控制服务只有明文 HTTP（同局域网的手机直接打开，证书 / 加密不在这一版里），所以协议固定 http。
+// ownOrigin：这个请求自己的来源，「https://」+ 已经过了 hostsHeaderOK 的 Host（原样，含端口）。
+// 控制服务只说 TLS（回环与局域网都一样，见 tls.go），所以协议固定 https：浏览器从本服务的页面
+// 发起的 WebSocket 带的就是 https 来源（拨号时也可能写成 wss://），http / ws 来源一律不是同源。
 func (s *Service) ownOrigin(r *http.Request) (string, bool) {
 	if !s.hostsHeaderOK(r) || r.Host == "" {
 		return "", false
 	}
-	return "http://" + r.Host, true
+	return "https://" + r.Host, true
 }
 
 // originAllowed：Origin 必须与控制服务自己的来源完全相同（协议 + 主机名 + 端口）：
-//   - https://…、别的端口 / 主机、"null"（沙箱 / file: 页面的 Origin）、带路径的都算不同来源；
-//   - 主机名大小写不敏感、省略默认端口（http://192.168.1.20），WebSocket 拨号时浏览器也可能
-//     把 http 来源写成 ws://，这两种也按同源处理。
+//   - 控制服务自己的来源是 https；http://… / ws://…（同一个主机与端口也不行）、别的端口 / 主机、
+//     "null"（沙箱 / file: 页面的 Origin）、带路径 / 用户信息的都算不同来源；
+//   - 主机名大小写不敏感、省略默认端口（https://192.168.1.20 = 443）；WebSocket 拨号时浏览器也可能
+//     把 https 来源写成 wss://，这两种按同源处理。
 //
 // 随机网站即便偷到了设备 token，发过来的 Origin 也是它自己的域名，在这里被挡。
 func originAllowed(origin, own string) bool {
@@ -425,7 +493,7 @@ func originAllowed(origin, own string) bool {
 		return false
 	}
 	os, ns := strings.ToLower(o.Scheme), strings.ToLower(n.Scheme)
-	if os != ns && !(ns == "http" && os == "ws") {
+	if os != ns && !(ns == "https" && os == "wss") {
 		return false
 	}
 	return sameHostPort(o, n)
@@ -489,7 +557,8 @@ func (s *Service) closeDevice(id string) {
 
 // ---- 设置页 ----
 
-// PairingLink：生成配对链接（5 分钟、一次性）。返回的 URL 与 JSON 都是口令：
+// PairingLink：生成配对链接（5 分钟、一次性）。返回的 URL 与 JSON 都是口令（其中的 TLS 固定值是
+// 公钥的指纹，不是秘密）：
 // 只交给设置页显示 / 编码成二维码，不写日志、不进诊断、不推送给订阅者。
 // 开关关着 / 没在监听时回 FORBIDDEN / UNAVAILABLE；成功或重新生成后推一次 changed()
 // （状态里只有 pairingOpen / pairingSecs，没有链接本身）。
@@ -501,8 +570,16 @@ func (s *Service) PairingLink() (url, payload string, expiresIn time.Duration, e
 	if port == 0 || s.Addr() == "" {
 		return "", "", 0, errCode(CodeUnavailable, "mobile control service is not running")
 	}
+	pin := s.TLSPin()
+	if pin == "" {
+		// 没有证书就没有可以固定的公钥：宁可报错，也不发一条「只能明文连」的配对链接
+		return "", "", 0, errCode(CodeUnavailable, "mobile control TLS is not ready")
+	}
 	secret, exp := s.pairing.start(s.now)
-	p := PairPayload{Version: PairPayloadVersion, Host: s.preferredHost(), Port: port, Secret: secret, Hostname: Hostname()}
+	p := PairPayload{
+		Version: PairPayloadVersion, Host: s.PreferredHost(), Port: port,
+		Secret: secret, Hostname: Hostname(), TLS: &TLSInfo{SPKISHA256: pin},
+	}
 	payload = EncodePairPayload(p)
 	u := "nomi-phone://pair#" + payload
 	s.changed()
@@ -543,6 +620,11 @@ type State struct {
 	PairingOpen  bool     `json:"pairingOpen"` // 有进行中的配对链接
 	PairingSecs  int64    `json:"pairingSecs"` // 还剩几秒
 	Devices      []Device `json:"devices"`
+	// TLSPin：控制服务证书公钥的固定值（SPKI 的 SHA-256 hex）。公共信息，配对链接里也是它；
+	// 设置页用它说明「手机第一次访问要吃一次本地证书」，原生外壳用它校验。
+	TLSPin string `json:"tlsPin"`
+	// CertURL：下载自签证书的地址（https://<配对用的地址>:<端口>/cert.pem），只在监听时才有。
+	CertURL string `json:"certUrl,omitempty"`
 }
 
 func (s *Service) State() State {
@@ -553,11 +635,17 @@ func (s *Service) State() State {
 	}
 	s.mu.Unlock()
 	left := s.pairing.active(s.now())
-	st := State{Enabled: enabled, Listening: addr != "", Address: addr, PairingOpen: left > 0, PairingSecs: int64(left.Seconds()), Devices: s.devices.list()}
+	st := State{
+		Enabled: enabled, Listening: addr != "", Address: addr,
+		PairingOpen: left > 0, PairingSecs: int64(left.Seconds()), Devices: s.devices.list(),
+		TLSPin: s.certs.pin(),
+	}
 	if enabled {
 		st.LANAddresses = s.lan()
 	}
-	_ = port
+	if addr != "" && port > 0 {
+		st.CertURL = "https://" + net.JoinHostPort(s.PreferredHost(), strconv.Itoa(port)) + "/cert.pem"
+	}
 	return st
 }
 
@@ -570,17 +658,11 @@ func (s *Service) hello(dev Device) Hello {
 		DeviceName:   dev.Name,
 		Hostname:     Hostname(),
 		Reachability: "lan",
-		Methods:      methodPlan(),
+		// TLS：这一版只走局域网 + 固定公钥；原生外壳在第一次握手后也该核对 hello.tlsPin 与配对链接里的一致
+		TLS:       TLSInfo{SPKISHA256: s.TLSPin()},
+		Methods:   methodPlan(),
 		Capabilities: []string{"devices.list", "devices.revoke"},
 	}
-}
-
-// preferredHost：配对链接里让手机连的地址：本机非回环 IPv4 里第一个；没有就退回回环。
-func (s *Service) preferredHost() string {
-	if ips := s.lan(); len(ips) > 0 {
-		return ips[0]
-	}
-	return Loopback
 }
 
 // LANAddresses：本机的局域网 IPv4（回环与链路本地除外），最常见的局域网网卡排前面。
