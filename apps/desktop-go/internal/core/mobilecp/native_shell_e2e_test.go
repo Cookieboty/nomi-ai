@@ -15,7 +15,7 @@ import (
 
 // 原生外壳的桥（apps/mobile/shared/native-bridge.js）+ 真实的 PWA 客户端 + 真实的控制服务与中继：
 // 连接信息只在「钥匙串」里，直连按证书固定值校验，固定值不对时外壳不拨号。外壳一侧在 Node 里模拟
-// （真机上的 Swift / Kotlin 没有在这里跑过，见 apps/mobile/README.md）。
+// （真机上的 Swift / Kotlin 没有在这里跑过，见 docs/features/mobile-control-acceptance-gaps.md）。
 func TestNativeShellBridgeEndToEnd(t *testing.T) {
 	node := nodeWithWebSocket(t)
 	shortRelayBackoff(t)

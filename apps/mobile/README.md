@@ -60,4 +60,4 @@ cd apps/desktop-go && go test ./internal/core/mobilecp -run TestNativeShellBridg
 
 这个仓库的开发环境里没有 Xcode / Swift、JDK / Android SDK / Gradle，也没有真机：Swift 与 Kotlin 代码**没有编译过、
 没有在设备上跑过**。已经自动验证的是桥本身、打包脚本，以及「桥 + PWA 客户端 + 真实控制服务与中继」在 Node 里
-模拟外壳的端到端。各项缺口与验收步骤会汇总到桌面验收缺口说明里。
+模拟外壳的端到端。完整清单与验收步骤见 [`docs/features/mobile-control-acceptance-gaps.md`](../../docs/features/mobile-control-acceptance-gaps.md)。

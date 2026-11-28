@@ -213,4 +213,4 @@ mDNS 发现、隧道、中继、推送通知都不在阶段 1。手机只用配�
 
 桥只接受主框架、外壳自己来源（iOS `nomi-app://localhost`，Android `https://appassets.androidplatform.net`）的消息；Android 用 `addWebMessageListener` / `addDocumentStartJavaScript` 按来源限制，不用对任意来源可见的 `addJavascriptInterface`。WebView 不导航到外壳来源之外。
 
-测试：`apps/mobile/shared/native-bridge.test.mjs`、`apps/mobile/scripts/bundle-web.test.mjs`（`node --test`）；`TestNativeShellBridgeEndToEnd`（`native_shell_e2e_test.go`）在 Node 里模拟外壳一侧（钥匙串是一个 Map，带 pin 的拨号先自己拨 TLS 比对 SPKI），跑真实的 `protocol.js` + 桥，连真实的控制服务与中继：配对 → 直连 → 重启后从钥匙串读回、经中继连回 → 凭据不在 localStorage → 固定值不对时外壳不拨号。Swift / Kotlin 代码本身没有在这个环境里编译或上真机（没有 Xcode / Android SDK / 签名），见验收缺口说明。
+测试：`apps/mobile/shared/native-bridge.test.mjs`、`apps/mobile/scripts/bundle-web.test.mjs`（`node --test`）；`TestNativeShellBridgeEndToEnd`（`native_shell_e2e_test.go`）在 Node 里模拟外壳一侧（钥匙串是一个 Map，带 pin 的拨号先自己拨 TLS 比对 SPKI），跑真实的 `protocol.js` + 桥，连真实的控制服务与中继：配对 → 直连 → 重启后从钥匙串读回、经中继连回 → 凭据不在 localStorage → 固定值不对时外壳不拨号。Swift / Kotlin 代码本身没有在这个环境里编译或上真机（没有 Xcode / Android SDK / 签名），见[验收缺口](../features/mobile-control-acceptance-gaps.md)。
