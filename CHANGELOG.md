@@ -5,6 +5,10 @@ All notable changes to Nomi. Generated from [changesets](.changeset/) by
 
 ## Unreleased
 
+### Features
+
+- **mobilecp:** 设置页可开关「允许手机连接」、显示配对二维码/链接并撤销已配对设备（默认关闭）。 (`@nomi-ai/contract` patch, `@nomi-ai/i18n` patch)
+
 ### Maintenance
 
 - **release:** empty changeset after archiving 2.5.4
