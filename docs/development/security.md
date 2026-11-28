@@ -143,6 +143,24 @@ Agents 自带的沙箱（如 Codex 的 Seatbelt）照常生效；这一层只解
   （`internal/gateway/net`），防解析后被重绑定到内网。
 - 网关、契约服务都只监听回环地址，并校验 `Host` 头。
 
+### 手机控制面
+
+`apps/desktop-go/internal/core/mobilecp`（用户说明见 [隐私与安全「手机连接」](../features/privacy-security.md#手机连接可选默认关)，设计见
+[mobile-control-plane.md](../design/mobile-control-plane.md)）。它是**另一个**端口，和上面的 UI 契约 WebSocket 无关；`internal/contract/websocket.go`
+的「回环 + 每窗口一次性 token」不因手机放宽。
+
+- **绑定**：只由 `userData/settings.json` 的 `mobileCp.allowPhone` 决定（缺省或不是布尔值 = 关，`SettingsStore`）。关：听 `127.0.0.1`（本机仍可用已有设备 token；`pair` 回 `FORBIDDEN`）；开：听 `0.0.0.0`（tcp4，不额外覆盖 IPv6），改开关不用重启，`SetAllowPhone` 立即重新绑定。
+  不存在「不听回环只听局域网又不认证」或「URL 当密码」的形态。
+- **认证**：升级前挡掉没有子协议 `mobilecp.v1`、带非空浏览器 `Origin`（`403`）或 token 不对的连接；`Host` 头也要校验。唯一允许认证前调用的是 `pair`，
+  它只认一次性配对密钥（`pairing.go`：16 字节随机、`PairingTTL` 5 分钟、内存里只存 SHA-256、用掉即作废，重新生成让旧的失效）；
+  之后每次连接都带设备 token（`devices.authenticate`）。**Origin 空白名单**：以后加证明它是自家 PWA 的页面时，允许列表只能是控制服务自己的来源，
+  **不能是 `*`**；现在的 `OriginPatterns: ["*"]` 只因为前面已经把带 `Origin` 的请求全拒了。
+- **落盘**：设备元信息（id、名称、创建 / 最后出现时间）加 token 与配对密钥的 SHA-256 指纹，在 `userData/mobile-control/devices.json`（0600，没有明文）；
+  token 明文只在 go-keyring 的 `hostports.GoProductName` 服务下，按设备 id 一条（`mobile-control-device:<id>`），认证时两处都比对。钥匙串写不进去就不发凭据，
+  不降级成明文；撤销设备删钥匙串条目与元信息。
+- **权限**：电脑仍是会话的真相源（`SessionSource`）：手机只经受限的 RPC 看 / 发 / 停下会话、审批确认，拿不到供应商 API Key、CLI 令牌或任意文件系统访问。
+- 第一阶段仅局域网：没有中转、推送或公网隧道（ngrok 等）。
+
 ## 密钥与隐私
 
 - API Key 等机密：系统钥匙串里存一把主密钥，磁盘上存加密后的 `enc:` 值（`internal/core/security/secretbox.go`）；钥匙串不可用时失败关闭，不落明文。
