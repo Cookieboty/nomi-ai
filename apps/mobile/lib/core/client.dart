@@ -1,0 +1,440 @@
+// NomiClient: the phone side of mobilecp.v1 (pure Dart; the UI only reads state and calls methods).
+//
+// One link at a time. Direct and relay look the same above the transport: the desktop keeps one
+// subscription per connection, so the open session is subscribed on the same link that serves the
+// list (over the relay there is only one connection per mailbox anyway).
+//
+// connect(): saved address (TLS-pinned) → mDNS candidates with the same pin → the user's own relay.
+// After a drop it retries with backoff (1 s doubling to 30 s, with jitter); resume() retries now.
+// UNAUTHORIZED on connect means this phone was revoked on the computer: credentials are wiped.
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math';
+
+import 'discovery.dart';
+import 'errors.dart';
+import 'models.dart';
+import 'rpc.dart';
+import 'session_stream.dart';
+import 'signal.dart';
+import 'store.dart';
+import 'transport.dart';
+
+enum Phase { loading, unpaired, connecting, online, offline }
+
+class NomiClient {
+  NomiClient({
+    required this.secrets,
+    required this.cache,
+    Dialer? dialer,
+    DiscoverFn? discover,
+    this.deviceName = 'Phone',
+    Random? random,
+    this.timeout = const Duration(seconds: 12),
+  })  : dialer = dialer ?? const IoDialer(),
+        discover = discover ?? mdnsDiscover,
+        _random = random ?? Random();
+
+  final SecretStore secrets;
+  final Cache cache;
+  final Dialer dialer;
+  final DiscoverFn discover;
+  final String deviceName;
+  final Duration timeout;
+  final Random _random;
+
+  final changed = Signal();
+
+  Phase phase = Phase.loading;
+  ConnInfo? conn;
+
+  /// 'direct' | 'relay' while online.
+  String route = '';
+
+  /// hello.reachability: lan | tunnel | loopback | relay.
+  String reachability = '';
+  String lastError = '';
+
+  /// Why we are unpaired: '' | 'revoked' | 'forgotten'.
+  String unpairedReason = '';
+  DateTime? nextRetry;
+  List<SessionSummary> sessions = [];
+  List<DeviceInfo> devices = [];
+  bool sessionsFromCache = false;
+  SessionStream? open;
+
+  Rpc? _rpc;
+  StreamSubscription<RpcEvent>? _events;
+  Timer? _retry;
+  int _attempt = 0;
+  Future<void>? _connecting;
+  bool _disposed = false;
+
+  Duration backoff(int attempt) {
+    final base = min(30, 1 << min(attempt, 5));
+    final jitter = _random.nextDouble() * 0.3 * base;
+    return Duration(milliseconds: ((base + jitter) * 1000).round());
+  }
+
+  // ---- lifecycle ----
+
+  Future<void> start() async {
+    final raw = await secrets.read(storageKey);
+    ConnInfo? c;
+    if (raw != null) {
+      try {
+        final j = jsonDecode(raw);
+        c = ConnInfo.fromJson(j is Map ? j['conn'] : null);
+      } on FormatException {
+        c = null;
+      }
+    }
+    conn = c;
+    sessions = await cache.loadSessions();
+    sessionsFromCache = sessions.isNotEmpty;
+    phase = c == null ? Phase.unpaired : Phase.connecting;
+    changed.notify();
+    if (c != null) await connect();
+  }
+
+  /// App came back to the foreground / network changed: try again right away.
+  void resume() {
+    if (conn == null || phase == Phase.online || _connecting != null) return;
+    _retry?.cancel();
+    connect();
+  }
+
+  Future<void> dispose() async {
+    _disposed = true;
+    _retry?.cancel();
+    await _drop();
+  }
+
+  Future<void> _save() async {
+    final c = conn;
+    if (c == null) {
+      await secrets.delete(storageKey);
+    } else {
+      await secrets.write(storageKey, jsonEncode({'v': 1, 'conn': c.toJson()}));
+    }
+  }
+
+  // ---- pairing ----
+
+  /// Completes pairing with a nomi-phone://pair link, then connects.
+  Future<void> pair(PairLink link) async {
+    if (link.tlsPin.isEmpty) {
+      throw RpcError('BAD_PAIR_LINK', 'this link has no certificate fingerprint; update Nomi on the computer');
+    }
+    final l = await dialer.direct(host: link.host, port: link.port, pin: link.tlsPin);
+    final rpc = Rpc(l, timeout: timeout);
+    try {
+      final res = await rpc.call('pair.complete', {'secret': link.secret, 'name': deviceName});
+      final dev = res['device'];
+      final c = ConnInfo.fromJson({
+        'host': link.host,
+        'port': link.port,
+        'token': res['token'],
+        'tlsPin': link.tlsPin,
+        'deviceId': dev is Map ? dev['id'] : '',
+        'deviceName': dev is Map ? dev['name'] : '',
+        'hostname': link.hostname,
+        'pairedAt': DateTime.now().millisecondsSinceEpoch,
+        'relay': res['relay'],
+      });
+      if (c == null) throw RpcError('INTERNAL', 'the computer did not return a device credential');
+      await _drop();
+      conn = c;
+      unpairedReason = '';
+      await cache.clear();
+      sessions = [];
+      await _save();
+    } finally {
+      await rpc.close();
+    }
+    phase = Phase.connecting;
+    changed.notify();
+    await connect();
+  }
+
+  /// Wipe this phone's credentials and cache (the pairing record on the computer stays).
+  Future<void> forget([String reason = 'forgotten']) async {
+    _retry?.cancel();
+    await _drop();
+    conn = null;
+    await _save();
+    await cache.clear();
+    sessions = [];
+    devices = [];
+    open = null;
+    phase = Phase.unpaired;
+    unpairedReason = reason;
+    route = '';
+    changed.notify();
+  }
+
+  /// Revoke this phone on the computer (devices.revoke on itself), then forget locally.
+  Future<void> revokeSelf() async {
+    final id = conn?.deviceId ?? '';
+    if (id.isNotEmpty && _rpc != null) {
+      await _call('devices.revoke', {'id': id});
+    }
+    await forget('revoked');
+  }
+
+  // ---- connecting ----
+
+  Future<void> connect() {
+    return _connecting ??= _connect().whenComplete(() => _connecting = null);
+  }
+
+  Future<void> _connect() async {
+    final c = conn;
+    if (c == null || _disposed) return;
+    _retry?.cancel();
+    nextRetry = null;
+    phase = Phase.connecting;
+    changed.notify();
+    Object? err;
+    Link? link;
+    // 1) saved address
+    try {
+      link = await dialer.direct(host: c.host, port: c.port, pin: c.tlsPin, token: c.token);
+    } on Object catch (e) {
+      err = e;
+    }
+    // 2) same computer under a new LAN address (pin must match)
+    if (link == null && !_isAuth(err)) {
+      for (final cand in matchCandidates(await discover(), c)) {
+        try {
+          link = await dialer.direct(host: cand.host, port: cand.port, pin: c.tlsPin, token: c.token);
+          conn = c.copyWith(host: cand.host, port: cand.port);
+          await _save();
+          break;
+        } on Object catch (e) {
+          err = e;
+        }
+      }
+    }
+    // 3) the user's own relay
+    final relay = conn?.relay;
+    if (link == null && !_isAuth(err) && relay != null && relay.url.isNotEmpty) {
+      try {
+        link = await dialer.relay(relay: relay, token: c.token);
+      } on Object catch (e) {
+        err = e;
+      }
+    }
+    if (link == null) {
+      if (_isAuth(err)) {
+        await forget('revoked');
+        return;
+      }
+      _offline(err);
+      return;
+    }
+    await _adopt(link);
+  }
+
+  bool _isAuth(Object? e) => e is RpcError && e.code == 'UNAUTHORIZED';
+
+  Future<void> _adopt(Link link) async {
+    await _drop();
+    final rpc = Rpc(link, timeout: timeout);
+    _rpc = rpc;
+    _events = rpc.events.listen(_onEvent);
+    rpc.done.then((_) {
+      if (identical(_rpc, rpc)) _onLinkLost();
+    });
+    try {
+      final hello = await rpc.call('hello');
+      final tls = hello['tls'];
+      final pin = cleanPin(tls is Map ? tls['spkiSha256'] : null);
+      if (link.route == 'direct' && pin.isNotEmpty && pin != conn!.tlsPin) {
+        throw RpcError('PIN_MISMATCH');
+      }
+      reachability = '${hello['reachability'] ?? ''}';
+      route = link.route;
+      _attempt = 0;
+      lastError = '';
+      phase = Phase.online;
+      changed.notify();
+      if (link.route == 'direct') unawaited(_refreshRelayInfo());
+      await Future.wait([refreshSessions(), refreshDevices()]);
+      final s = open;
+      if (s != null) await _resubscribe(s);
+    } on Object catch (e) {
+      if (identical(_rpc, rpc)) {
+        await _drop();
+        if (_isAuth(e)) {
+          await forget('revoked');
+        } else {
+          _offline(e);
+        }
+      }
+    }
+  }
+
+  void _onLinkLost() {
+    _rpc = null;
+    _events?.cancel();
+    _events = null;
+    open?.endLive();
+    if (conn == null || _disposed) return;
+    _offline(RpcError('DISCONNECTED'));
+  }
+
+  void _offline(Object? err) {
+    route = '';
+    phase = Phase.offline;
+    lastError = err is RpcError ? err.code : 'UNREACHABLE';
+    final wait = backoff(_attempt++);
+    nextRetry = DateTime.now().add(wait);
+    _retry?.cancel();
+    _retry = Timer(wait, connect);
+    changed.notify();
+  }
+
+  Future<void> _drop() async {
+    final rpc = _rpc;
+    _rpc = null;
+    await _events?.cancel();
+    _events = null;
+    open?.endLive();
+    if (rpc != null) await rpc.close();
+  }
+
+  Future<Map<String, dynamic>> _call(String method, [Map<String, Object?>? params]) {
+    final rpc = _rpc;
+    if (rpc == null) return Future.error(RpcError('DISCONNECTED'));
+    return rpc.call(method, params);
+  }
+
+  Future<void> _refreshRelayInfo() async {
+    try {
+      final r = await _call('relay.info');
+      final c = conn;
+      if (c == null || c.relay == null) return;
+      if (r['enabled'] == true && r['mailbox'] == c.relay!.mailbox) {
+        conn = c.copyWith(relay: c.relay!.withEndpoint('${r['url'] ?? ''}', '${r['accessSecret'] ?? ''}'));
+      } else {
+        conn = c.copyWith(relay: c.relay!.withEndpoint('', ''));
+      }
+      await _save();
+    } on Object {
+      // older computer / relay off: keep what we had
+    }
+  }
+
+  // ---- lists ----
+
+  Future<void> refreshSessions() async {
+    final r = await _call('sessions.list');
+    sessions = sortSessions((r['sessions'] as List? ?? const [])
+        .map(SessionSummary.fromJson)
+        .whereType<SessionSummary>()
+        .toList());
+    sessionsFromCache = false;
+    unawaited(cache.saveSessions(sessions));
+    changed.notify();
+  }
+
+  Future<void> refreshDevices() async {
+    try {
+      final r = await _call('devices.list');
+      devices = (r['devices'] as List? ?? const []).map(DeviceInfo.fromJson).whereType<DeviceInfo>().toList();
+      changed.notify();
+    } on RpcError {
+      // not essential
+    }
+  }
+
+  static List<SessionSummary> sortSessions(List<SessionSummary> list) {
+    int rank(SessionSummary s) => s.needsYou ? 0 : (s.status == SessionStatus.running ? 1 : 2);
+    return list
+      ..sort((a, b) {
+        final r = rank(a).compareTo(rank(b));
+        return r != 0 ? r : b.updatedAt.compareTo(a.updatedAt);
+      });
+  }
+
+  // ---- one session ----
+
+  /// Open a session: cached transcript first, then history + live subscription when online.
+  Future<SessionStream> openSession(String id) async {
+    final s = SessionStream(id);
+    s.summary = sessions.where((x) => x.id == id).firstOrNull;
+    final cached = await cache.loadTranscript(id);
+    if (cached.isNotEmpty) {
+      s.applyHistory({
+        'events': cached.map((m) => m.toJson()).toList(),
+        'session': s.summary?.toJson(),
+        'approvals': const [],
+        'watermark': 0,
+      });
+    }
+    open = s;
+    if (_rpc != null) await _resubscribe(s);
+    return s;
+  }
+
+  void closeSession(SessionStream s) {
+    if (!identical(open, s)) return;
+    unawaited(cache.saveTranscript(s.id, s.messages.where((m) => !m.pending).toList()));
+    open = null;
+  }
+
+  Future<void> _resubscribe(SessionStream s) async {
+    try {
+      final h = await _call('sessions.history', {'sessionId': s.id});
+      if (!identical(open, s)) return;
+      s.applyHistory(h);
+      s.beginSubscribe();
+      final r = await _call('sessions.subscribe', {'sessionId': s.id, 'after': s.watermark});
+      if (!identical(open, s)) return;
+      s.applySubscribe(r);
+      unawaited(cache.saveTranscript(s.id, s.messages.where((m) => !m.pending).toList()));
+    } on RpcError catch (e) {
+      s.endLive();
+      s.lastError = e.code;
+      s.changed.notify();
+    }
+  }
+
+  void _onEvent(RpcEvent e) {
+    final sid = e.data['sessionId'];
+    final s = open;
+    if (s != null && sid == s.id) s.onEvent(e);
+    if (e.name == 'session.update') {
+      final sum = SessionSummary.fromJson({...e.data, 'id': sid});
+      if (sum != null) {
+        final i = sessions.indexWhere((x) => x.id == sum.id);
+        if (i >= 0) {
+          sessions[i] = sum;
+          sortSessions(sessions);
+          changed.notify();
+        }
+      }
+    }
+  }
+
+  Future<void> send(SessionStream s, String text) async {
+    final t = text.trim();
+    if (t.isEmpty) return;
+    final echo = s.addPending(t);
+    try {
+      await _call('sessions.send', {'sessionId': s.id, 'text': t});
+    } on Object {
+      s.dropPending(echo);
+      rethrow;
+    }
+  }
+
+  Future<void> cancel(SessionStream s) => _call('sessions.cancel', {'sessionId': s.id});
+
+  Future<void> answer(SessionStream s, PendingApproval a, {required bool approve}) async {
+    await _call(approve ? 'sessions.approve' : 'sessions.reject', {'sessionId': s.id, 'approvalId': a.id});
+    s.removeApproval(a.id);
+  }
+}
