@@ -11517,6 +11517,14 @@ type MobileCpCancelPairingOutputRelay struct {
 	LastError       string  `json:"lastError"`
 }
 
+type MobileCpCancelPairingOutputPush struct {
+	Enabled    bool    `json:"enabled"`
+	Url        string  `json:"url"`
+	HasToken   bool    `json:"hasToken"`
+	LastSentAt float64 `json:"lastSentAt"`
+	LastError  string  `json:"lastError"`
+}
+
 type MobileCpCancelPairingOutput struct {
 	Enabled             bool                                           `json:"enabled"`
 	Listening           bool                                           `json:"listening"`
@@ -11530,6 +11538,7 @@ type MobileCpCancelPairingOutput struct {
 	PairingSecs         float64                                        `json:"pairingSecs"`
 	Devices             []MobileCpCancelPairingOutputDevicesItem       `json:"devices"`
 	Relay               MobileCpCancelPairingOutputRelay               `json:"relay"`
+	Push                MobileCpCancelPairingOutputPush                `json:"push"`
 }
 
 type MobileCpPairingLinkOutput struct {
@@ -11568,6 +11577,14 @@ type MobileCpRevokeDeviceOutputRelay struct {
 	LastError       string  `json:"lastError"`
 }
 
+type MobileCpRevokeDeviceOutputPush struct {
+	Enabled    bool    `json:"enabled"`
+	Url        string  `json:"url"`
+	HasToken   bool    `json:"hasToken"`
+	LastSentAt float64 `json:"lastSentAt"`
+	LastError  string  `json:"lastError"`
+}
+
 type MobileCpRevokeDeviceOutput struct {
 	Enabled             bool                                          `json:"enabled"`
 	Listening           bool                                          `json:"listening"`
@@ -11581,6 +11598,7 @@ type MobileCpRevokeDeviceOutput struct {
 	PairingSecs         float64                                       `json:"pairingSecs"`
 	Devices             []MobileCpRevokeDeviceOutputDevicesItem       `json:"devices"`
 	Relay               MobileCpRevokeDeviceOutputRelay               `json:"relay"`
+	Push                MobileCpRevokeDeviceOutputPush                `json:"push"`
 }
 
 type MobileCpSetAdvertisedHostInput struct {
@@ -11613,6 +11631,14 @@ type MobileCpSetAdvertisedHostOutputRelay struct {
 	LastError       string  `json:"lastError"`
 }
 
+type MobileCpSetAdvertisedHostOutputPush struct {
+	Enabled    bool    `json:"enabled"`
+	Url        string  `json:"url"`
+	HasToken   bool    `json:"hasToken"`
+	LastSentAt float64 `json:"lastSentAt"`
+	LastError  string  `json:"lastError"`
+}
+
 type MobileCpSetAdvertisedHostOutput struct {
 	Enabled             bool                                               `json:"enabled"`
 	Listening           bool                                               `json:"listening"`
@@ -11626,6 +11652,7 @@ type MobileCpSetAdvertisedHostOutput struct {
 	PairingSecs         float64                                            `json:"pairingSecs"`
 	Devices             []MobileCpSetAdvertisedHostOutputDevicesItem       `json:"devices"`
 	Relay               MobileCpSetAdvertisedHostOutputRelay               `json:"relay"`
+	Push                MobileCpSetAdvertisedHostOutputPush                `json:"push"`
 }
 
 type MobileCpSetAllowPhoneInput struct {
@@ -11658,6 +11685,14 @@ type MobileCpSetAllowPhoneOutputRelay struct {
 	LastError       string  `json:"lastError"`
 }
 
+type MobileCpSetAllowPhoneOutputPush struct {
+	Enabled    bool    `json:"enabled"`
+	Url        string  `json:"url"`
+	HasToken   bool    `json:"hasToken"`
+	LastSentAt float64 `json:"lastSentAt"`
+	LastError  string  `json:"lastError"`
+}
+
 type MobileCpSetAllowPhoneOutput struct {
 	Enabled             bool                                           `json:"enabled"`
 	Listening           bool                                           `json:"listening"`
@@ -11671,6 +11706,7 @@ type MobileCpSetAllowPhoneOutput struct {
 	PairingSecs         float64                                        `json:"pairingSecs"`
 	Devices             []MobileCpSetAllowPhoneOutputDevicesItem       `json:"devices"`
 	Relay               MobileCpSetAllowPhoneOutputRelay               `json:"relay"`
+	Push                MobileCpSetAllowPhoneOutputPush                `json:"push"`
 }
 
 type MobileCpSetDiscoverableInput struct {
@@ -11703,6 +11739,14 @@ type MobileCpSetDiscoverableOutputRelay struct {
 	LastError       string  `json:"lastError"`
 }
 
+type MobileCpSetDiscoverableOutputPush struct {
+	Enabled    bool    `json:"enabled"`
+	Url        string  `json:"url"`
+	HasToken   bool    `json:"hasToken"`
+	LastSentAt float64 `json:"lastSentAt"`
+	LastError  string  `json:"lastError"`
+}
+
 type MobileCpSetDiscoverableOutput struct {
 	Enabled             bool                                             `json:"enabled"`
 	Listening           bool                                             `json:"listening"`
@@ -11716,6 +11760,63 @@ type MobileCpSetDiscoverableOutput struct {
 	PairingSecs         float64                                          `json:"pairingSecs"`
 	Devices             []MobileCpSetDiscoverableOutputDevicesItem       `json:"devices"`
 	Relay               MobileCpSetDiscoverableOutputRelay               `json:"relay"`
+	Push                MobileCpSetDiscoverableOutputPush                `json:"push"`
+}
+
+type MobileCpSetPushInput struct {
+	Enabled bool    `json:"enabled"`
+	Url     string  `json:"url"`
+	Token   *string `json:"token,omitempty"`
+}
+
+// MobileCpSetPushOutputPairingReachability 枚举：lan | tunnel | loopback
+type MobileCpSetPushOutputPairingReachability = string
+
+const (
+	MobileCpSetPushOutputPairingReachabilityLan      MobileCpSetPushOutputPairingReachability = "lan"
+	MobileCpSetPushOutputPairingReachabilityTunnel   MobileCpSetPushOutputPairingReachability = "tunnel"
+	MobileCpSetPushOutputPairingReachabilityLoopback MobileCpSetPushOutputPairingReachability = "loopback"
+)
+
+type MobileCpSetPushOutputDevicesItem struct {
+	Id           string  `json:"id"`
+	Name         string  `json:"name"`
+	CreatedAt    float64 `json:"createdAt"`
+	LastSeenAt   float64 `json:"lastSeenAt"`
+	RelayMailbox *string `json:"relayMailbox,omitempty"`
+}
+
+type MobileCpSetPushOutputRelay struct {
+	Enabled         bool    `json:"enabled"`
+	Url             string  `json:"url"`
+	HasAccessSecret bool    `json:"hasAccessSecret"`
+	Workers         float64 `json:"workers"`
+	Online          float64 `json:"online"`
+	LastError       string  `json:"lastError"`
+}
+
+type MobileCpSetPushOutputPush struct {
+	Enabled    bool    `json:"enabled"`
+	Url        string  `json:"url"`
+	HasToken   bool    `json:"hasToken"`
+	LastSentAt float64 `json:"lastSentAt"`
+	LastError  string  `json:"lastError"`
+}
+
+type MobileCpSetPushOutput struct {
+	Enabled             bool                                     `json:"enabled"`
+	Listening           bool                                     `json:"listening"`
+	Address             string                                   `json:"address"`
+	LanAddresses        []string                                 `json:"lanAddresses"`
+	AdvertisedHost      string                                   `json:"advertisedHost"`
+	Discoverable        bool                                     `json:"discoverable"`
+	PairingHost         string                                   `json:"pairingHost"`
+	PairingReachability MobileCpSetPushOutputPairingReachability `json:"pairingReachability"`
+	PairingOpen         bool                                     `json:"pairingOpen"`
+	PairingSecs         float64                                  `json:"pairingSecs"`
+	Devices             []MobileCpSetPushOutputDevicesItem       `json:"devices"`
+	Relay               MobileCpSetPushOutputRelay               `json:"relay"`
+	Push                MobileCpSetPushOutputPush                `json:"push"`
 }
 
 type MobileCpSetRelayInput struct {
@@ -11750,6 +11851,14 @@ type MobileCpSetRelayOutputRelay struct {
 	LastError       string  `json:"lastError"`
 }
 
+type MobileCpSetRelayOutputPush struct {
+	Enabled    bool    `json:"enabled"`
+	Url        string  `json:"url"`
+	HasToken   bool    `json:"hasToken"`
+	LastSentAt float64 `json:"lastSentAt"`
+	LastError  string  `json:"lastError"`
+}
+
 type MobileCpSetRelayOutput struct {
 	Enabled             bool                                      `json:"enabled"`
 	Listening           bool                                      `json:"listening"`
@@ -11763,6 +11872,7 @@ type MobileCpSetRelayOutput struct {
 	PairingSecs         float64                                   `json:"pairingSecs"`
 	Devices             []MobileCpSetRelayOutputDevicesItem       `json:"devices"`
 	Relay               MobileCpSetRelayOutputRelay               `json:"relay"`
+	Push                MobileCpSetRelayOutputPush                `json:"push"`
 }
 
 // MobileCpStateOutputPairingReachability 枚举：lan | tunnel | loopback
@@ -11791,6 +11901,14 @@ type MobileCpStateOutputRelay struct {
 	LastError       string  `json:"lastError"`
 }
 
+type MobileCpStateOutputPush struct {
+	Enabled    bool    `json:"enabled"`
+	Url        string  `json:"url"`
+	HasToken   bool    `json:"hasToken"`
+	LastSentAt float64 `json:"lastSentAt"`
+	LastError  string  `json:"lastError"`
+}
+
 type MobileCpStateOutput struct {
 	Enabled             bool                                   `json:"enabled"`
 	Listening           bool                                   `json:"listening"`
@@ -11804,6 +11922,57 @@ type MobileCpStateOutput struct {
 	PairingSecs         float64                                `json:"pairingSecs"`
 	Devices             []MobileCpStateOutputDevicesItem       `json:"devices"`
 	Relay               MobileCpStateOutputRelay               `json:"relay"`
+	Push                MobileCpStateOutputPush                `json:"push"`
+}
+
+// MobileCpTestPushOutputPairingReachability 枚举：lan | tunnel | loopback
+type MobileCpTestPushOutputPairingReachability = string
+
+const (
+	MobileCpTestPushOutputPairingReachabilityLan      MobileCpTestPushOutputPairingReachability = "lan"
+	MobileCpTestPushOutputPairingReachabilityTunnel   MobileCpTestPushOutputPairingReachability = "tunnel"
+	MobileCpTestPushOutputPairingReachabilityLoopback MobileCpTestPushOutputPairingReachability = "loopback"
+)
+
+type MobileCpTestPushOutputDevicesItem struct {
+	Id           string  `json:"id"`
+	Name         string  `json:"name"`
+	CreatedAt    float64 `json:"createdAt"`
+	LastSeenAt   float64 `json:"lastSeenAt"`
+	RelayMailbox *string `json:"relayMailbox,omitempty"`
+}
+
+type MobileCpTestPushOutputRelay struct {
+	Enabled         bool    `json:"enabled"`
+	Url             string  `json:"url"`
+	HasAccessSecret bool    `json:"hasAccessSecret"`
+	Workers         float64 `json:"workers"`
+	Online          float64 `json:"online"`
+	LastError       string  `json:"lastError"`
+}
+
+type MobileCpTestPushOutputPush struct {
+	Enabled    bool    `json:"enabled"`
+	Url        string  `json:"url"`
+	HasToken   bool    `json:"hasToken"`
+	LastSentAt float64 `json:"lastSentAt"`
+	LastError  string  `json:"lastError"`
+}
+
+type MobileCpTestPushOutput struct {
+	Enabled             bool                                      `json:"enabled"`
+	Listening           bool                                      `json:"listening"`
+	Address             string                                    `json:"address"`
+	LanAddresses        []string                                  `json:"lanAddresses"`
+	AdvertisedHost      string                                    `json:"advertisedHost"`
+	Discoverable        bool                                      `json:"discoverable"`
+	PairingHost         string                                    `json:"pairingHost"`
+	PairingReachability MobileCpTestPushOutputPairingReachability `json:"pairingReachability"`
+	PairingOpen         bool                                      `json:"pairingOpen"`
+	PairingSecs         float64                                   `json:"pairingSecs"`
+	Devices             []MobileCpTestPushOutputDevicesItem       `json:"devices"`
+	Relay               MobileCpTestPushOutputRelay               `json:"relay"`
+	Push                MobileCpTestPushOutputPush                `json:"push"`
 }
 
 // NavTakePendingOutputEvent 枚举：providers.openPanel | nav.desktopPanelRequested | nav.scheduleRequested | nav.voiceSettingsRequested
@@ -15962,6 +16131,14 @@ type EventMobileCpChangedRelay struct {
 	LastError       string  `json:"lastError"`
 }
 
+type EventMobileCpChangedPush struct {
+	Enabled    bool    `json:"enabled"`
+	Url        string  `json:"url"`
+	HasToken   bool    `json:"hasToken"`
+	LastSentAt float64 `json:"lastSentAt"`
+	LastError  string  `json:"lastError"`
+}
+
 type EventMobileCpChanged struct {
 	Enabled             bool                                    `json:"enabled"`
 	Listening           bool                                    `json:"listening"`
@@ -15975,6 +16152,7 @@ type EventMobileCpChanged struct {
 	PairingSecs         float64                                 `json:"pairingSecs"`
 	Devices             []EventMobileCpChangedDevicesItem       `json:"devices"`
 	Relay               EventMobileCpChangedRelay               `json:"relay"`
+	Push                EventMobileCpChangedPush                `json:"push"`
 }
 
 // EventNavOpenItemRequestedTarget 枚举：task | tab | nomi
@@ -17800,6 +17978,10 @@ type MobileCpSetAllowPhoneOutputT = MobileCpSetAllowPhoneOutput
 type MobileCpSetDiscoverableInputT = MobileCpSetDiscoverableInput
 type MobileCpSetDiscoverableOutputT = MobileCpSetDiscoverableOutput
 
+// MobileCpSetPushInputT 是 mobileCp.setPush 的入参
+type MobileCpSetPushInputT = MobileCpSetPushInput
+type MobileCpSetPushOutputT = MobileCpSetPushOutput
+
 // MobileCpSetRelayInputT 是 mobileCp.setRelay 的入参
 type MobileCpSetRelayInputT = MobileCpSetRelayInput
 type MobileCpSetRelayOutputT = MobileCpSetRelayOutput
@@ -17807,6 +17989,10 @@ type MobileCpSetRelayOutputT = MobileCpSetRelayOutput
 // MobileCpStateInputT 是 mobileCp.state 的入参
 type MobileCpStateInputT = any
 type MobileCpStateOutputT = MobileCpStateOutput
+
+// MobileCpTestPushInputT 是 mobileCp.testPush 的入参
+type MobileCpTestPushInputT = any
+type MobileCpTestPushOutputT = MobileCpTestPushOutput
 
 // NavOpenVoiceSettingsInputT 是 nav.openVoiceSettings 的入参
 type NavOpenVoiceSettingsInputT = any

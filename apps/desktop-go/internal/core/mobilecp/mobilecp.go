@@ -47,6 +47,8 @@ type Settings struct {
 	Discoverable bool `json:"discoverable"`
 	// Relay：可选中继（默认关，见 relayconfig.go）
 	Relay RelaySettings `json:"relay"`
+	// Push：可选的推送提醒（默认关，只发到用户自己的 ntfy，见 push.go）
+	Push PushSettings `json:"push"`
 }
 
 // SettingsStore：userData/settings.json 的一个分区（`mobileCp`），与其他设置共用同一个文件；
@@ -79,6 +81,7 @@ func (s *SettingsStore) Load() Settings {
 		out.Discoverable = v
 	}
 	out.Relay = loadRelaySettings(top)
+	out.Push = loadPushSettings(top)
 	return out
 }
 

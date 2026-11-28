@@ -61,6 +61,8 @@ interface Handlers {
   advertised?: (host: string) => unknown;
   discoverable?: (on: boolean) => unknown;
   relay?: (input: { enabled: boolean; url: string; accessSecret?: string }) => unknown;
+  push?: (input: { enabled: boolean; url: string; token?: string }) => unknown;
+  testPush?: () => unknown;
 }
 
 function mount(h: Handlers) {
@@ -105,9 +107,26 @@ function mount(h: Handlers) {
             },
           },
     ),
+    setPush: vi.fn(async (input: { enabled: boolean; url: string; token?: string }) =>
+      h.push
+        ? h.push(input)
+        : {
+            ...on,
+            push: {
+              enabled: input.enabled,
+              url: input.url,
+              hasToken: !!input.token,
+              lastSentAt: 0,
+              lastError: '',
+            },
+          },
+    ),
+    testPush: vi.fn(async () => (h.testPush ? h.testPush() : on)),
   };
   const fake = installFakeApi({
     'mobileCp.setRelay': api.setRelay,
+    'mobileCp.setPush': api.setPush,
+    'mobileCp.testPush': api.testPush,
     'mobileCp.state': api.state,
     'mobileCp.setAllowPhone': api.setAllowPhone,
     'mobileCp.setAdvertisedHost': api.setAdvertisedHost,
@@ -554,5 +573,88 @@ describe('MobileCpSettings：没有桥', () => {
       const sw = await r.findByTestId('mobile-relay-switch');
       expect(sw.getAttribute('aria-checked')).toBe('false');
     });
+  });
+});
+
+describe('MobileCpSettings：推送提醒（可选）', () => {
+  const pushOff = { enabled: false, url: '', hasToken: false, lastSentAt: 0, lastError: '' };
+
+  it('允许手机连接关着时不显示；开着时默认关', async () => {
+    const a = mount({ state: off });
+    await waitFor(() => expect(switchOf(a.r).hasAttribute('disabled')).toBe(false));
+    expect(a.r.queryByTestId('mobile-push-switch')).toBeNull();
+    cleanup();
+    resetFakeApi();
+    const { r } = mount({ state: on }); // 旧内核没有 push：按关处理
+    const sw = await r.findByTestId('mobile-push-switch');
+    expect(sw.getAttribute('aria-checked')).toBe('false');
+    expect(r.getByTestId('mobile-push-status').textContent).toContain('推送已关闭');
+    expect((r.getByTestId('mobile-push-test') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('打开前必须是 https://服务器/主题：不合法只在本地报错、不调内核', async () => {
+    const { api, r } = mount({ state: { ...on, push: pushOff } });
+    const sw = await r.findByTestId('mobile-push-switch');
+    for (const bad of [
+      '',
+      'http://ntfy.example.com/t',
+      'https://ntfy.example.com',
+      'https://ntfy.example.com/a/b',
+    ]) {
+      fireEvent.change(r.getByTestId('mobile-push-url'), { target: { value: bad } });
+      fireEvent.click(sw);
+      await waitFor(() => expect(r.getByTestId('mobile-push-error')).toBeTruthy());
+    }
+    expect(api.setPush).not.toHaveBeenCalled();
+  });
+
+  it('填地址与令牌再打开：调 setPush；令牌只写不读；测试推送显示结果', async () => {
+    let fail = false;
+    const { api, r } = mount({
+      state: { ...on, push: pushOff },
+      testPush: () => {
+        if (fail) throw new Error('push failed: http 401');
+        return {
+          ...on,
+          push: {
+            ...pushOff,
+            enabled: true,
+            url: 'https://ntfy.sh/nomi-x',
+            hasToken: true,
+            lastSentAt: Date.UTC(2026, 0, 2),
+          },
+        };
+      },
+    });
+    const sw = await r.findByTestId('mobile-push-switch');
+    fireEvent.change(r.getByTestId('mobile-push-url'), {
+      target: { value: ' https://ntfy.sh/nomi-x ' },
+    });
+    fireEvent.click(sw);
+    await waitFor(() =>
+      expect(api.setPush).toHaveBeenCalledWith({ enabled: true, url: 'https://ntfy.sh/nomi-x' }),
+    );
+    await waitFor(() => expect(sw.getAttribute('aria-checked')).toBe('true'));
+    const token = r.getByTestId('mobile-push-token') as HTMLInputElement;
+    expect(token.type).toBe('password');
+    fireEvent.change(token, { target: { value: 'tk_secret' } });
+    fireEvent.click(r.getByTestId('mobile-push-save'));
+    await waitFor(() =>
+      expect(api.setPush).toHaveBeenLastCalledWith({
+        enabled: true,
+        url: 'https://ntfy.sh/nomi-x',
+        token: 'tk_secret',
+      }),
+    );
+    await waitFor(() => expect(token.value).toBe(''));
+    expect(r.container.textContent).not.toContain('tk_secret');
+    fireEvent.click(r.getByTestId('mobile-push-test'));
+    await waitFor(() => expect(api.testPush).toHaveBeenCalledTimes(1));
+    await waitFor(() =>
+      expect(r.getByTestId('mobile-push-status').textContent).toContain('最近一次推送成功'),
+    );
+    fail = true;
+    fireEvent.click(r.getByTestId('mobile-push-test'));
+    expect((await r.findByTestId('mobile-push-error')).textContent).toContain('http 401');
   });
 });

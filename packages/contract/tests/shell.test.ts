@@ -168,6 +168,8 @@ describe('shell · 过程表', () => {
       'mobileCp.setAdvertisedHost': 'mutation surfaces=chat|settings',
       'mobileCp.setDiscoverable': 'mutation surfaces=chat|settings',
       'mobileCp.setRelay': 'mutation surfaces=chat|settings',
+      'mobileCp.setPush': 'mutation surfaces=chat|settings',
+      'mobileCp.testPush': 'mutation surfaces=chat|settings',
       'mobileCp.pairingLink': 'mutation surfaces=chat|settings',
       'mobileCp.cancelPairing': 'mutation surfaces=chat|settings',
       'mobileCp.revokeDevice': 'mutation surfaces=chat|settings',
@@ -333,6 +335,7 @@ describe('shell · schema', () => {
         online: 0,
         lastError: '',
       },
+      push: { enabled: false, url: '', hasToken: false, lastSentAt: 0, lastError: '' },
     };
     expect(S.MobileCpState.safeParse(state).success).toBe(true);
     // 用户自己搭的通道：配对地址是一个主机名，可达路径是 tunnel
@@ -378,6 +381,34 @@ describe('shell · schema', () => {
     expect(
       S.MobileCpState.safeParse({ ...state, relay: { ...state.relay, online: 'yes' } }).success,
     ).toBe(false);
+    // 推送提醒：状态里必须有；setPush 打开必须是 https://主机/主题（http:// 只给本机回环）
+    const { push: _push, ...withoutPush } = state;
+    expect(S.MobileCpState.safeParse(withoutPush).success).toBe(false);
+    expect(
+      S.MobileCpState.safeParse({
+        ...state,
+        push: {
+          enabled: true,
+          url: 'https://ntfy.sh/t',
+          hasToken: true,
+          lastSentAt: 1,
+          lastError: 'http 401',
+        },
+      }).success,
+    ).toBe(true);
+    const pushOk = (v: unknown) => S.MobileCpSetPushInput.safeParse(v).success;
+    expect(pushOk({ enabled: true, url: 'https://ntfy.sh/nomi-abc_1' })).toBe(true);
+    expect(pushOk({ enabled: true, url: 'https://ntfy.example.com:8443/t/' })).toBe(true);
+    expect(pushOk({ enabled: true, url: 'http://127.0.0.1:2586/t' })).toBe(true);
+    expect(pushOk({ enabled: false, url: '' })).toBe(true);
+    expect(pushOk({ enabled: true, url: '' })).toBe(false);
+    expect(pushOk({ enabled: true, url: 'http://ntfy.example.com/t' })).toBe(false);
+    expect(pushOk({ enabled: true, url: 'https://ntfy.example.com' })).toBe(false);
+    expect(pushOk({ enabled: true, url: 'https://ntfy.example.com/a/b' })).toBe(false);
+    expect(pushOk({ enabled: true, url: 'https://ntfy.example.com/t?x=1' })).toBe(false);
+    expect(pushOk({ enabled: true, url: 'https://ntfy.sh/t', token: 'tk_1' })).toBe(true);
+    expect(pushOk({ enabled: true, url: 'https://ntfy.sh/t', token: 'bad token' })).toBe(false);
+    expect(pushOk({ url: 'https://ntfy.sh/t' })).toBe(false);
     // setRelay：打开必须是 wss://（ws:// 只给本机回环）；关着可以留着任何地址（内核再校验）
     const relayOk = (v: unknown) => S.MobileCpSetRelayInput.safeParse(v).success;
     expect(relayOk({ enabled: true, url: 'wss://relay.example.com' })).toBe(true);
@@ -558,6 +589,7 @@ describe('shell · 端到端（strict 序列化）', () => {
           online: 0,
           lastError: '',
         },
+        push: { enabled: false, url: '', hasToken: false, lastSentAt: 0, lastError: '' },
       }),
     };
     const mascot = createTestClient(appContract, handlers, {
@@ -654,6 +686,7 @@ describe('shell · 端到端（strict 序列化）', () => {
           online: 0,
           lastError: '',
         },
+        push: { enabled: false, url: '', hasToken: false, lastSentAt: 0, lastError: '' },
       });
       await tick();
       expect(got).toEqual([

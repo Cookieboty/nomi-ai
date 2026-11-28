@@ -17,6 +17,7 @@
  * - 可选的自托管中继（`mobileCp.setRelay`，默认关）：只在开着时显示；打开前地址必须是合法的 wss://
  *   （`isRelayUrl` 先在这里挡一次，内核再校验）；运营方访问口令只写不读（存系统钥匙串，这里只知道
  *   「有没有」），保存后输入框清空。中继只转发端到端加密的密文、不是真相源，电脑仍然要开着。
+ * - 可选的推送提醒（`mobileCp.setPush`，默认关，见 MobileCpPushSection）：只在开着时显示。
  */
 import { isRelayUrl } from '@nomi-ai/contract/app';
 import {
@@ -47,6 +48,7 @@ import {
 } from '../../services/mobileCpClient';
 import { confirmDialog } from '../ConfirmDialog';
 
+import { MobileCpPushSection, PUSH_OFF } from './MobileCpPushSection';
 import styles from './MobileCpSettings.module.css';
 
 /** 链接的固定前缀；口令在分片里 */
@@ -574,6 +576,23 @@ export const MobileCpSettings: React.FC = () => {
           disabled={busy || state === null}
           onSave={async (input) => {
             const next = await mobileCpClient.setRelay(input);
+            setState(next);
+            return next;
+          }}
+        />
+      )}
+
+      {enabled && (
+        <MobileCpPushSection
+          push={state?.push ?? PUSH_OFF}
+          disabled={busy || state === null}
+          onSave={async (input) => {
+            const next = await mobileCpClient.setPush(input);
+            setState(next);
+            return next;
+          }}
+          onTest={async () => {
+            const next = await mobileCpClient.testPush();
             setState(next);
             return next;
           }}

@@ -71,6 +71,8 @@ type Service struct {
 	relay RelaySettings
 	// relaySched：中继的调度表（每台设备一个 worker；由 mu 保护，见 relay.go 的 relays）
 	relaySched *relayScheduler
+	// push：可选的推送提醒（默认关；自己的锁，见 push.go）
+	push *pusher
 
 	mu      sync.Mutex
 	enabled bool
@@ -115,6 +117,7 @@ func New(o Options) *Service {
 	s.enabled = settings.AllowPhone
 	s.advertised = settings.AdvertisedHost
 	s.relay = settings.Relay
+	s.push = newPusher(settings.Push)
 	d.intent = settings.Discoverable
 	d.refreshFn = s.refreshDiscovery
 	return s
@@ -142,6 +145,9 @@ func (s *Service) SourceEvent(toSession string, ev SourceEvent) {
 		return
 	}
 	s.sessions.sourceEvent(toSession, ev)
+	if validSessionID(toSession) {
+		s.pushFromEvent(toSession, ev)
+	}
 }
 
 // Enabled：开关（「允许手机连接」）
@@ -783,6 +789,8 @@ type State struct {
 	CertURL string `json:"certUrl,omitempty"`
 	// Relay：可选的自托管中继（默认关；只转发密文，不是真相源）：设置 + 连接状态
 	Relay RelayState `json:"relay"`
+	// Push：可选的推送提醒（默认关；只发到用户自己的 ntfy，正文不带会话内容）
+	Push PushState `json:"push"`
 }
 
 // RelayState：设置页看到的中继（设置 + 连接状态）。没有访问口令本身、没有 relayKey、没有邮箱名。
@@ -808,6 +816,7 @@ func (s *Service) State() State {
 		PairingOpen: left > 0, PairingSecs: int64(left.Seconds()), Devices: s.devices.list(),
 		TLSPin: s.certs.pin(),
 		Relay:  RelayState{RelayConfig: s.RelayConfig(), RelayStatus: s.RelayStatus()},
+		Push:   s.PushState(),
 	}
 	if enabled {
 		st.LANAddresses = s.lan()

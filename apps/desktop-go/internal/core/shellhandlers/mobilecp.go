@@ -151,6 +151,48 @@ func InstallMobileCp(r *contract.Router, svc func() *mobilecp.Service) {
 		}
 		return s.State(), nil
 	})
+	// 可选的推送提醒：只发到用户自己的 ntfy 主题（https://主机/主题），正文是固定提示、不带会话内容；
+	// 访问令牌只进系统钥匙串（token 不传 = 不改）。
+	r.Call("mobileCp.setPush", func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
+		var in struct {
+			Enabled *bool   `json:"enabled"`
+			URL     *string `json:"url"`
+			Token   *string `json:"token"`
+		}
+		if err := json.Unmarshal(raw, &in); err != nil {
+			return nil, badInput(err)
+		}
+		if in.Enabled == nil || in.URL == nil {
+			return nil, &contract.Error{Code: "BAD_INPUT", Message: "enabled and url are required"}
+		}
+		s, err := need()
+		if err != nil {
+			return nil, err
+		}
+		if err := s.SetPush(*in.Enabled, *in.URL, in.Token); err != nil {
+			switch {
+			case errors.Is(err, mobilecp.ErrPushURL), errors.Is(err, mobilecp.ErrPushNeedsURL),
+				errors.Is(err, mobilecp.ErrPushToken):
+				return nil, &contract.Error{Code: "BAD_INPUT", Message: err.Error()}
+			}
+			return nil, mobileCpError(err)
+		}
+		return s.State(), nil
+	})
+	// 测试推送：同步发一条固定正文的提醒；失败报类别（不含对端文本）
+	r.Call("mobileCp.testPush", func(ctx context.Context, _ contract.Caller, _ json.RawMessage) (any, error) {
+		s, err := need()
+		if err != nil {
+			return nil, err
+		}
+		if err := s.TestPush(ctx); err != nil {
+			if errors.Is(err, mobilecp.ErrPushOff) {
+				return nil, &contract.Error{Code: "BAD_INPUT", Message: err.Error()}
+			}
+			return nil, mobileCpError(err)
+		}
+		return s.State(), nil
+	})
 	r.Call("mobileCp.pairingLink", func(context.Context, contract.Caller, json.RawMessage) (any, error) {
 		s, err := need()
 		if err != nil {

@@ -602,6 +602,22 @@ export const MobileCpRelayState = loose({
 });
 
 /**
+ * 可选的推送提醒（docs/features/mobile-control-reachability.md）：默认关；只发到用户自己的 ntfy 主题，
+ * 正文只有「有操作在等你批准 / 一个会话这一轮完成了」这类固定提示，没有会话内容。没有访问令牌本身。
+ */
+export const MobileCpPushState = loose({
+  enabled: z.boolean(),
+  /** ntfy 主题地址（https://主机/主题；空 = 没设） */
+  url: z.string(),
+  /** ntfy 访问令牌是否已存进系统钥匙串 */
+  hasToken: z.boolean(),
+  /** 最近一次成功推送的毫秒时间戳（0 = 还没有） */
+  lastSentAt: z.number(),
+  /** 最近一次失败的类别（如 http 401 / timeout / connection error），没有为空 */
+  lastError: z.string(),
+});
+
+/**
  * 手机控制面的状态（= Go 内核 `mobilecp.State`，camelCase JSON）。
  * 没有配对密钥、没有配对链接、没有设备 token、没有指纹：配对链接只在 `pairingLink` 的结果里出现一次。
  */
@@ -631,6 +647,8 @@ export const MobileCpState = loose({
   devices: z.array(MobileCpDevice),
   /** 可选的自托管中继：设置与连接状态（默认关） */
   relay: MobileCpRelayState,
+  /** 可选的推送提醒（默认关；只发到用户自己的 ntfy，正文不带会话内容） */
+  push: MobileCpPushState,
 });
 export const MobileCpSetAllowPhoneInput = z.object({ allow: z.boolean() });
 /**
@@ -659,6 +677,43 @@ export const MobileCpSetRelayInput = z
     message: 'relay url must be wss://',
     path: ['url'],
   });
+
+/**
+ * 推送提醒：打开时 `url` 必须是 https://主机[:端口]/主题（http:// 只给本机回环），内核再校验一次。
+ * `token`：不传 = 不改；空字符串 = 从钥匙串删掉；其他 = 存进系统钥匙串（不进 settings.json）。
+ */
+export const MobileCpSetPushInput = z
+  .object({
+    enabled: z.boolean(),
+    url: z.string().max(512),
+    token: z
+      .string()
+      .max(256)
+      .regex(/^[A-Za-z0-9._~-]*$/)
+      .optional(),
+  })
+  .refine((v) => !v.enabled || isPushUrl(v.url), {
+    message: 'push url must be https://host/topic',
+    path: ['url'],
+  });
+
+/** 和内核 CleanPushURL 同一条规则的前端预检：https://主机[:端口]/主题（http:// 只给本机回环） */
+export function isPushUrl(raw: string): boolean {
+  const s = raw.trim();
+  if (!s) return false;
+  let u: URL;
+  try {
+    u = new URL(s);
+  } catch {
+    return false;
+  }
+  if (!u.hostname || u.username || u.password || u.search || u.hash) return false;
+  if (!/^\/?[A-Za-z0-9_-]{1,64}\/?$/.test(u.pathname)) return false;
+  if (u.protocol === 'https:') return true;
+  if (u.protocol !== 'http:') return false;
+  const h = u.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  return h === 'localhost' || h === '::1' || /^127\.\d+\.\d+\.\d+$/.test(h);
+}
 
 /** 和内核 CleanRelayURL 同一条规则的前端预检：wss://host[...]，或本机回环上的 ws:// */
 export function isRelayUrl(raw: string): boolean {

@@ -1,0 +1,263 @@
+package mobilecp
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// fakeNtfy：记下收到的推送（方法、路径、头、正文）
+type fakeNtfy struct {
+	mu     sync.Mutex
+	got    []ntfyReq
+	status int
+}
+
+type ntfyReq struct {
+	Method, Path, Body, Title, Priority, Tags, Auth string
+}
+
+func startNtfy(t *testing.T) (*fakeNtfy, *httptest.Server) {
+	t.Helper()
+	f := &fakeNtfy{status: http.StatusOK}
+	hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		f.mu.Lock()
+		f.got = append(f.got, ntfyReq{r.Method, r.URL.Path, string(b), r.Header.Get("Title"), r.Header.Get("Priority"), r.Header.Get("Tags"), r.Header.Get("Authorization")})
+		st := f.status
+		f.mu.Unlock()
+		w.WriteHeader(st)
+	}))
+	t.Cleanup(hs.Close)
+	return f, hs
+}
+
+func (f *fakeNtfy) reqs() []ntfyReq {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]ntfyReq(nil), f.got...)
+}
+
+func TestCleanPushURL(t *testing.T) {
+	ok := map[string]string{
+		"":                                   "",
+		"https://ntfy.sh/nomi-abc_123":       "https://ntfy.sh/nomi-abc_123",
+		" HTTPS://Ntfy.Example.com:8443/t/ ": "https://ntfy.example.com:8443/t",
+		"http://127.0.0.1:2586/mytopic":      "http://127.0.0.1:2586/mytopic",
+		"http://localhost/mytopic":           "http://localhost/mytopic",
+	}
+	for in, want := range ok {
+		got, err := CleanPushURL(in)
+		if err != nil || got != want {
+			t.Errorf("CleanPushURL(%q) = %q, %v; want %q", in, got, err, want)
+		}
+	}
+	for _, in := range []string{
+		"http://ntfy.example.com/t", "https://ntfy.example.com", "https://ntfy.example.com/",
+		"https://ntfy.example.com/a/b", "https://u:p@ntfy.example.com/t", "https://ntfy.example.com/t?x=1",
+		"https://ntfy.example.com/t#f", "wss://ntfy.example.com/t", "ntfy.example.com/t", "https://ntfy.example.com/t%20x",
+	} {
+		if _, err := CleanPushURL(in); !errors.Is(err, ErrPushURL) {
+			t.Errorf("CleanPushURL(%q) err = %v, want ErrPushURL", in, err)
+		}
+	}
+}
+
+func TestPushDefaultOffAndSettings(t *testing.T) {
+	s, _ := newTestService(t, true)
+	if st := s.State().Push; st.Enabled || st.URL != "" || st.HasToken || st.LastSentAt != 0 || st.LastError != "" {
+		t.Fatalf("default push = %+v, want off", st)
+	}
+	if err := s.SetPush(true, "", nil); !errors.Is(err, ErrPushNeedsURL) {
+		t.Fatalf("enable without url: %v", err)
+	}
+	if err := s.SetPush(true, "http://ntfy.example.com/t", nil); !errors.Is(err, ErrPushURL) {
+		t.Fatalf("enable with http url: %v", err)
+	}
+	bad := "has space"
+	if err := s.SetPush(true, "https://ntfy.example.com/t", &bad); !errors.Is(err, ErrPushToken) {
+		t.Fatalf("bad token: %v", err)
+	}
+	tok := "tk_secret123"
+	if err := s.SetPush(true, "https://Ntfy.Example.com/nomi", &tok); err != nil {
+		t.Fatal(err)
+	}
+	st := s.State().Push
+	if !st.Enabled || st.URL != "https://ntfy.example.com/nomi" || !st.HasToken {
+		t.Fatalf("push = %+v", st)
+	}
+	raw, err := os.ReadFile(filepath.Join(filepath.Dir(s.dir), "settings.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), tok) || !strings.Contains(string(raw), `"push"`) {
+		t.Fatalf("settings.json = %s", raw)
+	}
+	// 重启后照旧
+	again := New(Options{UserData: filepath.Dir(s.dir), SettingsFile: filepath.Join(filepath.Dir(s.dir), "settings.json")})
+	if st := again.PushState(); !st.Enabled || st.URL != "https://ntfy.example.com/nomi" {
+		t.Fatalf("push after restart = %+v", st)
+	}
+	empty := ""
+	if err := s.SetPush(false, "", &empty); err != nil {
+		t.Fatal(err)
+	}
+	if st := s.State().Push; st.Enabled || st.HasToken || st.URL != "" {
+		t.Fatalf("push after clearing = %+v", st)
+	}
+}
+
+// pushReady：允许手机连接 + 一台已配对的手机 + 推送打开（指向假 ntfy）
+func pushReady(t *testing.T) (*Service, *fakeClock, *fakeNtfy) {
+	t.Helper()
+	f, hs := startNtfy(t)
+	s, clk := newTestService(t, true)
+	startService(t, s)
+	pair(t, s, decodeSecret(t, s))
+	tok := "tk_1"
+	if err := s.SetPush(true, hs.URL+"/nomi-topic", &tok); err != nil {
+		t.Fatal(err)
+	}
+	return s, clk, f
+}
+
+// 批准卡与「这一轮完成了」各推一次；正文是固定提示，不带任何会话内容。
+func TestPushOnApprovalAndTurnDoneWithoutContent(t *testing.T) {
+	s, clk, f := pushReady(t)
+	const secretText = "rm -rf ~/secret-project"
+	s.SourceEvent("c:chat1", SourceEvent{Type: EventMessage, Message: HistoryMessage{ID: "m1", Role: "assistant", Text: secretText}})
+	s.SourceEvent("c:chat1", SourceEvent{Type: EventUpdate, Summary: SessionSummary{ID: "c:chat1", Title: "Secret project", Status: StatusRunning}})
+	s.SourceEvent("c:chat1", SourceEvent{Type: EventApproval, Approval: PendingApproval{ID: "ap1", Kind: "tool", Summary: secretText, Tool: "bash"}})
+	s.waitPushes()
+	got := f.reqs()
+	if len(got) != 1 {
+		t.Fatalf("pushes after one approval = %+v", got)
+	}
+	r := got[0]
+	if r.Method != http.MethodPost || r.Path != "/nomi-topic" || r.Priority != "4" || r.Title != "Nomi" || r.Auth != "Bearer tk_1" {
+		t.Fatalf("approval push = %+v", r)
+	}
+	if !strings.Contains(r.Body, "批准") {
+		t.Fatalf("approval push body = %q", r.Body)
+	}
+	// 同一张卡再来一次：不再推
+	clk.Advance(10 * time.Second)
+	s.SourceEvent("c:chat1", SourceEvent{Type: EventApproval, Approval: PendingApproval{ID: "ap1", Summary: secretText}})
+	s.waitPushes()
+	if n := len(f.reqs()); n != 1 {
+		t.Fatalf("duplicate approval pushed again (%d)", n)
+	}
+	// running → idle：这一轮完成了
+	s.SourceEvent("c:chat1", SourceEvent{Type: EventUpdate, Summary: SessionSummary{ID: "c:chat1", Title: "Secret project", Status: StatusRunning}})
+	s.SourceEvent("c:chat1", SourceEvent{Type: EventUpdate, Summary: SessionSummary{ID: "c:chat1", Title: "Secret project", Status: StatusIdle}})
+	s.waitPushes()
+	got = f.reqs()
+	if len(got) != 2 || !strings.Contains(got[1].Body, "完成") || got[1].Priority != "3" {
+		t.Fatalf("turn-done push = %+v", got)
+	}
+	// 60 秒内同一会话再完成一轮：不推；过了 60 秒再推
+	clk.Advance(10 * time.Second)
+	s.SourceEvent("c:chat1", SourceEvent{Type: EventUpdate, Summary: SessionSummary{ID: "c:chat1", Status: StatusRunning}})
+	s.SourceEvent("c:chat1", SourceEvent{Type: EventUpdate, Summary: SessionSummary{ID: "c:chat1", Status: StatusIdle}})
+	s.waitPushes()
+	if n := len(f.reqs()); n != 2 {
+		t.Fatalf("turn-done within 60s pushed (%d)", n)
+	}
+	clk.Advance(61 * time.Second)
+	s.SourceEvent("c:chat1", SourceEvent{Type: EventUpdate, Summary: SessionSummary{ID: "c:chat1", Status: StatusRunning}})
+	s.SourceEvent("c:chat1", SourceEvent{Type: EventUpdate, Summary: SessionSummary{ID: "c:chat1", Status: StatusIdle}})
+	s.waitPushes()
+	if n := len(f.reqs()); n != 3 {
+		t.Fatalf("turn-done after 60s not pushed (%d)", n)
+	}
+	// 推送里没有任何会话内容（标题 / 消息 / 工具 / 会话 id）
+	for _, r := range f.reqs() {
+		all := r.Body + r.Title + r.Tags + r.Path
+		for _, leak := range []string{secretText, "secret-project", "Secret project", "bash", "c:chat1", "chat1", "ap1"} {
+			if strings.Contains(all, leak) {
+				t.Fatalf("push leaks %q: %+v", leak, r)
+			}
+		}
+	}
+	if st := s.State().Push; st.LastSentAt == 0 || st.LastError != "" {
+		t.Fatalf("push state = %+v", st)
+	}
+}
+
+// 任意两次推送至少隔 5 秒；推送关着 / 允许手机连接关着 / 没有已配对的手机：都不推。
+func TestPushGating(t *testing.T) {
+	s, clk, f := pushReady(t)
+	s.SourceEvent("c:a", SourceEvent{Type: EventApproval, Approval: PendingApproval{ID: "1"}})
+	s.SourceEvent("c:b", SourceEvent{Type: EventApproval, Approval: PendingApproval{ID: "2"}})
+	s.waitPushes()
+	if n := len(f.reqs()); n != 1 {
+		t.Fatalf("two approvals within 5s pushed %d times", n)
+	}
+	clk.Advance(6 * time.Second)
+	if err := s.SetPush(false, s.PushState().URL, nil); err != nil {
+		t.Fatal(err)
+	}
+	s.SourceEvent("c:a", SourceEvent{Type: EventApproval, Approval: PendingApproval{ID: "3"}})
+	s.waitPushes()
+	if n := len(f.reqs()); n != 1 {
+		t.Fatalf("pushed with push off (%d)", n)
+	}
+	if err := s.SetPush(true, s.PushState().URL, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetAllowPhone(false); err != nil {
+		t.Fatal(err)
+	}
+	s.SourceEvent("c:a", SourceEvent{Type: EventApproval, Approval: PendingApproval{ID: "4"}})
+	s.waitPushes()
+	if n := len(f.reqs()); n != 1 {
+		t.Fatalf("pushed with allowPhone off (%d)", n)
+	}
+	if err := s.SetAllowPhone(true); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range s.devices.list() {
+		if err := s.RevokeDevice(d.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.SourceEvent("c:a", SourceEvent{Type: EventApproval, Approval: PendingApproval{ID: "5"}})
+	s.waitPushes()
+	if n := len(f.reqs()); n != 1 {
+		t.Fatalf("pushed with no paired phone (%d)", n)
+	}
+}
+
+// 测试推送：成功记下时间；ntfy 拒绝时报错误类别（不含对端文本）；推送关着时报 ErrPushOff。
+func TestTestPush(t *testing.T) {
+	s, _, f := pushReady(t)
+	if err := s.TestPush(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.reqs(); len(got) != 1 || !strings.Contains(got[0].Body, "测试") {
+		t.Fatalf("test push = %+v", got)
+	}
+	f.mu.Lock()
+	f.status = http.StatusUnauthorized
+	f.mu.Unlock()
+	if err := s.TestPush(context.Background()); err == nil {
+		t.Fatal("test push to a 401 succeeded")
+	}
+	if st := s.State().Push; st.LastError != "http 401" {
+		t.Fatalf("push state after 401 = %+v", st)
+	}
+	if err := s.SetPush(false, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.TestPush(context.Background()); !errors.Is(err, ErrPushOff) {
+		t.Fatalf("test push with push off = %v", err)
+	}
+}

@@ -646,6 +646,24 @@ export const shellProcedures = {
     surfaces: CHAT_AND_SETTINGS,
   },
   /**
+   * 可选的推送提醒（docs/features/mobile-control-reachability.md）：默认关；只发到用户自己的 ntfy 主题
+   * （https://主机/主题），正文只有固定的提示，不带会话标题、消息、工具参数或会话 id。访问令牌只进钥匙串。
+   * APNs / FCM 只能经用户自己的中继转发（这一版没有实现），不经过任何 Nomi 服务器。
+   */
+  'mobileCp.setPush': {
+    kind: 'mutation',
+    input: S.MobileCpSetPushInput,
+    output: S.MobileCpState,
+    surfaces: CHAT_AND_SETTINGS,
+  },
+  /** 发一条测试推送（固定正文「推送测试」）；失败返回错误类别，推送关着返回 BAD_INPUT */
+  'mobileCp.testPush': {
+    kind: 'mutation',
+    input: v,
+    output: S.MobileCpState,
+    surfaces: CHAT_AND_SETTINGS,
+  },
+  /**
    * 生成配对链接（一次性、5 分钟有效，重新生成会作废上一条）：链接按口令对待，只在结果里返回一次
    * （连同二维码），视图用完即弃；开关关着或没在监听时返回明确错误
    */

@@ -8,8 +8,10 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"image/png"
+	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -126,7 +128,7 @@ func newMobileCpFixture(t *testing.T, allow bool) *mobileCpFixture {
 	for name := range f.r.Registered() {
 		f.r.Declare(name, "query", false)
 	}
-	for _, name := range []string{"mobileCp.setAllowPhone", "mobileCp.setAdvertisedHost", "mobileCp.setDiscoverable", "mobileCp.setRelay",
+	for _, name := range []string{"mobileCp.setAllowPhone", "mobileCp.setAdvertisedHost", "mobileCp.setDiscoverable", "mobileCp.setRelay", "mobileCp.setPush", "mobileCp.testPush",
 		"mobileCp.pairingLink", "mobileCp.cancelPairing", "mobileCp.revokeDevice"} {
 		f.r.Declare(name, "mutation", false)
 	}
@@ -671,7 +673,7 @@ func TestMobileCpUnavailable(t *testing.T) {
 		r.Restrict(name, []string{"chat", "settings"})
 	}
 	for _, name := range []string{"mobileCp.state", "mobileCp.setAllowPhone", "mobileCp.setAdvertisedHost",
-		"mobileCp.setDiscoverable", "mobileCp.setRelay", "mobileCp.pairingLink", "mobileCp.cancelPairing", "mobileCp.revokeDevice"} {
+		"mobileCp.setDiscoverable", "mobileCp.setRelay", "mobileCp.setPush", "mobileCp.testPush", "mobileCp.pairingLink", "mobileCp.cancelPairing", "mobileCp.revokeDevice"} {
 		if _, code := f.call(c, name, map[string]any{"allow": true, "id": "x", "host": "x.example", "on": true, "enabled": false, "url": ""}); code != "UNAVAILABLE" {
 			t.Fatalf("%s with nil service: %q, want UNAVAILABLE", name, code)
 		}
@@ -1004,5 +1006,59 @@ func TestMobileCpSetRelay(t *testing.T) {
 	}
 	if _, code := f.call(f.caller("mascot"), "mobileCp.setRelay", map[string]any{"enabled": false, "url": ""}); code != "FORBIDDEN" {
 		t.Fatalf("mascot setRelay = %q, want FORBIDDEN", code)
+	}
+}
+
+// ---- 可选的推送提醒（默认关，只发到用户自己的 ntfy）----
+
+func TestMobileCpSetPushAndTestPush(t *testing.T) {
+	f := newMobileCpFixture(t, true)
+	var bodies []string
+	var mu sync.Mutex
+	ntfy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		bodies = append(bodies, string(b))
+		mu.Unlock()
+	}))
+	defer ntfy.Close()
+	st := f.ok(f.chat(), "mobileCp.state", nil)
+	if p, _ := st["push"].(map[string]any); p == nil || p["enabled"] != false || p["hasToken"] != false {
+		t.Fatalf("default push = %#v", st["push"])
+	}
+	if _, code := f.call(f.chat(), "mobileCp.testPush", nil); code != "BAD_INPUT" {
+		t.Fatalf("testPush with push off = %q, want BAD_INPUT", code)
+	}
+	for _, in := range []any{
+		map[string]any{}, map[string]any{"enabled": true},
+		map[string]any{"enabled": true, "url": ""},
+		map[string]any{"enabled": true, "url": "http://ntfy.example.com/t"},
+		map[string]any{"enabled": true, "url": "https://ntfy.example.com"},
+		map[string]any{"enabled": true, "url": "https://ntfy.example.com/t", "token": "bad token"},
+	} {
+		if _, code := f.call(f.chat(), "mobileCp.setPush", in); code != "BAD_INPUT" {
+			t.Fatalf("setPush(%#v) = %q, want BAD_INPUT", in, code)
+		}
+	}
+	on := f.ok(f.chat(), "mobileCp.setPush", map[string]any{"enabled": true, "url": ntfy.URL + "/nomi", "token": "tk_secret"})
+	if p, _ := on["push"].(map[string]any); p["enabled"] != true || p["hasToken"] != true || p["url"] != ntfy.URL+"/nomi" {
+		t.Fatalf("push after setPush = %#v", on["push"])
+	}
+	raw, _ := os.ReadFile(f.settingsFile)
+	if strings.Contains(string(raw), "tk_secret") {
+		t.Fatalf("settings.json contains the push token: %s", raw)
+	}
+	sent := f.ok(f.chat(), "mobileCp.testPush", nil)
+	if p, _ := sent["push"].(map[string]any); p["lastSentAt"] == float64(0) || p["lastError"] != "" {
+		t.Fatalf("push after testPush = %#v", sent["push"])
+	}
+	mu.Lock()
+	n := len(bodies)
+	mu.Unlock()
+	if n != 1 {
+		t.Fatalf("ntfy got %d requests, want 1", n)
+	}
+	if _, code := f.call(f.caller("mascot"), "mobileCp.setPush", map[string]any{"enabled": false, "url": ""}); code != "FORBIDDEN" {
+		t.Fatalf("mascot setPush = %q, want FORBIDDEN", code)
 	}
 }

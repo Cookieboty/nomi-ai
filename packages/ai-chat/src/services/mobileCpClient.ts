@@ -44,6 +44,28 @@ export interface MobileCpSetRelay {
   accessSecret?: string;
 }
 
+/**
+ * 可选的推送提醒（默认关；只发到用户自己的 ntfy 主题，正文只有固定提示，不带会话内容）。没有访问令牌本身。
+ */
+export interface MobileCpPushState {
+  enabled: boolean;
+  /** ntfy 主题地址（https://主机/主题；空 = 没设） */
+  url: string;
+  /** ntfy 访问令牌已存进系统钥匙串 */
+  hasToken: boolean;
+  /** 最近一次成功推送的毫秒时间戳（0 = 还没有） */
+  lastSentAt: number;
+  /** 最近一次失败的类别，没有为空 */
+  lastError: string;
+}
+
+/** setPush 的入参：`token` 不传 = 不改；空字符串 = 删掉 */
+export interface MobileCpSetPush {
+  enabled: boolean;
+  url: string;
+  token?: string;
+}
+
 export interface MobileCpState {
   /** 「允许手机连接」；关 = 只听 127.0.0.1 */
   enabled: boolean;
@@ -66,6 +88,8 @@ export interface MobileCpState {
   devices: MobileCpDevice[];
   /** 可选的自托管中继（旧内核没有这个字段：按关处理） */
   relay?: MobileCpRelayState;
+  /** 可选的推送提醒（旧内核没有这个字段：按关处理） */
+  push?: MobileCpPushState;
 }
 
 /** 配对链接（口令）与它的二维码；`qrDataUrl` 是内核编码好的 data URL，直接当 `<img src>` 用 */
@@ -97,6 +121,11 @@ export const mobileCpClient = {
   /** 可选的自托管中继：打开必须是合法的 wss:// 地址（内核再校验一次） */
   setRelay: (input: MobileCpSetRelay): Promise<MobileCpState> =>
     api.mobileCp.setRelay(input) as Promise<MobileCpState>,
+  /** 推送提醒：打开必须是 https://主机/主题（内核再校验一次） */
+  setPush: (input: MobileCpSetPush): Promise<MobileCpState> =>
+    api.mobileCp.setPush(input) as Promise<MobileCpState>,
+  /** 发一条固定正文的测试推送 */
+  testPush: (): Promise<MobileCpState> => api.mobileCp.testPush() as Promise<MobileCpState>,
   pairingLink: (): Promise<MobileCpPairingLink> =>
     api.mobileCp.pairingLink() as Promise<MobileCpPairingLink>,
   cancelPairing: (): Promise<MobileCpState> =>
