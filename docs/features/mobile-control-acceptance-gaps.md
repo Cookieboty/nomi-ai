@@ -12,7 +12,7 @@
 | 范围                                                                                                            | 测试                                                                                                   |
 | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
 | 控制服务：仅 TLS、配对与短时口令、token 鉴权、会话列表 / 历史 / 订阅 / 发送 / 审批 / 中断、只能撤销本机设备     | `apps/desktop-go/internal/core/mobilecp/*_test.go`                                                     |
-| 对外公布的地址、mDNS 广告（只给已配对手机，仍核对 token 与公钥固定值）                                          | `advertise*_test.go`、`discovery*_test.go`、`pwa_protocol.test.mjs`                                    |
+| 对外公布的地址、mDNS 广告（只给已配对手机，仍核对 token 与公钥固定值）                                          | `mobilecp_test.go`、`discovery_test.go`、`pwa_protocol.test.mjs`                                       |
 | 中继加密层：Go 与 JS 共用测试向量，逐字节一致；重放 / 篡改 / 错邮箱被拒                                         | `relaycrypto`、`relaycrypto.test.mjs`                                                                  |
 | 中继服务只转发密文、访问口令、一个邮箱一条手机连接                                                              | `apps/desktop-go/internal/mobilecprelay`                                                               |
 | **手机页 → 真实中继 → 真实电脑**：配对 → 直连 → 离开局域网经中继连回、`relay.auth`、经中继禁止 `pair.complete`  | `TestPWAOverRelayEndToEnd`                                                                             |
