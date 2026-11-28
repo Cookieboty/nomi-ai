@@ -38,14 +38,16 @@
 
 - 成功后发 `nomi-dev-<64 位 hex>` 设备 token。**token 明文只存 OS 钥匙串**（`go-keyring`，服务名 `hostports.GoProductName`，账号 `mobile-control-device:<id>`）。
 - `userData/mobile-control/devices.json`（0600，原子写）只放元信息：`id`、名称、创建 / 最后出现时间，以及 token 与配对密钥的 SHA-256 指纹（用于定长比对与审计，不含可用的明文）。设备名只做显示：去控制字符、压空白、限长。
-- 钥匙串写不进去就不发凭据（失败关闭）。撤销设备 = 删元信息 + 删钥匙串条目 + 断开该设备的活连接；之后再拿这个 token 连一律 401。手机也能在协议上撤销设备（包括它自己）。
+- 钥匙串写不进去就不发凭据（失败关闭）。撤销设备 = 删元信息 + 删钥匙串条目 + 断开该设备的活连接；之后再拿这个 token 连一律 401。
+- **撤销范围**：电脑是唯一能撤销任意设备的一方（设置 → 隐私与权限 → 手机，契约 `mobileCp.revokeDevice` → `Service.RevokeDevice`）。手机上的设备 token **只能撤销它自己**（`devices.revoke` 的 `id` 必须等于这条连接认证到的设备 id）；撤销别的设备（不管那个 id 有没有配对过）一律 `FORBIDDEN`，不透露对方是否存在。一台手机因此不能把别的手机踢下线。
+- `devices.list` 对手机仍列出全部已配对的手机，但只有名字与时间（`id` / `name` / `createdAt` / `lastSeenAt`），没有 token、没有指纹；手机页面把「这台」标出来。
 - 开发构建（`nomi_dev`）的钥匙串服务名是 `Nomi Dev`，与正式版 `Nomi` 分开，避免开发实例与正式版共用设备凭据。
 
 ## 协议 `mobilecp.v1`（受限门面，不是界面契约）
 
 - 独立的 WebSocket 子协议 `mobilecp.v1`，JSON 行 RPC：`{id, method, params}` → `{id, result}` 或 `{id, error:{code, message}}`，帧带 `v: 1`。错误码：`BAD_INPUT` / `UNAUTHORIZED` / `FORBIDDEN` / `NOT_FOUND` / `UNAVAILABLE` / `INTERNAL`。
 - 这是**白名单门面**，不是 `internal/contract` 的界面契约：桌面契约的过程不会转发到手机上（`meta.version`、`gateway.state`、`startup.set`、`conversations.runtimeSend`、`theme.set` 等在这里都是 `NOT_FOUND`）。契约 WebSocket 继续保持只听回环、只认每窗口一次性 token，`internal/contract/websocket.go` 不为此放宽。
-- `hello`（自报协议版本、设备、电脑名、可用方法与能力）、`pair.complete`、`devices.list`、`devices.revoke`。
+- `hello`（自报协议版本、设备、电脑名、可用方法与能力）、`pair.complete`、`devices.list`、`devices.revoke`（只能撤自己：别的 id 回 `FORBIDDEN`，见上一节「撤销范围」；成功回 `{revoked: true}`，随后这条连接被断开）。
 - 会话方法：`sessions.list`、`sessions.history`、`sessions.subscribe`、`sessions.send`、`sessions.cancel`、`sessions.approve`、`sessions.reject`。它们在 `hello.methods` 里声明为 `ready`，落到电脑上已有的真相源上（见下一节），**不另建一套会话存储**；历史与实时事件分帧推送（历史最多 200 条，单条文本有上限，`more` 表示电脑上还有更早的），不塞进一帧。
 - 门面只认 `Options.Sessions` 交进来的 `mobilecp.SessionSource`：桌面接线了适配器时这些方法是 `ready`；宿主没交真相源（`Options.Sessions` 为 nil）时它们仍是 `ready`，但调用回 `UNAVAILABLE`（不是 `NOT_FOUND`），配对与设备管理照常可用。
 - 手机拿不到的：供应商 API Key、网关配置、工作区写入、git、主题、CLI 登录状态。手机不持有任何 CLI / 供应商 token。
@@ -99,6 +101,7 @@ mDNS 发现、隧道、中继、推送通知都不在阶段 1。手机只用配�
 - 原版 JavaScript，没有构建步骤、没有外部依赖；`protocol.js` 与 DOM 无关（只管连接、配对、水位、补历史、发 / 停 / 批准），`app.js` 只做界面。以后的原生外壳可以原样复用 `protocol.js`（`wsFactory` / `store` 注入），单元测试在 `pwa_protocol.test.mjs`（`node --test`），放在嵌入目录之外，不会被当静态文件服务出去。
 - 静态文件没有口令、没有设置、没有 token：没有 cookie、没有会话、没有 service worker，响应带 CSP（`connect-src 'self'`）、`no-referrer` 与 `nosniff`。
 - 手机只留两样东西：设备 token 与连接信息（`nomi.mobilecp.v1`），界面缓存只是「上次看到的样子」，断线时只读并带断线标记。供应商 API Key / CLI 登录凭据本来就不在这条协议上。
+- 设备页只提供「撤销这台」：只有正在用的这台手机有撤销按钮，别的已配对设备照常列出（名字与上次连接时间），但写着「在电脑『设置 → 隐私与权限 → 手机』撤销」，没有按钮。这和协议上的范围一致——手机不能撤别人。
 - 不是「放在固定域名上的网页」：PWA 由控制服务自己提供，不另部署到云端。
 
 ## `Origin` 放行
@@ -117,13 +120,13 @@ mDNS 发现、隧道、中继、推送通知都不在阶段 1。手机只用配�
 
 契约（`packages/contract/src/app/shell.ts`，`surfaces` 只给 chat / settings，事件 `mobileCp.changed` 给 `chat` / `settings`）：
 
-| 过程                     | 作用                                                                    |
-| ------------------------ | ----------------------------------------------------------------------- |
-| `mobileCp.state`         | 开关、监听地址、进行中的配对还剩几秒、已配对的手机                      |
-| `mobileCp.setAllowPhone` | 「允许手机连接」：打开 = 绑到局域网，关闭 = 只听回环并断开所有手机      |
-| `mobileCp.pairingLink`   | 生成一次性配对链接（5 分钟），连同内核编码的二维码 data URL，只返回一次 |
-| `mobileCp.cancelPairing` | 作废进行中的配对链接                                                    |
-| `mobileCp.revokeDevice`  | 撤销一台手机（删元信息与钥匙串里的 token，断开它的连接）                |
+| 过程                     | 作用                                                                                 |
+| ------------------------ | ------------------------------------------------------------------------------------ |
+| `mobileCp.state`         | 开关、监听地址、进行中的配对还剩几秒、已配对的手机                                   |
+| `mobileCp.setAllowPhone` | 「允许手机连接」：打开 = 绑到局域网，关闭 = 只听回环并断开所有手机                   |
+| `mobileCp.pairingLink`   | 生成一次性配对链接（5 分钟），连同内核编码的二维码 data URL，只返回一次              |
+| `mobileCp.cancelPairing` | 作废进行中的配对链接                                                                 |
+| `mobileCp.revokeDevice`  | 撤销一台手机（删元信息与钥匙串里的 token，断开它的连接）；这是撤销任意设备的唯一入口 |
 
 约定：
 

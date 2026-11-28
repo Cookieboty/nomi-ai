@@ -550,6 +550,105 @@ func TestMobileCpRevokeDevice(t *testing.T) {
 	}
 }
 
+// TestMobileCpRevokeDeviceWhileAnotherPhoneIsConnected：电脑撤销 A 时 B 正连着也用着：A 被撤、被断开，
+// B 照常在线，只能看列表、只能撤自己（撤 A 回 FORBIDDEN），不能借手机协议撤别人。
+func TestMobileCpRevokeDeviceWhileAnotherPhoneIsConnected(t *testing.T) {
+	f := newMobileCpFixture(t, true)
+	aID, aToken := pairPhone(t, f.svc, pairingURLOf(t, f.ok(f.chat(), "mobileCp.pairingLink", nil)))
+	bID, bToken := pairPhone(t, f.svc, pairingURLOf(t, f.ok(f.chat(), "mobileCp.pairingLink", nil)))
+	connA := authConn(t, f.svc, aToken)
+	connB := authConn(t, f.svc, bToken)
+	for _, c := range []*websocket.Conn{connA, connB} {
+		if res := phoneCall(t, c, "hello", nil); res.Code != "" {
+			t.Fatalf("hello: %s", res.Code)
+		}
+	}
+
+	// B 撤 A：手机协议回 FORBIDDEN，A 不受影响
+	if res := phoneCall(t, connB, "devices.revoke", map[string]any{"id": aID}); res.Code != mobilecp.CodeForbidden {
+		t.Fatalf("phone revoking another device: %q, want FORBIDDEN", res.Code)
+	}
+	if res := phoneCall(t, connA, "hello", nil); res.Code != "" {
+		t.Fatalf("A must stay connected: %s", res.Code)
+	}
+
+	// 电脑是权威：A 被撤、连接被断开、token 401；B 不受影响
+	st := f.ok(f.chat(), "mobileCp.revokeDevice", map[string]any{"id": aID})
+	devs, _ := st["devices"].([]any)
+	if len(devs) != 1 {
+		t.Fatalf("devices after revoke = %#v, want only B", devs)
+	}
+	if got, _ := devs[0].(map[string]any)["id"].(string); got != bID {
+		t.Fatalf("remaining device = %q, want B (%q)", got, bID)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, _, err := connA.Read(ctx); err == nil {
+		t.Fatal("revoked device connection should be closed")
+	}
+	if _, _, err := websocket.Dial(ctx, "ws://"+net.JoinHostPort("127.0.0.1", strconv.Itoa(f.svc.Port()))+"/", &websocket.DialOptions{
+		Subprotocols: []string{mobilecp.Protocol, "mobilecp-token." + aToken},
+	}); err == nil || !strings.Contains(err.Error(), "401") {
+		t.Fatalf("revoked token dial: %v, want 401", err)
+	}
+	if res := phoneCall(t, connB, "devices.list", nil); res.Code != "" || len(res.Devices) != 1 || res.Devices[0].ID != bID {
+		t.Fatalf("B after the desktop revoked A: code %q devices %+v", res.Code, res.Devices)
+	}
+
+	// B 撤自己：成功，之后的 token 401
+	if res := phoneCall(t, connB, "devices.revoke", map[string]any{"id": bID}); res.Code != "" {
+		t.Fatalf("self revoke: %s", res.Code)
+	}
+	if _, _, err := websocket.Dial(ctx, "ws://"+net.JoinHostPort("127.0.0.1", strconv.Itoa(f.svc.Port()))+"/", &websocket.DialOptions{
+		Subprotocols: []string{mobilecp.Protocol, "mobilecp-token." + bToken},
+	}); err == nil || !strings.Contains(err.Error(), "401") {
+		t.Fatalf("self-revoked token dial: %v, want 401", err)
+	}
+}
+
+// phoneReply：手机协议一帧的应答（只取这里需要的：错误码、撤销结果、设备列表）。
+type phoneReply struct {
+	Code    string
+	Revoked bool
+	Devices []mobilecp.Device
+}
+
+// phoneCall：按 mobilecp.v1 发一帧并读一帧应答。
+func phoneCall(t *testing.T, c *websocket.Conn, method string, params any) phoneReply {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	frame := map[string]any{"v": 1, "id": method + "-" + strconv.FormatInt(time.Now().UnixNano(), 10), "method": method}
+	if params != nil {
+		frame["params"] = params
+	}
+	b, _ := json.Marshal(frame)
+	if err := c.Write(ctx, websocket.MessageText, b); err != nil {
+		t.Fatalf("%s write: %v", method, err)
+	}
+	_, data, err := c.Read(ctx)
+	if err != nil {
+		t.Fatalf("%s read: %v", method, err)
+	}
+	var f struct {
+		Result struct {
+			Revoked bool              `json:"revoked"`
+			Devices []mobilecp.Device `json:"devices"`
+		} `json:"result"`
+		Error *struct {
+			Code string `json:"code"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(data, &f); err != nil {
+		t.Fatalf("%s bad frame %s: %v", method, data, err)
+	}
+	r := phoneReply{Revoked: f.Result.Revoked, Devices: f.Result.Devices}
+	if f.Error != nil {
+		r.Code = f.Error.Code
+	}
+	return r
+}
+
 func TestMobileCpUnavailable(t *testing.T) {
 	r := contract.NewRouter()
 	InstallMobileCp(r, func() *mobilecp.Service { return nil })

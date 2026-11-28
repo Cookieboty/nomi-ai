@@ -473,18 +473,155 @@ func TestRevokedDeviceTokenRejected(t *testing.T) {
 	if len(list.Devices) != 1 || list.Devices[0].ID != b.Device.ID {
 		t.Fatalf("list %+v", list.Devices)
 	}
-	// 手机也能撤掉一台（不存在 / 自己的）
+	// 手机只能撤掉自己：不存在的 id 回 FORBIDDEN（先判权限，不透露对方是否存在；
+	// A 已经不存在也一样），自己的 id 照常成功
 	if err := s.RevokeDevice("nope"); err == nil {
 		t.Fatal("revoking an unknown device must fail")
 	}
-	if _, code := call(t, c, "2", "devices.revoke", map[string]any{"id": "nope"}); code != CodeNotFound {
-		t.Fatalf("revoke unknown: %q", code)
+	if _, code := call(t, c, "2", "devices.revoke", map[string]any{"id": "nope"}); code != CodeForbidden {
+		t.Fatalf("revoke a foreign/unknown id from a phone: %q, want FORBIDDEN", code)
 	}
 	if _, code := call(t, c, "3", "devices.revoke", map[string]any{"id": b.Device.ID}); code != "" {
 		t.Fatalf("self revoke: %q", code)
 	}
 	if _, status := dial(t, url, b.Token, ""); status != http.StatusUnauthorized {
 		t.Fatalf("self-revoked token dial %d", status)
+	}
+}
+
+// TestPhoneCannotRevokeAnotherDevice：设备 token 只能撤销自己。B 撤 A → FORBIDDEN（A 确实存在，只是 B 没这个权限），
+// A 的设备记录、钥匙串条目、正在用的连接都不受影响；B 自己照常在线。桌面（Service.RevokeDevice）仍是权威：
+// B 连着的时候电脑也能撤掉 A。
+func TestPhoneCannotRevokeAnotherDevice(t *testing.T) {
+	s, _ := newTestService(t, true)
+	url := startService(t, s)
+	a := pair(t, url, decodeSecret(t, s))
+	b := pair(t, url, decodeSecret(t, s))
+
+	// A 一直在连着（会话用的就是这条连接）
+	connA, status := dial(t, url, a.Token, "")
+	if status != http.StatusSwitchingProtocols {
+		t.Fatalf("A dial %d", status)
+	}
+	if _, code := call(t, connA, "a1", "hello", nil); code != "" {
+		t.Fatalf("A hello: %q", code)
+	}
+	connB, status := dial(t, url, b.Token, "")
+	if status != http.StatusSwitchingProtocols {
+		t.Fatalf("B dial %d", status)
+	}
+	if res, code := call(t, connB, "b1", "hello", nil); code != "" {
+		t.Fatalf("B hello: %q", code)
+	} else {
+		var h Hello
+		_ = json.Unmarshal(res, &h)
+		if h.DeviceID != b.Device.ID {
+			t.Fatalf("B hello device %q, want %q", h.DeviceID, b.Device.ID)
+		}
+	}
+
+	// B 撤 A：FORBIDDEN（不是 NOT_FOUND——A 存在，B 只是不许）
+	if _, code := call(t, connB, "b2", "devices.revoke", map[string]any{"id": a.Device.ID}); code != CodeForbidden {
+		t.Fatalf("revoking another device: %q, want FORBIDDEN", code)
+	}
+	// 换个不存在的 id 也一样是 FORBIDDEN（先判权限再看存在性，不透露对方配没配对）
+	if _, code := call(t, connB, "b3", "devices.revoke", map[string]any{"id": "nope"}); code != CodeForbidden {
+		t.Fatalf("revoking an unknown id from a phone: %q, want FORBIDDEN", code)
+	}
+	// A 什么也没丢：两台都还在、钥匙串里还有 A 的 token
+	if devs := s.Devices(); len(devs) != 2 {
+		t.Fatalf("devices after a refused revoke = %+v, want both", devs)
+	}
+	if got, err := keyring.Get(hostports.GoProductName, keyringAccount(a.Device.ID)); err != nil || got != a.Token {
+		t.Fatalf("A's keychain entry must remain: %v", err)
+	}
+	// A 的连接没被断开，还能继续用；也能用同一个 token 重新连
+	if _, code := call(t, connA, "a2", "hello", nil); code != "" {
+		t.Fatalf("A must stay connected after B's refused revoke: %q", code)
+	}
+	if _, status := dial(t, url, a.Token, ""); status != http.StatusSwitchingProtocols {
+		t.Fatalf("A re-dial after refused revoke: %d", status)
+	}
+	if _, code := call(t, connB, "b4", "hello", nil); code != "" {
+		t.Fatalf("B must still works: %q", code)
+	}
+
+	// 电脑才是权威：B 连着的时候，设置页撤销 A 照常生效，B 不受影响
+	if err := s.RevokeDevice(a.Device.ID); err != nil {
+		t.Fatalf("desktop revoke: %v", err)
+	}
+	if _, status := dial(t, url, a.Token, ""); status != http.StatusUnauthorized {
+		t.Fatalf("A's token after desktop revoke: %d, want 401", status)
+	}
+	if _, err := keyring.Get(hostports.GoProductName, keyringAccount(a.Device.ID)); err == nil {
+		t.Fatal("A's keychain entry must be deleted by the desktop revoke")
+	}
+	if _, code := call(t, connB, "b5", "hello", nil); code != "" {
+		t.Fatalf("B must survive the desktop revoking A: %q", code)
+	}
+
+	// B 撤自己照常成功；之后 B 的 token 被拒
+	raw, code := call(t, connB, "b6", "devices.revoke", map[string]any{"id": b.Device.ID})
+	if code != "" {
+		t.Fatalf("self revoke: %q", code)
+	}
+	var out map[string]any
+	_ = json.Unmarshal(raw, &out)
+	if out["revoked"] != true {
+		t.Fatalf("self revoke result %s", raw)
+	}
+	// self 只是服务端内部判断（响应后断开连接），不是协议字段：桌上的这一帧只有 revoked
+	if _, ok := out["self"]; ok {
+		t.Fatalf("self must not be sent on the wire: %s", raw)
+	}
+	if _, status := dial(t, url, b.Token, ""); status != http.StatusUnauthorized {
+		t.Fatalf("self-revoked B's token: %d, want 401", status)
+	}
+	if _, err := keyring.Get(hostports.GoProductName, keyringAccount(b.Device.ID)); err == nil {
+		t.Fatal("B's keychain entry must be deleted by self revoke")
+	}
+}
+
+// TestDevicesListDoesNotLeakTokens：手机上的 devices.list 只给名字与时间，不给 token / 指纹。
+func TestDevicesListDoesNotLeakTokens(t *testing.T) {
+	s, _ := newTestService(t, true)
+	url := startService(t, s)
+	a := pair(t, url, decodeSecret(t, s))
+	b := pair(t, url, decodeSecret(t, s))
+	connB, status := dial(t, url, b.Token, "")
+	if status != http.StatusSwitchingProtocols {
+		t.Fatalf("B dial %d", status)
+	}
+	raw, code := call(t, connB, "1", "devices.list", nil)
+	if code != "" {
+		t.Fatal(code)
+	}
+	text := string(raw)
+	for _, secret := range []string{a.Token, b.Token, strings.TrimPrefix(a.Token, DeviceTokenPrefix), strings.TrimPrefix(b.Token, DeviceTokenPrefix)} {
+		if strings.Contains(text, secret) {
+			t.Fatalf("devices.list leaks a device token: %s", text)
+		}
+	}
+	for _, name := range []string{"token", "hash"} {
+		if strings.Contains(strings.ToLower(text), name) {
+			t.Fatalf("devices.list exposes %q: %s", name, text)
+		}
+	}
+	var list struct {
+		Devices []map[string]any `json:"devices"`
+	}
+	_ = json.Unmarshal(raw, &list)
+	if len(list.Devices) != 2 {
+		t.Fatalf("devices.list = %+v, want both paired phones", list.Devices)
+	}
+	for _, d := range list.Devices {
+		for k := range d {
+			switch k {
+			case "id", "name", "createdAt", "lastSeenAt":
+			default:
+				t.Fatalf("devices.list exposes an unexpected field %q: %+v", k, d)
+			}
+		}
 	}
 }
 

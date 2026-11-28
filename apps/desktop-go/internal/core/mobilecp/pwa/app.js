@@ -262,23 +262,37 @@ function renderDevices() {
       const li = document.createElement('li');
       const row = document.createElement('div');
       row.className = 'entry';
+      const mine = isThisPhone(d);
       const t = document.createElement('span');
       t.className = 't';
-      t.textContent =
-        d.self || (client.conn && d.id === client.conn.deviceId) ? `${d.name}（这台）` : d.name;
+      t.textContent = mine ? `${d.name}（这台）` : d.name;
       const m = document.createElement('span');
       m.className = 'm';
       m.append(d.lastSeenAt ? `上次连接 ${relTime(d.lastSeenAt)}` : '从未连接');
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'danger';
-      btn.textContent = '撤销';
-      btn.addEventListener('click', () => revoke(d));
-      row.append(t, m, btn);
+      row.append(t, m);
+      if (mine) {
+        // 手机只能撤掉自己（协议上也一样）：别的设备在电脑上撤销
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'danger';
+        btn.textContent = '撤销';
+        btn.addEventListener('click', () => revoke(d));
+        row.append(btn);
+      } else {
+        const note = document.createElement('span');
+        note.className = 'm';
+        note.textContent = '在电脑「设置 → 隐私与权限 → 手机」撤销';
+        row.append(note);
+      }
       li.append(row);
       return li;
     }),
   );
+}
+
+// isThisPhone：这一行是不是正在用的这台手机（比较本机保存的设备 id）。
+function isThisPhone(d) {
+  return !!(client.conn && d && d.id === client.conn.deviceId);
 }
 
 function render(state) {
@@ -326,12 +340,13 @@ async function decide(id, approvalId, allow) {
   }
 }
 
+// revoke：只用于这台手机自己（别的设备在电脑上撤销，页面上也没有它们的按钮）。
 async function revoke(d) {
-  const self = client.conn && d.id === client.conn.deviceId;
-  if (!window.confirm(self ? '撤销这台手机？之后需要重新配对。' : `撤销「${d.name}」？`)) return;
+  if (!isThisPhone(d)) return;
+  if (!window.confirm('撤销这台手机？之后需要重新配对。')) return;
   try {
     await client.revokeDevice(d.id);
-    if (self) return; // forget() 已经切回配对页
+    return; // forget() 已经切回配对页
   } catch (e) {
     els.devicesError.hidden = false;
     els.devicesError.textContent = e && e.message ? e.message : '撤销失败';

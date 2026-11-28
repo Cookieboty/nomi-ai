@@ -102,10 +102,12 @@ func (c *conn) loop(ctx context.Context) {
 			c.sendErr(f.ID, err)
 			continue
 		}
+		// 撤销的结果先把 self 摘掉再发（它不是协议字段）；摘出来的 self 只用来决定响应后是否断开
 		self := false
-		if m, ok := out.(map[string]any); ok {
-			self, _ = m["self"].(bool)
-			delete(m, "self")
+		if r, ok := out.(revokeResult); ok {
+			self = r.Self
+			r.Self = false
+			out = r
 		}
 		c.send(serverFrame{ID: f.ID, Result: out})
 		if self {

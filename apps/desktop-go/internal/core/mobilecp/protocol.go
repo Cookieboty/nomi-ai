@@ -11,6 +11,11 @@ package mobilecp
 // 切片 1 固定了配对 / 设备 / 握手的形状；切片 2 把会话类方法接到电脑上已有的真相源
 // （convstore / 标签转录 / 运行时过程，经宿主注入的 SessionSource，见 sessions.go），不另建会话存储。
 // 宿主没接真相源（或没有这个能力）时会话类方法回 UNAVAILABLE。
+//
+// 撤销范围：设备 token 只能撤销它自己（devices.revoke 的 id 必须等于这条连接认证到的设备）。
+// 撤销别的设备一律 FORBIDDEN（不是 NOT_FOUND：不透露对方是否存在）。电脑是唯一能撤销任意设备的一方
+// （设置 → 隐私与权限 → 手机，契约 mobileCp.revokeDevice → Service.RevokeDevice）。
+// devices.list 仍列出全部已配对的手机（只有名字与时间，没有 token），手机据此能看到谁配过对。
 
 import (
 	"context"
@@ -107,7 +112,7 @@ var methods = []struct {
 	{"hello", StatusReady, ""},
 	{"pair.complete", StatusReady, "配对链接（一次性、5 分钟）换设备凭据"},
 	{"devices.list", StatusReady, ""},
-	{"devices.revoke", StatusReady, ""},
+	{"devices.revoke", StatusReady, "只能撤销自己；其他设备在电脑上撤销"},
 	{"sessions.list", StatusReady, "convstore 索引 + 运行时状态 / harness 标签"},
 	{"sessions.history", StatusReady, "conversations.messages / harness.tabMessages"},
 	{"sessions.subscribe", StatusReady, "运行时变化 + harness 标签事件（适配器推给门面）"},
@@ -149,6 +154,13 @@ type devicesRevokeParams struct {
 	ID string `json:"id"`
 }
 
+// revokeResult：devices.revoke 的结果。Self 只在服务端内部用（它决定这次响应之后要不要断开连接），
+// 不是协议字段：设备的 self 看 hello.deviceId 与 devices.list 里的 id，conn.loop 发帧时只发 Revoked。
+type revokeResult struct {
+	Revoked bool `json:"revoked"`
+	Self    bool `json:"-"`
+}
+
 var errNotAuthed = errCode(CodeUnauthorized, "device token required")
 
 // dispatch：认证后按白名单分发（ctx 随连接关闭取消；c 是这条连接，订阅事件推给它）
@@ -164,6 +176,11 @@ func (s *Service) dispatch(ctx context.Context, c *conn, method string, params j
 		if len(params) == 0 || json.Unmarshal(params, &in) != nil || in.ID == "" {
 			return nil, errCode(CodeBadInput, "id is required")
 		}
+		// 设备凭据只能撤销它自己（见本文件顶部的撤销范围）。别的设备一律 FORBIDDEN：
+		// 先判权限再看是否存在，不向调用者透露「这个 id 有没有配对」。
+		if in.ID != dev.ID {
+			return nil, errCode(CodeForbidden, "a device can only revoke itself")
+		}
 		ok, err := s.devices.revoke(in.ID)
 		if err != nil {
 			return nil, errCode(CodeInternal, "revoke failed")
@@ -171,8 +188,9 @@ func (s *Service) dispatch(ctx context.Context, c *conn, method string, params j
 		if !ok {
 			return nil, errCode(CodeNotFound, "unknown device")
 		}
-		// 手机撤掉的是自己时，连接在这次响应之后结束（see conn.loop）
-		return map[string]any{"revoked": true, "self": in.ID == dev.ID}, nil
+		// self 只是给 conn.loop 的：手机撤掉的是自己时，连接在这次响应之后结束（see conn.loop）。
+		// 它不是协议字段，conn.loop 发出去之前会去掉（revokeResult）。
+		return revokeResult{Revoked: true, Self: in.ID == dev.ID}, nil
 	case "sessions.list":
 		return s.doList(ctx)
 	case "sessions.history":

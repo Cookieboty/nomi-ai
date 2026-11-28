@@ -457,12 +457,14 @@ export class PhoneClient {
     return this.devices;
   }
 
-  // revokeDevice(id)：撤销一台手机。撤掉的是自己时凭据立即作废：清掉本地保存的 token、断开所有连接。
+  // revokeDevice(id)：撤销一台手机。协议只允许撤自己（别的 id 由服务端回 FORBIDDEN）；手机页面上也只提供
+  // 这一种操作。撤掉的是自己时凭据立即作废：清掉本地保存的 token、断开所有连接。
+  // 是不是自己只看本机保存的 deviceId：服务端没有把 self 放在响应里，而撤自己之后连接会被断开。
   async revokeDevice(id) {
     const link = this.link;
     if (!link) throw new RpcError('DISCONNECTED', 'not connected');
-    const res = await link.request('devices.revoke', { id });
-    const self = !!(res && res.self) || !!(this.conn && this.conn.deviceId === id);
+    const self = !!(this.conn && this.conn.deviceId === id);
+    await link.request('devices.revoke', { id });
     if (self) this.forget('revoked');
     else await this.listDevices().catch(() => {});
     return { self };

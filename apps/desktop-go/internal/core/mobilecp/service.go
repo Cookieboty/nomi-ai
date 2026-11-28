@@ -518,8 +518,9 @@ func (s *Service) CancelPairing() {
 // Devices：已配对的手机（不含任何 token）
 func (s *Service) Devices() []Device { return s.devices.list() }
 
-// RevokeDevice：撤销一台手机；它之后再用 token 连一律被拒。不存在的设备回 NOT_FOUND
-// （与手机协议上的 devices.revoke 一致）。
+// RevokeDevice：电脑（设置页 / 契约 mobileCp.revokeDevice）撤销任意一台手机；它之后再用 token 连一律被拒。
+// 不存在的设备回 NOT_FOUND。这是唯一能撤销别的设备的入口：手机协议上的 devices.revoke 只能撤销自己
+// （见 protocol.go 的 dispatch / 撤销范围）。
 func (s *Service) RevokeDevice(id string) error {
 	ok, err := s.devices.revoke(id)
 	if err != nil {

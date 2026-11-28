@@ -161,6 +161,9 @@ Agents 自带的沙箱（如 Codex 的 Seatbelt）照常生效；这一层只解
   token 明文只在 go-keyring 的 `hostports.GoProductName` 服务下，按设备 id 一条（`mobile-control-device:<id>`），认证时两处都比对。钥匙串写不进去就不发凭据，
   不降级成明文；撤销设备删钥匙串条目与元信息。
 - **权限**：电脑仍是会话的真相源（`SessionSource`）：手机只经受限的 RPC 看 / 发 / 停下会话、审批确认，拿不到供应商 API Key、CLI 令牌或任意文件系统访问。
+- **撤销范围**：设备 token 只能撤销它自己——`devices.revoke` 的 `id` 必须等于这条连接认证到的设备（`dispatch` 先比 id 再看是否存在），
+  撤销别的设备（存在的或不存在的）一律 `FORBIDDEN`，一台手机不能把另一台踢下线。撤销任意设备只有电脑上的 `Service.RevokeDevice`
+  （契约 `mobileCp.revokeDevice`）一个入口；`devices.list` 给手机的仍只有名字与时间，没有 token 或指纹。
 - 第一阶段仅局域网：没有中转、推送或公网隧道（ngrok 等）。
 
 ## 密钥与隐私

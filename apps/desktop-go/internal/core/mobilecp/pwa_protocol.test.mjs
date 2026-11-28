@@ -363,7 +363,11 @@ test('撤销自己：清掉凭据', async () => {
   const srv = fakeServer();
   srv.handlers.hello = () => ({ protocol: 1, deviceId: 'dev1' });
   srv.handlers['devices.list'] = () => ({ devices: [{ id: 'dev1', name: 'iPhone' }] });
-  srv.handlers['devices.revoke'] = () => ({ revoked: true });
+  // 协议上撤销只回 revoked（self 是服务端内部的判断），之后服务端断开这条连接
+  srv.handlers['devices.revoke'] = () => {
+    setTimeout(() => srv.sockets[0].drop(), 0);
+    return { revoked: true };
+  };
   const c = pairedClient(srv);
   await c.connect();
   await c.listDevices();
@@ -373,4 +377,40 @@ test('撤销自己：清掉凭据', async () => {
   assert.equal(c.store.get('nomi.mobilecp.v1'), null);
   assert.equal(c.state.site, 'unpaired');
   assert.ok(RpcError);
+});
+
+// 手机只能撤掉自己：别的设备的 id 服务端回 FORBIDDEN，客户端不因此清掉本机凭据。
+// （手机页面上别的设备根本没有「撤销」按钮，见 pwa/app.js 的 renderDevices；这里只钉住协议一侧。）
+test('撤销别的设备：服务端 FORBIDDEN，本机凭据与状态不变', async () => {
+  const srv = fakeServer();
+  srv.handlers.hello = () => ({ protocol: 1, deviceId: 'dev1' });
+  srv.handlers['devices.list'] = () => ({
+    devices: [
+      { id: 'dev1', name: 'iPhone' },
+      { id: 'dev2', name: 'iPad' },
+    ],
+  });
+  // 服务端的撤销范围：只接受本机自己的 id，别的（存在的或不存在的一样）回 FORBIDDEN
+  srv.handlers['devices.revoke'] = (p) =>
+    p.id === 'dev1'
+      ? { revoked: true }
+      : Promise.reject(new RpcError('FORBIDDEN', 'a device can only revoke itself'));
+  const c = pairedClient(srv);
+  await c.connect();
+  await c.listDevices();
+  let err = null;
+  try {
+    await c.revokeDevice('dev2');
+  } catch (e) {
+    err = e;
+  }
+  assert.ok(err instanceof RpcError, '撤销别的设备应该报错');
+  assert.equal(err.code, 'FORBIDDEN');
+  assert.ok(c.conn, '本机凭据还在');
+  assert.equal(c.store.get('nomi.mobilecp.v1') !== null, true);
+  assert.equal(c.state.site, 'ready');
+  // 自己仍然可以撤
+  const r = await c.revokeDevice('dev1');
+  assert.equal(r.self, true);
+  assert.equal(c.conn, null);
 });
