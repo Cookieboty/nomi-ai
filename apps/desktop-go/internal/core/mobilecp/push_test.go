@@ -261,3 +261,34 @@ func TestTestPush(t *testing.T) {
 		t.Fatalf("test push with push off = %v", err)
 	}
 }
+
+// 有手机正订阅着这个会话：页面里已经看到了，不推；别的会话照推。
+func TestPushSkipsSessionAPhoneIsWatching(t *testing.T) {
+	f, hs := startNtfy(t)
+	s, _, _, token := newSessionService(t)
+	if err := s.SetPush(true, hs.URL+"/nomi-topic", nil); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := dial(t, s, token, "")
+	if _, code := call(t, c, "1", "sessions.subscribe", map[string]any{"sessionId": "c:chat1"}); code != "" {
+		t.Fatalf("subscribe: %s", code)
+	}
+	if !s.phoneWatching("c:chat1") || s.phoneWatching("t:tab1") {
+		t.Fatal("phoneWatching does not follow the subscription")
+	}
+	s.SourceEvent("c:chat1", SourceEvent{Type: EventApproval, Approval: PendingApproval{ID: "w1"}})
+	s.SourceEvent("c:chat1", SourceEvent{Type: EventUpdate, Summary: SessionSummary{ID: "c:chat1", Status: StatusRunning}})
+	s.SourceEvent("c:chat1", SourceEvent{Type: EventUpdate, Summary: SessionSummary{ID: "c:chat1", Status: StatusIdle}})
+	s.waitPushes()
+	if n := len(f.reqs()); n != 0 {
+		t.Fatalf("pushed %d times for the session a phone is watching", n)
+	}
+	s.SourceEvent("t:tab1", SourceEvent{Type: EventApproval, Approval: PendingApproval{ID: "w2"}})
+	s.waitPushes()
+	if n := len(f.reqs()); n != 1 {
+		t.Fatalf("pushes for an unwatched session = %d, want 1", n)
+	}
+	// 手机断开后就不再算「看着」
+	_ = c.CloseNow()
+	waitFor(t, "the phone to stop watching", func() bool { return !s.phoneWatching("c:chat1") })
+}
