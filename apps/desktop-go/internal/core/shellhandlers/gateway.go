@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract/gen"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/gwstore"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/terminal"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/models"
@@ -29,6 +30,29 @@ func parseObj(raw json.RawMessage) (*u.Obj, error) {
 	return o, nil
 }
 
+func toObj(v any) (*u.Obj, error) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return nil, badInput(err)
+	}
+	return parseObj(b)
+}
+
+func gwNeed(svc *gwstore.Service) (*gwstore.Service, error) {
+	if svc == nil {
+		return nil, &contract.Error{Code: "UNAVAILABLE", Message: "Service 'gateway' is not available"}
+	}
+	return svc, nil
+}
+
+func gwOut[Out any](v any, err error) (Out, error) {
+	var zero Out
+	if err != nil {
+		return zero, err
+	}
+	return contract.Transcode[Out](v)
+}
+
 // GatewayProcedures：本文件注册的过程（测试 / 文档用）
 var GatewayProcedures = []string{
 	"gateway.state", "gateway.catalogModels", "gateway.nomiContext", "gateway.detect", "gateway.retry", "gateway.upsertProvider", "gateway.removeProvider", "gateway.reorderProviders", "gateway.setProviderEnabled",
@@ -41,116 +65,291 @@ var GatewayProcedures = []string{
 
 // InstallGateway：注册 gateway.*（gateway.changed 由服务的 Broadcast 发出）。svc 为 nil 时 UNAVAILABLE。
 func InstallGateway(r *contract.Router, svc *gwstore.Service) {
-	call := func(name string, fn func(g *gwstore.Service, in *u.Obj) (any, error)) {
-		r.Call(name, func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
-			if svc == nil {
-				return nil, &contract.Error{Code: "UNAVAILABLE", Message: "Service 'gateway' is not available"}
-			}
-			in, err := parseObj(raw)
-			if err != nil {
-				return nil, err
-			}
-			return fn(svc, in)
-		})
-	}
-	str := func(in *u.Obj, k string) string { s, _ := in.Get(k).(string); return s }
-	call("gateway.state", func(g *gwstore.Service, _ *u.Obj) (any, error) { return g.State(), nil })
-	// 内置模型目录（不依赖网关服务）：第三方模型「按哪个已知模型处理」的选择列表
-	r.Call("gateway.catalogModels", func(_ context.Context, _ contract.Caller, _ json.RawMessage) (any, error) {
-		return models.CatalogModels(), nil
+	contract.CallTyped(r, gen.ProcGatewayState, func(context.Context, contract.Caller, gen.GatewayStateInputT) (gen.GatewayStateOutputT, error) {
+		g, err := gwNeed(svc)
+		if err != nil {
+			return gen.GatewayStateOutputT{}, err
+		}
+		out, err := contract.Transcode[gen.GatewayStateOutputT](g.State())
+		if err != nil {
+			return gen.GatewayStateOutputT{}, err
+		}
+		out.Providers = contract.NonNilSlice(out.Providers)
+		out.AllowedPrivateHosts = contract.NonNilSlice(out.AllowedPrivateHosts)
+		return out, nil
 	})
-	// 网关服务还没起来时当作没配模型（视图按默认预算）
-	r.Call("gateway.nomiContext", func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
-		in, err := parseObj(raw)
+	// 内置模型目录（不依赖网关服务）：第三方模型「按哪个已知模型处理」的选择列表
+	contract.CallTyped(r, gen.ProcGatewayCatalogModels, func(context.Context, contract.Caller, gen.GatewayCatalogModelsInputT) (gen.GatewayCatalogModelsOutputT, error) {
+		out, err := contract.Transcode[gen.GatewayCatalogModelsOutputT](models.CatalogModels())
 		if err != nil {
 			return nil, err
 		}
+		return contract.NonNilSlice(out), nil
+	})
+	// 网关服务还没起来时当作没配模型（视图按默认预算）
+	contract.CallTyped(r, gen.ProcGatewayNomiContext, func(_ context.Context, _ contract.Caller, in gen.GatewayNomiContextInputT) (gen.GatewayNomiContextOutputT, error) {
 		if svc == nil {
 			return nil, nil
 		}
-		role, _ := in.Get("role").(string)
+		role := strVal(in.Role)
 		if role == "" {
 			role = "chat"
 		}
-		var longContext *bool
-		if b, ok := in.Get("longContext").(bool); ok {
-			longContext = &b
-		}
-		if o := svc.NomiContextWith(role, longContext); o != nil {
-			return o, nil
+		if o := svc.NomiContextWith(role, in.LongContext); o != nil {
+			return contract.Transcode[gen.GatewayNomiContextOutputT](o)
 		}
 		return nil, nil
 	})
-	call("gateway.detect", func(g *gwstore.Service, in *u.Obj) (any, error) { return g.Detect(in) })
-	call("gateway.retry", func(g *gwstore.Service, _ *u.Obj) (any, error) { g.Retry(); return nil, nil })
-	call("gateway.upsertProvider", func(g *gwstore.Service, in *u.Obj) (any, error) { return g.UpsertProvider(in) })
-	call("gateway.removeProvider", func(g *gwstore.Service, in *u.Obj) (any, error) {
-		return nil, g.RemoveProvider(str(in, "id"))
-	})
-	call("gateway.setProviderEnabled", func(g *gwstore.Service, in *u.Obj) (any, error) {
-		on, _ := in.Get("enabled").(bool)
-		return nil, g.SetProviderEnabled(str(in, "id"), on)
-	})
-	call("gateway.reorderProviders", func(g *gwstore.Service, in *u.Obj) (any, error) {
-		ids := []string{}
-		if list, ok := in.Get("ids").([]any); ok {
-			for _, x := range list {
-				if s, ok := x.(string); ok {
-					ids = append(ids, s)
-				}
-			}
+	contract.CallTypedWithRaw(r, gen.ProcGatewayDetect, func(_ context.Context, _ contract.Caller, _ gen.GatewayDetectInputT, raw json.RawMessage) (gen.GatewayDetectOutputT, error) {
+		g, err := gwNeed(svc)
+		if err != nil {
+			return gen.GatewayDetectOutputT{}, err
 		}
-		return nil, g.ReorderProviders(ids)
+		inObj, err := parseObj(raw)
+		if err != nil {
+			return gen.GatewayDetectOutputT{}, err
+		}
+		out, err := gwOut[gen.GatewayDetectOutputT](g.Detect(inObj))
+		if err != nil {
+			return gen.GatewayDetectOutputT{}, err
+		}
+		out.Models = contract.NonNilSlice(out.Models)
+		return out, nil
 	})
-	call("gateway.setAssignment", func(g *gwstore.Service, in *u.Obj) (any, error) {
-		p, _ := in.Get("patch").(*u.Obj)
-		return nil, g.SetAssignmentFor(in.Get("client"), p)
+	contract.CallTyped(r, gen.ProcGatewayRetry, func(context.Context, contract.Caller, gen.GatewayRetryInputT) (gen.GatewayRetryOutputT, error) {
+		g, err := gwNeed(svc)
+		if err != nil {
+			return nil, err
+		}
+		g.Retry()
+		return nil, nil
 	})
-	call("gateway.setOptions", func(g *gwstore.Service, in *u.Obj) (any, error) { return g.SetOptions(in) })
-	call("gateway.resetToken", func(g *gwstore.Service, in *u.Obj) (any, error) {
-		return nil, g.ResetTokenFor(in.Get("client"))
+	contract.CallTypedWithRaw(r, gen.ProcGatewayUpsertProvider, func(_ context.Context, _ contract.Caller, _ gen.GatewayUpsertProviderInputT, raw json.RawMessage) (gen.GatewayUpsertProviderOutputT, error) {
+		g, err := gwNeed(svc)
+		if err != nil {
+			return gen.GatewayUpsertProviderOutputT{}, err
+		}
+		inObj, err := parseObj(raw)
+		if err != nil {
+			return gen.GatewayUpsertProviderOutputT{}, err
+		}
+		out, err := gwOut[gen.GatewayUpsertProviderOutputT](g.UpsertProvider(inObj))
+		if err != nil {
+			return gen.GatewayUpsertProviderOutputT{}, err
+		}
+		out.Keys = contract.NonNilSlice(out.Keys)
+		out.Models = contract.NonNilSlice(out.Models)
+		return out, nil
 	})
-	call("gateway.clearLearned", func(g *gwstore.Service, in *u.Obj) (any, error) {
-		return nil, g.ClearLearned(str(in, "providerId"))
+	contract.CallTyped(r, gen.ProcGatewayRemoveProvider, func(_ context.Context, _ contract.Caller, in gen.GatewayRemoveProviderInputT) (gen.GatewayRemoveProviderOutputT, error) {
+		g, err := gwNeed(svc)
+		if err != nil {
+			return nil, err
+		}
+		return nil, g.RemoveProvider(in.Id)
 	})
-	call("gateway.confirmPrivateHost", func(g *gwstore.Service, in *u.Obj) (any, error) {
-		return nil, g.ConfirmPrivateHost(str(in, "hostPort"))
+	contract.CallTyped(r, gen.ProcGatewaySetProviderEnabled, func(_ context.Context, _ contract.Caller, in gen.GatewaySetProviderEnabledInputT) (gen.GatewaySetProviderEnabledOutputT, error) {
+		g, err := gwNeed(svc)
+		if err != nil {
+			return nil, err
+		}
+		return nil, g.SetProviderEnabled(in.Id, in.Enabled)
 	})
-	call("gateway.privacyPreview", func(g *gwstore.Service, in *u.Obj) (any, error) {
-		return g.PreviewPrivacy(in.Get("text")), nil
+	contract.CallTyped(r, gen.ProcGatewayReorderProviders, func(_ context.Context, _ contract.Caller, in gen.GatewayReorderProvidersInputT) (gen.GatewayReorderProvidersOutputT, error) {
+		g, err := gwNeed(svc)
+		if err != nil {
+			return nil, err
+		}
+		return nil, g.ReorderProviders(contract.NonNilSlice(in.Ids))
 	})
-	call("gateway.privacyLog", func(g *gwstore.Service, _ *u.Obj) (any, error) { return g.PrivacyLogEntries(), nil })
-	call("gateway.privacyClearLog", func(g *gwstore.Service, _ *u.Obj) (any, error) { g.ClearPrivacyLog(); return nil, nil })
-	call("gateway.privacyAddAllow", func(g *gwstore.Service, in *u.Obj) (any, error) { return g.AddPrivacyAllow(in) })
-	call("gateway.privacyRemoveAllow", func(g *gwstore.Service, in *u.Obj) (any, error) { return g.RemovePrivacyAllow(in.Get("tag")) })
-	call("gateway.privacyAddSecret", func(g *gwstore.Service, in *u.Obj) (any, error) { return g.AddPrivacySecret(in) })
-	call("gateway.privacyRemoveSecret", func(g *gwstore.Service, in *u.Obj) (any, error) { return g.RemovePrivacySecret(in.Get("id")) })
-	call("gateway.privacySetAction", func(g *gwstore.Service, in *u.Obj) (any, error) {
-		return g.SetPrivacyAction(in.Get("kind"), in.Get("action"))
+	contract.CallTypedWithRaw(r, gen.ProcGatewaySetAssignment, func(_ context.Context, _ contract.Caller, in gen.GatewaySetAssignmentInputT, raw json.RawMessage) (gen.GatewaySetAssignmentOutputT, error) {
+		g, err := gwNeed(svc)
+		if err != nil {
+			return nil, err
+		}
+		inObj, err := parseObj(raw)
+		if err != nil {
+			return nil, err
+		}
+		p, _ := inObj.Get("patch").(*u.Obj)
+		return nil, g.SetAssignmentFor(in.Client, p)
+	})
+	contract.CallTypedWithRaw(r, gen.ProcGatewaySetOptions, func(_ context.Context, _ contract.Caller, _ gen.GatewaySetOptionsInputT, raw json.RawMessage) (gen.GatewaySetOptionsOutputT, error) {
+		g, err := gwNeed(svc)
+		if err != nil {
+			return gen.GatewaySetOptionsOutputT{}, err
+		}
+		inObj, err := parseObj(raw)
+		if err != nil {
+			return gen.GatewaySetOptionsOutputT{}, err
+		}
+		out, err := gwOut[gen.GatewaySetOptionsOutputT](g.SetOptions(inObj))
+		if err != nil {
+			return gen.GatewaySetOptionsOutputT{}, err
+		}
+		out.Providers = contract.NonNilSlice(out.Providers)
+		out.AllowedPrivateHosts = contract.NonNilSlice(out.AllowedPrivateHosts)
+		return out, nil
+	})
+	contract.CallTyped(r, gen.ProcGatewayResetToken, func(_ context.Context, _ contract.Caller, in gen.GatewayResetTokenInputT) (gen.GatewayResetTokenOutputT, error) {
+		g, err := gwNeed(svc)
+		if err != nil {
+			return nil, err
+		}
+		return nil, g.ResetTokenFor(in.Client)
+	})
+	contract.CallTyped(r, gen.ProcGatewayClearLearned, func(_ context.Context, _ contract.Caller, in gen.GatewayClearLearnedInputT) (gen.GatewayClearLearnedOutputT, error) {
+		g, err := gwNeed(svc)
+		if err != nil {
+			return nil, err
+		}
+		return nil, g.ClearLearned(in.ProviderId)
+	})
+	contract.CallTyped(r, gen.ProcGatewayConfirmPrivateHost, func(_ context.Context, _ contract.Caller, in gen.GatewayConfirmPrivateHostInputT) (gen.GatewayConfirmPrivateHostOutputT, error) {
+		g, err := gwNeed(svc)
+		if err != nil {
+			return nil, err
+		}
+		return nil, g.ConfirmPrivateHost(in.HostPort)
+	})
+	contract.CallTyped(r, gen.ProcGatewayPrivacyPreview, func(_ context.Context, _ contract.Caller, in gen.GatewayPrivacyPreviewInputT) (gen.GatewayPrivacyPreviewOutputT, error) {
+		g, err := gwNeed(svc)
+		if err != nil {
+			return gen.GatewayPrivacyPreviewOutputT{}, err
+		}
+		out, err := contract.Transcode[gen.GatewayPrivacyPreviewOutputT](g.PreviewPrivacy(in.Text))
+		if err != nil {
+			return gen.GatewayPrivacyPreviewOutputT{}, err
+		}
+		out.Hits = contract.NonNilSlice(out.Hits)
+		return out, nil
+	})
+	contract.CallTyped(r, gen.ProcGatewayPrivacyLog, func(context.Context, contract.Caller, gen.GatewayPrivacyLogInputT) (gen.GatewayPrivacyLogOutputT, error) {
+		g, err := gwNeed(svc)
+		if err != nil {
+			return nil, err
+		}
+		out, err := contract.Transcode[gen.GatewayPrivacyLogOutputT](g.PrivacyLogEntries())
+		if err != nil {
+			return nil, err
+		}
+		return contract.NonNilSlice(out), nil
+	})
+	contract.CallTyped(r, gen.ProcGatewayPrivacyClearLog, func(context.Context, contract.Caller, gen.GatewayPrivacyClearLogInputT) (gen.GatewayPrivacyClearLogOutputT, error) {
+		g, err := gwNeed(svc)
+		if err != nil {
+			return nil, err
+		}
+		g.ClearPrivacyLog()
+		return nil, nil
+	})
+	contract.CallTyped(r, gen.ProcGatewayPrivacyAddAllow, func(_ context.Context, _ contract.Caller, in gen.GatewayPrivacyAddAllowInputT) (gen.GatewayPrivacyAddAllowOutputT, error) {
+		g, err := gwNeed(svc)
+		if err != nil {
+			return gen.GatewayPrivacyAddAllowOutputT{}, err
+		}
+		inObj, err := parseObj(in)
+		if err != nil {
+			return gen.GatewayPrivacyAddAllowOutputT{}, err
+		}
+		out, err := gwOut[gen.GatewayPrivacyAddAllowOutputT](g.AddPrivacyAllow(inObj))
+		if err != nil {
+			return gen.GatewayPrivacyAddAllowOutputT{}, err
+		}
+		out.Providers = contract.NonNilSlice(out.Providers)
+		out.AllowedPrivateHosts = contract.NonNilSlice(out.AllowedPrivateHosts)
+		return out, nil
+	})
+	contract.CallTyped(r, gen.ProcGatewayPrivacyRemoveAllow, func(_ context.Context, _ contract.Caller, in gen.GatewayPrivacyRemoveAllowInputT) (gen.GatewayPrivacyRemoveAllowOutputT, error) {
+		g, err := gwNeed(svc)
+		if err != nil {
+			return gen.GatewayPrivacyRemoveAllowOutputT{}, err
+		}
+		out, err := gwOut[gen.GatewayPrivacyRemoveAllowOutputT](g.RemovePrivacyAllow(in.Tag))
+		if err != nil {
+			return gen.GatewayPrivacyRemoveAllowOutputT{}, err
+		}
+		out.Providers = contract.NonNilSlice(out.Providers)
+		out.AllowedPrivateHosts = contract.NonNilSlice(out.AllowedPrivateHosts)
+		return out, nil
+	})
+	contract.CallTyped(r, gen.ProcGatewayPrivacyAddSecret, func(_ context.Context, _ contract.Caller, in gen.GatewayPrivacyAddSecretInputT) (gen.GatewayPrivacyAddSecretOutputT, error) {
+		g, err := gwNeed(svc)
+		if err != nil {
+			return gen.GatewayPrivacyAddSecretOutputT{}, err
+		}
+		inObj, err := toObj(in)
+		if err != nil {
+			return gen.GatewayPrivacyAddSecretOutputT{}, err
+		}
+		out, err := gwOut[gen.GatewayPrivacyAddSecretOutputT](g.AddPrivacySecret(inObj))
+		if err != nil {
+			return gen.GatewayPrivacyAddSecretOutputT{}, err
+		}
+		out.Providers = contract.NonNilSlice(out.Providers)
+		out.AllowedPrivateHosts = contract.NonNilSlice(out.AllowedPrivateHosts)
+		return out, nil
+	})
+	contract.CallTyped(r, gen.ProcGatewayPrivacyRemoveSecret, func(_ context.Context, _ contract.Caller, in gen.GatewayPrivacyRemoveSecretInputT) (gen.GatewayPrivacyRemoveSecretOutputT, error) {
+		g, err := gwNeed(svc)
+		if err != nil {
+			return gen.GatewayPrivacyRemoveSecretOutputT{}, err
+		}
+		out, err := gwOut[gen.GatewayPrivacyRemoveSecretOutputT](g.RemovePrivacySecret(in.Id))
+		if err != nil {
+			return gen.GatewayPrivacyRemoveSecretOutputT{}, err
+		}
+		out.Providers = contract.NonNilSlice(out.Providers)
+		out.AllowedPrivateHosts = contract.NonNilSlice(out.AllowedPrivateHosts)
+		return out, nil
+	})
+	contract.CallTyped(r, gen.ProcGatewayPrivacySetAction, func(_ context.Context, _ contract.Caller, in gen.GatewayPrivacySetActionInputT) (gen.GatewayPrivacySetActionOutputT, error) {
+		g, err := gwNeed(svc)
+		if err != nil {
+			return gen.GatewayPrivacySetActionOutputT{}, err
+		}
+		out, err := gwOut[gen.GatewayPrivacySetActionOutputT](g.SetPrivacyAction(in.Kind, in.Action))
+		if err != nil {
+			return gen.GatewayPrivacySetActionOutputT{}, err
+		}
+		out.Providers = contract.NonNilSlice(out.Providers)
+		out.AllowedPrivateHosts = contract.NonNilSlice(out.AllowedPrivateHosts)
+		return out, nil
 	})
 }
 
 // InstallTerminal：gateway.terminalState / gateway.terminalSet（= need(s.terminal, 'terminal')）
 func InstallTerminal(r *contract.Router, t *terminal.Commands) {
-	call := func(name string, fn func(in *u.Obj) (any, error)) {
-		r.Call(name, func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
-			if t == nil {
-				return nil, &contract.Error{Code: "UNAVAILABLE", Message: "Service 'terminal' is not available"}
-			}
-			in, err := parseObj(raw)
-			if err != nil {
-				return nil, err
-			}
-			return fn(in)
-		})
-	}
-	call("gateway.terminalState", func(_ *u.Obj) (any, error) { return t.State(), nil })
-	call("gateway.terminalSet", func(in *u.Obj) (any, error) {
-		en, _ := in.Get("enabled").(bool)
-		var add *bool
-		if b, ok := in.Get("addToPath").(bool); ok {
-			add = &b
+	need := func() (*terminal.Commands, error) {
+		if t == nil {
+			return nil, &contract.Error{Code: "UNAVAILABLE", Message: "Service 'terminal' is not available"}
 		}
-		return t.Set(en, add)
+		return t, nil
+	}
+	contract.CallTyped(r, gen.ProcGatewayTerminalState, func(context.Context, contract.Caller, gen.GatewayTerminalStateInputT) (gen.GatewayTerminalStateOutputT, error) {
+		cmd, err := need()
+		if err != nil {
+			return gen.GatewayTerminalStateOutputT{}, err
+		}
+		out, err := contract.Transcode[gen.GatewayTerminalStateOutputT](cmd.State())
+		if err != nil {
+			return gen.GatewayTerminalStateOutputT{}, err
+		}
+		out.RcFiles = contract.NonNilSlice(out.RcFiles)
+		out.Commands = contract.NonNilSlice(out.Commands)
+		return out, nil
+	})
+	contract.CallTyped(r, gen.ProcGatewayTerminalSet, func(_ context.Context, _ contract.Caller, in gen.GatewayTerminalSetInputT) (gen.GatewayTerminalSetOutputT, error) {
+		cmd, err := need()
+		if err != nil {
+			return gen.GatewayTerminalSetOutputT{}, err
+		}
+		out, err := gwOut[gen.GatewayTerminalSetOutputT](cmd.Set(in.Enabled, in.AddToPath))
+		if err != nil {
+			return gen.GatewayTerminalSetOutputT{}, err
+		}
+		out.RcFiles = contract.NonNilSlice(out.RcFiles)
+		out.Commands = contract.NonNilSlice(out.Commands)
+		return out, nil
 	})
 }

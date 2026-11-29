@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract/gen"
 	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
@@ -85,59 +86,78 @@ func validQuery(o *u.Obj) bool {
 	return validBase(o) && optOK(o, "filters", isFilters) && optOK(o, "groupBy", isStr) && optOK(o, "groupPath", isStrArr)
 }
 
+func getQualitySvc(svc func() *Service) (*Service, error) {
+	if s := svc(); s != nil {
+		return s, nil
+	}
+	return nil, &contract.Error{Code: "UNAVAILABLE", Message: "Service 'quality' is not available"}
+}
+
+func qualityCallWithValid[In, Out any](svc func() *Service, valid func(*u.Obj) bool, f func(*Service, *u.Obj) (any, error)) func(context.Context, contract.Caller, In, json.RawMessage) (Out, error) {
+	return func(_ context.Context, _ contract.Caller, _ In, raw json.RawMessage) (Out, error) {
+		var zero Out
+		o, ok := parseObj(raw)
+		if !ok || !valid(o) {
+			return zero, errBad
+		}
+		s, err := getQualitySvc(svc)
+		if err != nil {
+			return zero, err
+		}
+		v, err := f(s, o)
+		if err != nil {
+			return zero, err
+		}
+		return contract.Transcode[Out](v)
+	}
+}
+
 // Install：挂 quality.*（quality.changed 由服务发布）
 func Install(r *contract.Router, svc func() *Service) {
-	get := func() (*Service, error) {
-		if s := svc(); s != nil {
-			return s, nil
-		}
-		return nil, &contract.Error{Code: "UNAVAILABLE", Message: "Service 'quality' is not available"}
-	}
-	in := func(name string, valid func(*u.Obj) bool, f func(*Service, *u.Obj) (any, error)) {
-		r.Call(name, func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
-			o, ok := parseObj(raw)
-			if !ok || !valid(o) {
-				return nil, errBad
-			}
-			s, err := get()
-			if err != nil {
-				return nil, err
-			}
-			return f(s, o)
-		})
-	}
-	in("quality.query", validQuery, func(s *Service, o *u.Obj) (any, error) { return s.Query(o), nil })
-	in("quality.series", func(o *u.Obj) bool {
+	contract.CallTypedWithRaw(r, gen.ProcQualityQuery, qualityCallWithValid[gen.QualityQueryInputT, gen.QualityQueryOutputT](svc, validQuery, func(s *Service, o *u.Obj) (any, error) {
+		return s.Query(o), nil
+	}))
+	contract.CallTypedWithRaw(r, gen.ProcQualitySeries, qualityCallWithValid[gen.QualitySeriesInputT, gen.QualitySeriesOutputT](svc, func(o *u.Obj) bool {
 		b := o.Get("bucket")
 		return validQuery(o) && (b == "hour" || b == "day") && isStr(o.Get("metric"))
-	}, func(s *Service, o *u.Obj) (any, error) { return s.Series(o) })
-	in("quality.requests", func(o *u.Obj) bool {
+	}, func(s *Service, o *u.Obj) (any, error) {
+		return s.Series(o)
+	}))
+	contract.CallTypedWithRaw(r, gen.ProcQualityRequests, qualityCallWithValid[gen.QualityRequestsInputT, gen.QualityRequestsOutputT](svc, func(o *u.Obj) bool {
 		return validBase(o) && optOK(o, "filters", isFilters) && isNum(o, "limit") &&
 			optOK(o, "offset", func(v any) bool { _, ok := v.(float64); return ok })
-	}, func(s *Service, o *u.Obj) (any, error) { return s.Requests(o), nil })
-	in("quality.facets", validBase, func(s *Service, o *u.Obj) (any, error) { return s.Facets(o), nil })
-	in("quality.setSettings", func(o *u.Obj) bool {
+	}, func(s *Service, o *u.Obj) (any, error) {
+		return s.Requests(o), nil
+	}))
+	contract.CallTypedWithRaw(r, gen.ProcQualityFacets, qualityCallWithValid[gen.QualityFacetsInputT, gen.QualityFacetsOutputT](svc, validBase, func(s *Service, o *u.Obj) (any, error) {
+		return s.Facets(o), nil
+	}))
+	contract.CallTypedWithRaw(r, gen.ProcQualitySetSettings, qualityCallWithValid[gen.QualitySetSettingsInputT, gen.QualitySetSettingsOutputT](svc, func(o *u.Obj) bool {
 		return optOK(o, "retentionDays", func(v any) bool { _, ok := v.(float64); return ok })
-	}, func(s *Service, o *u.Obj) (any, error) { return s.SetSettings(o), nil })
-	in("quality.exportCsv", func(o *u.Obj) bool {
+	}, func(s *Service, o *u.Obj) (any, error) {
+		return s.SetSettings(o), nil
+	}))
+	contract.CallTypedWithRaw(r, gen.ProcQualityExportCsv, qualityCallWithValid[gen.QualityExportCsvInputT, gen.QualityExportCsvOutputT](svc, func(o *u.Obj) bool {
 		k := o.Get("kind")
 		q, ok := o.Get("query").(*u.Obj)
 		return (k == "requests" || k == "table") && ok && isNum(q, "from") && isNum(q, "to")
-	}, func(s *Service, o *u.Obj) (any, error) { return s.ExportCsv(o) })
-	r.Call("quality.getSettings", func(context.Context, contract.Caller, json.RawMessage) (any, error) {
-		s, err := get()
+	}, func(s *Service, o *u.Obj) (any, error) {
+		return s.ExportCsv(o)
+	}))
+	contract.CallTyped(r, gen.ProcQualityGetSettings, func(context.Context, contract.Caller, gen.QualityGetSettingsInputT) (gen.QualityGetSettingsOutputT, error) {
+		s, err := getQualitySvc(svc)
 		if err != nil {
-			return nil, err
+			return gen.QualityGetSettingsOutput{}, err
 		}
-		return s.GetSettings(), nil
+		return contract.Transcode[gen.QualityGetSettingsOutputT](s.GetSettings())
 	})
-	r.Call("quality.clear", func(context.Context, contract.Caller, json.RawMessage) (any, error) {
-		s, err := get()
+	contract.CallTyped(r, gen.ProcQualityClear, func(context.Context, contract.Caller, gen.QualityClearInputT) (gen.QualityClearOutputT, error) {
+		s, err := getQualitySvc(svc)
 		if err != nil {
-			return nil, err
+			return false, err
 		}
 		if err := s.Clear(); err != nil {
-			return nil, err
+			return false, err
 		}
 		return true, nil
 	})

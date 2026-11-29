@@ -5,15 +5,14 @@
 package codinghandlers
 
 import (
-	"context"
 	"encoding/json"
-	"math"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract/gen"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/cli/gemini"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/cli/harness"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // RouterEvents 把编排器推送接到应用事件总线（events.publish(channel, payload, {surface})）。
@@ -21,46 +20,6 @@ type RouterEvents struct{ R *contract.Router }
 
 func (e RouterEvents) Publish(ch string, payload any, surface string) {
 	e.R.EmitTo(ch, payload, surface)
-}
-
-type in struct{ o *util.Obj }
-
-func parse(raw json.RawMessage) in {
-	v, _ := util.Parse(raw)
-	o := util.AsObj(v)
-	if o == nil {
-		o = util.NewObj()
-	}
-	return in{o}
-}
-func (a in) any(k string) any { return a.o.Get(k) }
-func (a in) str(k string) string {
-	s, _ := a.o.Get(k).(string)
-	return s
-}
-func (a in) is(k string) bool { return a.o.Get(k) == true }
-func (a in) strP(k string) *string {
-	if s, ok := a.o.Get(k).(string); ok {
-		return &s
-	}
-	return nil
-}
-func (a in) list(k string) []any {
-	l, _ := a.o.Get(k).([]any)
-	return l
-}
-
-// pids：进程号数组（正整数；其余值丢掉）。用来把「用户确认过的进程快照」传回内核
-func (a in) pids(k string) []float64 {
-	var out []float64
-	for _, v := range a.list(k) {
-		f, ok := v.(float64)
-		if !ok || f != math.Trunc(f) || f <= 0 || math.IsInf(f, 0) {
-			continue
-		}
-		out = append(out, f)
-	}
-	return out
 }
 
 // viewTabFields：视图建标签能给的字段（契约 harness.tabCreate 声明的）。delegation（委派与沙箱预授权）、source、
@@ -86,15 +45,15 @@ func await[T any](p *jsrt.Promise[T]) T {
 	return v
 }
 
-func trust(r *gemini.TrustResult) any {
+func trust(r *gemini.TrustResult) gen.HarnessGeminiTrustFolderOutputT {
 	if r == nil {
-		return nil
+		return gen.HarnessGeminiTrustFolderOutput{}
 	}
-	var prev any
-	if r.Previous != nil {
-		prev = *r.Previous
+	return gen.HarnessGeminiTrustFolderOutput{
+		Folder:   r.Folder,
+		File:     r.File,
+		Previous: r.Previous,
 	}
-	return util.NewObj("folder", r.Folder, "file", r.File, "previous", prev)
 }
 
 // RegisterHarness 挂上 harness.* 过程（get 返回 nil = 服务不可用）。
@@ -114,165 +73,276 @@ func RegisterHarness(r *contract.Router, get func() *harness.Orchestrator) {
 	if get() != nil {
 		jsrt.Run(func() { h() })
 	}
-	call := func(name string, f func(a in) any) {
-		r.Call(name, func(_ context.Context, _ contract.Caller, raw json.RawMessage) (res any, err error) {
-			a := parse(raw)
-			var cerr error
-			p := jsrt.Call(func() *jsrt.Promise[any] {
-				return jsrt.Async(func() (v any, e error) {
-					defer func() {
-						if x := recover(); x != nil {
-							if ce, ok := x.(*contract.Error); ok {
-								cerr = ce
-								return
-							}
-							panic(x)
-						}
-					}()
-					return f(a), nil
-				})
-			})
-			v, err := jsrt.Block(p)
-			if cerr != nil {
-				return nil, cerr
-			}
-			return v, err
-		})
-	}
 
 	// ── 主标签 ──
-	call("harness.state", func(in) any { return h().StateFresh() })
+	contract.CallTyped(r, gen.ProcHarnessState, gilFn(func(gen.HarnessStateInputT) (gen.HarnessStateOutputT, error) {
+		return contract.Transcode[gen.HarnessStateOutputT](h().StateFresh())
+	}))
 
 	// ── 标签 ──
-	call("harness.tabs", func(in) any { return h().ListTabs() })
-	call("harness.tabCreate", func(a in) any { return h().CreateTab(viewTabOptions(a.o)) })
-	call("harness.tabSeed", func(a in) any { return h().SeedTabMessages(a.str("id"), a.list("messages")) })
-	call("harness.tabClose", func(a in) any { return h().CloseTab(a.str("id")) })
-	call("harness.tabRename", func(a in) any { return h().RenameTab(a.str("id"), a.any("title")) })
-	call("harness.tabApplyAutoTitle", func(a in) any { return h().ApplyAutoTitle(a.str("id"), a.any("title")) })
-	call("harness.tabActivate", func(a in) any { return h().SetActiveTab(a.str("id")) })
-	call("harness.tabBackend", func(a in) any { return h().SetTabBackend(a.str("id"), a.any("backend")) })
-	call("harness.tabProject", func(a in) any { return h().SetTabProject(a.str("id"), a.str("projectId"), a.is("carry")) })
-	call("harness.tabPermissionMode", func(a in) any {
-		opts := harness.PermOpts{Confirmed: a.is("confirmed")}
-		if e := util.AsObj(a.any("expect")); e != nil {
-			x := in{e}
-			opts.Expect = &struct{ Backend, Cwd *string }{x.strP("backend"), x.strP("cwd")}
+	contract.CallTyped(r, gen.ProcHarnessTabs, gilFn(func(gen.HarnessTabsInputT) (gen.HarnessTabsOutputT, error) {
+		return contract.Transcode[gen.HarnessTabsOutputT](h().ListTabs())
+	}))
+	contract.CallTyped(r, gen.ProcHarnessTabCreate, gilFn(func(in gen.HarnessTabCreateInputT) (gen.HarnessTabCreateOutputT, error) {
+		return contract.Transcode[gen.HarnessTabCreateOutputT](h().CreateTab(viewTabOptions(structToObj(in))))
+	}))
+	contract.CallTyped(r, gen.ProcHarnessTabSeed, gilFn(func(in gen.HarnessTabSeedInputT) (gen.HarnessTabSeedOutputT, error) {
+		return contract.Transcode[gen.HarnessTabSeedOutputT](h().SeedTabMessages(in.Id, structToAnySlice(in.Messages)))
+	}))
+	contract.CallTyped(r, gen.ProcHarnessTabClose, gilFn(func(in gen.HarnessTabCloseInputT) (gen.HarnessTabCloseOutputT, error) {
+		return contract.Transcode[gen.HarnessTabCloseOutputT](h().CloseTab(in.Id))
+	}))
+	contract.CallTyped(r, gen.ProcHarnessTabRename, gilFn(func(in gen.HarnessTabRenameInputT) (gen.HarnessTabRenameOutputT, error) {
+		return contract.Transcode[gen.HarnessTabRenameOutputT](h().RenameTab(in.Id, in.Title))
+	}))
+	contract.CallTyped(r, gen.ProcHarnessTabApplyAutoTitle, gilFn(func(in gen.HarnessTabApplyAutoTitleInputT) (gen.HarnessTabApplyAutoTitleOutputT, error) {
+		return transcodeNullable[gen.HarnessTabApplyAutoTitleOutput](h().ApplyAutoTitle(in.Id, in.Title))
+	}))
+	contract.CallTyped(r, gen.ProcHarnessTabActivate, gilFn(func(in gen.HarnessTabActivateInputT) (gen.HarnessTabActivateOutputT, error) {
+		return contract.Transcode[gen.HarnessTabActivateOutputT](h().SetActiveTab(in.Id))
+	}))
+	contract.CallTyped(r, gen.ProcHarnessTabBackend, gilFn(func(in gen.HarnessTabBackendInputT) (gen.HarnessTabBackendOutputT, error) {
+		return contract.Transcode[gen.HarnessTabBackendOutputT](h().SetTabBackend(in.Id, in.Backend))
+	}))
+	contract.CallTyped(r, gen.ProcHarnessTabProject, gilFn(func(in gen.HarnessTabProjectInputT) (gen.HarnessTabProjectOutputT, error) {
+		return contract.Transcode[gen.HarnessTabProjectOutputT](h().SetTabProject(in.Id, derefOpt(in.ProjectId), derefBool(in.Carry)))
+	}))
+	contract.CallTyped(r, gen.ProcHarnessTabPermissionMode, gilFn(func(in gen.HarnessTabPermissionModeInputT) (gen.HarnessTabPermissionModeOutputT, error) {
+		opts := harness.PermOpts{Confirmed: derefBool(in.Confirmed)}
+		if in.Expect != nil {
+			opts.Expect = &struct{ Backend, Cwd *string }{in.Expect.Backend, in.Expect.Cwd}
 		}
-		return await(h().ApplyTabPermissionMode(a.str("id"), a.any("mode"), opts))
-	})
-	call("harness.sandboxReply", func(a in) any { return h().SandboxReply(a.str("tabId"), a.str("requestId"), a.str("choice")) })
-	call("harness.permissionDefaults", func(a in) any {
-		return h().SetPermissionDefaults(a.any("defaultPermissionMode"), a.any("codexNetwork"), a.any("autoApprove"), a.any("aiReview"), a.any("nomiAutoApprove"))
-	})
-	call("harness.modelCatalog", func(a in) any {
+		return contract.Transcode[gen.HarnessTabPermissionModeOutputT](await(h().ApplyTabPermissionMode(in.Id, in.Mode, opts)))
+	}))
+	contract.CallTyped(r, gen.ProcHarnessSandboxReply, gilFn(func(in gen.HarnessSandboxReplyInputT) (gen.HarnessSandboxReplyOutputT, error) {
+		return h().SandboxReply(in.TabId, in.RequestId, in.Choice), nil
+	}))
+	contract.CallTyped(r, gen.ProcHarnessPermissionDefaults, gilFn(func(in gen.HarnessPermissionDefaultsInputT) (gen.HarnessPermissionDefaultsOutputT, error) {
+		var dpm, codexNet, autoApprove, aiReview, nomiAutoApprove any
+		if in.DefaultPermissionMode != nil {
+			dpm = *in.DefaultPermissionMode
+		}
+		if in.CodexNetwork != nil {
+			codexNet = *in.CodexNetwork
+		}
+		if in.AutoApprove != nil {
+			autoApprove = *in.AutoApprove
+		}
+		if in.AiReview != nil {
+			aiReview = *in.AiReview
+		}
+		if in.NomiAutoApprove != nil {
+			nomiAutoApprove = *in.NomiAutoApprove
+		}
+		return contract.Transcode[gen.HarnessPermissionDefaultsOutputT](h().SetPermissionDefaults(dpm, codexNet, autoApprove, aiReview, nomiAutoApprove))
+	}))
+	contract.CallTyped(r, gen.ProcHarnessModelCatalog, gilFn(func(in gen.HarnessModelCatalogInputT) (gen.HarnessModelCatalogOutputT, error) {
 		src := "official"
-		switch a.any("source") {
-		case "thirdParty":
-			src = "thirdParty"
-		case "local":
-			src = "local"
+		if in.Source != nil {
+			switch *in.Source {
+			case "thirdParty":
+				src = "thirdParty"
+			case "local":
+				src = "local"
+			}
 		}
-		return await(h().ModelCatalogFor(a.str("backend"), a.is("refresh"), src))
-	})
-	call("harness.tabSource", func(a in) any {
-		res := h().SetTabSource(a.str("id"), a.any("source"), a.strP("model"))
-		if a.any("source") == "official" && a.o.Has("accountId") {
-			accID := a.strP("accountId")
+		return contract.Transcode[gen.HarnessModelCatalogOutputT](await(h().ModelCatalogFor(in.Backend, derefBool(in.Refresh), src)))
+	}))
+	contract.CallTypedWithRaw(r, gen.ProcHarnessTabSource, gilRawFn(func(in gen.HarnessTabSourceInputT, raw json.RawMessage) (gen.HarnessTabSourceOutputT, error) {
+		res := h().SetTabSource(in.Id, in.Source, in.Model)
+		if in.Source == "official" && rawHasKey(raw, "accountId") {
+			accID := in.AccountId
 			if accID != nil && *accID == "" {
 				accID = nil
 			}
-			res = h().SetTabAccount(a.str("id"), accID)
+			res = h().SetTabAccount(in.Id, accID)
 		}
-		return res
-	})
-	call("harness.tabModel", func(a in) any { return h().SetTabModel(a.str("id"), a.str("model"), a.str("expectSource")) })
-	call("harness.tabAccount", func(a in) any {
-		id := a.strP("accountId")
+		return contract.Transcode[gen.HarnessTabSourceOutputT](res)
+	}))
+	contract.CallTyped(r, gen.ProcHarnessTabModel, gilFn(func(in gen.HarnessTabModelInputT) (gen.HarnessTabModelOutputT, error) {
+		return contract.Transcode[gen.HarnessTabModelOutputT](h().SetTabModel(in.Id, in.Model, derefOpt(in.ExpectSource)))
+	}))
+	contract.CallTyped(r, gen.ProcHarnessTabAccount, gilFn(func(in gen.HarnessTabAccountInputT) (gen.HarnessTabAccountOutputT, error) {
+		id := in.AccountId
 		if id != nil && *id == "" {
 			id = nil
 		}
-		return h().SetTabAccount(a.str("id"), id)
-	})
-	call("harness.tabLongContext", func(a in) any {
-		var on *bool
-		if b, ok := a.any("on").(bool); ok {
-			on = &b
+		return contract.Transcode[gen.HarnessTabAccountOutputT](h().SetTabAccount(in.Id, id))
+	}))
+	contract.CallTyped(r, gen.ProcHarnessTabLongContext, gilFn(func(in gen.HarnessTabLongContextInputT) (gen.HarnessTabLongContextOutputT, error) {
+		return contract.Transcode[gen.HarnessTabLongContextOutputT](h().SetTabLongContext(in.Id, in.On))
+	}))
+	contract.CallTyped(r, gen.ProcHarnessTabEffort, gilFn(func(in gen.HarnessTabEffortInputT) (gen.HarnessTabEffortOutputT, error) {
+		var effort any
+		if in.Effort != nil {
+			effort = *in.Effort
 		}
-		return h().SetTabLongContext(a.str("id"), on)
-	})
-	call("harness.tabEffort", func(a in) any { return h().SetTabReasoningEffort(a.str("id"), a.any("effort")) })
-	call("harness.tabCarryClear", func(a in) any { return h().ClearTabCarry(a.str("id")) })
-	call("harness.tabRewind", func(a in) any { return await(h().RewindTab(a.str("id"), a.str("messageId"))) })
-	call("harness.pickDir", func(a in) any { return h().PickDirectory(a.str("defaultPath")) })
-	call("harness.recentCwds", func(in) any { return h().RecentCwds() })
-	call("harness.previewOpen", func(a in) any {
-		return await(h().PreviewOpen(a.str("cwd"), a.str("path"), a.is("allowOutside"), a.is("source")))
-	})
-	call("harness.previewListDirectory", func(a in) any { return await(h().PreviewListDirectory(a.str("url"), a.str("path"))) })
-	call("harness.previewRenew", func(a in) any { return await(h().PreviewRenew(a.str("url"))) })
-	call("harness.previewSave", func(a in) any { return await(h().PreviewSave(a.str("url"), a.str("revision"), a.str("content"))) })
-	call("harness.previewWeb", func(a in) any { return await(h().PreviewWeb(a.str("url"))) })
-	call("harness.previewExternal", func(a in) any { return await(h().PreviewExternal(a.str("cwd"), a.str("path"), a.is("allowOutside"))) })
-	call("harness.previewClose", func(a in) any { return h().PreviewClose(a.str("url")) })
-	call("harness.tabMessages", func(a in) any { return h().TabMessages(a.str("id")) })
-	call("harness.tabSend", func(a in) any {
-		return await(h().SendTabReply(a.str("id"), a.str("prompt"), a.list("images")))
-	})
-	call("harness.tabCancel", func(a in) any { return h().CancelTab(a.str("id")) })
-	call("harness.tabSteer", func(a in) any { return await(h().SteerTab(a.str("id"), a.str("text"))) })
-	call("harness.stopAgent", func(a in) any { return h().StopAgent(a.str("id"), a.str("agentId")) })
-	call("harness.messageAgent", func(a in) any {
-		return await(h().MessageAgent(a.str("id"), a.str("callId"), a.str("agentId"), a.str("text"), a.list("images"), a.str("mode")))
-	})
-	call("harness.tabContext", func(a in) any { return await(h().TabContext(a.str("id"))) })
+		return contract.Transcode[gen.HarnessTabEffortOutputT](h().SetTabReasoningEffort(in.Id, effort))
+	}))
+	contract.CallTyped(r, gen.ProcHarnessTabCarryClear, gilFn(func(in gen.HarnessTabCarryClearInputT) (gen.HarnessTabCarryClearOutputT, error) {
+		return contract.Transcode[gen.HarnessTabCarryClearOutputT](h().ClearTabCarry(in.Id))
+	}))
+	contract.CallTyped(r, gen.ProcHarnessTabRewind, gilFn(func(in gen.HarnessTabRewindInputT) (gen.HarnessTabRewindOutputT, error) {
+		out, err := contract.Transcode[gen.HarnessTabRewindOutputT](await(h().RewindTab(in.Id, in.MessageId)))
+		if err != nil {
+			return nil, err
+		}
+		return contract.NonNilSlice(out), nil
+	}))
+	contract.CallTyped(r, gen.ProcHarnessPickDir, gilFn(func(in gen.HarnessPickDirInputT) (gen.HarnessPickDirOutputT, error) {
+		return h().PickDirectory(derefOpt(in.DefaultPath)), nil
+	}))
+	contract.CallTyped(r, gen.ProcHarnessRecentCwds, gilFn(func(gen.HarnessRecentCwdsInputT) (gen.HarnessRecentCwdsOutputT, error) {
+		return contract.NonNilSlice(h().RecentCwds()), nil
+	}))
+	contract.CallTyped(r, gen.ProcHarnessPreviewOpen, gilFn(func(in gen.HarnessPreviewOpenInputT) (gen.HarnessPreviewOpenOutputT, error) {
+		return contract.Transcode[gen.HarnessPreviewOpenOutputT](await(h().PreviewOpen(in.Cwd, in.Path, derefBool(in.AllowOutside), derefBool(in.Source))))
+	}))
+	contract.CallTyped(r, gen.ProcHarnessPreviewListDirectory, gilFn(func(in gen.HarnessPreviewListDirectoryInputT) (gen.HarnessPreviewListDirectoryOutputT, error) {
+		return contract.Transcode[gen.HarnessPreviewListDirectoryOutputT](await(h().PreviewListDirectory(in.Url, in.Path)))
+	}))
+	contract.CallTyped(r, gen.ProcHarnessPreviewRenew, gilFn(func(in gen.HarnessPreviewRenewInputT) (gen.HarnessPreviewRenewOutputT, error) {
+		return contract.Transcode[gen.HarnessPreviewRenewOutputT](await(h().PreviewRenew(in.Url)))
+	}))
+	contract.CallTyped(r, gen.ProcHarnessPreviewSave, gilFn(func(in gen.HarnessPreviewSaveInputT) (gen.HarnessPreviewSaveOutputT, error) {
+		return contract.Transcode[gen.HarnessPreviewSaveOutputT](await(h().PreviewSave(in.Url, in.Revision, in.Content)))
+	}))
+	contract.CallTyped(r, gen.ProcHarnessPreviewWeb, gilFn(func(in gen.HarnessPreviewWebInputT) (gen.HarnessPreviewWebOutputT, error) {
+		return contract.Transcode[gen.HarnessPreviewWebOutputT](await(h().PreviewWeb(in.Url)))
+	}))
+	contract.CallTyped(r, gen.ProcHarnessPreviewExternal, gilFn(func(in gen.HarnessPreviewExternalInputT) (gen.HarnessPreviewExternalOutputT, error) {
+		return contract.Transcode[gen.HarnessPreviewExternalOutputT](await(h().PreviewExternal(in.Cwd, in.Path, derefBool(in.AllowOutside))))
+	}))
+	contract.CallTyped(r, gen.ProcHarnessPreviewClose, gilFn(func(in gen.HarnessPreviewCloseInputT) (gen.HarnessPreviewCloseOutputT, error) {
+		return h().PreviewClose(in.Url), nil
+	}))
+	contract.CallTyped(r, gen.ProcHarnessTabMessages, gilFn(func(in gen.HarnessTabMessagesInputT) (gen.HarnessTabMessagesOutputT, error) {
+		out, err := contract.Transcode[gen.HarnessTabMessagesOutputT](h().TabMessages(in.Id))
+		if err != nil {
+			return nil, err
+		}
+		return contract.NonNilSlice(out), nil
+	}))
+	contract.CallTyped(r, gen.ProcHarnessTabSend, gilFn(func(in gen.HarnessTabSendInputT) (gen.HarnessTabSendOutputT, error) {
+		return contract.Transcode[gen.HarnessTabSendOutputT](await(h().SendTabReply(in.Id, in.Prompt, structToAnySlice(in.Images))))
+	}))
+	contract.CallTyped(r, gen.ProcHarnessTabCancel, gilFn(func(in gen.HarnessTabCancelInputT) (gen.HarnessTabCancelOutputT, error) {
+		return h().CancelTab(in.Id), nil
+	}))
+	contract.CallTyped(r, gen.ProcHarnessTabSteer, gilFn(func(in gen.HarnessTabSteerInputT) (gen.HarnessTabSteerOutputT, error) {
+		return await(h().SteerTab(in.Id, in.Text)), nil
+	}))
+	contract.CallTyped(r, gen.ProcHarnessStopAgent, gilFn(func(in gen.HarnessStopAgentInputT) (gen.HarnessStopAgentOutputT, error) {
+		return h().StopAgent(in.Id, in.AgentId), nil
+	}))
+	contract.CallTyped(r, gen.ProcHarnessMessageAgent, gilFn(func(in gen.HarnessMessageAgentInputT) (gen.HarnessMessageAgentOutputT, error) {
+		return contract.Transcode[gen.HarnessMessageAgentOutputT](await(h().MessageAgent(in.Id, derefOpt(in.CallId), derefOpt(in.AgentId), in.Text, structToAnySlice(in.Images), derefOpt(in.Mode))))
+	}))
+	contract.CallTyped(r, gen.ProcHarnessTabContext, gilFn(func(in gen.HarnessTabContextInputT) (gen.HarnessTabContextOutputT, error) {
+		return transcodeNullable[gen.HarnessTabContextOutput](await(h().TabContext(in.Id)))
+	}))
 
 	// ── 斜杠命令 / 改动 / 工作区文件 ──
-	call("harness.slashDiscover", func(a in) any { return h().SlashDiscoverIn(a.any("backend"), a.any("cwd")) })
-	call("harness.slashExpand", func(a in) any {
-		return h().SlashExpandIn(a.any("backend"), a.any("cwd"), a.any("id"), a.any("args"))
-	})
-	call("harness.gitDiff", func(a in) any { return h().GitDiffIn(a.any("cwd")) })
-	call("harness.gitSummary", func(a in) any { return h().GitSummaryIn(a.any("cwd")) })
-	call("harness.gitBranch", func(a in) any { return h().GitBranchIn(a.any("cwd")) })
-	call("harness.gitBranches", func(a in) any { return h().GitBranchesIn(a.any("cwd")) })
-	call("harness.gitCheckout", func(a in) any { return h().GitCheckoutIn(a.any("cwd"), a.any("branch"), a.any("create")) })
-	call("harness.gitSyncStatus", func(a in) any { return h().GitSyncStatusIn(a.any("cwd")) })
-	call("harness.gitStage", func(a in) any { return h().GitStageIn(a.any("cwd"), a.any("paths")) })
-	call("harness.gitUnstage", func(a in) any { return h().GitUnstageIn(a.any("cwd"), a.any("paths")) })
-	call("harness.gitCommit", func(a in) any { return h().GitCommitIn(a.any("cwd"), a.any("message"), a.any("paths")) })
-	call("harness.gitCommitUndo", func(a in) any { return h().GitCommitUndoIn(a.any("cwd"), a.any("sha")) })
-	call("harness.gitFetch", func(a in) any { return h().GitFetchIn(a.any("cwd")) })
-	call("harness.gitPull", func(a in) any { return h().GitPullIn(a.any("cwd")) })
-	call("harness.gitPush", func(a in) any { return h().GitPushIn(a.any("cwd")) })
-	call("harness.gitDiscard", func(a in) any { return h().GitDiscardIn(a.any("cwd"), a.any("paths")) })
-	call("harness.gitDiscardUndo", func(a in) any { return h().GitDiscardUndoIn(a.any("cwd"), a.any("stashes")) })
-	call("harness.gitSuggestMessage", func(a in) any { return h().SuggestCommitMessage(a.any("cwd"), a.any("paths")) })
-	call("harness.gitWorktrees", func(a in) any { return h().ListWorktrees(a.any("cwd")) })
-	call("harness.workspaceList", func(a in) any { return h().WorkspaceListIn(a.any("cwd")) })
-	call("harness.workspaceRead", func(a in) any { return h().WorkspaceReadIn(a.any("cwd"), a.any("path")) })
-	call("harness.workspaceWrite", func(a in) any {
-		return h().WorkspaceWriteIn(a.any("cwd"), a.any("path"), a.any("content"))
-	})
-	call("harness.workspaceDelete", func(a in) any { return h().WorkspaceDeleteIn(a.any("cwd"), a.any("path")) })
-	call("harness.workspaceGitCheckout", func(a in) any {
-		return h().WorkspaceGitCheckoutIn(a.any("cwd"), a.any("path"))
-	})
+	contract.CallTyped(r, gen.ProcHarnessSlashDiscover, gilFn(func(in gen.HarnessSlashDiscoverInputT) (gen.HarnessSlashDiscoverOutputT, error) {
+		return contract.Transcode[gen.HarnessSlashDiscoverOutputT](h().SlashDiscoverIn(in.Backend, in.Cwd))
+	}))
+	contract.CallTyped(r, gen.ProcHarnessSlashExpand, gilFn(func(in gen.HarnessSlashExpandInputT) (gen.HarnessSlashExpandOutputT, error) {
+		return transcodeNullable[gen.HarnessSlashExpandOutput](h().SlashExpandIn(in.Backend, in.Cwd, in.Id, in.Args))
+	}))
+	contract.CallTyped(r, gen.ProcHarnessGitDiff, gilFn(func(in gen.HarnessGitDiffInputT) (gen.HarnessGitDiffOutputT, error) {
+		return contract.Transcode[gen.HarnessGitDiffOutputT](h().GitDiffIn(in.Cwd))
+	}))
+	contract.CallTyped(r, gen.ProcHarnessGitSummary, gilFn(func(in gen.HarnessGitSummaryInputT) (gen.HarnessGitSummaryOutputT, error) {
+		return contract.Transcode[gen.HarnessGitSummaryOutputT](h().GitSummaryIn(in.Cwd))
+	}))
+	contract.CallTyped(r, gen.ProcHarnessGitBranch, gilFn(func(in gen.HarnessGitBranchInputT) (gen.HarnessGitBranchOutputT, error) {
+		return transcodeNullable[gen.HarnessGitBranchOutput](h().GitBranchIn(in.Cwd))
+	}))
+	contract.CallTyped(r, gen.ProcHarnessGitBranches, gilFn(func(in gen.HarnessGitBranchesInputT) (gen.HarnessGitBranchesOutputT, error) {
+		return transcodeNullable[gen.HarnessGitBranchesOutput](h().GitBranchesIn(in.Cwd))
+	}))
+	contract.CallTyped(r, gen.ProcHarnessGitCheckout, gilFn(func(in gen.HarnessGitCheckoutInputT) (gen.HarnessGitCheckoutOutputT, error) {
+		var create any
+		if in.Create != nil {
+			create = *in.Create
+		}
+		return contract.Transcode[gen.HarnessGitCheckoutOutputT](h().GitCheckoutIn(in.Cwd, in.Branch, create))
+	}))
+	contract.CallTyped(r, gen.ProcHarnessGitSyncStatus, gilFn(func(in gen.HarnessGitSyncStatusInputT) (gen.HarnessGitSyncStatusOutputT, error) {
+		return contract.Transcode[gen.HarnessGitSyncStatusOutputT](h().GitSyncStatusIn(in.Cwd))
+	}))
+	contract.CallTyped(r, gen.ProcHarnessGitStage, gilFn(func(in gen.HarnessGitStageInputT) (gen.HarnessGitStageOutputT, error) {
+		return contract.Transcode[gen.HarnessGitStageOutputT](h().GitStageIn(in.Cwd, stringsToAnyOrNil(in.Paths)))
+	}))
+	contract.CallTyped(r, gen.ProcHarnessGitUnstage, gilFn(func(in gen.HarnessGitUnstageInputT) (gen.HarnessGitUnstageOutputT, error) {
+		return contract.Transcode[gen.HarnessGitUnstageOutputT](h().GitUnstageIn(in.Cwd, stringsToAnyOrNil(in.Paths)))
+	}))
+	contract.CallTyped(r, gen.ProcHarnessGitCommit, gilFn(func(in gen.HarnessGitCommitInputT) (gen.HarnessGitCommitOutputT, error) {
+		return contract.Transcode[gen.HarnessGitCommitOutputT](h().GitCommitIn(in.Cwd, in.Message, stringsToAnyOrNil(in.Paths)))
+	}))
+	contract.CallTyped(r, gen.ProcHarnessGitCommitUndo, gilFn(func(in gen.HarnessGitCommitUndoInputT) (gen.HarnessGitCommitUndoOutputT, error) {
+		return contract.Transcode[gen.HarnessGitCommitUndoOutputT](h().GitCommitUndoIn(in.Cwd, in.Sha))
+	}))
+	contract.CallTyped(r, gen.ProcHarnessGitFetch, gilFn(func(in gen.HarnessGitFetchInputT) (gen.HarnessGitFetchOutputT, error) {
+		return contract.Transcode[gen.HarnessGitFetchOutputT](h().GitFetchIn(in.Cwd))
+	}))
+	contract.CallTyped(r, gen.ProcHarnessGitPull, gilFn(func(in gen.HarnessGitPullInputT) (gen.HarnessGitPullOutputT, error) {
+		return contract.Transcode[gen.HarnessGitPullOutputT](h().GitPullIn(in.Cwd))
+	}))
+	contract.CallTyped(r, gen.ProcHarnessGitPush, gilFn(func(in gen.HarnessGitPushInputT) (gen.HarnessGitPushOutputT, error) {
+		return contract.Transcode[gen.HarnessGitPushOutputT](h().GitPushIn(in.Cwd))
+	}))
+	contract.CallTyped(r, gen.ProcHarnessGitDiscard, gilFn(func(in gen.HarnessGitDiscardInputT) (gen.HarnessGitDiscardOutputT, error) {
+		return contract.Transcode[gen.HarnessGitDiscardOutputT](h().GitDiscardIn(in.Cwd, stringsToAnyOrNil(in.Paths)))
+	}))
+	contract.CallTyped(r, gen.ProcHarnessGitDiscardUndo, gilFn(func(in gen.HarnessGitDiscardUndoInputT) (gen.HarnessGitDiscardUndoOutputT, error) {
+		return contract.Transcode[gen.HarnessGitDiscardUndoOutputT](h().GitDiscardUndoIn(in.Cwd, stringsToAnyOrNil(in.Stashes)))
+	}))
+	contract.CallTyped(r, gen.ProcHarnessGitSuggestMessage, gilFn(func(in gen.HarnessGitSuggestMessageInputT) (gen.HarnessGitSuggestMessageOutputT, error) {
+		return contract.Transcode[gen.HarnessGitSuggestMessageOutputT](h().SuggestCommitMessage(in.Cwd, stringsToAnyOrNil(in.Paths)))
+	}))
+	contract.CallTyped(r, gen.ProcHarnessGitWorktrees, gilFn(func(in gen.HarnessGitWorktreesInputT) (gen.HarnessGitWorktreesOutputT, error) {
+		return contract.Transcode[gen.HarnessGitWorktreesOutputT](h().ListWorktrees(in.Cwd))
+	}))
+	contract.CallTyped(r, gen.ProcHarnessWorkspaceList, gilFn(func(in gen.HarnessWorkspaceListInputT) (gen.HarnessWorkspaceListOutputT, error) {
+		return contract.Transcode[gen.HarnessWorkspaceListOutputT](h().WorkspaceListIn(in.Cwd))
+	}))
+	contract.CallTyped(r, gen.ProcHarnessWorkspaceRead, gilFn(func(in gen.HarnessWorkspaceReadInputT) (gen.HarnessWorkspaceReadOutputT, error) {
+		return contract.Transcode[gen.HarnessWorkspaceReadOutputT](h().WorkspaceReadIn(in.Cwd, in.Path))
+	}))
+	contract.CallTyped(r, gen.ProcHarnessWorkspaceWrite, gilFn(func(in gen.HarnessWorkspaceWriteInputT) (gen.HarnessWorkspaceWriteOutputT, error) {
+		return contract.Transcode[gen.HarnessWorkspaceWriteOutputT](h().WorkspaceWriteIn(in.Cwd, in.Path, in.Content))
+	}))
+	contract.CallTyped(r, gen.ProcHarnessWorkspaceDelete, gilFn(func(in gen.HarnessWorkspaceDeleteInputT) (gen.HarnessWorkspaceDeleteOutputT, error) {
+		return contract.Transcode[gen.HarnessWorkspaceDeleteOutputT](h().WorkspaceDeleteIn(in.Cwd, in.Path))
+	}))
+	contract.CallTyped(r, gen.ProcHarnessWorkspaceGitCheckout, gilFn(func(in gen.HarnessWorkspaceGitCheckoutInputT) (gen.HarnessWorkspaceGitCheckoutOutputT, error) {
+		return contract.Transcode[gen.HarnessWorkspaceGitCheckoutOutputT](h().WorkspaceGitCheckoutIn(in.Cwd, in.Path))
+	}))
 
 	// ── 回答确认 ──
-	call("harness.geminiTrustFolder", func(a in) any {
-		return trust(await(h().TrustGeminiFolder(a.str("tabId"), a.str("messageId"), a.is("confirmed"))))
-	})
-	call("harness.replyPermission", func(a in) any {
-		return h().AnswerPermissionOption(a.str("tabId"), a.str("requestId"), a.is("allow"), a.any("approvePlan"), a.str("optionId"))
-	})
-	call("harness.tabCommands", func(a in) any {
-		return util.NewObj("commands", h().TabCommands(a.str("tabId")))
-	})
-	call("harness.listAcpSessions", func(a in) any {
-		return await(h().ListAcpSessions(a.str("backend"), a.str("cwd"), a.str("cursor")))
-	})
-	call("harness.replyApprovePlan", func(a in) any {
-		return h().AnswerApprovePlan(a.str("tabId"), a.str("requestId"), a.any("choice"))
-	})
+	contract.CallTyped(r, gen.ProcHarnessGeminiTrustFolder, gilFn(func(in gen.HarnessGeminiTrustFolderInputT) (gen.HarnessGeminiTrustFolderOutputT, error) {
+		return trust(await(h().TrustGeminiFolder(in.TabId, in.MessageId, derefBool(in.Confirmed)))), nil
+	}))
+	contract.CallTyped(r, gen.ProcHarnessReplyPermission, gilFn(func(in gen.HarnessReplyPermissionInputT) (gen.HarnessReplyPermissionOutputT, error) {
+		var approvePlan any
+		if in.ApprovePlan != nil {
+			approvePlan = *in.ApprovePlan
+		}
+		return h().AnswerPermissionOption(in.TabId, in.RequestId, in.Allow, approvePlan, derefOpt(in.OptionId)), nil
+	}))
+	contract.CallTyped(r, gen.ProcHarnessTabCommands, gilFn(func(in gen.HarnessTabCommandsInputT) (gen.HarnessTabCommandsOutputT, error) {
+		out, err := contract.Transcode[gen.HarnessTabCommandsOutputT](util.NewObj("commands", h().TabCommands(in.TabId)))
+		if err != nil {
+			return gen.HarnessTabCommandsOutput{}, err
+		}
+		out.Commands = contract.NonNilSlice(out.Commands)
+		return out, nil
+	}))
+	contract.CallTyped(r, gen.ProcHarnessListAcpSessions, gilFn(func(in gen.HarnessListAcpSessionsInputT) (gen.HarnessListAcpSessionsOutputT, error) {
+		return contract.Transcode[gen.HarnessListAcpSessionsOutputT](await(h().ListAcpSessions(in.Backend, in.Cwd, derefOpt(in.Cursor))))
+	}))
+	contract.CallTyped(r, gen.ProcHarnessReplyApprovePlan, gilFn(func(in gen.HarnessReplyApprovePlanInputT) (gen.HarnessReplyApprovePlanOutputT, error) {
+		return h().AnswerApprovePlan(in.TabId, in.RequestId, in.Choice), nil
+	}))
 }

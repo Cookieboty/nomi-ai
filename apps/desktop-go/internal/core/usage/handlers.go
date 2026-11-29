@@ -5,8 +5,9 @@ import (
 	"encoding/json"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract/gen"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 var errBadInput = &contract.Error{Code: "BAD_INPUT", Message: "Invalid input"}
@@ -64,27 +65,49 @@ func entriesObj(es []QuotaEntry) []any {
 	return out
 }
 
+func getUsageSvc(svc func() *UsageService) (*UsageService, error) {
+	if s := svc(); s != nil {
+		return s, nil
+	}
+	return nil, &contract.Error{Code: "UNAVAILABLE", Message: "Service 'usage' is not available"}
+}
+
+func usageCall[In, Out any](svc func() *UsageService, f func(s *UsageService) (any, error)) func(context.Context, contract.Caller, In) (Out, error) {
+	return func(_ context.Context, _ contract.Caller, _ In) (Out, error) {
+		var zero Out
+		s, err := getUsageSvc(svc)
+		if err != nil {
+			return zero, err
+		}
+		v, err := f(s)
+		if err != nil {
+			return zero, err
+		}
+		return contract.Transcode[Out](v)
+	}
+}
+
+func usageCallWithRaw[In, Out any](svc func() *UsageService, f func(s *UsageService, raw json.RawMessage) (any, error)) func(context.Context, contract.Caller, In, json.RawMessage) (Out, error) {
+	return func(_ context.Context, _ contract.Caller, _ In, raw json.RawMessage) (Out, error) {
+		var zero Out
+		s, err := getUsageSvc(svc)
+		if err != nil {
+			return zero, err
+		}
+		v, err := f(s, raw)
+		if err != nil {
+			return zero, err
+		}
+		return contract.Transcode[Out](v)
+	}
+}
+
 // Install：挂 usage.*（usage.changed 由服务发布）。svc 返回 nil = 服务未就绪。
 func Install(r *contract.Router, svc func() *UsageService) {
-	get := func() (*UsageService, error) {
-		if s := svc(); s != nil {
-			return s, nil
-		}
-		return nil, &contract.Error{Code: "UNAVAILABLE", Message: "Service 'usage' is not available"}
-	}
-	call := func(name string, f func(s *UsageService, raw json.RawMessage) (any, error)) {
-		r.Call(name, func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
-			s, err := get()
-			if err != nil {
-				return nil, err
-			}
-			return f(s, raw)
-		})
-	}
-	call("usage.state", func(s *UsageService, _ json.RawMessage) (any, error) {
+	contract.CallTyped(r, gen.ProcUsageState, usageCall[gen.UsageStateInputT, gen.UsageStateOutputT](svc, func(s *UsageService) (any, error) {
 		return jsrt.Block(jsrt.Call(s.ReadState))
-	})
-	call("usage.setSettings", func(s *UsageService, raw json.RawMessage) (any, error) {
+	}))
+	contract.CallTypedWithRaw(r, gen.ProcUsageSetSettings, usageCallWithRaw[gen.UsageSetSettingsInputT, gen.UsageSetSettingsOutputT](svc, func(s *UsageService, raw json.RawMessage) (any, error) {
 		o, ok := parseInput(raw)
 		if !ok {
 			return nil, errBadInput
@@ -96,8 +119,8 @@ func Install(r *contract.Router, svc func() *UsageService) {
 			return nil, err
 		}
 		return st.ToObj(), nil
-	})
-	call("usage.query", func(s *UsageService, raw json.RawMessage) (any, error) {
+	}))
+	contract.CallTypedWithRaw(r, gen.ProcUsageQuery, usageCallWithRaw[gen.UsageQueryInputT, gen.UsageQueryOutputT](svc, func(s *UsageService, raw json.RawMessage) (any, error) {
 		o, ok := parseInput(raw)
 		if !ok {
 			return nil, errBadInput
@@ -107,8 +130,8 @@ func Install(r *contract.Router, svc func() *UsageService) {
 			return nil, errBadInput
 		}
 		return jsrt.Block(jsrt.Call(func() *jsrt.Promise[*u.Obj] { return s.ReadQuery(rg) }))
-	})
-	call("usage.details", func(s *UsageService, raw json.RawMessage) (any, error) {
+	}))
+	contract.CallTypedWithRaw(r, gen.ProcUsageDetails, usageCallWithRaw[gen.UsageDetailsInputT, gen.UsageDetailsOutputT](svc, func(s *UsageService, raw json.RawMessage) (any, error) {
 		o, ok := parseInput(raw)
 		if ok {
 			o, ok = detailInput(o)
@@ -117,11 +140,11 @@ func Install(r *contract.Router, svc func() *UsageService) {
 			return nil, errBadInput
 		}
 		return jsrt.Block(jsrt.Call(func() *jsrt.Promise[DetailResult] { return s.ReadDetails(o) }))
-	})
-	call("usage.heatmap", func(s *UsageService, _ json.RawMessage) (any, error) {
+	}))
+	contract.CallTyped(r, gen.ProcUsageHeatmap, usageCall[gen.UsageHeatmapInputT, gen.UsageHeatmapOutputT](svc, func(s *UsageService) (any, error) {
 		return jsrt.Block(jsrt.Call(s.ReadHeatmap))
-	})
-	call("usage.csv", func(s *UsageService, raw json.RawMessage) (any, error) {
+	}))
+	contract.CallTypedWithRaw(r, gen.ProcUsageCsv, usageCallWithRaw[gen.UsageCsvInputT, gen.UsageCsvOutputT](svc, func(s *UsageService, raw json.RawMessage) (any, error) {
 		o, ok := parseInput(raw)
 		if ok {
 			o, ok = detailInput(o)
@@ -130,8 +153,8 @@ func Install(r *contract.Router, svc func() *UsageService) {
 			return nil, errBadInput
 		}
 		return jsrt.Block(jsrt.Call(func() *jsrt.Promise[string] { return s.ReadCsv(o) }))
-	})
-	call("usage.clear", func(s *UsageService, _ json.RawMessage) (any, error) {
+	}))
+	contract.CallTyped(r, gen.ProcUsageClear, usageCall[gen.UsageClearInputT, gen.UsageClearOutputT](svc, func(s *UsageService) (any, error) {
 		var st *u.Obj
 		var err error
 		jsrt.Run(func() { st, err = s.ClearWithState() })
@@ -139,11 +162,11 @@ func Install(r *contract.Router, svc func() *UsageService) {
 			return nil, err
 		}
 		return st, nil
-	})
-	call("usage.scan", func(s *UsageService, _ json.RawMessage) (any, error) {
+	}))
+	contract.CallTyped(r, gen.ProcUsageScan, usageCall[gen.UsageScanInputT, gen.UsageScanOutputT](svc, func(s *UsageService) (any, error) {
 		return jsrt.Block(jsrt.Call(s.ScanWithState))
-	})
-	call("usage.endpoint", func(s *UsageService, raw json.RawMessage) (any, error) {
+	}))
+	contract.CallTypedWithRaw(r, gen.ProcUsageEndpoint, usageCallWithRaw[gen.UsageEndpointInputT, gen.UsageEndpointOutputT](svc, func(s *UsageService, raw json.RawMessage) (any, error) {
 		o, ok := parseInput(raw)
 		if !ok {
 			return nil, errBadInput
@@ -153,18 +176,26 @@ func Install(r *contract.Router, svc func() *UsageService) {
 			return nil, errBadInput
 		}
 		return jsrt.Block(jsrt.Call(func() *jsrt.Promise[*u.Obj] { return s.ReadEndpoint(src) }))
-	})
-	call("usage.priceSync", func(s *UsageService, _ json.RawMessage) (any, error) {
+	}))
+	contract.CallTyped(r, gen.ProcUsagePriceSync, usageCall[gen.UsagePriceSyncInputT, gen.UsagePriceSyncOutputT](svc, func(s *UsageService) (any, error) {
 		return jsrt.Block(jsrt.Call(s.SyncPrices))
-	})
-	call("usage.quota", func(s *UsageService, _ json.RawMessage) (any, error) {
+	}))
+	contract.CallTyped(r, gen.ProcUsageQuota, func(_ context.Context, _ contract.Caller, _ gen.UsageQuotaInputT) (gen.UsageQuotaOutputT, error) {
+		s, err := getUsageSvc(svc)
+		if err != nil {
+			return nil, err
+		}
 		es, err := jsrt.Block(jsrt.Call(s.QuotaViewed))
 		if err != nil {
 			return nil, err
 		}
-		return entriesObj(es), nil
+		out, err := contract.Transcode[gen.UsageQuotaOutputT](entriesObj(es))
+		if err != nil {
+			return nil, err
+		}
+		return contract.NonNilSlice(out), nil
 	})
-	call("usage.quotaRefresh", func(s *UsageService, raw json.RawMessage) (any, error) {
+	contract.CallTypedWithRaw(r, gen.ProcUsageQuotaRefresh, usageCallWithRaw[gen.UsageQuotaRefreshInputT, gen.UsageQuotaRefreshOutputT](svc, func(s *UsageService, raw json.RawMessage) (any, error) {
 		o, ok := parseInput(raw)
 		if !ok {
 			return nil, errBadInput
@@ -180,11 +211,11 @@ func Install(r *contract.Router, svc func() *UsageService) {
 			return nil, err
 		}
 		return rep.ToObj(), nil
-	})
-	call("usage.quotaHook", func(s *UsageService, _ json.RawMessage) (any, error) {
+	}))
+	contract.CallTyped(r, gen.ProcUsageQuotaHook, usageCall[gen.UsageQuotaHookInputT, gen.UsageQuotaHookOutputT](svc, func(s *UsageService) (any, error) {
 		return jsrt.Call(s.QuotaHookStatus).ToObj(), nil
-	})
-	call("usage.quotaHookSet", func(s *UsageService, raw json.RawMessage) (any, error) {
+	}))
+	contract.CallTypedWithRaw(r, gen.ProcUsageQuotaHookSet, usageCallWithRaw[gen.UsageQuotaHookSetInputT, gen.UsageQuotaHookSetOutputT](svc, func(s *UsageService, raw json.RawMessage) (any, error) {
 		o, ok := parseInput(raw)
 		if !ok {
 			return nil, errBadInput
@@ -200,5 +231,5 @@ func Install(r *contract.Router, svc func() *UsageService) {
 			return nil, err
 		}
 		return st.ToObj(), nil
-	})
+	}))
 }

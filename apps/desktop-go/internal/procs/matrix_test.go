@@ -478,7 +478,7 @@ func scanFile(file *ast.File, p *pkgData, mark func(string)) {
 		case *ast.IndexListExpr:
 			funExpr = idx.X
 		}
-		if sel, ok := funExpr.(*ast.SelectorExpr); ok && (sel.Sel.Name == "CallTyped" || sel.Sel.Name == "StreamTyped") && len(call.Args) >= 2 {
+		if sel, ok := funExpr.(*ast.SelectorExpr); ok && (sel.Sel.Name == "CallTyped" || sel.Sel.Name == "CallTypedWithRaw" || sel.Sel.Name == "StreamTyped") && len(call.Args) >= 2 {
 			var specID string
 			switch a := call.Args[1].(type) {
 			case *ast.SelectorExpr:

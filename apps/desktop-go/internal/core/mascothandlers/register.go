@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract/gen"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/character"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/characterassets"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chatassets"
@@ -359,50 +360,60 @@ func unavailable() error {
 	return &contract.Error{Code: "UNAVAILABLE", Message: "Service 'mascotController' is not available"}
 }
 
+func optFloatAny(p *float64) any {
+	if p == nil {
+		return nil
+	}
+	return *p
+}
+
+func mascotNeed[In, Out any](c *Controller, f func(*mascot.Controller, In) any) func(context.Context, contract.Caller, In) (Out, error) {
+	return func(_ context.Context, _ contract.Caller, in In) (Out, error) {
+		var zero Out
+		ctl := c.current()
+		if ctl == nil {
+			return zero, unavailable()
+		}
+		return contract.Transcode[Out](f(ctl, in))
+	}
+}
+
+func mascotReport[In any](c *Controller, f func(*mascot.Controller, In)) func(context.Context, contract.Caller, In) (any, error) {
+	return func(_ context.Context, _ contract.Caller, in In) (any, error) {
+		if ctl := c.current(); ctl != nil {
+			f(ctl, in)
+		}
+		return nil, nil
+	}
+}
+
+func chatBgCall[In, Out any](svc *chatbg.Service, f func(s *chatbg.Service, in In, raw json.RawMessage) (chatbg.State, error)) func(context.Context, contract.Caller, In, json.RawMessage) (Out, error) {
+	return func(_ context.Context, _ contract.Caller, in In, raw json.RawMessage) (Out, error) {
+		var zero Out
+		if svc == nil {
+			return zero, unavailableSvc("chatBg")
+		}
+		st, err := f(svc, in, raw)
+		if err != nil {
+			if code := chatbg.ErrorCode(err); code != "" {
+				return zero, &contract.Error{Code: code, Message: err.Error()}
+			}
+			return zero, err
+		}
+		return contract.Transcode[Out](st)
+	}
+}
+
 func Install(d Deps) *Controller {
 	r := d.Router
 	c := &Controller{d: d, t0: time.Now()}
 	go c.watchDisplays()
-	call := func(name string, f func(raw json.RawMessage) (any, error)) {
-		r.Call(name, func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) { return f(raw) })
-	}
-	obj := func(raw json.RawMessage) map[string]any {
-		var m map[string]any
-		_ = json.Unmarshal(raw, &m)
-		if m == nil {
-			m = map[string]any{}
-		}
-		return m
-	}
-	// 上报：控制器不在就丢弃
-	report := func(name string, f func(ctl *mascot.Controller, in map[string]any)) {
-		call(name, func(raw json.RawMessage) (any, error) {
-			if ctl := c.current(); ctl != nil {
-				f(ctl, obj(raw))
-			}
-			return nil, nil
-		})
-	}
-	// 需要控制器：不在就 UNAVAILABLE（need(...)）
-	need := func(name string, f func(ctl *mascot.Controller, in map[string]any) any) {
-		call(name, func(raw json.RawMessage) (any, error) {
-			ctl := c.current()
-			if ctl == nil {
-				return nil, unavailable()
-			}
-			return f(ctl, obj(raw)), nil
-		})
-	}
 
 	// —— 渲染器设置
-	call("mascot.getRenderer", func(json.RawMessage) (any, error) { return d.Settings.Get().Mascot.Renderer, nil })
-	call("mascot.setRenderer", func(raw json.RawMessage) (any, error) {
-		var in struct {
-			Renderer any `json:"renderer"`
-		}
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, bad(err)
-		}
+	contract.CallTyped(r, gen.ProcMascotGetRenderer, func(context.Context, contract.Caller, gen.MascotGetRendererInputT) (gen.MascotGetRendererOutputT, error) {
+		return d.Settings.Get().Mascot.Renderer, nil
+	})
+	contract.CallTyped(r, gen.ProcMascotSetRenderer, func(_ context.Context, _ contract.Caller, in gen.MascotSetRendererInputT) (gen.MascotSetRendererOutputT, error) {
 		next := "svg"
 		if in.Renderer == "rive" {
 			next = "rive"
@@ -411,90 +422,64 @@ func Install(d Deps) *Controller {
 	})
 
 	// —— 人设（persona.changed 由 persona.Service.OnChange 转发，见 Install 调用方）
-	call("persona.get", func(json.RawMessage) (any, error) {
+	contract.CallTyped(r, gen.ProcPersonaGet, func(context.Context, contract.Caller, gen.PersonaGetInputT) (gen.PersonaGetOutputT, error) {
 		if d.Persona == nil {
-			return nil, unavailableSvc("persona")
+			return gen.PersonaGetOutput{}, unavailableSvc("persona")
 		}
-		return d.Persona.Get(), nil
+		return contract.Transcode[gen.PersonaGetOutputT](d.Persona.Get())
 	})
-	call("persona.systemPrompt", func(json.RawMessage) (any, error) {
+	contract.CallTyped(r, gen.ProcPersonaSystemPrompt, func(context.Context, contract.Caller, gen.PersonaSystemPromptInputT) (gen.PersonaSystemPromptOutputT, error) {
 		if d.Persona == nil {
-			return nil, unavailableSvc("persona")
+			return "", unavailableSvc("persona")
 		}
 		p := d.Persona.Get()
 		return persona.DefaultSystemPrompt(&p), nil
 	})
 
 	// —— 聊天主面板背景
-	bg := func(name string, f func(raw json.RawMessage) (chatbg.State, error)) {
-		call(name, func(raw json.RawMessage) (any, error) {
-			if d.ChatBg == nil {
-				return nil, unavailableSvc("chatBg")
-			}
-			st, err := f(raw)
-			if err != nil {
-				if code := chatbg.ErrorCode(err); code != "" {
-					return nil, &contract.Error{Code: code, Message: err.Error()}
-				}
-				return nil, err
-			}
-			return st, nil
-		})
-	}
-	bg("chatBg.get", func(json.RawMessage) (chatbg.State, error) { return d.ChatBg.Get(), nil })
-	bg("chatBg.set", func(raw json.RawMessage) (chatbg.State, error) { return d.ChatBg.Set(raw) })
-	bg("chatBg.reset", func(json.RawMessage) (chatbg.State, error) { return d.ChatBg.Reset() })
-	bg("chatBg.pickImage", func(json.RawMessage) (chatbg.State, error) { return d.ChatBg.PickImage() })
+	contract.CallTypedWithRaw(r, gen.ProcChatBgGet, chatBgCall[gen.ChatBgGetInputT, gen.ChatBgGetOutputT](d.ChatBg, func(s *chatbg.Service, _ gen.ChatBgGetInputT, _ json.RawMessage) (chatbg.State, error) {
+		return s.Get(), nil
+	}))
+	contract.CallTypedWithRaw(r, gen.ProcChatBgSet, chatBgCall[gen.ChatBgSetInputT, gen.ChatBgSetOutputT](d.ChatBg, func(s *chatbg.Service, _ gen.ChatBgSetInputT, raw json.RawMessage) (chatbg.State, error) {
+		return s.Set(raw)
+	}))
+	contract.CallTypedWithRaw(r, gen.ProcChatBgReset, chatBgCall[gen.ChatBgResetInputT, gen.ChatBgResetOutputT](d.ChatBg, func(s *chatbg.Service, _ gen.ChatBgResetInputT, _ json.RawMessage) (chatbg.State, error) {
+		return s.Reset()
+	}))
+	contract.CallTypedWithRaw(r, gen.ProcChatBgPickImage, chatBgCall[gen.ChatBgPickImageInputT, gen.ChatBgPickImageOutputT](d.ChatBg, func(s *chatbg.Service, _ gen.ChatBgPickImageInputT, _ json.RawMessage) (chatbg.State, error) {
+		return s.PickImage()
+	}))
 
 	// —— 素材库（全部生成的图片）
-	call("chatAssets.list", func(json.RawMessage) (any, error) {
+	contract.CallTyped(r, gen.ProcChatAssetsList, func(context.Context, contract.Caller, gen.ChatAssetsListInputT) (gen.ChatAssetsListOutputT, error) {
 		if d.ChatAssets == nil {
 			return nil, unavailableSvc("chatAssets")
 		}
-		return d.ChatAssets.List(), nil
-	})
-	call("chatAssets.remove", func(raw json.RawMessage) (any, error) {
-		if d.ChatAssets == nil {
-			return nil, unavailableSvc("chatAssets")
-		}
-		var in struct {
-			Files []string `json:"files"`
-		}
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, bad(err)
-		}
-		return map[string]any{"removed": d.ChatAssets.Remove(in.Files)}, nil
-	})
-	fileIn := func(raw json.RawMessage) (string, error) {
-		var in struct {
-			File string `json:"file"`
-		}
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return "", bad(err)
-		}
-		return in.File, nil
-	}
-	call("chatAssets.regenerate", func(raw json.RawMessage) (any, error) {
-		if d.ChatAssets == nil {
-			return nil, unavailableSvc("chatAssets")
-		}
-		f, err := fileIn(raw)
+		out, err := contract.Transcode[gen.ChatAssetsListOutputT](d.ChatAssets.List())
 		if err != nil {
 			return nil, err
 		}
-		return d.ChatAssets.Regenerate(f)
+		return contract.NonNilSlice(out), nil
 	})
-	call("chatAssets.update", func(raw json.RawMessage) (any, error) {
+	contract.CallTyped(r, gen.ProcChatAssetsRemove, func(_ context.Context, _ contract.Caller, in gen.ChatAssetsRemoveInputT) (gen.ChatAssetsRemoveOutputT, error) {
 		if d.ChatAssets == nil {
-			return nil, unavailableSvc("chatAssets")
+			return gen.ChatAssetsRemoveOutput{}, unavailableSvc("chatAssets")
 		}
-		var in struct {
-			File     string   `json:"file"`
-			Category *string  `json:"category"`
-			Tags     []string `json:"tags"`
+		return gen.ChatAssetsRemoveOutput{Removed: contract.NonNilSlice(d.ChatAssets.Remove(in.Files))}, nil
+	})
+	contract.CallTyped(r, gen.ProcChatAssetsRegenerate, func(_ context.Context, _ contract.Caller, in gen.ChatAssetsRegenerateInputT) (gen.ChatAssetsRegenerateOutputT, error) {
+		if d.ChatAssets == nil {
+			return gen.ChatAssetsRegenerateOutput{}, unavailableSvc("chatAssets")
 		}
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, bad(err)
+		it, err := d.ChatAssets.Regenerate(in.File)
+		if err != nil {
+			return gen.ChatAssetsRegenerateOutput{}, err
+		}
+		return contract.Transcode[gen.ChatAssetsRegenerateOutputT](it)
+	})
+	contract.CallTypedWithRaw(r, gen.ProcChatAssetsUpdate, func(_ context.Context, _ contract.Caller, in gen.ChatAssetsUpdateInputT, raw json.RawMessage) (gen.ChatAssetsUpdateOutputT, error) {
+		if d.ChatAssets == nil {
+			return gen.ChatAssetsUpdateOutput{}, unavailableSvc("chatAssets")
 		}
 		var probe map[string]json.RawMessage
 		_ = json.Unmarshal(raw, &probe)
@@ -502,139 +487,159 @@ func Install(d Deps) *Controller {
 		it, err := d.ChatAssets.Update(in.File, chatassets.Patch{Category: in.Category, Tags: in.Tags, SetTags: setTags})
 		switch {
 		case errors.Is(err, chatassets.ErrUnknownAsset):
-			return nil, &contract.Error{Code: "ASSET_NOT_FOUND", Message: "no such image in the asset library"}
+			return gen.ChatAssetsUpdateOutput{}, &contract.Error{Code: "ASSET_NOT_FOUND", Message: "no such image in the asset library"}
 		case errors.Is(err, chatassets.ErrBadCategory):
-			return nil, bad(err)
+			return gen.ChatAssetsUpdateOutput{}, bad(err)
 		}
-		return it, err
+		if err != nil {
+			return gen.ChatAssetsUpdateOutput{}, err
+		}
+		return contract.Transcode[gen.ChatAssetsUpdateOutputT](it)
 	})
-	call("chatAssets.import", func(raw json.RawMessage) (any, error) {
+	contract.CallTyped(r, gen.ProcChatAssetsImport, func(_ context.Context, _ contract.Caller, in gen.ChatAssetsImportInputT) (gen.ChatAssetsImportOutputT, error) {
 		if d.ChatAssets == nil {
-			return nil, unavailableSvc("chatAssets")
+			return gen.ChatAssetsImportOutput{}, unavailableSvc("chatAssets")
 		}
-		var in chatassets.ImportReq
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, bad(err)
+		convID := ""
+		if in.ConversationId != nil {
+			convID = *in.ConversationId
 		}
-		return d.ChatAssets.ImportImage(in)
+		it, err := d.ChatAssets.ImportImage(chatassets.ImportReq{Mime: in.Mime, Data: in.Data, ConversationID: convID})
+		if err != nil {
+			return gen.ChatAssetsImportOutput{}, err
+		}
+		return contract.Transcode[gen.ChatAssetsImportOutputT](it)
 	})
-	call("chatAssets.localImage", func(raw json.RawMessage) (any, error) {
-		var in struct {
-			Src string `json:"src"`
-		}
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, bad(err)
-		}
+	contract.CallTyped(r, gen.ProcChatAssetsLocalImage, func(_ context.Context, _ contract.Caller, in gen.ChatAssetsLocalImageInputT) (gen.ChatAssetsLocalImageOutputT, error) {
 		url, err := chatassets.LocalImage(in.Src, localImageDirOk)
 		if err != nil {
 			return nil, nil // 不在允许的位置 / 不存在 / 不是图片：视图显示兜底
 		}
-		return map[string]string{"dataUrl": url}, nil
+		return &gen.ChatAssetsLocalImageOutput{DataUrl: url}, nil
 	})
-	call("chatAssets.saveAs", func(raw json.RawMessage) (any, error) {
+	contract.CallTyped(r, gen.ProcChatAssetsSaveAs, func(_ context.Context, _ contract.Caller, in gen.ChatAssetsSaveAsInputT) (gen.ChatAssetsSaveAsOutputT, error) {
 		if d.ChatAssets == nil {
-			return nil, unavailableSvc("chatAssets")
+			return false, unavailableSvc("chatAssets")
 		}
-		f, err := fileIn(raw)
-		if err != nil {
-			return nil, err
-		}
-		return d.ChatAssets.SaveAs(f)
+		return d.ChatAssets.SaveAs(in.File)
 	})
-	call("chatAssets.reveal", func(raw json.RawMessage) (any, error) {
+	contract.CallTyped(r, gen.ProcChatAssetsReveal, func(_ context.Context, _ contract.Caller, in gen.ChatAssetsRevealInputT) (gen.ChatAssetsRevealOutputT, error) {
 		if d.ChatAssets == nil {
-			return nil, unavailableSvc("chatAssets")
-		}
-		var in struct {
-			File string `json:"file"`
-		}
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, bad(err)
+			return false, unavailableSvc("chatAssets")
 		}
 		return d.ChatAssets.Reveal(in.File), nil
 	})
 
 	// —— 桌面角色窗口互动
-	report("mascot.setShape", func(m *mascot.Controller, in map[string]any) { m.ReportShape(in["rects"]) })
-	report("mascot.setHit", func(m *mascot.Controller, in map[string]any) { m.ReportHit(in["hit"]) })
-	call("mascot.setGeometry", func(raw json.RawMessage) (any, error) {
-		if ctl := c.current(); ctl != nil {
-			var box any
-			_ = json.Unmarshal(raw, &box)
-			ctl.ReportGeometry(box)
+	contract.CallTyped(r, gen.ProcMascotSetShape, mascotReport(c, func(m *mascot.Controller, in gen.MascotSetShapeInputT) {
+		rects, err := contract.Transcode[[]any](in.Rects)
+		if err == nil {
+			m.ReportShape(rects)
 		}
-		return nil, nil
-	})
-	report("mascot.dragStart", func(m *mascot.Controller, in map[string]any) { m.BeginDrag(in["screenX"], in["screenY"]) })
-	report("mascot.dragMove", func(m *mascot.Controller, in map[string]any) { m.MoveDrag(in["screenX"], in["screenY"]) })
-	report("mascot.dragEnd", func(m *mascot.Controller, _ map[string]any) { m.EndDrag() })
-	call("mascot.setInteractionConfig", func(raw json.RawMessage) (any, error) {
-		if ctl := c.current(); ctl != nil {
-			var cfg any
-			_ = json.Unmarshal(raw, &cfg)
-			ctl.SetConfig(cfg)
+	}))
+	contract.CallTyped(r, gen.ProcMascotSetHit, mascotReport(c, func(m *mascot.Controller, in gen.MascotSetHitInputT) {
+		m.ReportHit(in.Hit)
+	}))
+	contract.CallTyped(r, gen.ProcMascotSetGeometry, mascotReport(c, func(m *mascot.Controller, in gen.MascotSetGeometryInputT) {
+		if box, err := contract.Transcode[map[string]any](in); err == nil {
+			m.ReportGeometry(box)
 		}
-		return nil, nil
-	})
-	report("mascot.wanderNow", func(m *mascot.Controller, _ map[string]any) { m.WanderNow() })
-	need("mascot.debugSnapshot", func(m *mascot.Controller, _ map[string]any) any { return m.Snapshot() })
+	}))
+	contract.CallTyped(r, gen.ProcMascotDragStart, mascotReport(c, func(m *mascot.Controller, in gen.MascotDragStartInputT) {
+		m.BeginDrag(optFloatAny(in.ScreenX), optFloatAny(in.ScreenY))
+	}))
+	contract.CallTyped(r, gen.ProcMascotDragMove, mascotReport(c, func(m *mascot.Controller, in gen.MascotDragMoveInputT) {
+		m.MoveDrag(in.ScreenX, in.ScreenY)
+	}))
+	contract.CallTyped(r, gen.ProcMascotDragEnd, mascotReport(c, func(m *mascot.Controller, _ gen.MascotDragEndInputT) {
+		m.EndDrag()
+	}))
+	contract.CallTyped(r, gen.ProcMascotSetInteractionConfig, mascotReport(c, func(m *mascot.Controller, in gen.MascotSetInteractionConfigInputT) {
+		if cfg, err := contract.Transcode[map[string]any](in); err == nil {
+			m.SetConfig(cfg)
+		}
+	}))
+	contract.CallTyped(r, gen.ProcMascotWanderNow, mascotReport(c, func(m *mascot.Controller, _ gen.MascotWanderNowInputT) {
+		m.WanderNow()
+	}))
+	contract.CallTyped(r, gen.ProcMascotDebugSnapshot, mascotNeed[gen.MascotDebugSnapshotInputT, gen.MascotDebugSnapshotOutputT](c, func(m *mascot.Controller, _ gen.MascotDebugSnapshotInputT) any {
+		return m.Snapshot()
+	}))
 
 	// —— 桌面角色大小
-	need("mascot.scaleGet", func(m *mascot.Controller, _ map[string]any) any { return m.ScaleState() })
-	need("mascot.scaleSet", func(m *mascot.Controller, in map[string]any) any { return m.ScaleSet(in["scale"]) })
-	need("mascot.scaleStep", func(m *mascot.Controller, in map[string]any) any { return m.ScaleStep(in["dir"]) })
-	need("mascot.scaleWheel", func(m *mascot.Controller, in map[string]any) any {
-		return m.ScaleWheel(in["deltaY"], in["deltaMode"])
-	})
-	need("mascot.scaleReset", func(m *mascot.Controller, _ map[string]any) any { return m.ScaleReset() })
+	contract.CallTyped(r, gen.ProcMascotScaleGet, mascotNeed[gen.MascotScaleGetInputT, gen.MascotScaleGetOutputT](c, func(m *mascot.Controller, _ gen.MascotScaleGetInputT) any {
+		return m.ScaleState()
+	}))
+	contract.CallTyped(r, gen.ProcMascotScaleSet, mascotNeed[gen.MascotScaleSetInputT, gen.MascotScaleSetOutputT](c, func(m *mascot.Controller, in gen.MascotScaleSetInputT) any {
+		return m.ScaleSet(in.Scale)
+	}))
+	contract.CallTyped(r, gen.ProcMascotScaleStep, mascotNeed[gen.MascotScaleStepInputT, gen.MascotScaleStepOutputT](c, func(m *mascot.Controller, in gen.MascotScaleStepInputT) any {
+		var dir any
+		if len(in.Dir) > 0 {
+			_ = json.Unmarshal(in.Dir, &dir)
+		}
+		return m.ScaleStep(dir)
+	}))
+	contract.CallTyped(r, gen.ProcMascotScaleWheel, mascotNeed[gen.MascotScaleWheelInputT, gen.MascotScaleWheelOutputT](c, func(m *mascot.Controller, in gen.MascotScaleWheelInputT) any {
+		return m.ScaleWheel(in.DeltaY, optFloatAny(in.DeltaMode))
+	}))
+	contract.CallTyped(r, gen.ProcMascotScaleReset, mascotNeed[gen.MascotScaleResetInputT, gen.MascotScaleResetOutputT](c, func(m *mascot.Controller, _ gen.MascotScaleResetInputT) any {
+		return m.ScaleReset()
+	}))
 
 	// —— 模型名（config.modelName）
-	call("mascot.saveModel", func(raw json.RawMessage) (any, error) {
-		var in struct {
-			ModelName string `json:"modelName"`
-		}
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, bad(err)
-		}
+	contract.CallTyped(r, gen.ProcMascotSaveModel, func(_ context.Context, _ contract.Caller, in gen.MascotSaveModelInputT) (gen.MascotSaveModelOutputT, error) {
 		return nil, d.Config.UpdateConfig(map[string]any{"modelName": in.ModelName})
 	})
-	call("mascot.getSavedModel", func(json.RawMessage) (any, error) { return d.Config.GetConfig().ModelName, nil })
+	contract.CallTyped(r, gen.ProcMascotGetSavedModel, func(context.Context, contract.Caller, gen.MascotGetSavedModelInputT) (gen.MascotGetSavedModelOutputT, error) {
+		return d.Config.GetConfig().ModelName, nil
+	})
 
 	// —— 角色包
-	call("character.getActivePack", func(json.RawMessage) (any, error) { return d.Character.Active(), nil })
-	call("character.assets", func(json.RawMessage) (any, error) {
-		if d.Assets == nil {
-			return nil, unavailableSvc("characterAssets")
-		}
-		return d.Assets.State(), nil
+	contract.CallTyped(r, gen.ProcCharacterGetActivePack, func(context.Context, contract.Caller, gen.CharacterGetActivePackInputT) (gen.CharacterGetActivePackOutputT, error) {
+		return contract.Transcode[gen.CharacterGetActivePackOutputT](d.Character.Active())
 	})
-	call("character.ensureAssets", func(json.RawMessage) (any, error) {
+	contract.CallTyped(r, gen.ProcCharacterAssets, func(context.Context, contract.Caller, gen.CharacterAssetsInputT) (gen.CharacterAssetsOutputT, error) {
 		if d.Assets == nil {
-			return nil, unavailableSvc("characterAssets")
+			return gen.CharacterAssetsOutput{}, unavailableSvc("characterAssets")
 		}
-		return d.Assets.Ensure(), nil
+		return contract.Transcode[gen.CharacterAssetsOutputT](d.Assets.State())
+	})
+	contract.CallTyped(r, gen.ProcCharacterEnsureAssets, func(context.Context, contract.Caller, gen.CharacterEnsureAssetsInputT) (gen.CharacterEnsureAssetsOutputT, error) {
+		if d.Assets == nil {
+			return gen.CharacterEnsureAssetsOutput{}, unavailableSvc("characterAssets")
+		}
+		return contract.Transcode[gen.CharacterEnsureAssetsOutputT](d.Assets.Ensure())
 	})
 
 	// —— 灵动岛
-	call("island.get", func(json.RawMessage) (any, error) { return d.Island.Get(), nil })
-	call("island.set", func(raw json.RawMessage) (any, error) {
-		var patch map[string]any
-		if err := json.Unmarshal(raw, &patch); err != nil {
-			return nil, bad(err)
-		}
-		return d.Island.Set(patch)
+	contract.CallTyped(r, gen.ProcIslandGet, func(context.Context, contract.Caller, gen.IslandGetInputT) (gen.IslandGetOutputT, error) {
+		return contract.Transcode[gen.IslandGetOutputT](d.Island.Get())
 	})
-	call("island.debug", func(raw json.RawMessage) (any, error) {
+	contract.CallTyped(r, gen.ProcIslandSet, func(_ context.Context, _ contract.Caller, in gen.IslandSetInputT) (gen.IslandSetOutputT, error) {
+		patch, err := contract.Transcode[map[string]any](in)
+		if err != nil {
+			return gen.IslandSetOutput{}, bad(err)
+		}
+		st, err := d.Island.Set(patch)
+		if err != nil {
+			return gen.IslandSetOutput{}, err
+		}
+		return contract.Transcode[gen.IslandSetOutputT](st)
+	})
+	contract.CallTyped(r, gen.ProcIslandDebug, func(_ context.Context, _ contract.Caller, raw gen.IslandDebugInputT) (gen.IslandDebugOutputT, error) {
 		if !d.Dev {
-			return nil, &contract.Error{Code: "FORBIDDEN", Message: "island.debug is only available in dev builds"}
+			return false, &contract.Error{Code: "FORBIDDEN", Message: "island.debug is only available in dev builds"}
 		}
 		var in struct {
 			Op     string           `json:"op"`
 			Notice island.Notice    `json:"notice"`
 			Items  []island.Pending `json:"items"`
 		}
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, bad(err)
+		if len(raw) > 0 {
+			if err := json.Unmarshal(raw, &in); err != nil {
+				return false, bad(err)
+			}
 		}
 		switch in.Op {
 		case "notice":
@@ -646,7 +651,7 @@ func Install(d Deps) *Controller {
 		}
 		return true, nil
 	})
-	call("island.test", func(json.RawMessage) (any, error) {
+	contract.CallTyped(r, gen.ProcIslandTest, func(context.Context, contract.Caller, gen.IslandTestInputT) (gen.IslandTestOutputT, error) {
 		body := "electron.common.this-is-what-an-island-notification-looks-like"
 		if d.T != nil {
 			body = d.T(body)
@@ -655,43 +660,37 @@ func Install(d Deps) *Controller {
 	})
 
 	// —— 旧窗口通道
-	call("window.platform", func(json.RawMessage) (any, error) { return Platform(), nil })
-	call("window.quit", func(json.RawMessage) (any, error) {
+	contract.CallTyped(r, gen.ProcWindowPlatform, func(context.Context, contract.Caller, gen.WindowPlatformInputT) (gen.WindowPlatformOutputT, error) {
+		return Platform(), nil
+	})
+	contract.CallTyped(r, gen.ProcWindowQuit, func(context.Context, contract.Caller, gen.WindowQuitInputT) (gen.WindowQuitOutputT, error) {
 		if d.Quit != nil {
 			go d.Quit()
 		}
 		return nil, nil
 	})
-	call("window.openAiChat", func(json.RawMessage) (any, error) {
+	contract.CallTyped(r, gen.ProcWindowOpenAiChat, func(context.Context, contract.Caller, gen.WindowOpenAiChatInputT) (gen.WindowOpenAiChatOutputT, error) {
 		if d.OpenChat != nil {
 			d.OpenChat()
 		}
-		return map[string]any{"success": true}, nil
+		return gen.WindowOpenAiChatOutput{Success: true}, nil
 	})
 	// = openProviderPanel('nav.scheduleRequested')
-	call("window.openTaskBoard", func(json.RawMessage) (any, error) {
+	contract.CallTyped(r, gen.ProcWindowOpenTaskBoard, func(context.Context, contract.Caller, gen.WindowOpenTaskBoardInputT) (gen.WindowOpenTaskBoardOutputT, error) {
 		chatnav.OpenPanel(r, d.OpenChat, "nav.scheduleRequested")
-		return map[string]any{"success": true}, nil
+		return gen.WindowOpenTaskBoardOutput{Success: true}, nil
 	})
-	call("window.setAlwaysOnTop", func(raw json.RawMessage) (any, error) {
-		var in struct {
-			Flag bool `json:"flag"`
-		}
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, bad(err)
-		}
+	contract.CallTyped(r, gen.ProcWindowSetAlwaysOnTop, func(_ context.Context, _ contract.Caller, in gen.WindowSetAlwaysOnTopInputT) (gen.WindowSetAlwaysOnTopOutputT, error) {
 		if g := c.geomOnly(); g != nil {
 			g.SetAlwaysOnTop(shell.Mascot, in.Flag)
 		}
 		return nil, nil
 	})
-	call("window.getPosition", func(json.RawMessage) (any, error) {
+	contract.CallTyped(r, gen.ProcWindowGetPosition, func(context.Context, contract.Caller, gen.WindowGetPositionInputT) (gen.WindowGetPositionOutputT, error) {
 		_, b, _ := c.geom()
-		return [2]int{b.X, b.Y}, nil
+		return json.Marshal([2]int{b.X, b.Y})
 	})
-	call("window.setPosition", func(raw json.RawMessage) (any, error) {
-		var in struct{ X, Y float64 }
-		_ = json.Unmarshal(raw, &in)
+	contract.CallTyped(r, gen.ProcWindowSetPosition, func(_ context.Context, _ contract.Caller, in gen.WindowSetPositionInputT) (gen.WindowSetPositionOutputT, error) {
 		if wc := c.wc(); wc != nil {
 			if _, _, ok := c.geom(); ok {
 				wc.SetPosition(shell.Mascot, jsRound(in.X), jsRound(in.Y))
@@ -699,9 +698,7 @@ func Install(d Deps) *Controller {
 		}
 		return nil, nil
 	})
-	call("window.move", func(raw json.RawMessage) (any, error) {
-		var in struct{ DeltaX, DeltaY float64 }
-		_ = json.Unmarshal(raw, &in)
+	contract.CallTyped(r, gen.ProcWindowMove, func(_ context.Context, _ contract.Caller, in gen.WindowMoveInputT) (gen.WindowMoveOutputT, error) {
 		dx, dy := jsRound(in.DeltaX), jsRound(in.DeltaY)
 		if dx == 0 && dy == 0 {
 			return nil, nil
@@ -713,12 +710,12 @@ func Install(d Deps) *Controller {
 		}
 		return nil, nil
 	})
-	call("window.getCursorPosition", func(json.RawMessage) (any, error) {
+	contract.CallTyped(r, gen.ProcWindowGetCursorPosition, func(context.Context, contract.Caller, gen.WindowGetCursorPositionInputT) (gen.WindowGetCursorPositionOutputT, error) {
 		x, y := 0, 0
 		if wc := c.wc(); wc != nil {
 			x, y = wc.CursorPosition()
 		}
-		return map[string]int{"x": x, "y": y}, nil
+		return gen.WindowGetCursorPositionOutput{X: float64(x), Y: float64(y)}, nil
 	})
 	return c
 }

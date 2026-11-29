@@ -2,9 +2,9 @@ package askuser
 
 import (
 	"context"
-	"encoding/json"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract/gen"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
@@ -14,21 +14,32 @@ func Register(r *contract.Router, b *Broker) {
 	if r == nil || b == nil {
 		return
 	}
-	r.Call("ai.userQuestion.pending", func(context.Context, contract.Caller, json.RawMessage) (any, error) {
-		return b.Pending(), nil
+	contract.CallTyped(r, gen.ProcAiUserQuestionPending, func(context.Context, contract.Caller, gen.AiUserQuestionPendingInputT) (gen.AiUserQuestionPendingOutputT, error) {
+		out, err := contract.Transcode[gen.AiUserQuestionPendingOutputT](b.Pending())
+		if err != nil {
+			return nil, err
+		}
+		return contract.NonNilSlice(out), nil
 	})
-	r.Call("ai.userQuestion.answer", func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
-		var in struct {
-			ID      string   `json:"id"`
-			Action  string   `json:"action"`
-			Answers []Answer `json:"answers"`
-			Details string   `json:"details"`
+	contract.CallTyped(r, gen.ProcAiUserQuestionAnswer, func(_ context.Context, _ contract.Caller, in gen.AiUserQuestionAnswerInputT) (gen.AiUserQuestionAnswerOutputT, error) {
+		answers := make([]Answer, len(in.Answers))
+		for i, a := range in.Answers {
+			custom := ""
+			if a.Custom != nil {
+				custom = *a.Custom
+			}
+			answers[i] = Answer{
+				QuestionID: a.QuestionId,
+				Selected:   a.Selected,
+				Custom:     custom,
+			}
 		}
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return map[string]any{"ok": false}, nil
+		details := ""
+		if in.Details != nil {
+			details = *in.Details
 		}
-		res := Result{Action: in.Action, Answers: in.Answers, Details: in.Details}
-		ok := jsrt.Call(func() bool { return b.Answer(in.ID, res) })
-		return map[string]any{"ok": ok}, nil
+		res := Result{Action: in.Action, Answers: answers, Details: details}
+		ok := jsrt.Call(func() bool { return b.Answer(in.Id, res) })
+		return gen.AiUserQuestionAnswerOutput{Ok: ok}, nil
 	})
 }

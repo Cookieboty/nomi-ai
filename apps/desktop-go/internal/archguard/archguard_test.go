@@ -263,11 +263,10 @@ func TestJsrtAllowlist(t *testing.T) {
 	})
 }
 
-// maxLegacyUntypedContractCalls 冻结存量无类型 r.Call / r.Stream 注册点总数（只减不增）。
-// 新增契约过程一律使用 contract.CallTyped / contract.StreamTyped。
-const maxLegacyUntypedContractCalls = 102
+// maxLegacyUntypedContractCalls 现已清零：全仓所有契约过程必须使用强类型 CallTyped / CallTypedWithRaw / StreamTyped。
+const maxLegacyUntypedContractCalls = 0
 
-// TestNoNewUntypedContractCalls 禁止新增无类型契约过程注册（r.Call / r.Stream）。
+// TestNoNewUntypedContractCalls 禁止任何无类型契约过程注册（r.Call / r.Stream）。
 func TestNoNewUntypedContractCalls(t *testing.T) {
 	modRoot := modRoot(t)
 	modulePath := readModulePath(t, filepath.Join(modRoot, "go.mod"))

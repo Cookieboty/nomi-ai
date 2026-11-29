@@ -5,11 +5,11 @@ package screen
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract/gen"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/desktop"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/i18n"
 )
@@ -57,10 +57,10 @@ func (s *Service) CheckSend() string {
 
 // Register 挂 screen.checkSend；get 返回 nil = 服务不可用
 func Register(r *contract.Router, get func() *Service) {
-	r.Call("screen.checkSend", func(context.Context, contract.Caller, json.RawMessage) (any, error) {
+	contract.CallTyped(r, gen.ProcScreenCheckSend, func(context.Context, contract.Caller, gen.ScreenCheckSendInputT) (gen.ScreenCheckSendOutputT, error) {
 		s := get()
 		if s == nil {
-			return nil, &contract.Error{Code: "UNAVAILABLE", Message: "Service 'screen' is not available"}
+			return "", &contract.Error{Code: "UNAVAILABLE", Message: "Service 'screen' is not available"}
 		}
 		return s.CheckSend(), nil
 	})

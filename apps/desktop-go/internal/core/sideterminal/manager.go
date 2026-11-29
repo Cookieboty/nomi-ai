@@ -3,7 +3,6 @@ package sideterminal
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -12,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract/gen"
 )
 
 const (
@@ -194,10 +194,6 @@ func openErr(reason, message string) OpenResult {
 		res.Message = &m
 	}
 	return res
-}
-
-func bad(msg string) error {
-	return &contract.Error{Code: "BAD_INPUT", Message: msg}
 }
 
 func isExistingDir(dir string) bool {
@@ -831,66 +827,62 @@ func (m *Manager) watch(c contract.Caller) {
 	}()
 }
 
+func optGen(p *int64) int64 {
+	if p == nil {
+		return 0
+	}
+	return *p
+}
+
+func optStr(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
+func optInt(p *int64) int {
+	if p == nil {
+		return 0
+	}
+	return int(*p)
+}
+
+func optBool(p *bool) bool {
+	return p != nil && *p
+}
+
 // Register 把 sideTerminal.* 契约过程挂到 Router。
 func Register(r *contract.Router, m *Manager) {
-	r.Call("sideTerminal.open", func(ctx context.Context, c contract.Caller, raw json.RawMessage) (any, error) {
-		var in OpenInput
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, bad("input")
-		}
+	contract.CallTyped(r, gen.ProcSideTerminalOpen, func(ctx context.Context, c contract.Caller, in gen.SideTerminalOpenInputT) (gen.SideTerminalOpenOutputT, error) {
 		m.watch(c)
-		return m.OpenOwnedContext(ctx, in, c.ID), nil
+		res := m.OpenOwnedContext(ctx, OpenInput{
+			ID:          in.Id,
+			ProjectID:   optStr(in.ProjectId),
+			Cwd:         optStr(in.Cwd),
+			ExplicitCwd: optBool(in.ExplicitCwd),
+			Cols:        optInt(in.Cols),
+			Rows:        optInt(in.Rows),
+			Replace:     optBool(in.Replace),
+		}, c.ID)
+		return contract.Transcode[gen.SideTerminalOpenOutputT](res)
 	})
-	r.Call("sideTerminal.write", func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
-		var in struct {
-			ID         string `json:"id"`
-			Data       string `json:"data"`
-			Generation int64  `json:"generation,omitempty"`
-		}
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, bad("input")
-		}
-		return m.WriteGeneration(in.ID, in.Data, in.Generation), nil
+	contract.CallTyped(r, gen.ProcSideTerminalWrite, func(_ context.Context, _ contract.Caller, in gen.SideTerminalWriteInputT) (gen.SideTerminalWriteOutputT, error) {
+		return m.WriteGeneration(in.Id, in.Data, optGen(in.Generation)), nil
 	})
-	r.Call("sideTerminal.resize", func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
-		var in struct {
-			ID         string `json:"id"`
-			Cols       int    `json:"cols"`
-			Rows       int    `json:"rows"`
-			Generation int64  `json:"generation,omitempty"`
-		}
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, bad("input")
-		}
-		return m.ResizeGeneration(in.ID, in.Cols, in.Rows, in.Generation), nil
+	contract.CallTyped(r, gen.ProcSideTerminalResize, func(_ context.Context, _ contract.Caller, in gen.SideTerminalResizeInputT) (gen.SideTerminalResizeOutputT, error) {
+		return m.ResizeGeneration(in.Id, int(in.Cols), int(in.Rows), optGen(in.Generation)), nil
 	})
-	r.Call("sideTerminal.close", func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
-		var in struct {
-			ID         string `json:"id"`
-			Generation int64  `json:"generation,omitempty"`
-		}
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, bad("input")
-		}
-		return m.CloseGeneration(in.ID, in.Generation), nil
+	contract.CallTyped(r, gen.ProcSideTerminalClose, func(_ context.Context, _ contract.Caller, in gen.SideTerminalCloseInputT) (gen.SideTerminalCloseOutputT, error) {
+		return m.CloseGeneration(in.Id, optGen(in.Generation)), nil
 	})
-	r.Call("sideTerminal.closeAll", func(_ context.Context, c contract.Caller, _ json.RawMessage) (any, error) {
+	contract.CallTyped(r, gen.ProcSideTerminalCloseAll, func(_ context.Context, c contract.Caller, _ gen.SideTerminalCloseAllInputT) (gen.SideTerminalCloseAllOutputT, error) {
 		m.watch(c)
 		m.CloseOwner(c.ID)
 		return true, nil
 	})
-	r.Call("sideTerminal.sync", func(_ context.Context, c contract.Caller, raw json.RawMessage) (any, error) {
-		var in struct {
-			IDs []string `json:"ids"`
-		}
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, bad("input")
-		}
+	contract.CallTyped(r, gen.ProcSideTerminalSync, func(_ context.Context, c contract.Caller, in gen.SideTerminalSyncInputT) (gen.SideTerminalSyncOutputT, error) {
 		m.watch(c)
-		closed := m.Sync(c.ID, in.IDs)
-		if closed == nil {
-			closed = []string{}
-		}
-		return map[string]any{"closed": closed}, nil
+		return gen.SideTerminalSyncOutput{Closed: contract.NonNilSlice(m.Sync(c.ID, in.Ids))}, nil
 	})
 }

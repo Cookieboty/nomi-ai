@@ -2,10 +2,10 @@ package computer
 
 import (
 	"context"
-	"encoding/json"
 	"runtime"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract/gen"
 )
 
 // VisionOption：设置页里可选的视觉模型
@@ -31,53 +31,52 @@ type RegisterOptions struct {
 
 // Register：契约 media 域 computer.* 过程（设置 → Computer Use），并把「谁在操作桌面」推给对话窗口
 func Register(r *contract.Router, s *Service, o RegisterOptions) {
-	r.Call("computer.state", func(ctx context.Context, _ contract.Caller, in json.RawMessage) (any, error) {
-		var p struct {
-			Refresh bool `json:"refresh"`
-			Fresh   bool `json:"fresh"`
-		}
-		_ = json.Unmarshal(in, &p)
-		return s.State(ctx, p.Refresh, p.Fresh, o), nil
+	contract.CallTyped(r, gen.ProcComputerState, func(ctx context.Context, _ contract.Caller, in gen.ComputerStateInputT) (gen.ComputerStateOutputT, error) {
+		refresh := in.Refresh != nil && *in.Refresh
+		fresh := in.Fresh != nil && *in.Fresh
+		return contract.Transcode[gen.ComputerStateOutputT](s.State(ctx, refresh, fresh, o))
 	})
-	r.Call("computer.install", func(ctx context.Context, _ contract.Caller, in json.RawMessage) (any, error) {
-		var p struct {
-			Scope string `json:"scope"`
+	contract.CallTyped(r, gen.ProcComputerInstall, func(ctx context.Context, _ contract.Caller, in gen.ComputerInstallInputT) (gen.ComputerInstallOutputT, error) {
+		scope := ""
+		if in.Scope != nil {
+			scope = *in.Scope
 		}
-		_ = json.Unmarshal(in, &p)
-		res, err := s.Install(ctx, p.Scope)
+		res, err := s.Install(ctx, scope)
 		if err != nil {
-			return InstallResult{Log: err.Error()}, nil
+			return gen.ComputerInstallOutput{Log: err.Error()}, nil
 		}
-		return res, nil
+		return contract.Transcode[gen.ComputerInstallOutputT](res)
 	})
-	r.Call("computer.openGuide", func(ctx context.Context, _ contract.Caller, _ json.RawMessage) (any, error) {
+	contract.CallTyped(r, gen.ProcComputerOpenGuide, func(ctx context.Context, _ contract.Caller, _ gen.ComputerOpenGuideInputT) (gen.ComputerOpenGuideOutputT, error) {
 		g, err := s.OpenGuide(ctx)
 		if err != nil {
-			return map[string]string{"guide": "error: " + err.Error()}, nil
+			return gen.ComputerOpenGuideOutput{Guide: "error: " + err.Error()}, nil
 		}
-		return map[string]string{"guide": g}, nil
+		return gen.ComputerOpenGuideOutput{Guide: g}, nil
 	})
-	r.Call("computer.updateSettings", func(ctx context.Context, _ contract.Caller, in json.RawMessage) (any, error) {
+	contract.CallTyped(r, gen.ProcComputerUpdateSettings, func(ctx context.Context, _ contract.Caller, in gen.ComputerUpdateSettingsInputT) (gen.ComputerUpdateSettingsOutputT, error) {
 		var p SettingsPatch
-		if err := json.Unmarshal(in, &p); err != nil {
-			return nil, err
+		p.CliEnabled = in.CliEnabled
+		p.VisionModel = in.VisionModel
+		if in.BlockedApps != nil {
+			b := in.BlockedApps
+			p.BlockedApps = &b
 		}
-		var auto struct {
-			AutoApprove *bool `json:"autoApprove"`
-		}
-		_ = json.Unmarshal(in, &auto)
-		if auto.AutoApprove != nil && o.SetAutoApprove != nil {
-			o.SetAutoApprove(*auto.AutoApprove)
+		p.Redact = in.Redact
+		p.Sandbox = in.Sandbox
+		p.StopShortcut = in.StopShortcut
+		if in.AutoApprove != nil && o.SetAutoApprove != nil {
+			o.SetAutoApprove(*in.AutoApprove)
 		}
 		if _, err := s.UpdateSettings(p); err != nil {
-			return nil, err
+			return gen.ComputerUpdateSettingsOutput{}, err
 		}
-		return s.State(ctx, false, false, o), nil
+		return contract.Transcode[gen.ComputerUpdateSettingsOutputT](s.State(ctx, false, false, o))
 	})
-	r.Call("computer.active", func(context.Context, contract.Caller, json.RawMessage) (any, error) {
-		return map[string]any{"active": s.Active()}, nil
+	contract.CallTyped(r, gen.ProcComputerActive, func(context.Context, contract.Caller, gen.ComputerActiveInputT) (gen.ComputerActiveOutputT, error) {
+		return gen.ComputerActiveOutput{Active: contract.NonNilSlice(s.Active())}, nil
 	})
-	r.Call("computer.stop", func(context.Context, contract.Caller, json.RawMessage) (any, error) {
+	contract.CallTyped(r, gen.ProcComputerStop, func(context.Context, contract.Caller, gen.ComputerStopInputT) (gen.ComputerStopOutputT, error) {
 		if o.Stop != nil {
 			o.Stop()
 		} else {
@@ -85,15 +84,11 @@ func Register(r *contract.Router, s *Service, o RegisterOptions) {
 		}
 		return true, nil
 	})
-	r.Call("computer.sandboxAction", func(ctx context.Context, _ contract.Caller, in json.RawMessage) (any, error) {
-		var p struct {
-			Name, Action string
+	contract.CallTyped(r, gen.ProcComputerSandboxAction, func(ctx context.Context, _ contract.Caller, in gen.ComputerSandboxActionInputT) (gen.ComputerSandboxActionOutputT, error) {
+		if err := s.SandboxAction(ctx, in.Name, in.Action); err != nil {
+			return gen.ComputerSandboxActionOutput{Ok: false, Message: err.Error()}, nil
 		}
-		_ = json.Unmarshal(in, &p)
-		if err := s.SandboxAction(ctx, p.Name, p.Action); err != nil {
-			return map[string]any{"ok": false, "message": err.Error()}, nil
-		}
-		return map[string]any{"ok": true, "message": ""}, nil
+		return gen.ComputerSandboxActionOutput{Ok: true, Message: ""}, nil
 	})
 	s.OnActivity(func() { r.Emit("computer.activity", map[string]any{"active": s.Active()}) })
 	s.OnStateChange(func() { r.Emit("computer.changed", map[string]any{}) })

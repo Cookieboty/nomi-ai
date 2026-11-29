@@ -143,7 +143,11 @@ func TestConversationsHandlers(t *testing.T) {
 	}
 	f := c.call("conversations.messages", `{"id":"c1"}`)
 	b, _ := json.Marshal(f.Output)
-	if string(b) != `{"bytes":27,"messages":[{"id":"m1","content":"hi"}]}` {
+	var gotMsgs struct {
+		Bytes    int                 `json:"bytes"`
+		Messages []map[string]string `json:"messages"`
+	}
+	if err := json.Unmarshal(b, &gotMsgs); err != nil || gotMsgs.Bytes != 27 || len(gotMsgs.Messages) != 1 || len(gotMsgs.Messages[0]) != 2 || gotMsgs.Messages[0]["id"] != "m1" || gotMsgs.Messages[0]["content"] != "hi" {
 		t.Fatalf("messages: %s", b)
 	}
 	// 指针：字符串 = 设，null = 清空，不传 = 不变

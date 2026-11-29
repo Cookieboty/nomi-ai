@@ -4,10 +4,11 @@ import (
 	"errors"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract/gen"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/cli"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/cli/accounts"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // Accounts = AccountService 的公开面（cliAccount.* 用到的部分）
@@ -97,74 +98,102 @@ func accountKind(v any) string {
 	return k
 }
 
+func stopPidsToFloat64(pids []int64) []float64 {
+	var out []float64
+	for _, p := range pids {
+		if p > 0 {
+			out = append(out, float64(p))
+		}
+	}
+	return out
+}
+
 // RegisterAccounts 挂上 cliAccount.*
 func RegisterAccounts(r *contract.Router, s AccountServices) {
 	acc := func() Accounts { return need(s.Accounts, "accounts") }
 	login := func() AccountLogin { return need(s.Login, "accountLogin") }
 
-	gil(r, "cliAccount.list", func(a in) any {
+	contract.CallTyped(r, gen.ProcCliAccountList, gilFn(func(in gen.CliAccountListInputT) (gen.CliAccountListOutputT, error) {
 		kind := ""
-		if k := a.any("kind"); util.Truthy(k) {
-			kind = accountKind(k)
+		if in.Kind != nil && *in.Kind != "" {
+			kind = accountKind(*in.Kind)
 		}
 		v, err := acc().List(kind)
 		accountCall(err)
-		return v
-	})
-	gil(r, "cliAccount.refresh", func(a in) any {
-		return awaitAccount(acc().RefreshAll(accountKind(a.any("kind"))))
-	})
-	gil(r, "cliAccount.setDefault", func(a in) any {
-		v, err := acc().SetDefault(accountKind(a.any("kind")), a.str("id"))
+		out, err := contract.Transcode[gen.CliAccountListOutputT](v)
+		if err != nil {
+			return nil, err
+		}
+		return contract.NonNilSlice(out), nil
+	}))
+	contract.CallTyped(r, gen.ProcCliAccountRefresh, gilFn(func(in gen.CliAccountRefreshInputT) (gen.CliAccountRefreshOutputT, error) {
+		v := awaitAccount(acc().RefreshAll(accountKind(in.Kind)))
+		out, err := contract.Transcode[gen.CliAccountRefreshOutputT](v)
+		if err != nil {
+			return nil, err
+		}
+		return contract.NonNilSlice(out), nil
+	}))
+	contract.CallTyped(r, gen.ProcCliAccountSetDefault, gilFn(func(in gen.CliAccountSetDefaultInputT) (gen.CliAccountSetDefaultOutputT, error) {
+		v, err := acc().SetDefault(accountKind(in.Kind), in.Id)
 		accountCall(err)
-		return v
-	})
-	gil(r, "cliAccount.rename", func(a in) any {
-		v, err := acc().Rename(a.str("id"), a.any("label"))
+		return contract.Transcode[gen.CliAccountSetDefaultOutputT](v)
+	}))
+	contract.CallTyped(r, gen.ProcCliAccountRename, gilFn(func(in gen.CliAccountRenameInputT) (gen.CliAccountRenameOutputT, error) {
+		v, err := acc().Rename(in.Id, in.Label)
 		accountCall(err)
-		return v
-	})
-	gil(r, "cliAccount.remove", func(a in) any {
-		id := a.str("id")
+		return contract.Transcode[gen.CliAccountRenameOutputT](v)
+	}))
+	contract.CallTyped(r, gen.ProcCliAccountRemove, gilFn(func(in gen.CliAccountRemoveInputT) (gen.CliAccountRemoveOutputT, error) {
 		// 这个账号还开着登录（登录卡在浏览器那一步时常见）：先取消，登录用的 CLI 不再挡着删除
 		if s.Login != nil {
 			if l := s.Login(); l != nil {
-				l.Cancel(id)
+				l.Cancel(in.Id)
 			}
 		}
 		// stopPids：确认弹窗里列出生效的那批进程（ACCOUNT_EXTERNAL_BUSY 的 data.pids），内核只结束这几个
-		awaitAccount(acc().RemoveWith(id, accounts.RemoveOpts{
-			Force:        a.is("force"),
-			StopExternal: a.is("stopExternal"),
-			StopPids:     a.pids("stopPids"),
+		awaitAccount(acc().RemoveWith(in.Id, accounts.RemoveOpts{
+			Force:        derefBool(in.Force),
+			StopExternal: derefBool(in.StopExternal),
+			StopPids:     stopPidsToFloat64(in.StopPids),
 		}))
-		return nil
-	})
-	gil(r, "cliAccount.loginStart", func(a in) any {
+		return nil, nil
+	}))
+	contract.CallTyped(r, gen.ProcCliAccountLoginStart, gilFn(func(in gen.CliAccountLoginStartInputT) (gen.CliAccountLoginStartOutputT, error) {
 		var id *string
-		if s := a.str("accountId"); s != "" {
-			id = &s
+		if in.AccountId != nil && *in.AccountId != "" {
+			id = in.AccountId
 		}
-		return awaitAccount(login().Start(accountKind(a.any("kind")), id))
-	})
-	gil(r, "cliAccount.loginInput", func(a in) any { return login().Input(a.str("id"), a.any("text")) })
-	gil(r, "cliAccount.loginCancel", func(a in) any { return login().Cancel(a.str("id")) })
-	gil(r, "cliAccount.openUrl", func(a in) any {
-		ok, err := login().OpenURL(a.str("url"))
+		v := awaitAccount(login().Start(accountKind(in.Kind), id))
+		return contract.Transcode[gen.CliAccountLoginStartOutputT](v)
+	}))
+	contract.CallTyped(r, gen.ProcCliAccountLoginInput, gilFn(func(in gen.CliAccountLoginInputInputT) (gen.CliAccountLoginInputOutputT, error) {
+		return login().Input(in.Id, in.Text), nil
+	}))
+	contract.CallTyped(r, gen.ProcCliAccountLoginCancel, gilFn(func(in gen.CliAccountLoginCancelInputT) (gen.CliAccountLoginCancelOutputT, error) {
+		return login().Cancel(in.Id), nil
+	}))
+	contract.CallTyped(r, gen.ProcCliAccountOpenUrl, gilFn(func(in gen.CliAccountOpenUrlInputT) (gen.CliAccountOpenUrlOutputT, error) {
+		ok, err := login().OpenURL(in.Url)
 		throwIf(err)
-		return ok
-	})
-	gil(r, "cliAccount.networkGet", func(in) any { return cliNetworkState() })
-	gil(r, "cliAccount.networkSet", func(a in) any {
-		throwIf(cli.SetUseShellProxy(a.any("useShellProxy") == true))
-		return cliNetworkState()
-	})
+		return ok, nil
+	}))
+	contract.CallTyped(r, gen.ProcCliAccountNetworkGet, gilFn(func(gen.CliAccountNetworkGetInputT) (gen.CliAccountNetworkGetOutputT, error) {
+		return cliNetworkState(), nil
+	}))
+	contract.CallTyped(r, gen.ProcCliAccountNetworkSet, gilFn(func(in gen.CliAccountNetworkSetInputT) (gen.CliAccountNetworkSetOutputT, error) {
+		throwIf(cli.SetUseShellProxy(in.UseShellProxy))
+		return gen.CliAccountNetworkSetOutput(cliNetworkState()), nil
+	}))
 }
 
-func cliNetworkState() *util.Obj {
-	var proxy any
+func cliNetworkState() gen.CliAccountNetworkGetOutput {
+	var proxy *string
 	if p := cli.DetectedShellProxy(); p != "" {
-		proxy = p
+		proxy = &p
 	}
-	return util.NewObj("useShellProxy", cli.UseShellProxy(), "shellProxy", proxy)
+	return gen.CliAccountNetworkGetOutput{
+		UseShellProxy: cli.UseShellProxy(),
+		ShellProxy:    proxy,
+	}
 }

@@ -2,12 +2,12 @@ package shellhandlers
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log"
 	"os"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract/gen"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/i18n"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/theme"
 )
@@ -39,39 +39,38 @@ func themeError(err error) error {
 // 取消对话框时回 null：结果帧的 output 是 omitempty，裸 nil 会被省掉（视图收到 undefined，过不了 nullable 校验），
 // 带类型的空指针才编成 null
 var (
-	noTheme = (*theme.Custom)(nil)
+	noTheme = (*gen.ThemeCustomImportOutput)(nil)
 	noPath  = (*string)(nil)
 )
 
 // installCustomThemes：theme.custom*（设置 → 外观 → 我的主题）
 func installCustomThemes(r *contract.Router, svc *theme.Service, dlg ThemeDialogs) {
-	r.Call("theme.customList", func(context.Context, contract.Caller, json.RawMessage) (any, error) {
-		return svc.ListCustom(), nil
-	})
-	r.Call("theme.customSave", func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
-		var in struct {
-			ID string `json:"id"`
-			theme.Pack
-		}
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, &contract.Error{Code: "BAD_INPUT", Message: err.Error()}
-		}
-		c, err := svc.SaveCustom(in.ID, in.Pack)
+	contract.CallTyped(r, gen.ProcThemeCustomList, func(context.Context, contract.Caller, gen.ThemeCustomListInputT) (gen.ThemeCustomListOutputT, error) {
+		out, err := contract.Transcode[gen.ThemeCustomListOutputT](svc.ListCustom())
 		if err != nil {
-			return nil, themeError(err)
+			return nil, err
 		}
-		return c, nil
+		return contract.NonNilSlice(out), nil
 	})
-	r.Call("theme.customDelete", func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
-		var in struct {
-			ID string `json:"id"`
+	contract.CallTyped(r, gen.ProcThemeCustomSave, func(_ context.Context, _ contract.Caller, in gen.ThemeCustomSaveInputT) (gen.ThemeCustomSaveOutputT, error) {
+		pack, err := contract.Transcode[theme.Pack](in)
+		if err != nil {
+			return gen.ThemeCustomSaveOutputT{}, &contract.Error{Code: "BAD_INPUT", Message: err.Error()}
 		}
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, &contract.Error{Code: "BAD_INPUT", Message: err.Error()}
+		id := ""
+		if in.Id != nil {
+			id = *in.Id
 		}
-		return nil, themeError(svc.DeleteCustom(in.ID))
+		c, err := svc.SaveCustom(id, pack)
+		if err != nil {
+			return gen.ThemeCustomSaveOutputT{}, themeError(err)
+		}
+		return contract.Transcode[gen.ThemeCustomSaveOutputT](c)
 	})
-	r.Call("theme.customImport", func(context.Context, contract.Caller, json.RawMessage) (any, error) {
+	contract.CallTyped(r, gen.ProcThemeCustomDelete, func(_ context.Context, _ contract.Caller, in gen.ThemeCustomDeleteInputT) (gen.ThemeCustomDeleteOutputT, error) {
+		return nil, themeError(svc.DeleteCustom(in.Id))
+	})
+	contract.CallTyped(r, gen.ProcThemeCustomImport, func(context.Context, contract.Caller, gen.ThemeCustomImportInputT) (gen.ThemeCustomImportOutputT, error) {
 		if dlg.PickFile == nil {
 			return nil, &contract.Error{Code: "UNAVAILABLE", Message: "no file dialog"}
 		}
@@ -84,23 +83,21 @@ func installCustomThemes(r *contract.Router, svc *theme.Service, dlg ThemeDialog
 		if err != nil {
 			return nil, themeError(err)
 		}
-		return c, nil
+		return contract.Transcode[gen.ThemeCustomImportOutputT](c)
 	})
 	// 拖进导入框的主题包：视图读出字节传来，与选文件导入同一套校验
-	r.Call("theme.customImportData", func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
-		var in struct {
-			Data contract.Bytes `json:"data"`
-		}
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, &contract.Error{Code: "BAD_INPUT", Message: err.Error()}
-		}
-		c, err := svc.ImportData(in.Data)
+	contract.CallTyped(r, gen.ProcThemeCustomImportData, func(_ context.Context, _ contract.Caller, in gen.ThemeCustomImportDataInputT) (gen.ThemeCustomImportDataOutputT, error) {
+		data, err := contract.DecodeBytes(in.Data)
 		if err != nil {
-			return nil, themeError(err)
+			return gen.ThemeCustomImportDataOutputT{}, err
 		}
-		return c, nil
+		c, err := svc.ImportData(data)
+		if err != nil {
+			return gen.ThemeCustomImportDataOutputT{}, themeError(err)
+		}
+		return contract.Transcode[gen.ThemeCustomImportDataOutputT](c)
 	})
-	r.Call("theme.customTemplate", func(context.Context, contract.Caller, json.RawMessage) (any, error) {
+	contract.CallTyped(r, gen.ProcThemeCustomTemplate, func(context.Context, contract.Caller, gen.ThemeCustomTemplateInputT) (gen.ThemeCustomTemplateOutputT, error) {
 		if dlg.SaveFile == nil {
 			return nil, &contract.Error{Code: "UNAVAILABLE", Message: "no file dialog"}
 		}
@@ -112,9 +109,9 @@ func installCustomThemes(r *contract.Router, svc *theme.Service, dlg ThemeDialog
 		if err := os.WriteFile(path, theme.Template(), 0o644); err != nil {
 			return nil, err
 		}
-		return path, nil
+		return &path, nil
 	})
-	r.Call("theme.customPickBackground", func(context.Context, contract.Caller, json.RawMessage) (any, error) {
+	contract.CallTyped(r, gen.ProcThemeCustomPickBackground, func(context.Context, contract.Caller, gen.ThemeCustomPickBackgroundInputT) (gen.ThemeCustomPickBackgroundOutputT, error) {
 		if dlg.PickFile == nil {
 			return nil, &contract.Error{Code: "UNAVAILABLE", Message: "no file dialog"}
 		}
@@ -127,30 +124,24 @@ func installCustomThemes(r *contract.Router, svc *theme.Service, dlg ThemeDialog
 		if err != nil {
 			return nil, themeError(err)
 		}
-		return url, nil
+		return &url, nil
 	})
-	r.Call("theme.customExport", func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
-		var in struct {
-			ID string `json:"id"`
-		}
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, &contract.Error{Code: "BAD_INPUT", Message: err.Error()}
-		}
+	contract.CallTyped(r, gen.ProcThemeCustomExport, func(_ context.Context, _ contract.Caller, in gen.ThemeCustomExportInputT) (gen.ThemeCustomExportOutputT, error) {
 		if dlg.SaveFile == nil {
 			return nil, &contract.Error{Code: "UNAVAILABLE", Message: "no file dialog"}
 		}
 		exts := []string{"json"}
-		if svc.HasBackground(in.ID) {
+		if svc.HasBackground(in.Id) {
 			exts = []string{"nomitheme"}
 		}
-		path, err := dlg.SaveFile(i18n.T("electron.common.export-theme-pack"), svc.ExportName(in.ID),
+		path, err := dlg.SaveFile(i18n.T("electron.common.export-theme-pack"), svc.ExportName(in.Id),
 			i18n.T("electron.common.theme-pack"), exts)
 		if err != nil || path == "" {
 			return noPath, err
 		}
-		if err := svc.ExportFile(in.ID, path); err != nil {
+		if err := svc.ExportFile(in.Id, path); err != nil {
 			return nil, themeError(err)
 		}
-		return path, nil
+		return &path, nil
 	})
 }

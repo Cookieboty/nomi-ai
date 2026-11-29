@@ -2,9 +2,9 @@ package shellhandlers
 
 import (
 	"context"
-	"encoding/json"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract/gen"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/diagnostics"
 )
 
@@ -22,62 +22,55 @@ func InstallDiagnostics(r *contract.Router, svc func() *diagnostics.Service) {
 		}
 		return nil, unavailable("diagnostics")
 	}
-	r.Call("diagnostics.get", func(context.Context, contract.Caller, json.RawMessage) (any, error) {
+	contract.CallTyped(r, gen.ProcDiagnosticsGet, func(context.Context, contract.Caller, gen.DiagnosticsGetInputT) (gen.DiagnosticsGetOutputT, error) {
 		s, err := need()
 		if err != nil {
-			return nil, err
+			return gen.DiagnosticsGetOutputT{}, err
 		}
-		return s.View(), nil
+		return contract.Transcode[gen.DiagnosticsGetOutputT](s.View())
 	})
-	r.Call("diagnostics.set", func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
-		var in struct {
-			On bool `json:"on"`
-		}
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, badInput(err)
-		}
+	contract.CallTyped(r, gen.ProcDiagnosticsSet, func(_ context.Context, _ contract.Caller, in gen.DiagnosticsSetInputT) (gen.DiagnosticsSetOutputT, error) {
 		s, err := need()
 		if err != nil {
-			return nil, err
+			return gen.DiagnosticsSetOutputT{}, err
 		}
-		return s.Set(in.On), nil
+		return contract.Transcode[gen.DiagnosticsSetOutputT](s.Set(in.On))
 	})
-	r.Call("diagnostics.openFolder", func(context.Context, contract.Caller, json.RawMessage) (any, error) {
+	contract.CallTyped(r, gen.ProcDiagnosticsOpenFolder, func(context.Context, contract.Caller, gen.DiagnosticsOpenFolderInputT) (gen.DiagnosticsOpenFolderOutputT, error) {
 		s, err := need()
 		if err != nil {
-			return nil, err
+			return false, err
 		}
 		return s.OpenLogFolder()
 	})
-	r.Call("diagnostics.export", func(context.Context, contract.Caller, json.RawMessage) (any, error) {
+	contract.CallTyped(r, gen.ProcDiagnosticsExport, func(context.Context, contract.Caller, gen.DiagnosticsExportInputT) (gen.DiagnosticsExportOutputT, error) {
 		s, err := need()
 		if err != nil {
-			return nil, err
+			return gen.DiagnosticsExportOutputT{}, err
 		}
-		return s.ExportBundle(), nil
+		return contract.Transcode[gen.DiagnosticsExportOutputT](s.ExportBundle())
 	})
-	r.Call("diagnostics.cliRecords", func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
-		var in diagnostics.CliRecordsQuery
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, badInput(err)
-		}
+	contract.CallTyped(r, gen.ProcDiagnosticsCliRecords, func(_ context.Context, _ contract.Caller, in gen.DiagnosticsCliRecordsInputT) (gen.DiagnosticsCliRecordsOutputT, error) {
 		s, err := need()
 		if err != nil {
-			return nil, err
+			return gen.DiagnosticsCliRecordsOutputT{}, err
 		}
-		return s.CliRecords(in), nil
+		out, err := contract.Transcode[gen.DiagnosticsCliRecordsOutputT](s.CliRecords(diagnostics.CliRecordsQuery{
+			TabID: in.TabId,
+			From:  in.From,
+			To:    in.To,
+		}))
+		if err != nil {
+			return gen.DiagnosticsCliRecordsOutputT{}, err
+		}
+		out.Records = contract.NonNilSlice(out.Records)
+		return out, nil
 	})
-	r.Call("diagnostics.gatewayTrace", func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
-		var in struct {
-			TraceID string `json:"traceId"`
-		}
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, badInput(err)
-		}
+	contract.CallTyped(r, gen.ProcDiagnosticsGatewayTrace, func(_ context.Context, _ contract.Caller, in gen.DiagnosticsGatewayTraceInputT) (gen.DiagnosticsGatewayTraceOutputT, error) {
 		s, err := need()
 		if err != nil {
-			return nil, err
+			return gen.DiagnosticsGatewayTraceOutputT{}, err
 		}
-		return s.GatewayTrace(in.TraceID), nil
+		return contract.Transcode[gen.DiagnosticsGatewayTraceOutputT](s.GatewayTrace(in.TraceId))
 	})
 }

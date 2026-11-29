@@ -3,10 +3,10 @@ package shellhandlers
 
 import (
 	"context"
-	"encoding/json"
 	"path/filepath"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract/gen"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/convstore"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/i18n"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/mainchat"
@@ -80,88 +80,81 @@ func Install(d Deps) *Bundle {
 	b.ConversationRuntime = InstallConversationRuntime(r, b.Conversations)
 	b.ConversationWrites = InstallConversations(r, b.Conversations, b.ConversationRuntime)
 
-	r.Call("theme.get", func(context.Context, contract.Caller, json.RawMessage) (any, error) {
-		return b.Theme.Get(), nil
+	contract.CallTyped(r, gen.ProcThemeGet, func(context.Context, contract.Caller, gen.ThemeGetInputT) (gen.ThemeGetOutputT, error) {
+		return contract.Transcode[gen.ThemeGetOutputT](b.Theme.Get())
 	})
-	r.Call("theme.set", func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
-		var in struct {
-			Pref any `json:"pref"`
-		}
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, &contract.Error{Code: "BAD_INPUT", Message: err.Error()}
-		}
+	contract.CallTyped(r, gen.ProcThemeSet, func(_ context.Context, _ contract.Caller, in gen.ThemeSetInputT) (gen.ThemeSetOutputT, error) {
 		st, err := b.Theme.Set(in.Pref)
 		if err != nil {
-			return nil, &contract.Error{Code: "BAD_INPUT", Message: err.Error()}
+			return gen.ThemeSetOutputT{}, &contract.Error{Code: "BAD_INPUT", Message: err.Error()}
 		}
-		return st, nil
+		return contract.Transcode[gen.ThemeSetOutputT](st)
 	})
 
 	installCustomThemes(r, b.Theme, d.ThemeDialogs)
 
-	r.Call("startup.get", func(context.Context, contract.Caller, json.RawMessage) (any, error) {
-		return b.Startup.Get(), nil
+	contract.CallTyped(r, gen.ProcStartupGet, func(context.Context, contract.Caller, gen.StartupGetInputT) (gen.StartupGetOutputT, error) {
+		return contract.Transcode[gen.StartupGetOutputT](b.Startup.Get())
 	})
-	r.Call("startup.set", func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
-		var patch map[string]any
-		if err := json.Unmarshal(raw, &patch); err != nil {
-			return nil, &contract.Error{Code: "BAD_INPUT", Message: err.Error()}
+	contract.CallTyped(r, gen.ProcStartupSet, func(_ context.Context, _ contract.Caller, in gen.StartupSetInputT) (gen.StartupSetOutputT, error) {
+		patch := map[string]any{}
+		if in.DefaultView != nil {
+			patch["defaultView"] = *in.DefaultView
+		}
+		if in.CloseMain != nil {
+			patch["closeMain"] = *in.CloseMain
+		}
+		if in.ShowMascot != nil {
+			patch["showMascot"] = *in.ShowMascot
 		}
 		st, err := b.Startup.Set(patch)
 		if err != nil {
-			return nil, &contract.Error{Code: "BAD_INPUT", Message: err.Error()}
+			return gen.StartupSetOutputT{}, &contract.Error{Code: "BAD_INPUT", Message: err.Error()}
 		}
-		return st, nil
+		return contract.Transcode[gen.StartupSetOutputT](st)
 	})
 
-	r.Call("locale.get", func(context.Context, contract.Caller, json.RawMessage) (any, error) {
-		return b.Locale.Get(), nil
+	contract.CallTyped(r, gen.ProcLocaleGet, func(context.Context, contract.Caller, gen.LocaleGetInputT) (gen.LocaleGetOutputT, error) {
+		return contract.Transcode[gen.LocaleGetOutputT](b.Locale.Get())
 	})
-	r.Call("locale.set", func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
-		var in struct {
-			Pref any `json:"pref"`
-		}
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, &contract.Error{Code: "BAD_INPUT", Message: err.Error()}
-		}
+	contract.CallTyped(r, gen.ProcLocaleSet, func(_ context.Context, _ contract.Caller, in gen.LocaleSetInputT) (gen.LocaleSetOutputT, error) {
 		st, err := b.Locale.Set(in.Pref)
 		if err != nil {
-			return nil, &contract.Error{Code: "BAD_INPUT", Message: err.Error()}
+			return gen.LocaleSetOutputT{}, &contract.Error{Code: "BAD_INPUT", Message: err.Error()}
 		}
-		return st, nil
+		return contract.Transcode[gen.LocaleSetOutputT](st)
 	})
-	r.Call("locale.dict", func(context.Context, contract.Caller, json.RawMessage) (any, error) {
+	contract.CallTyped(r, gen.ProcLocaleDict, func(context.Context, contract.Caller, gen.LocaleDictInputT) (gen.LocaleDictOutputT, error) {
 		return b.Locale.Dict(), nil
 	})
 
-	r.Call("onboarding.get", func(context.Context, contract.Caller, json.RawMessage) (any, error) {
-		return b.Onboarding.Get(), nil
+	contract.CallTyped(r, gen.ProcOnboardingGet, func(context.Context, contract.Caller, gen.OnboardingGetInputT) (gen.OnboardingGetOutputT, error) {
+		return contract.Transcode[gen.OnboardingGetOutputT](b.Onboarding.Get())
 	})
-	r.Call("onboarding.complete", func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
-		var in struct {
-			Skipped *bool `json:"skipped"`
+	contract.CallTyped(r, gen.ProcOnboardingComplete, func(_ context.Context, _ contract.Caller, in gen.OnboardingCompleteInputT) (gen.OnboardingCompleteOutputT, error) {
+		return contract.Transcode[gen.OnboardingCompleteOutputT](b.Onboarding.Complete(in.Skipped != nil && *in.Skipped))
+	})
+	contract.CallTyped(r, gen.ProcOnboardingReopen, func(context.Context, contract.Caller, gen.OnboardingReopenInputT) (gen.OnboardingReopenOutputT, error) {
+		return contract.Transcode[gen.OnboardingReopenOutputT](b.Onboarding.Reopen())
+	})
+	contract.CallTyped(r, gen.ProcOnboardingProfile, func(context.Context, contract.Caller, gen.OnboardingProfileInputT) (gen.OnboardingProfileOutputT, error) {
+		out, err := contract.Transcode[gen.OnboardingProfileOutputT](b.Onboarding.Profile())
+		if err != nil {
+			return gen.OnboardingProfileOutputT{}, err
 		}
-		_ = json.Unmarshal(raw, &in)
-		return b.Onboarding.Complete(in.Skipped != nil && *in.Skipped), nil
+		out.Interests = contract.NonNilSlice(out.Interests)
+		return out, nil
 	})
-	r.Call("onboarding.reopen", func(context.Context, contract.Caller, json.RawMessage) (any, error) {
-		return b.Onboarding.Reopen(), nil
-	})
-	r.Call("onboarding.profile", func(context.Context, contract.Caller, json.RawMessage) (any, error) {
-		return b.Onboarding.Profile(), nil
-	})
-	r.Call("onboarding.setProfile", func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
-		var in struct {
-			Role      *string  `json:"role"`
-			Interests []string `json:"interests"`
+	contract.CallTyped(r, gen.ProcOnboardingSetProfile, func(_ context.Context, _ contract.Caller, in gen.OnboardingSetProfileInputT) (gen.OnboardingSetProfileOutputT, error) {
+		out, err := contract.Transcode[gen.OnboardingSetProfileOutputT](b.Onboarding.SetProfile(in.Role, in.Interests))
+		if err != nil {
+			return gen.OnboardingSetProfileOutputT{}, err
 		}
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, &contract.Error{Code: "BAD_INPUT", Message: err.Error()}
-		}
-		return b.Onboarding.SetProfile(in.Role, in.Interests), nil
+		out.Interests = contract.NonNilSlice(out.Interests)
+		return out, nil
 	})
-	r.Call("onboarding.mascot", func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
-		return b.Onboarding.Mascot(raw), nil
+	contract.CallTyped(r, gen.ProcOnboardingMascot, func(_ context.Context, _ contract.Caller, in gen.OnboardingMascotInputT) (gen.OnboardingMascotOutputT, error) {
+		return b.Onboarding.Mascot(in), nil
 	})
 
 	return b

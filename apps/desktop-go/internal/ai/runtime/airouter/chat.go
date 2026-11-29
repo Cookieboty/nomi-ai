@@ -11,6 +11,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/ai/providers"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/ai/sdk/facade"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract/gen"
 	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 	"github.com/google/uuid"
 )
@@ -128,30 +129,40 @@ func (h *Handlers) warn(msg string, data ...any) {
 	}
 }
 
-// Register：把 ai.chat.* 挂到契约路由上
-func (h *Handlers) Register(r *contract.Router) {
-	r.Call("ai.chat.sendMessage", h.sendMessage)
-	for _, m := range []string{"stream", "regenerate", "agentStream"} {
-		method := m
-		r.Stream("ai.chat."+m, func(ctx context.Context, _ contract.Caller, raw json.RawMessage, emit func(any) error) (any, error) {
-			return nil, h.chatStream(ctx, method, raw, emit)
+func chatStreamHandler[In any](h *Handlers, method string) func(context.Context, contract.Caller, In, func(json.RawMessage) error) (any, error) {
+	return func(ctx context.Context, _ contract.Caller, in In, emit func(json.RawMessage) error) (any, error) {
+		raw, err := json.Marshal(in)
+		if err != nil {
+			return nil, &contract.Error{Code: "BAD_INPUT", Message: err.Error()}
+		}
+		return nil, h.chatStream(ctx, method, raw, func(v any) error {
+			b, err := json.Marshal(v)
+			if err != nil {
+				return err
+			}
+			return emit(json.RawMessage(b))
 		})
 	}
-	r.Call("ai.chat.abort", func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
-		var in struct {
-			ReqID string `json:"reqId"`
+}
+
+// Register：把 ai.chat.* 挂到契约路由上
+func (h *Handlers) Register(r *contract.Router) {
+	contract.CallTypedWithRaw(r, gen.ProcAiChatSendMessage, func(ctx context.Context, c contract.Caller, _ gen.AiChatSendMessageInputT, raw json.RawMessage) (gen.AiChatSendMessageOutputT, error) {
+		v, err := h.sendMessage(ctx, c, raw)
+		if err != nil {
+			return gen.AiChatSendMessageOutput{}, err
 		}
-		_ = json.Unmarshal(raw, &in)
-		h.Abort(in.ReqID)
+		return contract.Transcode[gen.AiChatSendMessageOutputT](v)
+	})
+	contract.StreamTyped(r, gen.ProcAiChatStream, chatStreamHandler[gen.AiChatStreamInputT](h, "stream"))
+	contract.StreamTyped(r, gen.ProcAiChatRegenerate, chatStreamHandler[gen.AiChatRegenerateInputT](h, "regenerate"))
+	contract.StreamTyped(r, gen.ProcAiChatAgentStream, chatStreamHandler[gen.AiChatAgentStreamInputT](h, "agentStream"))
+	contract.CallTyped(r, gen.ProcAiChatAbort, func(_ context.Context, _ contract.Caller, in gen.AiChatAbortInputT) (gen.AiChatAbortOutputT, error) {
+		h.Abort(in.ReqId)
 		return nil, nil
 	})
-	r.Call("ai.chat.steer", func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
-		var in struct {
-			ReqID string `json:"reqId"`
-			Text  string `json:"text"`
-		}
-		_ = json.Unmarshal(raw, &in)
-		return h.Steer(in.ReqID, in.Text), nil
+	contract.CallTyped(r, gen.ProcAiChatSteer, func(_ context.Context, _ contract.Caller, in gen.AiChatSteerInputT) (gen.AiChatSteerOutputT, error) {
+		return h.Steer(in.ReqId, in.Text), nil
 	})
 }
 

@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract/gen"
 )
 
 const (
@@ -538,52 +539,65 @@ func (m *Manager) dropOrder(key handoffKey) {
 	}
 }
 
+func optStr(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
+func optBool(p *bool) bool {
+	return p != nil && *p
+}
+
 // Register 注册 chatWindow.* 过程
 func Register(r *contract.Router, m *Manager) {
-	r.Call("chatWindow.detachTab", func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
-		var in DetachInput
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, bad(err.Error())
+	contract.CallTyped(r, gen.ProcChatWindowDetachTab, func(_ context.Context, _ contract.Caller, in gen.ChatWindowDetachTabInputT) (gen.ChatWindowDetachTabOutputT, error) {
+		res, err := m.Detach(DetachInput{ID: in.Id, Title: in.Title, Spec: in.Spec})
+		if err != nil {
+			return gen.ChatWindowDetachTabOutput{}, err
 		}
-		return m.Detach(in)
+		return gen.ChatWindowDetachTabOutput{Ok: res.OK, Focused: res.Focused}, nil
 	})
-	r.Call("chatWindow.detachedTabs", func(context.Context, contract.Caller, json.RawMessage) (any, error) {
-		return m.List(), nil
+	contract.CallTyped(r, gen.ProcChatWindowDetachedTabs, func(context.Context, contract.Caller, gen.ChatWindowDetachedTabsInputT) (gen.ChatWindowDetachedTabsOutputT, error) {
+		return contract.NonNilSlice(m.List()), nil
 	})
-	r.Call("chatWindow.registerHost", func(_ context.Context, caller contract.Caller, _ json.RawMessage) (any, error) {
+	contract.CallTyped(r, gen.ProcChatWindowRegisterHost, func(_ context.Context, caller contract.Caller, _ gen.ChatWindowRegisterHostInputT) (gen.ChatWindowRegisterHostOutputT, error) {
 		return m.RegisterHost(caller), nil
 	})
-	r.Call("chatWindow.dockTab", func(ctx context.Context, caller contract.Caller, raw json.RawMessage) (any, error) {
-		var in DockInput
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, bad(err.Error())
-		}
-		return m.DockWithOptions(ctx, caller, in), nil
+	contract.CallTyped(r, gen.ProcChatWindowDockTab, func(ctx context.Context, caller contract.Caller, in gen.ChatWindowDockTabInputT) (gen.ChatWindowDockTabOutputT, error) {
+		return m.DockWithOptions(ctx, caller, DockInput{
+			ID:         in.Id,
+			TransferID: optStr(in.TransferId),
+			RequireAck: optBool(in.RequireAck),
+		}), nil
 	})
-	r.Call("chatWindow.dockAck", func(_ context.Context, caller contract.Caller, raw json.RawMessage) (any, error) {
-		var in DockAckInput
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, bad(err.Error())
-		}
-		return m.DockAck(caller, in), nil
+	contract.CallTyped(r, gen.ProcChatWindowDockAck, func(_ context.Context, caller contract.Caller, in gen.ChatWindowDockAckInputT) (gen.ChatWindowDockAckOutputT, error) {
+		return m.DockAck(caller, DockAckInput{
+			ID:         in.Id,
+			TransferID: in.TransferId,
+			OK:         in.Ok,
+		}), nil
 	})
-	r.Call("chatWindow.handoffPut", func(_ context.Context, caller contract.Caller, raw json.RawMessage) (any, error) {
-		var in HandoffPutInput
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, bad(err.Error())
-		}
-		if err := m.PutWithOptions(caller, in); err != nil {
-			return nil, err
+	contract.CallTyped(r, gen.ProcChatWindowHandoffPut, func(_ context.Context, caller contract.Caller, in gen.ChatWindowHandoffPutInputT) (gen.ChatWindowHandoffPutOutputT, error) {
+		if err := m.PutWithOptions(caller, HandoffPutInput{
+			ID:           in.Id,
+			Data:         in.Data,
+			TransferID:   optStr(in.TransferId),
+			Direction:    optStr(in.Direction),
+			KeepUntilAck: optBool(in.KeepUntilAck),
+		}); err != nil {
+			return false, err
 		}
 		return true, nil
 	})
-	r.Call("chatWindow.handoffTake", func(_ context.Context, caller contract.Caller, raw json.RawMessage) (any, error) {
-		var in HandoffTakeInput
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, bad(err.Error())
-		}
-		if data, ok := m.TakeWithOptions(caller, in); ok {
-			return data, nil
+	contract.CallTyped(r, gen.ProcChatWindowHandoffTake, func(_ context.Context, caller contract.Caller, in gen.ChatWindowHandoffTakeInputT) (gen.ChatWindowHandoffTakeOutputT, error) {
+		if data, ok := m.TakeWithOptions(caller, HandoffTakeInput{
+			ID:         in.Id,
+			TransferID: optStr(in.TransferId),
+			Direction:  optStr(in.Direction),
+		}); ok {
+			return &data, nil
 		}
 		return nil, nil
 	})

@@ -2,9 +2,9 @@ package pendingevents
 
 import (
 	"context"
-	"encoding/json"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract/gen"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
@@ -12,8 +12,8 @@ import (
 // 取走 nav 组留着的事件；是对话导航事件时返回 { event }，否则 null。
 func Register(r *contract.Router, p *Pending) {
 	r.Pending = p.Offer
-	r.Call("nav.takePending", func(context.Context, contract.Caller, json.RawMessage) (any, error) {
-		return TakeNav(p), nil
+	contract.CallTyped(r, gen.ProcNavTakePending, func(context.Context, contract.Caller, gen.NavTakePendingInputT) (gen.NavTakePendingOutputT, error) {
+		return contract.Transcode[gen.NavTakePendingOutputT](TakeNav(p))
 	})
 }
 

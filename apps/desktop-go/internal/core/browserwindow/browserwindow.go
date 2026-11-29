@@ -10,7 +10,6 @@ package browserwindow
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"math"
 	"net/url"
@@ -18,6 +17,7 @@ import (
 	"sync"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract/gen"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/shell"
 )
 
@@ -70,8 +70,6 @@ type state struct {
 func New(opener func() shell.BrowserHost, emit func(event string, data any)) *Manager {
 	return &Manager{open: map[string]*state{}, opener: opener, emit: emit, watched: map[int]bool{}}
 }
-
-func bad(msg string) error { return &contract.Error{Code: "BAD_INPUT", Message: msg} }
 
 // normalizeURL：只放行 http(s) 绝对地址（视图给的是用户输入，别让它把窗口导航到 file: / javascript:）
 func normalizeURL(raw string) (string, error) {
@@ -380,90 +378,40 @@ func (m *Manager) Open(id, rawURL string, region Region) error {
 
 // Register 把 browserWindow.* 挂到 Router（契约见 packages/contract/src/app/shell/browserWindow.ts）
 func Register(r *contract.Router, m *Manager) {
-	type regionIn struct {
-		X      float64 `json:"x"`
-		Y      float64 `json:"y"`
-		Width  float64 `json:"width"`
-		Height float64 `json:"height"`
-	}
-	toRegion := func(in regionIn) Region {
+	toRegion := func(x, y, w, h float64) Region {
 		return Region{
-			X:      int(math.Round(in.X)),
-			Y:      int(math.Round(in.Y)),
-			Width:  max0(int(math.Round(in.Width))),
-			Height: max0(int(math.Round(in.Height))),
+			X:      int(math.Round(x)),
+			Y:      int(math.Round(y)),
+			Width:  max0(int(math.Round(w))),
+			Height: max0(int(math.Round(h))),
 		}
 	}
 
-	r.Call("browserWindow.show", func(_ context.Context, c contract.Caller, raw json.RawMessage) (any, error) {
-		var in struct {
-			ID     string   `json:"id"`
-			URL    string   `json:"url"`
-			Region regionIn `json:"region"`
-		}
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, bad("input")
-		}
+	contract.CallTyped(r, gen.ProcBrowserWindowShow, func(_ context.Context, c contract.Caller, in gen.BrowserWindowShowInputT) (gen.BrowserWindowShowOutputT, error) {
 		m.watch(c)
-		return m.ShowOwned(in.ID, in.URL, toRegion(in.Region), c.ID), nil
+		res := m.ShowOwned(in.Id, in.Url, toRegion(in.Region.X, in.Region.Y, in.Region.Width, in.Region.Height), c.ID)
+		return gen.BrowserWindowShowOutput{Ok: res.OK, Reason: res.Reason, Message: res.Message}, nil
 	})
-	r.Call("browserWindow.setRegion", func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
-		var in struct {
-			ID      string   `json:"id"`
-			Region  regionIn `json:"region"`
-			Visible bool     `json:"visible"`
-		}
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, bad("input")
-		}
-		return m.SetRegion(in.ID, toRegion(in.Region), in.Visible), nil
+	contract.CallTyped(r, gen.ProcBrowserWindowSetRegion, func(_ context.Context, _ contract.Caller, in gen.BrowserWindowSetRegionInputT) (gen.BrowserWindowSetRegionOutputT, error) {
+		return m.SetRegion(in.Id, toRegion(in.Region.X, in.Region.Y, in.Region.Width, in.Region.Height), in.Visible), nil
 	})
-	r.Call("browserWindow.navigate", func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
-		var in struct {
-			ID  string `json:"id"`
-			URL string `json:"url"`
-		}
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, bad("input")
-		}
-		return m.Navigate(in.ID, in.URL), nil
+	contract.CallTyped(r, gen.ProcBrowserWindowNavigate, func(_ context.Context, _ contract.Caller, in gen.BrowserWindowNavigateInputT) (gen.BrowserWindowNavigateOutputT, error) {
+		return m.Navigate(in.Id, in.Url), nil
 	})
-	r.Call("browserWindow.reload", func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
-		var in struct {
-			ID string `json:"id"`
-		}
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, bad("input")
-		}
-		return m.Reload(in.ID), nil
+	contract.CallTyped(r, gen.ProcBrowserWindowReload, func(_ context.Context, _ contract.Caller, in gen.BrowserWindowReloadInputT) (gen.BrowserWindowReloadOutputT, error) {
+		return m.Reload(in.Id), nil
 	})
-	r.Call("browserWindow.close", func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
-		var in struct {
-			ID string `json:"id"`
-		}
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, bad("input")
-		}
-		return m.Close(in.ID), nil
+	contract.CallTyped(r, gen.ProcBrowserWindowClose, func(_ context.Context, _ contract.Caller, in gen.BrowserWindowCloseInputT) (gen.BrowserWindowCloseOutputT, error) {
+		return m.Close(in.Id), nil
 	})
-	r.Call("browserWindow.closeAll", func(_ context.Context, c contract.Caller, _ json.RawMessage) (any, error) {
+	contract.CallTyped(r, gen.ProcBrowserWindowCloseAll, func(_ context.Context, c contract.Caller, _ gen.BrowserWindowCloseAllInputT) (gen.BrowserWindowCloseAllOutputT, error) {
 		m.watch(c)
 		m.CloseOwner(c.ID)
 		return true, nil
 	})
-	r.Call("browserWindow.sync", func(_ context.Context, c contract.Caller, raw json.RawMessage) (any, error) {
-		var in struct {
-			IDs []string `json:"ids"`
-		}
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, bad("input")
-		}
+	contract.CallTyped(r, gen.ProcBrowserWindowSync, func(_ context.Context, c contract.Caller, in gen.BrowserWindowSyncInputT) (gen.BrowserWindowSyncOutputT, error) {
 		m.watch(c)
-		closed := m.Sync(c.ID, in.IDs)
-		if closed == nil {
-			closed = []string{}
-		}
-		return map[string]any{"closed": closed}, nil
+		return gen.BrowserWindowSyncOutput{Closed: contract.NonNilSlice(m.Sync(c.ID, in.Ids))}, nil
 	})
 }
 
