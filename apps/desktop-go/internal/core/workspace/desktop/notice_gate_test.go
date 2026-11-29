@@ -11,8 +11,11 @@ func TestNotifyRespectsNoticeAllowed(t *testing.T) {
 	allowed := false
 	islandOK := true
 	s := CreateService(t.TempDir(), Ports{
-		NotifySupported:  func() bool { return true },
-		ShowNotification: func(title, _ string, onClick func()) { systems = append(systems, title); clicks = append(clicks, onClick) },
+		NotifySupported: func() bool { return true },
+		ShowNotification: func(title, _ string, onClick func()) {
+			systems = append(systems, title)
+			clicks = append(clicks, onClick)
+		},
 	}, func(string, any, string) bool { return true })
 	s.AttachWindows(&Windows{
 		Main:         func() bool { return false },

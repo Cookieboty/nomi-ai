@@ -6,9 +6,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/sidechat"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/coding/codingcli"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/foundation/prompts"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/sidechat"
 )
 
 // 对话请求发出前的准备：prepareChat + applyConversationWorkspace + receiversFor/checkSendAll

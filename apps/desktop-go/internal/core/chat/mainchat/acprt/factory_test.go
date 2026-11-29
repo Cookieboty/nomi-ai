@@ -153,3 +153,24 @@ func TestFactoryPermissionModesAndCompatKeys(t *testing.T) {
 		t.Fatalf("explicit bogus PermissionMode must be preserved for session rejection, got %q", tBogus.Env.PermissionMode)
 	}
 }
+
+func TestToCliPermissionModeNeverFailsOpen(t *testing.T) {
+	cases := map[string]string{
+		"":            "auto", // 未指定：2.5.5 起受管会话默认 auto
+		"auto":        "auto",
+		"deny":        "plan",
+		"plan":        "plan",
+		"ask":         "manual",
+		"manual":      "manual",
+		"acceptEdits": "acceptEdits",
+		"bypass":      "bypass",
+		"yolo":        "manual",
+		"Auto":        "manual",
+		"garbage":     "manual",
+	}
+	for in, want := range cases {
+		if got := toCliPermissionMode(in); got != want {
+			t.Errorf("toCliPermissionMode(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

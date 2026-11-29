@@ -338,7 +338,11 @@ func (o *Orchestrator) ensureAcpLive(tab *util.Obj, signal *util.AbortSignal) *u
 				}
 				o.mu.Unlock()
 				if optionID != "" {
-					driver.RespondPermission(pid, util.NewObj("optionId", optionID))
+					ans := util.NewObj("optionId", optionID)
+					if allow != nil {
+						ans.Set("allow", *allow)
+					}
+					driver.RespondPermission(pid, ans)
 					return
 				}
 				dec := "cancel"
@@ -410,6 +414,9 @@ func (o *Orchestrator) ensureAcpLive(tab *util.Obj, signal *util.AbortSignal) *u
 					o.mu.Lock()
 					live.resumed = &v
 					o.mu.Unlock()
+				}
+				if why, _ := r.Get("resumeError").(string); why != "" {
+					o.d.Logger.Warn("harness ACP resume failed, started a new session", errors.New(why))
 				}
 				modeNow = r.Get("currentModeId")
 			} else if err.Error() != "ACP agent returned no session" {
@@ -1273,7 +1280,8 @@ func (o *Orchestrator) ListAcpSessions(backend, cwd, cursor string) *util.Future
 		if useNode {
 			cmd, args = nodeExecPath(), append([]string{bin}, args...)
 		}
-		child := gate(o.spawnCLI(util.NewObj("backend", backend), cmd, args, cwd, o.childEnv(useNode, &tabLaunch{sig: "list-sessions", official: true}, nil)))
+		// 临时进程不属于任何标签：spawnCLI 要求已注册的标签（否则报「标签已关闭」），这里与模型目录探测一样直接起
+		child := gate(SpawnHarness(cmd, args, cwd, o.childEnv(useNode, &tabLaunch{sig: "list-sessions", official: true}, nil), "list-sessions:"+backend))
 		driverOpts := drivers.AcpDriverOptions{
 			Child:              child,
 			Kill:               killTree,

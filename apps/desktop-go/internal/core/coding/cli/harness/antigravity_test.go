@@ -906,6 +906,16 @@ rl.on('line', (line) => {
 	})
 	defer o.Dispose()
 
+	// 还没有任何标签（冷启动）：临时起一个 ACP 进程列举，不依赖已注册的标签
+	cold, err := o.ListAcpSessions("antigravity", work, "").Wait()
+	if err != nil {
+		t.Fatalf("cold ListAcpSessions: %v", err)
+	}
+	if coldSessions, _ := cold.Get("sessions").([]any); cold.Get("supported") != true || len(coldSessions) != 1 ||
+		util.AsObj(coldSessions[0]).Get("sessionId") != "s-hist-1" {
+		t.Fatalf("cold ListAcpSessions = %v", cold)
+	}
+
 	tab := o.CreateTab(util.NewObj("backend", "antigravity", "source", "local", "activate", false))
 	id := str(tab, "id")
 	awaitSend(t, o, id, "check features")

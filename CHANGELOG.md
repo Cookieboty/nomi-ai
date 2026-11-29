@@ -5,6 +5,27 @@ All notable changes to Nomi. Generated from [changesets](.changeset/) by
 
 ## Unreleased
 
+### Maintenance
+
+- **release:** empty changeset after archiving 2.5.5
+
+## 2.5.5 — 2026-11-28
+
+### Features
+
+- **acp:** 完整接入 ACP 会话更新（计划、工具、diff、终端、子 agent）、按原生选项审批、动态斜杠命令与会话 resume/list；新增 harness.tabCommands 与 harness.listAcpSessions (`@nomi-ai/contract` minor, `@nomi-ai/cli-catalog` patch, `@nomi-ai/i18n` patch)
+
+### Fixes
+
+- **acp:** 审批 optionId 必须是本次下发的选项且与允许/拒绝一致；启动续接失败会上报原因；权限请求参数预览先打码凭据
+- **permissions:** 受管会话未指定权限档时默认 auto（含 Antigravity 等仅交互底座），未知档位回落逐项确认；Kimi 与 Grok 的档位名称和原生含义对齐 (`@nomi-ai/i18n` patch)
+
+### Maintenance
+
+- **release:** empty changeset after archiving 2.5.4
+
+## 2.5.4 — 2026-11-27
+
 ### Features
 
 - **chat:** 主区可并排打开跨项目会话；左侧项目/会话列表与右侧文件区全局唯一，打开文件会覆盖同一文件区。 (`@nomi-ai/i18n` patch)

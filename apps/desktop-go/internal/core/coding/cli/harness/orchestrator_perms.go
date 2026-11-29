@@ -178,10 +178,31 @@ func (o *Orchestrator) ReplyPermissionOption(tabID, requestID string, allow bool
 
 	o.mu.Lock()
 	var acpReply func(*bool, string)
+	var acpDriver interface {
+		CheckPermissionOption(id, optionID string, allow *bool) (bool, error)
+	}
 	if gl := o.live.acp[tabID]; gl != nil {
 		acpReply = gl.perms[requestID]
+		acpDriver = gl.driver
 	}
 	if acpReply != nil {
+		if optionID != "" && acpDriver != nil {
+			o.mu.Unlock()
+			if _, err := acpDriver.CheckPermissionOption(requestID, optionID, &allow); err != nil {
+				o.d.Logger.Warn("harness rejected ACP permission option", err)
+				return false
+			}
+			o.mu.Lock()
+			if gl := o.live.acp[tabID]; gl != nil {
+				acpReply = gl.perms[requestID]
+			} else {
+				acpReply = nil
+			}
+			if acpReply == nil {
+				o.mu.Unlock()
+				return false
+			}
+		}
 		o.clearOnePermissionTimeoutLocked(tabID, requestID)
 		o.mu.Unlock()
 		a := allow

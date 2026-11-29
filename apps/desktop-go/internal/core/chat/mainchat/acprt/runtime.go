@@ -1457,8 +1457,17 @@ func (r *Runtime) Approve(ctx context.Context, a cr.ApprovalDecision) error {
 	drv := w.driver
 	w.mu.Unlock()
 	var ans *util.Obj
-	if strings.TrimSpace(a.OptionID) != "" {
-		ans = util.NewObj("optionId", strings.TrimSpace(a.OptionID))
+	if optionID := strings.TrimSpace(a.OptionID); optionID != "" {
+		allow := a.Allow
+		if _, cerr := drv.CheckPermissionOption(a.ApprovalID, optionID, &allow); cerr != nil {
+			w.mu.Lock()
+			if w.active == t {
+				t.approvals[a.ApprovalID] = summary
+			}
+			w.mu.Unlock()
+			return cerr
+		}
+		ans = util.NewObj("optionId", optionID, "allow", a.Allow)
 	} else {
 		dec := "deny"
 		if a.Allow {

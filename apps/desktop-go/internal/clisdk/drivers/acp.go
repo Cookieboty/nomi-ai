@@ -9,6 +9,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk/rpc"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/secretredact"
 )
 
 const AcpPromptIdleMs = 10 * 60_000
@@ -303,7 +304,8 @@ func (d *AcpDriver) onRequest(method string, params Json) *util.Future[any] {
 		req.Set("toolName", tn)
 	}
 	if ri := getp(call, "rawInput"); ri != nil {
-		if preview := clip(util.Stringify(ri), 2000); preview != "" && preview != "{}" {
+		// 预览会显示在审批卡上并随受管会话的检查点落盘：先把凭据 / 密钥打码
+		if preview := clip(util.Stringify(secretredact.Value(ri)), 2000); preview != "" && preview != "{}" {
 			req.Set("argsPreview", preview)
 		}
 	}
@@ -322,6 +324,12 @@ func (d *AcpDriver) onRequest(method string, params Json) *util.Future[any] {
 		if answer.Has("optionId") {
 			optionID, has = answer.Get("optionId").(string)
 			has = has && optionID != ""
+			// 精确选项也要记拒绝：受管运行时据 turn.denied 判定这一轮没有成功
+			if has && d.turn != nil {
+				if allows, known := acpOptionAllows(optionKind(options, optionID)); known && !allows {
+					d.turn.denied = true
+				}
+			}
 		} else if answer.Get("decision") == "cancel" {
 			has = false
 		} else {
@@ -357,8 +365,73 @@ func (d *AcpDriver) RespondPermission(id string, answer Json) bool {
 	if p == nil {
 		return false
 	}
+	if answer != nil && answer.Has("optionId") {
+		optionID, _ := answer.Get("optionId").(string)
+		var allow *bool
+		if v, ok := answer.Get("allow").(bool); ok {
+			allow = &v
+		}
+		if _, err := d.CheckPermissionOption(id, optionID, allow); err != nil {
+			return false
+		}
+	}
 	p.p.Resolve(answer)
 	return true
+}
+
+// ErrPermissionOption：答复里的 optionId 不属于这次请求下发的选项，或与 allow 语义相反。
+var ErrPermissionOption = errors.New("ACP permission option is not offered for this request or contradicts allow")
+
+// CheckPermissionOption 校验 optionId 属于这次权限请求下发的 options；allow 非 nil 时，
+// 选项的已知语义（allow_* / reject_*）必须与之一致。返回该选项是否表示拒绝。
+func (d *AcpDriver) CheckPermissionOption(id, optionID string, allow *bool) (rejects bool, err error) {
+	d.mu.Lock()
+	p := d.perms[id]
+	d.mu.Unlock()
+	if p == nil || optionID == "" {
+		return false, ErrPermissionOption
+	}
+	found := false
+	kind := ""
+	for _, o := range p.options {
+		if oid, _ := getp(o, "id").(string); oid == optionID {
+			found = true
+			kind, _ = getp(o, "kind").(string)
+			break
+		}
+	}
+	if !found {
+		return false, ErrPermissionOption
+	}
+	allows, known := acpOptionAllows(kind)
+	if allow != nil && known && allows != *allow {
+		return false, ErrPermissionOption
+	}
+	return known && !allows, nil
+}
+
+// acpOptionAllows：按 ACP kind（allow_once / allow_always / reject_once / reject_always）判断选项语义，
+// 与渲染进程卡片的判定一致（kind 含 reject / deny 为拒绝，含 allow 为允许）。kind 缺失或自定义时 known=false：
+// 不做 allow 一致性校验，也不据此标记拒绝。
+func acpOptionAllows(kind string) (allows, known bool) {
+	k := strings.ToLower(strings.TrimSpace(kind))
+	switch {
+	case strings.Contains(k, "reject"), strings.Contains(k, "deny"):
+		return false, true
+	case strings.Contains(k, "allow"):
+		return true, true
+	}
+	return false, false
+}
+
+func optionKind(options []any, optionID string) string {
+	for _, o := range options {
+		if oid, _ := getp(o, "id").(string); oid == optionID {
+			k, _ := getp(o, "kind").(string)
+			return k
+		}
+	}
+	return ""
 }
 
 func (d *AcpDriver) HasPermission(id string) bool {
@@ -709,28 +782,43 @@ func (d *AcpDriver) Start(o clisdk.StartOptions) *util.Future[StartResult] {
 		var modes any
 		resumed := false
 		hadResume := o.ResumeID != nil && *o.ResumeID != ""
+		// 续接失败不静默：原因随结果的 resumeError 返回，由调用方记日志 / 提示，再退回 session/new
+		var resumeErrs []string
 		if hadResume && d.supportsLoadSession() {
 			resumeID := *o.ResumeID
 			r, err := d.Conn.Request("session/load", d.withSessionDirs(O("sessionId", resumeID, "cwd", o.Cwd, "mcpServers", mcp), o.AdditionalDirectories), opts).Wait()
 			if err == nil {
-				modes = getp(r, "modes")
-				d.mu.Lock()
-				d.SessionRaw = util.AsObj(r)
-				d.mu.Unlock()
-				resumed = true
-				sid = resumeID
+				if ret := parseReturnedSessionID(r); ret != "" && ret != resumeID {
+					resumeErrs = append(resumeErrs, "session/load returned mismatched sessionId")
+				} else {
+					modes = getp(r, "modes")
+					d.mu.Lock()
+					d.SessionRaw = util.AsObj(r)
+					d.mu.Unlock()
+					resumed = true
+					sid = resumeID
+				}
+			} else {
+				resumeErrs = append(resumeErrs, "session/load: "+err.Error())
 			}
 		}
 		if sid == "" && hadResume && d.SupportsResumeSession() {
 			resumeID := *o.ResumeID
 			r, err := d.Conn.Request("session/resume", d.withSessionDirs(O("sessionId", resumeID, "cwd", o.Cwd, "mcpServers", mcp), o.AdditionalDirectories), opts).Wait()
+			// 与 ResumeSession 一致：返回的 sessionId 不同视为续接失败
 			if err == nil {
-				modes = getp(r, "modes")
-				d.mu.Lock()
-				d.SessionRaw = util.AsObj(r)
-				d.mu.Unlock()
-				resumed = true
-				sid = resumeID
+				if ret := parseReturnedSessionID(r); ret != "" && ret != resumeID {
+					resumeErrs = append(resumeErrs, "session/resume returned mismatched sessionId")
+				} else {
+					modes = getp(r, "modes")
+					d.mu.Lock()
+					d.SessionRaw = util.AsObj(r)
+					d.mu.Unlock()
+					resumed = true
+					sid = resumeID
+				}
+			} else {
+				resumeErrs = append(resumeErrs, "session/resume: "+err.Error())
 			}
 		}
 		if sid == "" {
@@ -751,7 +839,15 @@ func (d *AcpDriver) Start(o clisdk.StartOptions) *util.Future[StartResult] {
 		if initV != nil {
 			pv = initV.Get("protocolVersion")
 		}
-		return d.finishSession(sid, modes, resumed, hadResume, pv), nil
+		res := d.finishSession(sid, modes, resumed, hadResume, pv)
+		if hadResume && !resumed {
+			reason := strings.Join(resumeErrs, "; ")
+			if reason == "" {
+				reason = "agent supports neither session/load nor session/resume"
+			}
+			res.Set("resumeError", reason)
+		}
+		return res, nil
 	})
 }
 
