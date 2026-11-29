@@ -24,12 +24,9 @@ export async function activateConversation(
     await activated;
     return;
   }
-  const main = tabs.state?.tabs.find((tab) => tab.id === MAIN_TAB_ID);
   const pending: Promise<unknown>[] = [];
   if (tabs.available && tabs.state?.activeTabId !== MAIN_TAB_ID)
     pending.push(tabs.activate(MAIN_TAB_ID));
-  if (harnessClient.available() && main?.backend !== 'nomi')
-    pending.push(harnessClient.setBackend('nomi').catch(() => undefined));
   if (meta.id !== ipc.currentConversationId?.()) {
     await ipc.switchConversation(meta.id);
     await loadHistory();

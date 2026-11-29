@@ -763,10 +763,6 @@ export const harnessClient = {
       compacted?: boolean;
       breakdown?: ContextBreakdown;
     } | null>(() => api.harness.tabContext({ id: tabId })),
-  setBackend: (b: HarnessBackend) =>
-    call<HarnessState>(() => api.harness.setBackend({ backend: b })),
-  /** carry=true：把当前对话作为前文带进新目录的新会话 */
-  send: (prompt: string) => call<HarnessSendResult>(() => api.harness.send({ prompt })),
   onChanged: (fn: (s: HarnessState) => void) =>
     on(() => api.on('harness.changed', (p) => fn(p as unknown as HarnessState))),
   /** 逐条实时事件：主进程只发按帧合批的 onEvents，这里保留签名（不会触发） */

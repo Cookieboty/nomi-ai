@@ -49,7 +49,6 @@ export interface SyncPaneDeps {
   hasTabs: boolean;
   viewConvoId: string | undefined;
   loadChatHistory: () => Promise<void>;
-  setNomiBackend: () => void;
   notifyChanged: () => void;
 }
 
@@ -201,12 +200,6 @@ const SessionPanesSync: React.FC<{
     return () => window.removeEventListener(CONVERSATIONS_CHANGED_EVENT, onChanged);
   }, []);
   const tabIdOf = useCallback((key: string) => resolveTabId(tabList, key), [tabList]);
-  const setNomiBackend = useCallback(() => {
-    const main = tabList?.find((x) => x.id === MAIN_TAB_ID);
-    if (harnessClient.available() && main?.backend !== 'nomi') {
-      void harnessClient.setBackend('nomi').catch(() => undefined);
-    }
-  }, [tabList]);
   const deps = useMemo(
     () => ({
       store,
@@ -214,10 +207,9 @@ const SessionPanesSync: React.FC<{
       tabIdOf,
       viewConvoId,
       loadChatHistory: actions.loadChatHistory,
-      setNomiBackend,
       notifyChanged: notifyConversationsChanged,
     }),
-    [store, tabList, tabIdOf, viewConvoId, actions.loadChatHistory, setNomiBackend],
+    [store, tabList, tabIdOf, viewConvoId, actions.loadChatHistory],
   );
 
   // 1. 焦点面板 → 当前会话

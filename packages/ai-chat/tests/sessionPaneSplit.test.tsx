@@ -449,7 +449,6 @@ describe('并排会话：真实焦点同步、Host 恢复与非焦点视图', ()
     const store = ipc.conversationStore() as unknown as ConversationStore;
     const activateTab = vi.fn();
     const loadChatHistory = vi.fn();
-    const setNomiBackend = vi.fn();
     const notifyChanged = vi.fn();
 
     // 1. Nomi(a1) -> Nomi(b1)
@@ -461,7 +460,6 @@ describe('并排会话：真实焦点同步、Host 恢复与非焦点视图', ()
       hasTabs: true,
       viewConvoId: 'a1',
       loadChatHistory,
-      setNomiBackend,
       notifyChanged,
     });
     expect(store.switchTo).toHaveBeenCalledWith('b1');
@@ -479,12 +477,10 @@ describe('并排会话：真实焦点同步、Host 恢复与非焦点视图', ()
       hasTabs: true,
       viewConvoId: 'b1',
       loadChatHistory,
-      setNomiBackend,
       notifyChanged,
     });
     expect(store.switchTo).toHaveBeenCalledWith('a1');
     expect(activateTab).toHaveBeenCalledWith(MAIN_TAB_ID);
-    expect(setNomiBackend).toHaveBeenCalledTimes(1);
     expect(loadChatHistory).toHaveBeenCalledTimes(1);
 
     // 3. Nomi -> CLI(cli:claude:sess-1)：只传真实 tab.id（不是 cliSessionId）

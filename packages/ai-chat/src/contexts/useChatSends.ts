@@ -23,7 +23,6 @@ import {
 import { extClient } from '../services/extClient';
 import {
   harnessClient,
-  MAIN_TAB_ID,
   type HarnessTraceEvent,
   type HarnessUsage,
 } from '../services/harnessClient';
@@ -247,26 +246,6 @@ function usePlainSends({ stateRef, dispatch, inflight, maybeIngest }: SendsOptio
         const user = userMessageSaver(turn, userMessage);
         await user.early();
         schedClient.activity();
-
-        // CLI 后端：全部转发，禁用 Nomi 工具 / 记忆注入
-        if (harnessClient.available()) {
-          const hs = await harnessClient.state();
-          if (hs.backend !== 'nomi') {
-            const r = await harnessClient.send(content);
-            const aiMessage: ChatMessage = {
-              id: nextMessageId(),
-              role: 'assistant',
-              content: r.text,
-              timestamp: Date.now(),
-              // eslint-disable-next-line nomi/no-cli-literal -- 旧对话里 Claude Code 的模型 id 记作 claude-code（兼容）
-              modelId: hs.backend === 'claude' ? 'claude-code' : hs.backend,
-            };
-            if (turn.isActive()) dispatch({ type: 'ADD_MESSAGE', payload: aiMessage });
-            await user.final();
-            await turn.save(aiMessage);
-            return;
-          }
-        }
 
         // 标题与回复并行：不等请求回来（名字仍是默认名时才会真的请求模型）
         maybeStartNomiSmartTitle(s.ipcClient, turn.convoId, userMessage.content);
@@ -569,10 +548,9 @@ function useStreamSend({
           return;
         }
         let history = override?.history ?? s.messages;
-        const hs = harnessClient.available() ? await harnessClient.state() : null;
         // Nomi 对话：这一轮的上下文快到模型输入预算的 95% 时，先把较早的对话压缩成摘要。
         // 摘要要跑一次模型（几十秒），所以用户消息已经先上屏了，摘要卡插到它上方。
-        if (!hs || hs.backend === 'nomi') {
+        {
           const c = await compactHistory(
             client,
             history,
@@ -598,43 +576,6 @@ function useStreamSend({
           messages: bgFollow ? [] : [userMessage],
         });
         schedClient.activity();
-
-        if (hs) {
-          if (hs.backend !== 'nomi') {
-            if (bgFollow) return;
-            // 主对话标签切到 agent：和普通标签同一条路径（能不能附图由主进程按模型能力判断）
-            const r = images?.length
-              ? await harnessClient.sendTab(
-                  MAIN_TAB_ID,
-                  content,
-                  images.map((i, k) => ({
-                    mime: i.mime,
-                    data: i.data,
-                    width: i.width,
-                    height: i.height,
-                    thumb: i.thumb,
-                    source: i.source,
-                    ...(imageUrls[k] ? { url: imageUrls[k] } : {}),
-                  })),
-                )
-              : await harnessClient.send(content);
-            const done: ChatMessage = {
-              id: nextMessageId(),
-              role: 'assistant',
-              content: r.text,
-              timestamp: Date.now(),
-              // eslint-disable-next-line nomi/no-cli-literal -- 旧对话里 Claude Code 的模型 id 记作 claude-code（兼容）
-              modelId: hs.backend === 'claude' ? 'claude-code' : hs.backend,
-              ...(r.trace?.length ? { trace: r.trace } : {}),
-              ...(r.durationMs !== undefined ? { durationMs: r.durationMs } : {}),
-              ...(r.usage ? { usage: r.usage } : {}),
-            };
-            if (turn.isActive()) dispatch({ type: 'ADD_MESSAGE', payload: done });
-            await saveUser('final');
-            await turn.save(done);
-            return;
-          }
-        }
 
         // 标题不等这一轮结束：用户消息已确定，和回复并行生成（长任务不再一直显示「新对话」）
         if (!bgFollow) maybeStartNomiSmartTitle(client, turn.convoId, userMessage.content);

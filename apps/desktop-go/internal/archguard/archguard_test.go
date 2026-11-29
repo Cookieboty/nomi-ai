@@ -182,13 +182,6 @@ func TestLowerLayerDependencies(t *testing.T) {
 		"internal/hostports",
 		"internal/shell",
 	}
-	// 存量冻结例外（待后续重构剥离，只减不增）
-	frozenExceptions := map[string]map[string]bool{
-		"internal/cliplugins/shared": {
-			"internal/core/desktop/reminders": true,
-			"internal/core/prompts":           true,
-		},
-	}
 
 	walkNonTestGo(t, filepath.Join(modRoot, "internal"), func(path, _ string) {
 		rel, err := filepath.Rel(modRoot, filepath.Dir(path))
@@ -219,9 +212,6 @@ func TestLowerLayerDependencies(t *testing.T) {
 			}
 			if sub == "internal/gateway" || strings.HasPrefix(sub, "internal/gateway/") ||
 				sub == "internal/core" || strings.HasPrefix(sub, "internal/core/") {
-				if frozenExceptions[relDir][sub] {
-					continue
-				}
 				t.Errorf("%s (%s) 不得反向依赖 %s：请下沉共享原语或通过接口注入", relDir, filepath.Base(path), sub)
 			}
 		}

@@ -691,17 +691,6 @@ func slimResult(r *util.Obj) *util.Obj {
 	return c
 }
 
-// SendReply = sendReply（async）：主标签发送，结果去掉逐条事件。
-func (o *Orchestrator) SendReply(prompt string) *jsrt.Promise[*util.Obj] {
-	return jsrt.Async(func() (*util.Obj, error) {
-		r, err := jsrt.Await(o.Send(prompt))
-		if err != nil {
-			return nil, err
-		}
-		return slimResult(r), nil
-	})
-}
-
 // SendTabReply = sendTabReply（async）：用户在标签里发送（userInitiated：接管委派标签）。
 func (o *Orchestrator) SendTabReply(id, prompt string, images []any) *jsrt.Promise[*util.Obj] {
 	return jsrt.Async(func() (*util.Obj, error) {

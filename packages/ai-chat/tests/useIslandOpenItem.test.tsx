@@ -15,8 +15,6 @@ const state = vi.hoisted(() => ({
     activeTab: { id: 'main', backend: 'nomi' as string },
     activate: vi.fn(async () => {}),
   },
-  harnessAvailable: true,
-  setBackend: vi.fn(async () => ({})),
 }));
 
 vi.mock('../src/services/desktopClient', () => ({
@@ -36,10 +34,6 @@ vi.mock('../src/contexts/HarnessTabsContext', () => ({
 
 vi.mock('../src/services/harnessClient', () => ({
   MAIN_TAB_ID: 'main',
-  harnessClient: {
-    available: () => state.harnessAvailable,
-    setBackend: state.setBackend,
-  },
 }));
 
 beforeEach(() => {
@@ -48,8 +42,6 @@ beforeEach(() => {
   state.tabs.isCliTab = false;
   state.tabs.activeTab = { id: 'main', backend: 'nomi' };
   state.tabs.activate.mockClear();
-  state.harnessAvailable = true;
-  state.setBackend.mockClear();
 });
 
 afterEach(() => {
@@ -101,15 +93,15 @@ describe('useIslandOpenItem', () => {
     });
     expect(order).toEqual(['leave', 'convo:conv_99', 'activate:main']);
 
-    // 4. target = nomi（不带会话 id 且主标签停在非 nomi 后端）：留在当前会话，切回 nomi 后端
+    // 4. target = nomi（不带会话 id 且已在 main）：留在当前会话，只退出全页/设置页
     order.length = 0;
     state.tabs.isCliTab = false;
-    state.tabs.activeTab = { id: 'main', backend: 'claude' };
+    state.tabs.activeTab = { id: 'main', backend: 'nomi' };
     act(() => {
       state.handler!({ target: 'nomi', id: '' });
     });
     expect(openConversation).toHaveBeenCalledTimes(1);
-    expect(state.setBackend).toHaveBeenCalledWith('nomi');
+    expect(state.tabs.activate).toHaveBeenCalledTimes(2);
     expect(order).toEqual(['leave']);
   });
 });

@@ -1,10 +1,10 @@
 package shared
 
 import (
+	_ "embed"
 	"regexp"
 	"strings"
 
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/prompts"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
@@ -80,7 +80,8 @@ func ModeFromNative(supported []string, raw any, onRequest string) string {
 	return m
 }
 
-// PlanPromptPrefix：计划模式附在用户消息前的说明（prompts/text/plan-mode.md）
-var PlanPromptPrefix = prompts.Text("plan-mode") + "\n\n"
+//go:embed plan-mode.md
+var planModeMD string
 
-var _ = strings.ToLower
+// PlanPromptPrefix：计划模式附在用户消息前的说明（plan-mode.md）
+var PlanPromptPrefix = strings.TrimSuffix(strings.ReplaceAll(planModeMD, "\r\n", "\n"), "\n") + "\n\n"

@@ -1,9 +1,7 @@
 package upstream
 
 import (
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/desktop/reminders"
 	"math"
-
 	"regexp"
 	"strconv"
 	"sync"
@@ -43,8 +41,8 @@ func (e KeyStatusEvent) JSON() *u.Obj {
 
 var reSeconds = regexp.MustCompile(`^\d+(\.\d+)?$`)
 
-// dateParse is Date.parse (reminders.DateParse).
-func dateParse(s string) (float64, bool) { return reminders.DateParse(s) }
+// dateParse is Date.parse (jsutil.DateParse).
+func dateParse(s string) (float64, bool) { return u.DateParse(s) }
 
 // ParseRetryAfter is parseRetryAfter (nil = null).
 func ParseRetryAfter(v *string, now float64) *float64 {

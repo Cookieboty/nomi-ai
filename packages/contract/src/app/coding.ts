@@ -89,20 +89,28 @@ const cliKind = z.string();
  * 移除只删记录，不碰磁盘上的文件；引用它的会话变成没有项目。
  */
 const projectProcedures = {
-  'project.list': { kind: 'query', input: z.void(), output: z.array(Project) },
+  'project.list': { kind: 'query', surfaces: ['chat'], input: z.void(), output: z.array(Project) },
   'project.create': {
     kind: 'mutation',
     dangerous: true,
+    surfaces: ['chat'],
     input: ProjectCreateInput,
     output: Project,
   },
   'project.update': {
     kind: 'mutation',
     dangerous: true,
+    surfaces: ['chat'],
     input: ProjectUpdateInput,
     output: Project,
   },
-  'project.remove': { kind: 'mutation', input: byId, output: z.void() },
+  'project.remove': {
+    kind: 'mutation',
+    dangerous: true,
+    surfaces: ['chat'],
+    input: byId,
+    output: z.void(),
+  },
 } as const satisfies ProcedureMap;
 
 const PreviewResult = z.looseObject({
@@ -191,20 +199,22 @@ const harnessProcedures = {
     output: z.boolean(),
   },
 
-  'harness.state': { kind: 'query', input: z.void(), output: HarnessState },
-  'harness.setBackend': {
-    kind: 'mutation',
-    input: z.object({ backend: HarnessBackend }),
+  'harness.state': {
+    kind: 'query',
+    surfaces: ['chat', 'settings'],
+    input: z.void(),
     output: HarnessState,
   },
-  'harness.send': {
-    kind: 'mutation',
-    input: z.object({ prompt: z.string() }),
-    output: HarnessSendReply,
+  'harness.tabs': {
+    kind: 'query',
+    surfaces: ['chat', 'settings'],
+    input: z.void(),
+    output: HarnessTabsState,
   },
-  'harness.tabs': { kind: 'query', input: z.void(), output: HarnessTabsState },
   'harness.tabCreate': {
     kind: 'mutation',
+    dangerous: true,
+    surfaces: ['chat'],
     input: z.looseObject({
       backend: HarnessBackend.optional(),
       /** 在哪个项目里开（工作目录 = 主文件夹，其余文件夹一并带上）；不给 = 默认目录 */
@@ -217,29 +227,47 @@ const harnessProcedures = {
   },
   'harness.tabSeed': {
     kind: 'mutation',
+    dangerous: true,
+    surfaces: ['chat'],
     input: z.object({ id: z.string(), messages: z.array(HarnessTabMessage) }),
     output: HarnessTabMeta,
   },
-  'harness.tabClose': { kind: 'mutation', input: byId, output: HarnessTabsState },
+  'harness.tabClose': {
+    kind: 'mutation',
+    surfaces: ['chat'],
+    input: byId,
+    output: HarnessTabsState,
+  },
   'harness.tabRename': {
     kind: 'mutation',
+    surfaces: ['chat'],
     input: z.object({ id: z.string(), title: z.string() }),
     output: HarnessTabMeta,
   },
   'harness.tabApplyAutoTitle': {
     kind: 'mutation',
+    surfaces: ['chat'],
     input: z.object({ id: z.string(), title: z.string() }),
     output: HarnessTabMeta.nullable(),
   },
-  'harness.tabActivate': { kind: 'mutation', input: byId, output: HarnessTabsState },
+  'harness.tabActivate': {
+    kind: 'mutation',
+    surfaces: ['chat'],
+    input: byId,
+    output: HarnessTabsState,
+  },
   'harness.tabBackend': {
     kind: 'mutation',
+    dangerous: true,
+    surfaces: ['chat'],
     input: z.object({ id: z.string(), backend: HarnessBackend }),
     output: HarnessTabMeta,
   },
   /** 把标签换到另一个项目（工作目录换成它的主文件夹，开新会话；carry = 带上前文）；projectId 为 null = 不用项目 */
   'harness.tabProject': {
     kind: 'mutation',
+    dangerous: true,
+    surfaces: ['chat'],
     input: z.object({ id: z.string(), projectId: z.string().nullable(), ...carry }),
     output: HarnessTabMeta,
   },
@@ -250,6 +278,7 @@ const harnessProcedures = {
   'harness.tabPermissionMode': {
     kind: 'mutation',
     dangerous: true,
+    surfaces: ['chat'],
     input: z.object({
       id: z.string(),
       mode: PermissionMode,
@@ -260,6 +289,8 @@ const harnessProcedures = {
   },
   'harness.permissionDefaults': {
     kind: 'mutation',
+    dangerous: true,
+    surfaces: ['chat', 'settings'],
     input: z.object({
       defaultPermissionMode: PermissionMode.optional(),
       codexNetwork: z.boolean().optional(),
@@ -272,6 +303,7 @@ const harnessProcedures = {
   /** 官方来源从 CLI 读（主进程缓存），第三方是网关的模型；不支持切换模型的后端返回 null */
   'harness.modelCatalog': {
     kind: 'query',
+    surfaces: ['chat', 'settings'],
     input: z.object({
       backend: HarnessBackend,
       refresh: z.boolean().optional(),
@@ -281,6 +313,7 @@ const harnessProcedures = {
   },
   'harness.tabSource': {
     kind: 'mutation',
+    surfaces: ['chat'],
     input: z.object({
       id: z.string(),
       source: TabSource,
@@ -291,41 +324,66 @@ const harnessProcedures = {
   },
   'harness.tabModel': {
     kind: 'mutation',
+    surfaces: ['chat'],
     input: z.object({ id: z.string(), model: z.string(), expectSource: TabSource.optional() }),
     output: HarnessTabMeta,
   },
   'harness.tabAccount': {
     kind: 'mutation',
+    surfaces: ['chat'],
     input: z.object({ id: z.string(), accountId: z.string().nullable() }),
     output: HarnessTabMeta,
   },
   'harness.tabLongContext': {
     kind: 'mutation',
+    surfaces: ['chat'],
     input: z.object({ id: z.string(), on: z.boolean().nullable() }),
     output: HarnessTabMeta,
   },
   'harness.tabEffort': {
     kind: 'mutation',
+    surfaces: ['chat'],
     input: z.object({ id: z.string(), effort: z.string().nullable() }),
     output: HarnessTabMeta,
   },
-  'harness.tabCarryClear': { kind: 'mutation', input: byId, output: HarnessTabMeta },
+  'harness.tabCarryClear': {
+    kind: 'mutation',
+    surfaces: ['chat'],
+    input: byId,
+    output: HarnessTabMeta,
+  },
   /** 删掉这条用户消息及之后的全部消息并丢弃 CLI 会话；返回截断后的消息 */
   'harness.tabRewind': {
     kind: 'mutation',
+    dangerous: true,
+    surfaces: ['chat'],
     input: z.object({ id: z.string(), messageId: z.string() }),
     output: z.array(HarnessTabMessage),
   },
   /** 原生文件夹选择器（不绑定标签）；取消返回 null */
   'harness.pickDir': {
     kind: 'mutation',
+    dangerous: true,
+    surfaces: ['chat'],
     input: z.object({ defaultPath: z.string().optional() }),
     output: z.string().nullable(),
   },
-  'harness.recentCwds': { kind: 'query', input: z.void(), output: z.array(z.string()) },
-  'harness.tabMessages': { kind: 'query', input: byId, output: z.array(HarnessTabMessage) },
+  'harness.recentCwds': {
+    kind: 'query',
+    surfaces: ['chat'],
+    input: z.void(),
+    output: z.array(z.string()),
+  },
+  'harness.tabMessages': {
+    kind: 'query',
+    surfaces: ['chat'],
+    input: byId,
+    output: z.array(HarnessTabMessage),
+  },
   'harness.tabSend': {
     kind: 'mutation',
+    dangerous: true,
+    surfaces: ['chat'],
     input: z.object({
       id: z.string(),
       prompt: z.string(),
@@ -333,19 +391,22 @@ const harnessProcedures = {
     }),
     output: HarnessSendReply,
   },
-  'harness.tabCancel': { kind: 'mutation', input: byId, output: z.boolean() },
+  'harness.tabCancel': { kind: 'mutation', surfaces: ['chat'], input: byId, output: z.boolean() },
   /**
    * 一轮进行中插入一条用户消息（不打断这一轮，CLI 在下一个工具 / 模型步骤取走）。
    * 没有进行中的轮次或后端不支持时 false：视图改为排队到这一轮结束。
    */
   'harness.tabSteer': {
     kind: 'mutation',
+    dangerous: true,
+    surfaces: ['chat'],
     input: z.object({ id: z.string(), text: z.string().max(200_000) }),
     output: z.boolean(),
   },
   /** 单独停止一个后台子代理（Claude stop_task）；不支持时 false */
   'harness.stopAgent': {
     kind: 'mutation',
+    surfaces: ['chat'],
     input: z.object({ id: z.string(), agentId: z.string() }),
     output: z.boolean(),
   },
@@ -379,29 +440,48 @@ const harnessProcedures = {
     }),
   },
   /** Claude 标签：从 CLI 自己的会话记录读当前上下文；没有时 null */
-  'harness.tabContext': { kind: 'query', input: byId, output: TabContext.nullable() },
+  'harness.tabContext': {
+    kind: 'query',
+    surfaces: ['chat'],
+    input: byId,
+    output: TabContext.nullable(),
+  },
 
   // 斜杠命令（只读发现 / 按 id 展开，见 cli/slashDiscovery.ts）
   'harness.slashDiscover': {
     kind: 'query',
+    surfaces: ['chat'],
     input: z.object({ backend: z.string(), cwd: z.string() }),
     output: SlashDiscoveryResult,
   },
   'harness.slashExpand': {
     kind: 'query',
+    surfaces: ['chat'],
     input: z.object({ backend: z.string(), cwd: z.string(), id: z.string(), args: z.string() }),
     output: SlashExpansion.nullable(),
   },
 
   // 右栏「改动」（cli/gitOps.ts）：cwd 必须是已知工作区，主进程核对
-  'harness.gitDiff': { kind: 'query', input: cwd, output: GitDiffResult },
-  'harness.gitSummary': { kind: 'query', input: cwd, output: GitSummaryResult },
-  'harness.gitBranch': { kind: 'query', input: cwd, output: GitBranchResult.nullable() },
+  'harness.gitDiff': { kind: 'query', surfaces: ['chat'], input: cwd, output: GitDiffResult },
+  'harness.gitSummary': { kind: 'query', surfaces: ['chat'], input: cwd, output: GitSummaryResult },
+  'harness.gitBranch': {
+    kind: 'query',
+    surfaces: ['chat'],
+    input: cwd,
+    output: GitBranchResult.nullable(),
+  },
   /** 分支切换下拉：本地分支列表；不是 git 仓库时 null */
-  'harness.gitBranches': { kind: 'query', input: cwd, output: GitBranchList.nullable() },
+  'harness.gitBranches': {
+    kind: 'query',
+    surfaces: ['chat'],
+    input: cwd,
+    output: GitBranchList.nullable(),
+  },
   /** 切到已有分支，或 create 时从当前 HEAD 新建并切过去；有会被覆盖的改动时 code dirty（不丢改动） */
   'harness.gitCheckout': {
     kind: 'mutation',
+    dangerous: true,
+    surfaces: ['chat'],
     input: z.object({
       cwd: z.string(),
       branch: z.string().max(255),
@@ -409,12 +489,31 @@ const harnessProcedures = {
     }),
     output: GitOpResult,
   },
-  'harness.gitSyncStatus': { kind: 'query', input: cwd, output: GitSyncStatus.nullable() },
-  'harness.gitStage': { kind: 'mutation', input: cwdPaths, output: GitOpResult },
-  'harness.gitUnstage': { kind: 'mutation', input: cwdPaths, output: GitOpResult },
+  'harness.gitSyncStatus': {
+    kind: 'query',
+    surfaces: ['chat'],
+    input: cwd,
+    output: GitSyncStatus.nullable(),
+  },
+  'harness.gitStage': {
+    kind: 'mutation',
+    dangerous: true,
+    surfaces: ['chat'],
+    input: cwdPaths,
+    output: GitOpResult,
+  },
+  'harness.gitUnstage': {
+    kind: 'mutation',
+    dangerous: true,
+    surfaces: ['chat'],
+    input: cwdPaths,
+    output: GitOpResult,
+  },
   /** 给了 paths 就先暂存它们再提交，否则只提交已暂存的 */
   'harness.gitCommit': {
     kind: 'mutation',
+    dangerous: true,
+    surfaces: ['chat'],
     input: z.object({
       cwd: z.string(),
       message: z.string(),
@@ -424,39 +523,94 @@ const harnessProcedures = {
   },
   'harness.gitCommitUndo': {
     kind: 'mutation',
+    dangerous: true,
+    surfaces: ['chat'],
     input: z.object({ cwd: z.string(), sha: z.string() }),
     output: GitOpResult,
   },
-  'harness.gitFetch': { kind: 'mutation', input: cwd, output: GitOpResult },
-  'harness.gitPull': { kind: 'mutation', input: cwd, output: GitOpResult },
-  'harness.gitPush': { kind: 'mutation', input: cwd, output: GitOpResult },
+  'harness.gitFetch': {
+    kind: 'mutation',
+    dangerous: true,
+    surfaces: ['chat'],
+    input: cwd,
+    output: GitOpResult,
+  },
+  'harness.gitPull': {
+    kind: 'mutation',
+    dangerous: true,
+    surfaces: ['chat'],
+    input: cwd,
+    output: GitOpResult,
+  },
+  'harness.gitPush': {
+    kind: 'mutation',
+    dangerous: true,
+    surfaces: ['chat'],
+    input: cwd,
+    output: GitOpResult,
+  },
   /** 放弃未暂存的改动（存进 stash，可撤销） */
-  'harness.gitDiscard': { kind: 'mutation', input: cwdPaths, output: GitOpResult },
+  'harness.gitDiscard': {
+    kind: 'mutation',
+    dangerous: true,
+    surfaces: ['chat'],
+    input: cwdPaths,
+    output: GitOpResult,
+  },
   'harness.gitDiscardUndo': {
     kind: 'mutation',
+    dangerous: true,
+    surfaces: ['chat'],
     input: z.object({ cwd: z.string(), stashes: z.array(z.string()) }),
     output: GitOpResult,
   },
   /** 辅助模型根据要提交的 diff 写提交信息（经网关，受外发保护） */
   'harness.gitSuggestMessage': {
     kind: 'mutation',
+    surfaces: ['chat'],
     input: z.object({ cwd: z.string(), paths: z.array(z.string()).nullable().optional() }),
     output: GitOpResult,
   },
   /** 同一仓库的 worktree；列出来的目录之后也算已知工作区（所以是 mutation） */
-  'harness.gitWorktrees': { kind: 'mutation', input: cwd, output: GitWorktreeList.nullable() },
+  'harness.gitWorktrees': {
+    kind: 'mutation',
+    dangerous: true,
+    surfaces: ['chat'],
+    input: cwd,
+    output: GitWorktreeList.nullable(),
+  },
 
   // 工作区文件（cli/workspaceFiles.ts）
-  'harness.workspaceList': { kind: 'query', input: cwd, output: WorkspaceTreeResult },
-  'harness.workspaceRead': { kind: 'query', input: cwdFile, output: WorkspaceFileResult },
+  'harness.workspaceList': {
+    kind: 'query',
+    surfaces: ['chat'],
+    input: cwd,
+    output: WorkspaceTreeResult,
+  },
+  'harness.workspaceRead': {
+    kind: 'query',
+    surfaces: ['chat'],
+    input: cwdFile,
+    output: WorkspaceFileResult,
+  },
   'harness.workspaceWrite': {
     kind: 'mutation',
+    dangerous: true,
+    surfaces: ['chat'],
     input: z.object({ cwd: z.string(), path: z.string(), content: z.string() }),
     output: WorkspaceFileResult,
   },
-  'harness.workspaceDelete': { kind: 'mutation', input: cwdFile, output: WorkspaceFileResult },
+  'harness.workspaceDelete': {
+    kind: 'mutation',
+    dangerous: true,
+    surfaces: ['chat'],
+    input: cwdFile,
+    output: WorkspaceFileResult,
+  },
   'harness.workspaceGitCheckout': {
     kind: 'mutation',
+    dangerous: true,
+    surfaces: ['chat'],
     input: cwdFile,
     output: WorkspaceFileResult,
   },
@@ -466,6 +620,7 @@ const harnessProcedures = {
   'harness.geminiTrustFolder': {
     kind: 'mutation',
     dangerous: true,
+    surfaces: ['chat'],
     input: z.object({
       tabId: z.string(),
       messageId: z.string(),
@@ -477,6 +632,7 @@ const harnessProcedures = {
   'harness.replyPermission': {
     kind: 'mutation',
     dangerous: true,
+    surfaces: ['chat'],
     input: z.object({
       tabId: z.string(),
       requestId: z.string(),
@@ -489,6 +645,7 @@ const harnessProcedures = {
   /** 返回活跃 ACP 标签缓存的动态斜杠命令 */
   'harness.tabCommands': {
     kind: 'query',
+    surfaces: ['chat'],
     input: z.object({ tabId: z.string() }),
     output: z.object({
       commands: z.array(
@@ -503,6 +660,7 @@ const harnessProcedures = {
   /** 按需经 ACP session/list 列举对端历史会话 */
   'harness.listAcpSessions': {
     kind: 'query',
+    surfaces: ['chat'],
     input: z.object({
       backend: z.string(),
       cwd: z.string(),
@@ -532,12 +690,15 @@ const harnessProcedures = {
    */
   'harness.openTerminal': {
     kind: 'mutation',
+    dangerous: true,
+    surfaces: ['chat'],
     input: z.object({ cwd: z.string() }),
     output: z.boolean(),
   },
   'harness.sandboxReply': {
     kind: 'mutation',
     dangerous: true,
+    surfaces: ['chat'],
     input: z.object({
       tabId: z.string(),
       requestId: z.string(),
@@ -548,6 +709,7 @@ const harnessProcedures = {
   'harness.replyApprovePlan': {
     kind: 'mutation',
     dangerous: true,
+    surfaces: ['chat'],
     input: z.object({ tabId: z.string(), requestId: z.string(), choice: ApprovePlanChoice }),
     output: z.boolean(),
   },
@@ -561,7 +723,12 @@ const CliLauncherSettings = z.object({
 });
 
 const cliProcedures = {
-  'cli.registry': { kind: 'query', input: z.void(), output: CliRegistrySnapshot },
+  'cli.registry': {
+    kind: 'query',
+    surfaces: ['chat', 'settings'],
+    input: z.void(),
+    output: CliRegistrySnapshot,
+  },
   'cli.launcherGet': {
     kind: 'query',
     surfaces: ['chat'],
@@ -620,22 +787,26 @@ const cliAccountProcedures = {
   /** kind 缺省 = 所有 agent 的账号 */
   'cliAccount.list': {
     kind: 'query',
+    surfaces: ['chat', 'settings'],
     input: z.object({ kind: cliKind.optional() }),
     output: z.array(CliAccount),
   },
   /** 用 CLI 自己的状态命令重新读各账号的身份（不读凭据） */
   'cliAccount.refresh': {
     kind: 'mutation',
+    surfaces: ['chat', 'settings'],
     input: z.object({ kind: cliKind }),
     output: z.array(CliAccount),
   },
   'cliAccount.setDefault': {
     kind: 'mutation',
+    surfaces: ['chat', 'settings'],
     input: z.object({ kind: cliKind, id: z.string() }),
     output: CliAccount,
   },
   'cliAccount.rename': {
     kind: 'mutation',
+    surfaces: ['chat', 'settings'],
     input: z.object({ id: z.string(), label: z.string() }),
     output: CliAccount,
   },
@@ -648,6 +819,8 @@ const cliAccountProcedures = {
    */
   'cliAccount.remove': {
     kind: 'mutation',
+    dangerous: true,
+    surfaces: ['chat', 'settings'],
     input: z.object({
       id: z.string(),
       force: z.boolean().optional(),
@@ -659,25 +832,43 @@ const cliAccountProcedures = {
   /** accountId 为空：新建账号并登录；否则在这个账号的目录里（重新）登录 */
   'cliAccount.loginStart': {
     kind: 'mutation',
+    dangerous: true,
+    surfaces: ['chat', 'settings'],
     input: z.object({ kind: cliKind, accountId: z.string().optional() }),
     output: LoginEvent,
   },
   'cliAccount.loginInput': {
     kind: 'mutation',
+    dangerous: true,
+    surfaces: ['chat', 'settings'],
     input: z.object({ id: z.string(), text: z.string() }),
     output: z.boolean(),
   },
-  'cliAccount.loginCancel': { kind: 'mutation', input: byId, output: z.boolean() },
+  'cliAccount.loginCancel': {
+    kind: 'mutation',
+    surfaces: ['chat', 'settings'],
+    input: byId,
+    output: z.boolean(),
+  },
   /** 只能打开官方登录页（主进程校验）；不是登录页时 false */
   'cliAccount.openUrl': {
     kind: 'mutation',
+    dangerous: true,
+    surfaces: ['chat', 'settings'],
     input: z.object({ url: z.string() }),
     output: z.boolean(),
   },
   /** agent 是否沿用终端（登录 shell）里的代理变量；shellProxy = 检测到的代理地址（已去掉账号密码） */
-  'cliAccount.networkGet': { kind: 'query', input: z.void(), output: CliNetworkState },
+  'cliAccount.networkGet': {
+    kind: 'query',
+    surfaces: ['chat', 'settings'],
+    input: z.void(),
+    output: CliNetworkState,
+  },
   'cliAccount.networkSet': {
     kind: 'mutation',
+    dangerous: true,
+    surfaces: ['chat', 'settings'],
     input: z.object({ useShellProxy: z.boolean() }),
     output: CliNetworkState,
   },
@@ -686,46 +877,70 @@ const cliAccountProcedures = {
 const cliUpdateProcedures = {
   'cliUpdate.inspect': {
     kind: 'query',
+    surfaces: ['chat', 'settings'],
     input: z.object({ refresh: z.boolean().optional() }),
     output: z.array(CliInstallInfo),
   },
   'cliUpdate.preview': {
     kind: 'query',
+    surfaces: ['chat', 'settings'],
     input: z.object({ kind: cliKind, scope: CliInstallScope.optional() }),
     output: CliInstallPlan,
   },
   /** 安装 / 更新所需的运行环境（Node.js / npm），agent 页顶部展示 */
-  'cliUpdate.environment': { kind: 'query', input: z.void(), output: CliEnvironment },
+  'cliUpdate.environment': {
+    kind: 'query',
+    surfaces: ['chat', 'settings'],
+    input: z.void(),
+    output: CliEnvironment,
+  },
   /** 安装 / 更新；进度经事件 `cliUpdate.event` 推给所有订阅的窗口（任务快照见 `cliUpdate.job`） */
   'cliUpdate.run': {
     kind: 'mutation',
+    dangerous: true,
+    surfaces: ['chat', 'settings'],
     input: z.object({ kind: cliKind, scope: CliInstallScope.optional() }),
     output: CliRunResult,
   },
   'cliUpdate.job': {
     kind: 'query',
+    surfaces: ['chat', 'settings'],
     input: z.object({ kind: cliKind }),
     output: CliJob.nullable(),
   },
-  'cliUpdate.busy': { kind: 'query', input: z.void(), output: z.array(z.string()) },
+  'cliUpdate.busy': {
+    kind: 'query',
+    surfaces: ['chat', 'settings'],
+    input: z.void(),
+    output: z.array(z.string()),
+  },
   'cliUpdate.dismiss': {
     kind: 'mutation',
+    surfaces: ['chat', 'settings'],
     input: z.object({ kind: cliKind }),
     output: z.boolean(),
   },
 } as const satisfies ProcedureMap;
 
 const delegateProcedures = {
-  'delegate.settings': { kind: 'query', input: z.void(), output: DelegateSettingsView },
+  'delegate.settings': {
+    kind: 'query',
+    surfaces: ['chat', 'settings'],
+    input: z.void(),
+    output: DelegateSettingsView,
+  },
   /** 设置补丁（主进程逐项校验） */
   'delegate.setSettings': {
     kind: 'mutation',
+    dangerous: true,
+    surfaces: ['chat', 'settings'],
     input: z.object({ settings: z.looseObject({}) }),
     output: DelegateSettings,
   },
   /** 按 turnId 把下一个需求钉给某个 agent（cli = null 且 presetId = null 清除）；名字认不出时报错 */
   'delegate.pin': {
     kind: 'mutation',
+    surfaces: ['chat'],
     input: z.object({
       cli: z.string().nullable().optional(),
       presetId: z.string().nullable().optional(),
@@ -735,6 +950,7 @@ const delegateProcedures = {
   },
   'delegate.clearPin': {
     kind: 'mutation',
+    surfaces: ['chat'],
     input: z.object({ turnId: z.string() }),
     output: z.boolean(),
   },
@@ -745,6 +961,7 @@ const delegateProcedures = {
   'delegate.dispatch': {
     kind: 'mutation',
     dangerous: true,
+    surfaces: ['chat'],
     input: z.object({
       cli: z.string().min(1).optional(),
       presetId: z.string().min(1).optional(),
@@ -764,17 +981,29 @@ const delegateProcedures = {
   /** 后台委派任务的状态；没有时 null */
   'delegate.status': {
     kind: 'query',
+    surfaces: ['chat'],
     input: z.object({ taskId: z.string() }),
     output: DelegateResult.nullable(),
   },
 } as const satisfies ProcedureMap;
 
 const agentsProcedures = {
-  'agents.state': { kind: 'query', input: z.void(), output: AgentWatchState },
+  'agents.state': {
+    kind: 'query',
+    surfaces: ['chat', 'settings'],
+    input: z.void(),
+    output: AgentWatchState,
+  },
   /** 立刻扫描一轮再返回状态 */
-  'agents.scan': { kind: 'mutation', input: z.void(), output: AgentWatchState },
+  'agents.scan': {
+    kind: 'mutation',
+    surfaces: ['chat', 'settings'],
+    input: z.void(),
+    output: AgentWatchState,
+  },
   'agents.setSettings': {
     kind: 'mutation',
+    surfaces: ['chat', 'settings'],
     input: AgentWatchSettingsPatch,
     output: AgentWatchSettings,
   },
@@ -784,12 +1013,14 @@ const fleetProcedures = {
   /** 看板数据：资源占用最多 1 秒前采的（打开看板时视图每几秒拉一次刷新占用） */
   'fleet.state': {
     kind: 'query',
+    surfaces: ['chat'],
     input: z.void(),
     output: FleetState,
   },
   /** 归档已完成的一项：从看板上拿掉（标签与会话不动，再跑起来会重新出现）；不在已完成列时不动 */
   'fleet.archive': {
     kind: 'mutation',
+    surfaces: ['chat'],
     input: z.object({ id: z.string() }),
     output: FleetState,
   },
@@ -801,6 +1032,7 @@ const fleetProcedures = {
    */
   'fleet.closeIdle': {
     kind: 'mutation',
+    surfaces: ['chat'],
     input: z.object({ pid: z.number(), backend: z.string() }),
     output: FleetState,
     dangerous: true,
@@ -808,6 +1040,7 @@ const fleetProcedures = {
   /** 暂停一个纳管的、正在跑的 CLI 标签（冻结它的进程树，不占 CPU；恢复后这一轮从原处接着跑）；不能暂停时 FLEET_NOT_PAUSABLE */
   'fleet.pause': {
     kind: 'mutation',
+    surfaces: ['chat'],
     input: z.object({ id: z.string() }),
     output: FleetState,
     dangerous: true,
@@ -815,6 +1048,7 @@ const fleetProcedures = {
   /** 恢复一个暂停中的标签（自动或手动暂停的都行）；不在暂停中时 FLEET_NOT_PAUSABLE */
   'fleet.resume': {
     kind: 'mutation',
+    surfaces: ['chat'],
     input: z.object({ id: z.string() }),
     output: FleetState,
     dangerous: true,
@@ -822,6 +1056,7 @@ const fleetProcedures = {
   /** 打开 / 关闭内存紧张时的自动处理（存盘）；关掉时恢复内存守护暂停的标签 */
   'fleet.setAutoPause': {
     kind: 'mutation',
+    surfaces: ['chat'],
     input: z.object({ enabled: z.boolean() }),
     output: FleetState,
     dangerous: true,
@@ -829,6 +1064,7 @@ const fleetProcedures = {
   /** 换调度策略（存盘，立即生效：调大后排队的马上开始，调小后正在跑的不打断，新的排队） */
   'fleet.setPolicy': {
     kind: 'mutation',
+    surfaces: ['chat'],
     input: z.object({ mode: FleetPolicyMode }),
     output: FleetState,
     dangerous: true,
@@ -839,15 +1075,37 @@ const historySession = z.object({ backend: z.string(), sessionId: z.string() });
 const historyPage = z.object({ backend: z.string(), options: HistoryPageOptions.optional() });
 
 const historyProcedures = {
-  'history.list': { kind: 'query', input: historyPage, output: HistoryPage },
+  'history.list': {
+    kind: 'query',
+    surfaces: ['chat'],
+    input: historyPage,
+    output: HistoryPage,
+  },
   /** 搜索用的紧凑索引（主进程增量解析，分块返回） */
-  'history.index': { kind: 'query', input: historyPage, output: HistoryPage },
-  'history.open': { kind: 'mutation', input: historySession, output: HistoryOpenResult },
+  'history.index': {
+    kind: 'query',
+    surfaces: ['chat'],
+    input: historyPage,
+    output: HistoryPage,
+  },
+  'history.open': {
+    kind: 'mutation',
+    surfaces: ['chat'],
+    input: historySession,
+    output: HistoryOpenResult,
+  },
   /** 终止对应会话进程并等待退出，再永久删除 CLI 的会话记录 */
-  'history.delete': { kind: 'mutation', input: historySession, output: HistoryDeleteResult },
+  'history.delete': {
+    kind: 'mutation',
+    dangerous: true,
+    surfaces: ['chat'],
+    input: historySession,
+    output: HistoryDeleteResult,
+  },
   /** 按标签当前的原生会话标识终止进程并删除记录 */
   'history.deleteTab': {
     kind: 'mutation',
+    surfaces: ['chat'],
     input: byId,
     output: HistoryDeleteResult,
     dangerous: true,
@@ -857,12 +1115,14 @@ const historyProcedures = {
 const workspaceProcedures = {
   'workspace.checkpointStatus': {
     kind: 'query',
+    surfaces: ['chat'],
     input: WorkspaceCheckpointInput,
     output: WorkspaceCheckpointStatus,
   },
   'workspace.checkpointRestore': {
     kind: 'mutation',
     dangerous: true,
+    surfaces: ['chat'],
     input: WorkspaceCheckpointInput,
     output: WorkspaceCheckpointRestoreResult,
   },

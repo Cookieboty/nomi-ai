@@ -142,8 +142,6 @@ func RegisterHarness(r *contract.Router, get func() *harness.Orchestrator) {
 
 	// ── 主标签 ──
 	call("harness.state", func(in) any { return h().StateFresh() })
-	call("harness.setBackend", func(a in) any { return h().SetBackend(a.any("backend")) })
-	call("harness.send", func(a in) any { return await(h().SendReply(a.str("prompt"))) })
 
 	// ── 标签 ──
 	call("harness.tabs", func(in) any { return h().ListTabs() })

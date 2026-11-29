@@ -49,12 +49,6 @@ func anyOf(p *string) any {
 
 func isBuiltin(b string) bool { return builtin.IsBuiltinCliID(b) }
 
-// SetBackend = setBackend。
-func (o *Orchestrator) SetBackend(backend any) *util.Obj {
-	o.SetTabBackend(MainTabID, backend)
-	return o.State()
-}
-
 // ClearTabCarry = clearTabCarry。
 func (o *Orchestrator) ClearTabCarry(id string) *util.Obj {
 	tab := o.requireTab(id)
@@ -212,11 +206,6 @@ func (o *Orchestrator) launchEnvOf(tab *util.Obj) (env *util.Obj) {
 		}
 	}()
 	return o.launchFor(tab).env
-}
-
-// Send = send。
-func (o *Orchestrator) Send(prompt string) *jsrt.Promise[*util.Obj] {
-	return o.SendTab(MainTabID, prompt, nil, false)
 }
 
 // ───────────────────────── 标签 ─────────────────────────

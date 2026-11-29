@@ -698,16 +698,12 @@ func (o *Orchestrator) load() {
 	if v, ok := readJSONFile(o.statePath); ok {
 		if raw, ok := v.(*util.Obj); ok {
 			m := o.main()
-			if isBackend(raw.Get("backend")) {
-				m.Set("backend", raw.Get("backend"))
-			}
+			m.Set("backend", "nomi")
 			if s, ok := raw.Get("cwd").(string); ok && s != "" {
 				m.Set("cwd", s)
 			}
 			if o.d.DefaultCwd != "" && o.d.LegacyDefaultCwd != "" && samePath(str(m, "cwd"), o.d.LegacyDefaultCwd) {
 				m.Set("cwd", o.d.DefaultCwd)
-			} else if s, ok := raw.Get("cliSessionId").(string); ok {
-				m.Set("cliSessionId", s)
 			}
 			if s, ok := raw.Get("title").(string); ok && util.JSTrim(s) != "" {
 				m.Set("title", s)

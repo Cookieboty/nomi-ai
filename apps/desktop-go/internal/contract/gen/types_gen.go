@@ -9634,26 +9634,6 @@ type HarnessSandboxReplyInput struct {
 	Choice    HarnessSandboxReplyInputChoice `json:"choice"`
 }
 
-type HarnessSendInput struct {
-	Prompt string `json:"prompt"`
-}
-
-type HarnessSendOutput struct {
-	Text      string `json:"text"`
-	SessionId string `json:"sessionId"`
-}
-
-type HarnessSetBackendInput struct {
-	Backend string `json:"backend"`
-}
-
-type HarnessSetBackendOutput struct {
-	Backend      string `json:"backend"`
-	Cwd          string `json:"cwd"`
-	CliSessionId string `json:"cliSessionId"`
-	Busy         bool   `json:"busy"`
-}
-
 type HarnessSlashDiscoverInput struct {
 	Backend string `json:"backend"`
 	Cwd     string `json:"cwd"`
@@ -17363,14 +17343,6 @@ type HarnessReplyPermissionOutputT = bool
 // HarnessSandboxReplyInputT 是 harness.sandboxReply 的入参
 type HarnessSandboxReplyInputT = HarnessSandboxReplyInput
 type HarnessSandboxReplyOutputT = bool
-
-// HarnessSendInputT 是 harness.send 的入参
-type HarnessSendInputT = HarnessSendInput
-type HarnessSendOutputT = HarnessSendOutput
-
-// HarnessSetBackendInputT 是 harness.setBackend 的入参
-type HarnessSetBackendInputT = HarnessSetBackendInput
-type HarnessSetBackendOutputT = HarnessSetBackendOutput
 
 // HarnessSlashDiscoverInputT 是 harness.slashDiscover 的入参
 type HarnessSlashDiscoverInputT = HarnessSlashDiscoverInput
