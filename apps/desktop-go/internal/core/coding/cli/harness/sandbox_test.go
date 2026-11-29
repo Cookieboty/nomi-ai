@@ -3,6 +3,7 @@ package harness
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -194,8 +195,10 @@ func TestSandboxedTurns(t *testing.T) {
 
 // 真的违规：沙箱里读 ~/.ssh → 系统日志 → 标签上出现「SSH 与 Git 凭据」的授权请求
 func TestSandboxDenialReachesTab(t *testing.T) {
-	if !sandbox.Supported() {
-		t.Skip("sandbox not supported here")
+	// 违规上报靠 macOS 的 log stream（sandbox.Monitor 只在 darwin 启动）；Linux bwrap 把未授权目录换成空 tmpfs，
+	// 读到的是「不存在」而不是违规日志，这条链路在 Linux 上本来就没有
+	if runtime.GOOS != "darwin" || !sandbox.Supported() {
+		t.Skip("sandbox denial reporting needs macOS log stream")
 	}
 	// 数据目录与主目录分开（真实应用里数据目录在 ~/Library/Application Support 下，不是主目录的上级）
 	tmp, _ := filepath.EvalSymlinks(t.TempDir())
