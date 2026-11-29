@@ -23,8 +23,8 @@ abstract final class Art {
   static const all = [hero, homeMascot, agentsMascot, devicesMascot, avatar];
 }
 
-/// An illustration on its own peach backdrop, clipped (circle / rounded) and optionally
-/// feathered at the edges so it melts into the page gradient instead of showing a box.
+/// An illustration on its own (baked-in) backdrop, clipped (circle / rounded) and optionally
+/// feathered at the edges so it melts into the page instead of showing a box.
 class ArtImage extends StatelessWidget {
   const ArtImage(
     this.asset, {
@@ -394,8 +394,8 @@ class Notice extends StatelessWidget {
   }
 }
 
-/// The page wash: cream-peach gradient top to bottom with two faint light arcs. Every screen
-/// sits on it; the status bar area stays transparent over it.
+/// The page background: the desktop's flat bg (#faf9f6 light / #141414 dark). The glow arcs are
+/// transparent in both themes and are not painted. The status bar stays transparent over it.
 class WarmBackground extends StatelessWidget {
   const WarmBackground({super.key, required this.child});
   final Widget child;
@@ -404,7 +404,7 @@ class WarmBackground extends StatelessWidget {
     final c = context.colors;
     return DecoratedBox(
       decoration: BoxDecoration(gradient: c.page),
-      child: CustomPaint(painter: _GlowPainter(c.glow), child: child),
+      child: c.glow.a == 0 ? child : CustomPaint(painter: _GlowPainter(c.glow), child: child),
     );
   }
 }
@@ -454,7 +454,7 @@ class WarmScaffold extends StatelessWidget {
   );
 }
 
-/// White card: large radius, soft warm shadow, no border.
+/// White card: large radius, the desktop's neutral shadow, no border.
 class AppCard extends StatelessWidget {
   const AppCard({
     super.key,
@@ -870,7 +870,7 @@ class PrimaryButton extends StatelessWidget {
   }
 }
 
-/// Orange gradient pill ("Start syncing", "Approve").
+/// Accent pill ("Start syncing", "Approve"), flat like the desktop's primary button.
 class GradientButton extends StatelessWidget {
   const GradientButton({
     super.key,
@@ -896,20 +896,7 @@ class GradientButton extends StatelessWidget {
       opacity: on || busy ? 1 : 0.45,
       child: Container(
         height: height,
-        decoration: BoxDecoration(
-          gradient: c.accentGradient,
-          borderRadius: r,
-          boxShadow: on
-              ? [
-                  BoxShadow(
-                    color: c.accent.withValues(alpha: 0.3),
-                    blurRadius: 16,
-                    spreadRadius: -5,
-                    offset: const Offset(0, 6),
-                  ),
-                ]
-              : null,
-        ),
+        decoration: BoxDecoration(gradient: c.accentGradient, borderRadius: r, boxShadow: null),
         child: Material(
           type: MaterialType.transparency,
           borderRadius: r,
@@ -1100,7 +1087,7 @@ class _WavePainter extends CustomPainter {
   bool shouldRepaint(_WavePainter old) => old.color != color;
 }
 
-/// A drawn laptop (no photo, no brand): brown bezel, warm screen, light base.
+/// A drawn laptop (no photo, no brand): ink bezel, accent screen, light base.
 class LaptopArt extends StatelessWidget {
   const LaptopArt({super.key, this.width = 64, this.lit = true});
   final double width;
@@ -1118,7 +1105,7 @@ class _LaptopPainter extends CustomPainter {
   void paint(Canvas canvas, Size s) {
     final w = s.width, h = s.height;
     final bezel = RRect.fromRectAndRadius(Rect.fromLTWH(w * 0.12, 0, w * 0.76, h * 0.74), Radius.circular(w * 0.07));
-    canvas.drawRRect(bezel, Paint()..color = Color.lerp(c.brand, c.text, 0.2)!);
+    canvas.drawRRect(bezel, Paint()..color = Color.lerp(c.text, c.textSecondary, 0.2)!);
     final screen = Rect.fromLTWH(w * 0.165, h * 0.06, w * 0.67, h * 0.6);
     canvas.drawRRect(
       RRect.fromRectAndRadius(screen, Radius.circular(w * 0.03)),
@@ -1126,7 +1113,7 @@ class _LaptopPainter extends CustomPainter {
         ..shader = LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: lit ? [c.accentEnd, c.accent] : [c.surfaceMuted, c.skeleton],
+          colors: lit ? [Color.lerp(c.accent, c.surface, 0.22)!, c.accent] : [c.surfaceMuted, c.skeleton],
         ).createShader(screen),
     );
     final ui = Paint()
@@ -1151,10 +1138,10 @@ class _LaptopPainter extends CustomPainter {
       ..lineTo(w * 0.12, h * 0.96)
       ..quadraticBezierTo(w * 0.02, h * 0.94, w * 0.04, h * 0.8)
       ..close();
-    canvas.drawPath(base, Paint()..color = Color.lerp(c.border, c.brand, 0.18)!);
+    canvas.drawPath(base, Paint()..color = Color.lerp(c.border, c.text, 0.18)!);
     canvas.drawRRect(
       RRect.fromRectAndRadius(Rect.fromLTWH(w * 0.42, h * 0.8, w * 0.16, h * 0.04), Radius.circular(h * 0.02)),
-      Paint()..color = Color.lerp(c.border, c.brand, 0.35)!,
+      Paint()..color = Color.lerp(c.border, c.text, 0.35)!,
     );
   }
 
@@ -1174,7 +1161,7 @@ class PhoneArt extends StatelessWidget {
       height: height,
       padding: EdgeInsets.all(height * 0.045),
       decoration: BoxDecoration(
-        color: Color.lerp(c.brand, c.text, 0.2),
+        color: Color.lerp(c.text, c.textSecondary, 0.2),
         borderRadius: BorderRadius.circular(height * 0.12),
         boxShadow: c.cardShadow,
       ),
@@ -1207,7 +1194,7 @@ class PhoneArt extends StatelessWidget {
   }
 }
 
-/// The three-item bottom navigation: selected item in deep brown, others grey.
+/// The three-item bottom navigation: selected item in the accent, others grey.
 class BottomTabs extends StatelessWidget {
   const BottomTabs({super.key, required this.index, required this.onTap, required this.items});
   final int index;
@@ -1217,7 +1204,7 @@ class BottomTabs extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.colors;
     final t = context.type;
-    final sel = Theme.of(context).brightness == Brightness.dark ? c.brand : c.brand;
+    final sel = c.brand;
     return DecoratedBox(
       decoration: BoxDecoration(
         color: c.surface.withValues(alpha: 0.96),

@@ -553,4 +553,63 @@ void main() {
     await _snap(t, '09-md-streaming-open-fence-en-dark', 'v3d');
     await h6.close(t);
   }, skip: _skip);
+  // v3e (user, 11/29): the desktop's light / dark themes instead of the warm draft.
+  Future<void> v3eSet(WidgetTester t, String theme) async {
+    Future<void> open() async {
+      await _tap(t, 'tab-tasks');
+      await _tap(t, 'session-c:b');
+    }
+
+    final h = await boot(t, paired: false, boundary: _shot);
+    await _snap(t, '01-welcome-zh-$theme', 'v3e');
+    await h.close(t);
+
+    final h2 = await boot(t, server: _moreSessions(), boundary: _shot);
+    await _snap(t, '02-home-zh-$theme', 'v3e');
+    await _tap(t, 'tab-tasks');
+    await _snap(t, '03-agents-zh-$theme', 'v3e');
+    await _tap(t, 'tab-me');
+    await _snap(t, '04-me-zh-$theme', 'v3e');
+    await _tap(t, 'open-general');
+    await _snap(t, '05-settings-general-zh-$theme', 'v3e');
+    await h2.close(t);
+
+    final h3 = await boot(t, server: _mdComputer(), boundary: _shot);
+    await open();
+    await _snap(t, '06-session-md-bottom-zh-$theme', 'v3e');
+    await t.drag(find.byKey(const Key('transcript')), const Offset(0, 560));
+    await settle(t);
+    await _snap(t, '07-session-md-top-zh-$theme', 'v3e');
+    await h3.close(t);
+
+    final h4 = await boot(t, server: _mdComputer(streaming: true), boundary: _shot);
+    await open();
+    await _snap(t, '08-session-streaming-zh-$theme', 'v3e');
+    await h4.close(t);
+
+    final h5 = await boot(t, server: _mdComputer(plan: true), boundary: _shot);
+    await open();
+    await _snap(t, '09-plan-approval-zh-$theme', 'v3e');
+    await h5.close(t);
+  }
+
+  testWidgets('v3e: desktop light theme (zh)', (t) async {
+    await v3eSet(t, 'light');
+  }, skip: _skip);
+
+  testWidgets('v3e: desktop dark theme (zh)', (t) async {
+    _dark(t);
+    await v3eSet(t, 'dark');
+  }, skip: _skip);
+
+  testWidgets('v3e: desktop light theme (en)', (t) async {
+    final srv = _mdComputer(en: true);
+    srv.handlers['sessions.list'] = _englishComputer().handlers['sessions.list']!;
+    final h = await boot(t, server: srv, language: 'en', boundary: _shot);
+    await _snap(t, '10-home-en-light', 'v3e');
+    await _tap(t, 'tab-tasks');
+    await _tap(t, 'session-c:b');
+    await _snap(t, '11-session-md-en-light', 'v3e');
+    await h.close(t);
+  }, skip: _skip);
 }

@@ -32,7 +32,7 @@
       标题降一级。
     - 安全：不渲染原始 HTML，只有不带属性的 `<br>` 变换行。链接只放行 http / https / mailto；
       图片只放行 https / `data:image/` / `blob:` / `chat-asset://`，失败、不支持或是本机路径时都显示占位。
-    - 代码块：语言名、复制和高亮。高亮用 `re_highlight`，语言集与桌面 lowlight common 相同（37 种），配色是暖色主题；
+    - 代码块：语言名、复制和高亮。高亮用 `re_highlight`，语言集与桌面 lowlight common 相同（37 种），配色直接用主题 token（同桌面 `.hljs-*`）；
       语言未知、没写语言或写 `no-highlight` 时不高亮。Mermaid 只按源码显示。
     - 流式：按桌面 `splitMarkdownChunks` 分块，已结束的块复用同一个 widget，节流 66–320ms；
       最后一块还在未闭合的围栏里时不高亮。
@@ -42,9 +42,11 @@
   - `strings.dart`：中英文全部文案；`theme.dart`：全部设计 token（`NomiColors` / `NomiType` 两个 ThemeExtension 与
     间距、圆角、动效、尺寸常量），浅色 / 深色，中文按平台回退字体；`prefs.dart`：只存语言，
     放在 App 数据目录，不进钥匙串。
+- 配色（2026-11-29 用户要求）：`theme.dart` 的 `NomiColors.light` / `.dark` 就是桌面默认的 `light` / `dark`（`packages/ui/src/tokens.css`），
+  纯色底，主按钮是桌面 primary（浅 `#9d3f29` 白字 / 深 `#f08a5d` 深色字），阴影是中性黑；不再用暖色稿。
 - 第三版（2026-11-29，按用户设计稿）的页面：`home_screen.dart`（三栏外壳与首页）、`sessions_screen.dart`（任务页）、
   `settings_screen.dart`（我的）、`devices_screen.dart`（我的设备、设备详情）、`features_screen.dart`（文件传输、任务同步、
-  连接指南、通用设置、关于）；`widgets.dart` 里有暖色背景、卡片、按钮、底部导航、「即将支持」页与代码画的笔记本 / 手机。
+  连接指南、通用设置、关于）；`widgets.dart` 里有页面背景、卡片、按钮、底部导航、「即将支持」页与代码画的笔记本 / 手机。
 - `assets/placeholder/`：**占位素材**，从设计稿裁出（欢迎页插画、三个小人物、头像），自带桃色底，不是透明图；
   正式发布前必须换成正式稿。人物插画默认只在欢迎页显示，其余页面由「通用设置 → 显示诺米形象」开关控制（默认关闭，存在 `prefs.json`）。Logo 已换成正式品牌标，不再用占位图。
 - `lib/ui/brand_svgs.dart`：**生成文件**（`scripts/brand/build-mobile-icons.py`），内含 Nomi 标 / 字标（`docs/brand`，MIT）
@@ -76,7 +78,7 @@
 - Android：adaptive icon（`mipmap-anydpi-v26/ic_launcher(_round).xml`，背景 = ink 渐变，前景 = N + 星，整个图形落在
   66dp 安全圆内，圆形 / 方圆 / 水滴遮罩都不会切到）；各密度的传统 `ic_launcher` / `ic_launcher_round`（48 / 72px 用
   flat-small）。
-- 启动画面：Android `launch_background`（奶油底 `#FDEADB` / 深色 `#2A1C16` + 居中 N 标，`drawable-night-*` 是奶油色 N），
+- 启动画面：Android `launch_background`（桌面 light / dark 底色 `#FAF9F6` / `#141414` + 居中 N 标，`drawable-night-*` 是奶油色 N），
   Android 12+ 闪屏底色（`values-v31`）；iOS `LaunchImage`（浅 / 深两套）+ `LaunchBackground` 颜色。
 - 不改 N 的颜色、不旋转、不拉伸、不加描边阴影、不拆星光。
 

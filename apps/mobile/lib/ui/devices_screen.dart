@@ -202,11 +202,7 @@ class MyDevicesScreen extends StatelessWidget {
                     key: const Key('guide-card'),
                     padding: const EdgeInsets.fromLTRB(Space.x5, Space.x5, Space.x3, Space.x4),
                     decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                        colors: [c.surface, c.accentSoft],
-                      ),
+                      color: c.surface, // flat like the desktop's cards (no accent wash)
                       borderRadius: BorderRadius.circular(Radii.lg),
                       boxShadow: c.cardShadow,
                     ),

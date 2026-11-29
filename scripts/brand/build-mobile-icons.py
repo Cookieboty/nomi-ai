@@ -9,7 +9,7 @@
                                ≤58px 用 flat-small 的加粗图形。
 - Android                      adaptive icon（背景 = ink 渐变，前景 = N + 星，整个图形落在 66dp 安全圆内）、
                                mipmap-anydpi-v26/ic_launcher(_round).xml，以及各密度的传统 ic_launcher / _round。
-- 启动画面                      Android launch_background（奶油底 / 深色底 + N 标）、Android 12+ 闪屏底色、
+- 启动画面                      Android launch_background（浅底 #FAF9F6 / 深底 #141414 + N 标）、Android 12+ 闪屏底色、
                                iOS LaunchImage（浅 / 深两套）与 LaunchBackground 颜色。
 - 预览（可选第二个参数）          v3c-icon-ios-1024.png、v3c-icon-ios-sizes.png、v3c-icon-android-adaptive.png。
 
@@ -40,8 +40,8 @@ PREVIEW = Path(sys.argv[1]) if len(sys.argv) > 1 else None
 INK_TOP, INK_BOTTOM = '#43362B', '#1F1813'
 CREAM_N = '#FFF6EC'
 INK_N = '#33291F'
-# 与 App 暖色背景一致（lib/ui/theme.dart bgTop）
-LAUNCH_LIGHT, LAUNCH_DARK = '#FDEADB', '#2A1C16'
+# 与 App 背景一致（lib/ui/theme.dart bg = 桌面 light / dark 的 --cd-color-bg）
+LAUNCH_LIGHT, LAUNCH_DARK = '#FAF9F6', '#141414'
 
 # 标在 256 画布上的外接框中心与最大半径（Chrome 栅格化实测：bbox 28,30–234,220）
 MARK_CX, MARK_CY, MARK_R = 131.0, 125.0, 131.9

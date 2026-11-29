@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Same as the app's warm background top (lib/ui/theme.dart bgTop). -->
-    <color name="launch_background">#FDEADB</color>
+    <!-- Same as the app background (lib/ui/theme.dart bg = the desktop light theme bg). -->
+    <color name="launch_background">#FAF9F6</color>
 </resources>

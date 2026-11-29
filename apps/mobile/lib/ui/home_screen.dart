@@ -26,7 +26,7 @@ Future<void> refreshAll(NomiClient c, {bool quiet = false}) async {
   }
 }
 
-/// Three tabs on the warm background: Home, Tasks (agents), Me. The user asked for bottom
+/// Three tabs on the page background: Home, Tasks (agents), Me. The user asked for bottom
 /// navigation on 11/29 (design draft); sessions themselves still open full screen.
 class HomeShell extends StatefulWidget {
   const HomeShell({super.key});

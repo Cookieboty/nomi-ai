@@ -60,8 +60,9 @@ abstract final class Sizes {
   static const double hairline = 0.5;
 }
 
-/// Colour palette: warm cream-peach paper, deep-brown ink, one vivid orange accent. Green /
-/// red are semantic only (online dot, destructive rows, error notice), never decoration.
+/// Colour palette: the desktop's light / dark themes (near-white or neutral dark grey, black /
+/// white text, one sunset-orange accent). Green / red are semantic only (online dot,
+/// destructive rows, error notice), never decoration.
 @immutable
 class NomiColors extends ThemeExtension<NomiColors> {
   const NomiColors({
@@ -93,10 +94,10 @@ class NomiColors extends ThemeExtension<NomiColors> {
     required this.skeleton,
   });
 
-  final Color bgTop; // page gradient, top
-  final Color bgBottom; // page gradient, bottom
-  final Color glow; // soft light bands over the gradient
-  final Color bg; // solid page colour (gradient average)
+  final Color bgTop; // page wash, top (flat: same as bg)
+  final Color bgBottom; // page wash, bottom (flat: same as bg)
+  final Color glow; // light bands over the page (transparent: the desktop has no app glow)
+  final Color bg; // page colour (--cd-color-bg)
   final Color surface; // cards, sheets, composer
   final Color surfaceMuted; // chips, icon tiles, pressed rows
   final Color surfaceSunken; // code blocks, tool output, metric tiles
@@ -106,89 +107,103 @@ class NomiColors extends ThemeExtension<NomiColors> {
   final Color textTertiary;
   final Color separator;
   final Color border;
-  final Color accent; // vivid orange: emphasis, selection, gradient primary
-  final Color accentEnd; // second stop of the orange gradient
+  final Color accent; // sunset accent: emphasis, selection, primary buttons
+  final Color accentEnd; // second stop of the accent fill (same as accent: flat like the desktop)
   final Color onAccent;
   final Color accentSoft; // tinted backgrounds (icon tiles, approval)
-  final Color accentText; // orange text on light surfaces
-  final Color brand; // deep brown pill buttons, selected tab
+  final Color accentText; // accent text and links (--cd-color-accent-strong)
+  final Color brand; // primary pill buttons, selected tab (desktop primary = accent)
   final Color onBrand; // text on [brand]
   final Color success;
   final Color warning;
   final Color danger;
   final Color dangerSoft;
-  final Color shadow; // warm soft card shadow
+  final Color shadow; // neutral card shadow (desktop shadow-md, large layer)
   final Color skeleton;
 
   /// Top-to-bottom page wash.
   LinearGradient get page =>
       LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [bgTop, bgBottom]);
 
-  /// The orange primary-button gradient.
+  /// The accent fill for primary pills (flat; kept as a gradient so callers stay unchanged).
   LinearGradient get accentGradient =>
       LinearGradient(begin: Alignment.centerLeft, end: Alignment.centerRight, colors: [accent, accentEnd]);
 
-  /// Soft warm shadow for cards: wide blur, no hard edge.
+  /// Neutral card shadow after the desktop's shadow-md (a tight layer plus a wide soft one),
+  /// slightly smaller for phone-sized cards.
   List<BoxShadow> get cardShadow => [
-    BoxShadow(color: shadow, blurRadius: 24, spreadRadius: -7, offset: const Offset(0, 8)),
+    BoxShadow(
+      color: shadow.withValues(alpha: shadow.a * 0.55),
+      blurRadius: 6,
+      offset: const Offset(0, 2),
+    ),
+    BoxShadow(color: shadow, blurRadius: 24, spreadRadius: -6, offset: const Offset(0, 10)),
   ];
 
+  // Desktop default themes (packages/ui/src/tokens.css): `light` "白底黑字，日落橙点缀" and `dark`
+  // "中性深灰、白色文字，日落橙点缀". 2026-11-29 the user asked for these instead of the warm
+  // cream-peach draft. Field ← token: bg ← bg, surface ← surface, surfaceMuted ← bg-subtle /
+  // raised, surfaceSunken ← surface-sunken, bubble ← user-msg, text / textSecondary /
+  // textTertiary ← text / text-muted / text-subtle, separator ← border-subtle, border ← border,
+  // accent / brand ← accent, onAccent / onBrand ← text-on-accent, accentSoft ← accent-soft,
+  // accentText ← accent-strong (light) / accent-strong (dark), skeleton ← active / raised.
+  // No page gradient or glow (bg-gradient = bg, app-glow none); shadows are the neutral shadow-md.
   static const light = NomiColors(
-    bgTop: Color(0xFFFDEADB),
-    bgBottom: Color(0xFFFDF4EC),
-    glow: Color(0x8CFFFFFF),
-    bg: Color(0xFFFDF0E6),
+    bgTop: Color(0xFFFAF9F6),
+    bgBottom: Color(0xFFFAF9F6),
+    glow: Color(0x00FFFFFF),
+    bg: Color(0xFFFAF9F6),
     surface: Color(0xFFFFFFFF),
-    surfaceMuted: Color(0xFFFBEEE4),
-    surfaceSunken: Color(0xFFFBF3ED),
-    bubble: Color(0xFFFFE4D0),
-    text: Color(0xFF2B1D18),
-    textSecondary: Color(0xFF8A766C),
-    textTertiary: Color(0xFFB9A79D),
-    separator: Color(0xFFF3E7DE),
-    border: Color(0xFFEDDCCF),
-    accent: Color(0xFFF47B2A),
-    accentEnd: Color(0xFFFFA24D),
+    surfaceMuted: Color(0xFFF2F0EB),
+    surfaceSunken: Color(0xFFF7F5F1),
+    bubble: Color(0xFFF7E6DE),
+    text: Color(0xFF211D19),
+    textSecondary: Color(0xFF625951),
+    textTertiary: Color(0xFF685E55),
+    separator: Color(0xFFEFEBE4),
+    border: Color(0xFFE5E0D7),
+    accent: Color(0xFF9D3F29),
+    accentEnd: Color(0xFF9D3F29),
     onAccent: Color(0xFFFFFFFF),
-    accentSoft: Color(0xFFFFEADB),
-    accentText: Color(0xFFDB6418),
-    brand: Color(0xFF4A2A20),
+    accentSoft: Color(0x1A9D3F29),
+    accentText: Color(0xFF9D3F29),
+    brand: Color(0xFF9D3F29),
     onBrand: Color(0xFFFFFFFF),
-    success: Color(0xFF2EAA5C),
-    warning: Color(0xFFE39A2E),
-    danger: Color(0xFFE0483E),
-    dangerSoft: Color(0xFFFDE9E5),
-    shadow: Color(0x1FB0643A),
-    skeleton: Color(0xFFF6E6DA),
+    success: Color(0xFF24684C),
+    warning: Color(0xFF7C4A00),
+    danger: Color(0xFFA33130),
+    dangerSoft: Color(0xFFFAE9E7),
+    shadow: Color(0x14000000),
+    skeleton: Color(0xFFEDEAE3),
   );
 
   static const dark = NomiColors(
-    bgTop: Color(0xFF2A1C16),
-    bgBottom: Color(0xFF16100D),
-    glow: Color(0x0DFFFFFF),
-    bg: Color(0xFF1D1511),
-    surface: Color(0xFF2A201B),
-    surfaceMuted: Color(0xFF342822),
-    surfaceSunken: Color(0xFF221A16),
-    bubble: Color(0xFF4A2F22),
-    text: Color(0xFFF7EDE6),
-    textSecondary: Color(0xFFBDA89B),
-    textTertiary: Color(0xFF86736A),
-    separator: Color(0xFF3A2D26),
-    border: Color(0xFF4A3A31),
-    accent: Color(0xFFF68A45),
-    accentEnd: Color(0xFFFFAA62),
-    onAccent: Color(0xFFFFFFFF),
-    accentSoft: Color(0xFF46291A),
-    accentText: Color(0xFFFFA468),
-    brand: Color(0xFFF3E2D5),
-    onBrand: Color(0xFF3A2219),
-    success: Color(0xFF3DC173),
-    warning: Color(0xFFF0B04E),
-    danger: Color(0xFFF06A5E),
-    dangerSoft: Color(0xFF3E221D),
-    shadow: Color(0x66000000),
-    skeleton: Color(0xFF342822),
+    bgTop: Color(0xFF141414),
+    bgBottom: Color(0xFF141414),
+    glow: Color(0x00FFFFFF),
+    bg: Color(0xFF141414),
+    surface: Color(0xFF1F1F1F),
+    surfaceMuted: Color(0xFF262626),
+    surfaceSunken: Color(0xFF171717),
+    bubble: Color(0xFF262626),
+    text: Color(0xFFF2F2F2),
+    textSecondary: Color(0xFFBDBDBD),
+    textTertiary: Color(0xFF9E9E9E),
+    separator: Color(0xFF262626),
+    border: Color(0xFF2E2E2E),
+    accent: Color(0xFFF08A5D),
+    accentEnd: Color(0xFFF08A5D),
+    onAccent: Color(0xFF241711),
+    accentSoft: Color(0x24F08A5D),
+    accentText: Color(0xFFFFA47E),
+    brand: Color(0xFFF08A5D),
+    onBrand: Color(0xFF241711),
+    success: Color(0xFF6CC59A),
+    warning: Color(0xFFE5B567),
+    danger: Color(0xFFF29A8E),
+    dangerSoft: Color(0x24F29A8E),
+    shadow: Color(0x6B000000),
+    skeleton: Color(0xFF262626),
   );
 
   @override
@@ -413,8 +428,8 @@ ThemeData buildTheme(Brightness b) {
     ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
-      backgroundColor: c.brand,
-      contentTextStyle: t.callout.copyWith(color: c.onBrand),
+      backgroundColor: c.text,
+      contentTextStyle: t.callout.copyWith(color: c.bg),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.md)),
       elevation: 0,
     ),

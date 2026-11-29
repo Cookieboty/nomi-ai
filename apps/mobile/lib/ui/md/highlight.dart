@@ -142,14 +142,16 @@ List<HlToken>? highlightTokens(String language, String code) {
   return tokens;
 }
 
-/// Warm token colours, same grouping as the desktop's .hljs-* rules (Markdown.module.css):
+/// Token colours from the theme, same grouping and tokens as the desktop's .hljs-* rules
+/// (Markdown.module.css), so they follow light / dark like the desktop:
 /// comments muted italic, keywords accent, strings / titles green, numbers / built-ins amber.
 TextStyle? hlStyle(NomiColors c, String? scope) {
   if (scope == null) return null;
   final s = scope.split(' ').first;
   final head = s.split('.').first;
-  final green = Color.lerp(c.success, c.text, 0.22)!;
-  final amber = Color.lerp(c.warning, c.text, 0.2)!;
+  // Straight desktop tokens: success / warning / accent-strong / text-muted / danger.
+  final green = c.success;
+  final amber = c.warning;
   if (s == 'title.class_' || s == 'title.class') return TextStyle(color: amber);
   switch (head) {
     case 'comment':
