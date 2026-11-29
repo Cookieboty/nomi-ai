@@ -127,3 +127,84 @@ func TestBwrapCwdInsideDataDirFailsClearly(t *testing.T) {
 	tab := o.CreateTab(util.NewObj("backend", "claude", "cwd", home))
 	awaitSend(t, o, str(tab, "id"), "hi")
 }
+
+// Linux：按文件名的拒读规则——~/.netrc（ssh 类别）与项目里的 .env（密钥文件，按文件授权）在沙箱里读到 Permission denied，
+// 标签上出现对应的授权请求；允许后下一轮读到内容，另一个没授权的 .env 仍然挡着
+func TestBwrapSecretFileDenialBecomesGrant(t *testing.T) {
+	requireBwrap(t)
+	tmp, _ := filepath.EvalSymlinks(t.TempDir())
+	home := filepath.Join(tmp, "home")
+	work := filepath.Join(home, "work")
+	_ = os.MkdirAll(work, 0o755)
+	write := func(p, v string) {
+		if err := os.WriteFile(p, []byte(v), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	netrc := filepath.Join(home, ".netrc")
+	env := filepath.Join(work, ".env")
+	write(netrc, "machine x password NETRC-SEKRET")
+	write(env, "API=ENV-SEKRET")
+	write(filepath.Join(work, ".env.local"), "API=LOCAL-SEKRET")
+	o := bwrapOrch(t, filepath.Join(tmp, "userdata", "harness"), home, work)
+	defer o.Dispose()
+
+	var mu sync.Mutex
+	outputs := map[string][]string{}
+	o.events.On("event", func(a any) {
+		if p, ok := a.(*util.Obj); ok {
+			if ev, ok := p.Get("event").(*util.Obj); ok && ev.Get("type") == "tool" {
+				if s, ok := ev.Get("output").(string); ok {
+					mu.Lock()
+					outputs[str(p, "tabId")] = append(outputs[str(p, "tabId")], s)
+					mu.Unlock()
+				}
+			}
+		}
+	})
+	take := func(id string) string {
+		mu.Lock()
+		defer mu.Unlock()
+		s := strings.Join(outputs[id], "\n")
+		outputs[id] = nil
+		return s
+	}
+
+	for _, c := range []struct {
+		path, secret, kind, value string
+	}{
+		{netrc, "NETRC-SEKRET", "category", "ssh"},
+		{env, "ENV-SEKRET", "read", env},
+	} {
+		t.Setenv("NOMI_MOCK_READ_PATH", c.path) // 每个标签自己的 CLI 进程启动时读
+		tab := o.CreateTab(util.NewObj("backend", "claude", "cwd", work))
+		id := str(tab, "id")
+		awaitSend(t, o, id, "read it")
+		out := take(id)
+		if strings.Contains(out, c.secret) || !strings.Contains(out, "Permission denied") {
+			t.Fatalf("%s before grant: %q", c.path, out)
+		}
+		p := pendingOf(o, id)
+		if len(p) != 1 || p[0].Get("kind") != c.kind || p[0].Get("value") != c.value {
+			t.Fatalf("%s pending = %v", c.path, util.Stringify(p))
+		}
+		if !o.SandboxReply(id, str(p[0], "id"), "session") {
+			t.Fatal("SandboxReply failed")
+		}
+		awaitSend(t, o, id, "continue")
+		if out := take(id); !strings.Contains(out, c.secret) {
+			t.Fatalf("%s after grant: %q", c.path, out)
+		}
+		if len(pendingOf(o, id)) != 0 {
+			t.Fatalf("%s: pending after grant: %v", c.path, util.Stringify(pendingOf(o, id)))
+		}
+	}
+	// 按文件授权只放开那一个：同目录的 .env.local 仍然挡着
+	t.Setenv("NOMI_MOCK_READ_PATH", filepath.Join(work, ".env.local"))
+	tab := o.CreateTab(util.NewObj("backend", "claude", "cwd", work))
+	id := str(tab, "id")
+	awaitSend(t, o, id, "read it")
+	if out := take(id); strings.Contains(out, "LOCAL-SEKRET") || !strings.Contains(out, "Permission denied") {
+		t.Fatalf(".env.local: %q", out)
+	}
+}

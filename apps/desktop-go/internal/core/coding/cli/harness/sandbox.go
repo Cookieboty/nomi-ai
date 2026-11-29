@@ -471,15 +471,23 @@ func (o *Orchestrator) onSandboxDenyFor(id string, d sandbox.Denial) {
 // bwrapDenialScan：Linux 的 bwrap 沙箱没有违规日志，靠扫工具输出认出被挡下的访问（见 sandbox.DetectBwrapDenials）
 var bwrapDenialScan = runtime.GOOS == "linux"
 
-// sandboxMaskSpec：这个标签当前的遮盖范围（主目录、数据目录、受保护文件夹、已授权的类别），只用来认拒绝，不起进程
+// sandboxMaskSpec：这个标签当前的遮盖范围（主目录、工作目录、数据目录、受保护文件夹、已授权的类别与单个文件），只用来认拒绝，不起进程
 func (o *Orchestrator) sandboxMaskSpec(id string) sandbox.Spec {
 	spec := sandbox.Spec{Home: o.home, NomiData: filepath.Dir(o.d.Root), Granted: map[string]bool{}}
+	o.mu.Lock()
+	if tab := o.tabLocked(id); tab != nil {
+		spec.Cwd = str(tab, "cwd") // 主目录外的工作目录也是按文件名拒读的根（与 macOS 一致）
+	}
+	o.mu.Unlock()
 	if o.d.Sandbox != nil && o.d.Sandbox.Protected != nil {
 		spec.Protected = o.d.Sandbox.Protected()
 	}
 	for _, g := range o.grantedFor(id) {
-		if g.Kind == "category" {
+		switch g.Kind {
+		case "category":
 			spec.Granted[g.Value] = true
+		case "read":
+			spec.ReadFiles = append(spec.ReadFiles, g.Value)
 		}
 	}
 	return spec

@@ -17,14 +17,29 @@ import (
 type MaskedRoot struct {
 	Path string
 	Rule string
+	// Dir：遮盖的是整个目录（否则是单个文件）
+	Dir bool
 }
 
-// BwrapMasked：这份配置在 bwrap 下遮盖的位置（只算真实存在的目录，与 BuildBwrapArgs 一致）
+// BwrapMasked：这份配置在 bwrap 下遮盖的位置（真实存在的目录与文件，与 BuildBwrapArgs 一致），
+// 包括按文件名规则扫出来的文件（命中的是符号链接时，链接路径也列上，便于从报错里认出来）
 func BwrapMasked(s Spec) []MaskedRoot {
+	out := bwrapFixedMasks(s)
+	for _, f := range secretFileMasks(s) {
+		out = append(out, MaskedRoot{Path: f.Path, Rule: "read:" + f.Cat})
+		if f.Alias != "" {
+			out = append(out, MaskedRoot{Path: f.Alias, Rule: "read:" + f.Cat})
+		}
+	}
+	return out
+}
+
+// bwrapFixedMasks：按固定路径遮盖的目录与文件（类别的 Dirs、数据目录、受保护位置），不扫描
+func bwrapFixedMasks(s Spec) []MaskedRoot {
 	var out []MaskedRoot
 	add := func(raw, rule string) {
-		if p, isDir, ok := statExisting(raw); ok && isDir && p != "/" {
-			out = append(out, MaskedRoot{Path: p, Rule: rule})
+		if p, isDir, ok := statExisting(raw); ok && p != "/" {
+			out = append(out, MaskedRoot{Path: p, Rule: rule, Dir: isDir})
 		}
 	}
 	if s.Home != "" {
@@ -41,7 +56,9 @@ func BwrapMasked(s Spec) []MaskedRoot {
 			}
 		}
 	}
-	add(s.NomiData, "read:nomi")
+	if _, isDir, ok := statExisting(s.NomiData); ok && isDir {
+		add(s.NomiData, "read:nomi")
+	}
 	for _, p := range s.Protected {
 		add(p, "read:protected")
 	}
@@ -69,8 +86,8 @@ func CwdBlocked(s Spec) (MaskedRoot, bool) {
 		return MaskedRoot{}, false
 	}
 	var hit *MaskedRoot
-	for _, m := range BwrapMasked(s) {
-		if !isInside(cwd, m.Path) {
+	for _, m := range bwrapFixedMasks(s) {
+		if !m.Dir || !isInside(cwd, m.Path) {
 			continue
 		}
 		if m.Rule == "read:nomi" {
@@ -142,10 +159,12 @@ func DetectBwrapDenials(output string, s Spec) []Denial {
 				continue
 			}
 			p := filepath.Clean(tok)
+			real := realDir(p)
 			for _, m := range masked {
 				var root string
 				for _, v := range variants(m.Path) {
-					if isInside(p, v) {
+					// 报错里的路径可能是指向被遮盖文件的另一个符号链接：按真实路径再比一次
+					if isInside(p, v) || (real != p && isInside(real, v)) {
 						root = v
 						break
 					}

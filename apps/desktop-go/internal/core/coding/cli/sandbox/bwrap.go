@@ -125,6 +125,22 @@ func BuildBwrapArgs(s Spec, file string, args []string) []string {
 	// deny：可授权的位置（类别、受保护文件夹）用权限 0000 的空 tmpfs：沙箱里访问得到 EACCES（Permission denied），
 	// 而不是「不存在」——CLI 知道是被挡下了，Nomi 也能从工具输出里认出这次拒绝（DetectBwrapDenials）。
 	// NomiData 不可授权且要在里面重新挂回子目录（需要可进入），仍用普通 tmpfs
+	// 单个文件：可授权的挂权限 0000 的空占位文件（EACCES，能认出拒绝）；没有占位文件时退回 /dev/null（只藏内容）
+	placeholder := ""
+	placeholderTried := false
+	maskFile := func(p string, deny bool) {
+		if deny && !placeholderTried {
+			placeholderTried = true
+			placeholder = denyPlaceholder(s)
+		}
+		if deny && placeholder != "" {
+			out = append(out, "--ro-bind", placeholder, p)
+			return
+		}
+		if _, err := os.Stat("/dev/null"); err == nil {
+			out = append(out, "--ro-bind", "/dev/null", p)
+		}
+	}
 	maskPath := func(raw string, deny bool) {
 		p, isDir, ok := statExisting(raw)
 		if !ok || p == "/" {
@@ -137,9 +153,7 @@ func BuildBwrapArgs(s Spec, file string, args []string) []string {
 			out = append(out, "--tmpfs", p)
 			return
 		}
-		if _, err := os.Stat("/dev/null"); err == nil {
-			out = append(out, "--ro-bind", "/dev/null", p)
-		}
+		maskFile(p, deny)
 	}
 
 	if homeResolved != "" {
@@ -151,6 +165,11 @@ func BuildBwrapArgs(s Spec, file string, args []string) []string {
 				maskPath(filepath.Join(homeResolved, d), true)
 			}
 		}
+	}
+
+	// 按文件名的拒读规则（Categories.Files）：扫出主目录（及主目录外的工作目录）里命中的文件逐个遮盖，见 bwrap_files.go
+	for _, f := range secretFileMasks(s) {
+		maskFile(f.Path, true)
 	}
 
 	// 遮盖 NomiData，再放回明确允许的 ReadAllow / Writable 子路径（如 prompt-images、gateway 私有目录）。
