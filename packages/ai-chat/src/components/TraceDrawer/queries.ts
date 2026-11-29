@@ -8,14 +8,14 @@ import type { ConvMessage } from '../../types/conversation';
 import { thoughtTitle } from '../../utils/timelineShape';
 import { baseToolName, formatDuration, parseInput, type ToolCall } from '../../utils/toolTrace';
 
-import type { TraceAgentLane, TraceDocument, TraceNode, TraceTurn } from './model';
-import { canonicalModelName } from './modelAudit';
+import { canonicalModelName } from './modelIdentity';
+import type { TraceAgentLane, TraceDocument, TraceNode, TraceTurn } from './types';
 import { offsetLabel } from './waterfall';
 
 /** 慢步骤阈值（毫秒）：超过 2s 在界面标为慢步骤 */
 export const SLOW_STEP_MS = 2_000;
 
-function firstText(v: unknown): string {
+export function firstText(v: unknown): string {
   return typeof v === 'string' && v.trim() ? v.trim() : '';
 }
 
