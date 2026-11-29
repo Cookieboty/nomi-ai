@@ -172,8 +172,19 @@ func TestSandboxedTurns(t *testing.T) {
 	if !sandbox.Supported() {
 		t.Skip("sandbox not supported here")
 	}
-	o := titleTestOrch(t)
-	o.d.Sandbox = &SandboxDeps{Enabled: func() bool { return true }}
+	// 与真实应用一致：数据目录（Root 的上级）与主目录、工作目录分开。数据目录包住工作目录时，
+	// Linux bwrap 会用 tmpfs 盖掉工作目录而 chdir 失败（macOS 由 Go 先切目录，不受影响）
+	tmp, _ := filepath.EvalSymlinks(t.TempDir())
+	home := filepath.Join(tmp, "home")
+	docs := filepath.Join(home, "Documents")
+	_ = os.MkdirAll(filepath.Join(docs, "nomi"), 0o755)
+	t.Setenv("NOMI_USE_MOCK_CLI", "1")
+	t.Setenv("NOMI_MOCK_DELAY_MS", "10")
+	t.Chdir(repoRoot(t))
+	idle := 0.0
+	o := New(Deps{Root: filepath.Join(tmp, "userdata", "harness"), Home: home, DefaultCwd: filepath.Join(docs, "nomi"),
+		LegacyDefaultCwd: docs, Logger: nopLogger{}, Ports: nopPorts{}, IdleReclaimMs: &idle,
+		Sandbox: &SandboxDeps{Enabled: func() bool { return true }}})
 	defer o.Dispose()
 	for _, backend := range []string{"claude", "codex", "grok"} {
 		tab := o.CreateTab(util.NewObj("backend", backend))
