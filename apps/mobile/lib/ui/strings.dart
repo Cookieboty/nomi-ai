@@ -63,6 +63,10 @@ class S {
   String get code => _t('代码', 'Code');
   String get copy => _t('复制', 'Copy');
   String get copied => _t('已复制', 'Copied');
+  String get mdImageFailed => _t('图片加载失败', 'Image failed to load');
+  String get mdImageUnsupported => _t('不支持的图片链接', 'Unsupported image link');
+  String get mdImageOnComputer => _t('图片在电脑上，手机无法显示', 'Image is on the computer');
+  String mdImageLocal(String path) => _t('本地图片不可用：$path', 'Local image unavailable: $path');
   String get approvalEyebrow => _t('需要你批准', 'NEEDS YOUR APPROVAL');
   String get planTitle => _t('执行计划', 'Plan');
   String get composerHint => _t('发给电脑上的这个会话', 'Message this session on the computer');

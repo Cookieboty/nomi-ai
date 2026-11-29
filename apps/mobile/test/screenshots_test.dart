@@ -93,6 +93,84 @@ FakeServer _richComputer({bool approvals = true, bool streaming = false}) {
   return srv;
 }
 
+const _mdZh =
+    '## 登录超时排查小结\n\n'
+    '连接池上限是 **4**，高峰期请求会*排队*，超过 `3s` 就超时。~~加大超时~~ 治标不治本，'
+    '参考 [database/sql 文档](https://pkg.go.dev/database/sql)。\n\n'
+    '### 改动清单\n\n'
+    '1. 把上限改成 16\n   - 读取 `NOMI_POOL_MAX` 环境变量\n   - 默认值保持兼容\n2. 获取失败时重试一次\n\n'
+    '- [x] 复现超时\n- [x] 定位到连接池\n- [ ] 压测验证\n\n'
+    '| 指标 | 改前 | 改后 |\n|:--|--:|--:|\n| P99 延迟 | 3.2s | 180ms |\n| 超时率 | 4.1% | 0% |\n\n'
+    '> 注意：重试只做一次，避免雪崩。\n\n'
+    '```go\n// NewPool 创建连接池\nfunc NewPool(o Options) *Pool {\n    if o.Max <= 0 {\n        o.Max = 16\n    }\n'
+    '    return &Pool{max: o.Max, retry: o.Retry}\n}\n```\n\n'
+    '---\n\n有问题随时告诉我。';
+
+const _mdEn =
+    '## Login timeout: summary\n\n'
+    'The pool is capped at **4**, so requests *queue* at peak and hit the `3s` timeout. '
+    '~~Raising the timeout~~ only hides it; see the [database/sql docs](https://pkg.go.dev/database/sql).\n\n'
+    '### Changes\n\n'
+    '1. Raise the cap to 16\n   - read `NOMI_POOL_MAX`\n   - keep the old default working\n2. Retry once on failure\n\n'
+    '- [x] Reproduce\n- [x] Find the pool\n- [ ] Load test\n\n'
+    '| Metric | Before | After |\n|:--|--:|--:|\n| P99 latency | 3.2s | 180ms |\n| Timeouts | 4.1% | 0% |\n\n'
+    '> Retry only once to avoid a stampede.\n\n'
+    '```go\n// NewPool builds the pool\nfunc NewPool(o Options) *Pool {\n    if o.Max <= 0 {\n        o.Max = 16\n    }\n'
+    '    return &Pool{max: o.Max, retry: o.Retry}\n}\n```\n\n'
+    '---\n\nTell me if anything else breaks.';
+
+/// v3d: one session showing the Markdown the desktop renders (headings, lists, task list, table,
+/// quote, code, link, strikethrough, rule); optionally a reply still streaming an open fence,
+/// or a plan waiting for approval.
+FakeServer _mdComputer({bool en = false, bool streaming = false, bool plan = false}) {
+  final srv = fakeComputer();
+  final events = [
+    {
+      'id': 'm1',
+      'role': 'user',
+      'text': en
+          ? 'Why does login time out? Notes: https://nomi.dev/issue/42'
+          : '登录为什么会超时？记录见 https://nomi.dev/issue/42。',
+    },
+    {'id': 'm2', 'role': 'tool', 'text': 'Read  server/auth/pool.go'},
+    {'id': 'm3', 'role': 'assistant', 'text': en ? _mdEn : _mdZh},
+    if (streaming) ...[
+      {'id': 'm4', 'role': 'user', 'text': en ? 'Give me a script to run the tests locally' : '再给我一个本地跑测试的脚本'},
+      {
+        'id': 'm5',
+        'role': 'assistant',
+        'partial': true,
+        'text':
+            '${en ? 'Install, then test:' : '先装依赖，再跑测试：'}\n\n```ts\nexport const retries = 1\n```\n\n'
+            '```bash\nset -euo pipefail\nnpm ci\nnpm test -- --run # ${en ? 'once' : '只跑一次'}',
+      },
+    ],
+  ];
+  final aps = plan
+      ? [
+          {
+            'id': 'ap1',
+            'kind': 'plan',
+            'summary': '1. 修改 `server/auth/pool.go`，上限 **4 → 16**\n2. 获取失败时重试一次\n3. 运行 `go test ./server/auth/...`\n\n> 不改动数据库结构',
+          },
+        ]
+      : <Map<String, Object?>>[];
+  final status = streaming ? 'running' : (plan ? 'waitingApproval' : 'idle');
+  final title = en ? 'Fix login timeouts' : '修复登录超时';
+  srv.handlers['sessions.history'] = (p) => {
+    'session': {'id': p['sessionId'], 'title': title, 'status': status},
+    'events': events,
+    'approvals': aps,
+    'watermark': 9,
+  };
+  srv.handlers['sessions.subscribe'] = (p) => {
+    'session': {'id': p['sessionId'], 'title': title, 'status': status},
+    'approvals': aps,
+    'watermark': 9,
+  };
+  return srv;
+}
+
 FakeServer _englishComputer() {
   final srv = fakeComputer();
   int ago(int m) => DateTime.now().subtract(Duration(minutes: m)).millisecondsSinceEpoch;
@@ -412,5 +490,67 @@ void main() {
     await _tap(t, 'tab-tasks');
     await _snap(t, '05-agents-icons-en-dark', 'v3c');
     await h4.close(t);
+  }, skip: _skip);
+  // v3d (user, 11/29): session Markdown aligned with the desktop Agents conversation.
+  testWidgets('v3d: session markdown', (t) async {
+    Future<void> open() async {
+      await _tap(t, 'tab-tasks');
+      await _tap(t, 'session-c:b');
+    }
+
+    Future<void> up(double dy) async {
+      await t.drag(find.byKey(const Key('transcript')), Offset(0, dy));
+      await settle(t);
+    }
+
+    final h = await boot(t, server: _mdComputer(), boundary: _shot);
+    await open();
+    await _snap(t, '01-md-sample-bottom-zh-light', 'v3d');
+    await up(560);
+    await _snap(t, '02-md-sample-top-zh-light', 'v3d');
+    await h.close(t);
+
+    final h2 = await boot(t, server: _mdComputer(streaming: true), boundary: _shot);
+    await open();
+    await _snap(t, '03-md-streaming-open-fence-zh-light', 'v3d');
+    await h2.close(t);
+
+    final h3 = await boot(t, server: _mdComputer(plan: true), boundary: _shot);
+    await open();
+    await _snap(t, '04-md-plan-approval-zh-light', 'v3d');
+    await h3.close(t);
+
+    _dark(t);
+    final h5 = await boot(t, server: _mdComputer(), boundary: _shot);
+    await open();
+    await _snap(t, '05-md-sample-bottom-zh-dark', 'v3d');
+    await up(560);
+    await _snap(t, '06-md-sample-top-zh-dark', 'v3d');
+    await h5.close(t);
+  }, skip: _skip);
+
+  testWidgets('v3d: session markdown (English)', (t) async {
+    Future<void> open() async {
+      await _tap(t, 'tab-tasks');
+      await _tap(t, 'session-c:b');
+    }
+
+    Future<void> up(double dy) async {
+      await t.drag(find.byKey(const Key('transcript')), Offset(0, dy));
+      await settle(t);
+    }
+
+    final h4 = await boot(t, server: _mdComputer(en: true), language: 'en', boundary: _shot);
+    await open();
+    await _snap(t, '07-md-sample-bottom-en-light', 'v3d');
+    await up(560);
+    await _snap(t, '08-md-sample-top-en-light', 'v3d');
+    await h4.close(t);
+
+    _dark(t);
+    final h6 = await boot(t, server: _mdComputer(en: true, streaming: true), language: 'en', boundary: _shot);
+    await open();
+    await _snap(t, '09-md-streaming-open-fence-en-dark', 'v3d');
+    await h6.close(t);
   }, skip: _skip);
 }

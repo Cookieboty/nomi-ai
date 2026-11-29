@@ -45,6 +45,9 @@ dependencies:
   flutter_localizations:
     sdk: flutter
   flutter_svg: ^2.5.1
+  markdown: ^7.3.1
+  re_highlight: ^0.0.3
+  url_launcher: ^6.3.3
 
 dev_dependencies:
   flutter_test:

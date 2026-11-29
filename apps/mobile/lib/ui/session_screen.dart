@@ -595,7 +595,10 @@ class _MessageTileState extends State<MessageTile> {
                     ),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: Space.x4, vertical: Space.x2 + 2),
-                      child: Text([m.text, if (imgs.isNotEmpty) imgs].join('\n'), style: t.body.copyWith(height: 1.45)),
+                      child: LinkifiedText(
+                        [m.text, if (imgs.isNotEmpty) imgs].join('\n'),
+                        style: t.body.copyWith(height: 1.45),
+                      ),
                     ),
                   ),
                   if (m.pending)
@@ -612,7 +615,7 @@ class _MessageTileState extends State<MessageTile> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            MarkdownLite(text: m.text, streaming: m.partial),
+            MarkdownView(text: m.text, streaming: m.partial),
             if (imgs.isNotEmpty) ...[const SizedBox(height: Space.x2), Text(imgs, style: t.footnote)],
           ],
         );
@@ -658,6 +661,10 @@ class _ToolRowState extends State<ToolRow> {
     final t = context.type;
     final first = widget.text.split('\n').first;
     final more = widget.text.contains('\n') || first.length > 48;
+    // Like the desktop, only a subagent's (Task / Agent) result is Markdown; other output is raw.
+    final rest = widget.text.contains('\n') ? widget.text.substring(widget.text.indexOf('\n') + 1) : '';
+    final markdown =
+        rest.trim().isNotEmpty && RegExp(r'^\W*(task|agent|subagent)\b', caseSensitive: false).hasMatch(first);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -698,7 +705,16 @@ class _ToolRowState extends State<ToolRow> {
                   margin: const EdgeInsets.only(top: Space.x1, bottom: Space.x1),
                   padding: const EdgeInsets.all(Space.x3),
                   decoration: BoxDecoration(color: c.surface, borderRadius: BorderRadius.circular(Radii.sm)),
-                  child: Text(widget.text, style: t.mono.copyWith(color: c.textSecondary)),
+                  child: markdown
+                      ? Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          spacing: Space.x2,
+                          children: [
+                            Text(first, style: t.mono.copyWith(color: c.textSecondary)),
+                            MarkdownView(text: rest, style: t.callout),
+                          ],
+                        )
+                      : Text(widget.text, style: t.mono.copyWith(color: c.textSecondary)),
                 )
               : const SizedBox(width: double.infinity),
         ),
@@ -796,12 +812,20 @@ class ApprovalCard extends StatelessWidget {
                 width: double.infinity,
                 padding: const EdgeInsets.symmetric(horizontal: Space.x3, vertical: Space.x2 + 2),
                 decoration: BoxDecoration(color: c.surfaceMuted, borderRadius: BorderRadius.circular(Radii.sm)),
-                child: Text(
-                  a.summary,
-                  maxLines: 4,
-                  overflow: TextOverflow.ellipsis,
-                  style: a.isPlan ? t.callout : t.mono.copyWith(fontSize: 13.5),
-                ),
+                child: a.isPlan
+                    ? ConstrainedBox(
+                        constraints: const BoxConstraints(maxHeight: 220),
+                        child: SingleChildScrollView(
+                          key: const ValueKey('plan-markdown'),
+                          child: MarkdownView(text: a.summary, style: t.callout),
+                        ),
+                      )
+                    : Text(
+                        a.summary,
+                        maxLines: 4,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.mono.copyWith(fontSize: 13.5),
+                      ),
               ),
             ],
             if (a.isPlan || offline) ...[

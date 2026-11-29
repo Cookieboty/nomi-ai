@@ -27,8 +27,18 @@
     「还有 n 张」）；输入框带发送与停止。离线时输入框和审批卡都不可用并说明原因，只看缓存。
   - `settings_screen.dart`：电脑名、连接、证书指纹、已配对设备（标出本机）、语言（跟随系统 / 中文 / English）、
     撤销这台手机（调 `devices.revoke` 并清本地）、忘记这台电脑（只清本地）。
-  - `markdown.dart`：助手消息的轻量 Markdown（代码块带语言名与复制、标题、列表、行内代码、粗体）；
-    `widgets.dart`：品牌标、状态行、骨架、空状态、提示条、分组卡片、主按钮、会话头像。
+  - `markdown.dart` + `md/`：会话 Markdown，对齐桌面 Agents 会话（`packages/ai-chat` 的 `Markdown.tsx`）。
+    - 解析用 `markdown` 包，渲染自己写。支持 GFM 表格（横向滚动）、任务列表、删除线、http(s) / www 字面链接（去掉末尾中文标点），以及引用、分割线和嵌套列表；
+      标题降一级。
+    - 安全：不渲染原始 HTML，只有不带属性的 `<br>` 变换行。链接只放行 http / https / mailto；
+      图片只放行 https / `data:image/` / `blob:` / `chat-asset://`，失败、不支持或是本机路径时都显示占位。
+    - 代码块：语言名、复制和高亮。高亮用 `re_highlight`，语言集与桌面 lowlight common 相同（37 种），配色是暖色主题；
+      语言未知、没写语言或写 `no-highlight` 时不高亮。Mermaid 只按源码显示。
+    - 流式：按桌面 `splitMarkdownChunks` 分块，已结束的块复用同一个 widget，节流 66–320ms；
+      最后一块还在未闭合的围栏里时不高亮。
+    - 用户气泡用 `LinkifiedText`（同桌面 `UserMessageLinks`）：原文不变，只有链接可点。
+      计划审批卡和子代理（Task / Agent）的工具结果也走同一个渲染器。
+      `widgets.dart`：品牌标、状态行、骨架、空状态、提示条、分组卡片、主按钮、会话头像。
   - `strings.dart`：中英文全部文案；`theme.dart`：全部设计 token（`NomiColors` / `NomiType` 两个 ThemeExtension 与
     间距、圆角、动效、尺寸常量），浅色 / 深色，中文按平台回退字体；`prefs.dart`：只存语言，
     放在 App 数据目录，不进钥匙串。
@@ -80,8 +90,11 @@ flutter test                            # 协议、共用加密向量、客户�
 flutter build apk --debug               # build/app/outputs/flutter-apk/app-debug.apk（开发用，三套 ABI + JIT，约 210MB）
 # 试装包：只要 arm64，约 26MB；x86_64 / armeabi-v7a 的第三方 .so（ML Kit 扫码）由 build.gradle.kts 按
 # target-platform 排除。release 目前用 debug 签名（盒子上的 ~/.android/debug.keystore），没有正式密钥，不能上架。
-flutter build apk --release --target-platform android-arm64
-# 主要界面截图（真字体渲染，输出 v3- / v3b- / v3c-*.png；字体目录里要有 NotoSansSC-Regular.otf / -Bold.otf、RobotoMono.ttf）：
+# --split-debug-info 把 Dart 符号拆到仓库外（崩溃栈用 `flutter symbolize` 还原），
+# 包小约 1.2MB，正好抵掉代码高亮的语法表。
+flutter build apk --release --target-platform android-arm64 \
+  --split-debug-info=/workspace/nomi-mobile-artifacts/symbols-release-arm64
+# 主要界面截图（真字体渲染，输出 v3- / v3b- / v3c- / v3d-*.png；字体目录里要有 NotoSansSC-Regular.otf / -Bold.otf、RobotoMono.ttf）：
 NOMI_SHOT_FONTS=/workspace/toolchains/shot-fonts NOMI_SHOTS=/workspace/nomi-mobile-artifacts/screenshots \
   flutter test test/screenshots_test.dart --update-goldens
 # 真实控制服务 + 中继跑 Dart 客户端（在 apps/desktop-go 下）：
