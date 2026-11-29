@@ -569,6 +569,7 @@ var nodeBinCache *binHit
 func ResolveNodeBin() string {
 	detMu.Lock()
 	c := nodeBinCache
+	gen := binCacheGen
 	detMu.Unlock()
 	if c != nil && time.Since(c.at) < 30*time.Second && (c.bin == "" || usage.ExistsSync(c.bin)) {
 		return c.bin
@@ -582,18 +583,32 @@ func ResolveNodeBin() string {
 		bin = which("node")
 	}
 	detMu.Lock()
-	nodeBinCache = &binHit{bin, time.Now()}
+	if binCacheGen == gen {
+		nodeBinCache = &binHit{bin, time.Now()}
+	}
 	detMu.Unlock()
 	return bin
 }
 
 const missingTTL = 10 * time.Second
 
-var binCache = map[string]binHit{}
+var (
+	binCache    = map[string]binHit{}
+	binCacheGen uint64
+)
 
 func cacheBin(kind, bin string) string {
 	detMu.Lock()
 	binCache[kind] = binHit{bin, time.Now()}
+	detMu.Unlock()
+	return bin
+}
+
+func cacheBinIfGen(kind, bin string, gen uint64) string {
+	detMu.Lock()
+	if binCacheGen == gen {
+		binCache[kind] = binHit{bin, time.Now()}
+	}
 	detMu.Unlock()
 	return bin
 }
@@ -635,7 +650,10 @@ func ResolveCliBinCached(kind string) string {
 	if b, ok := PeekCliBin(kind); ok {
 		return b
 	}
-	return cacheBin(kind, ResolveCliBin(kind))
+	detMu.Lock()
+	gen := binCacheGen
+	detMu.Unlock()
+	return cacheBinIfGen(kind, ResolveCliBin(kind), gen)
 }
 
 var inflight = map[string]*util.Future[string]{}
@@ -669,6 +687,7 @@ func RefreshCliBin(kind string) string {
 func ResetCliBinCache() {
 	detMu.Lock()
 	defer detMu.Unlock()
+	binCacheGen++
 	binCache = map[string]binHit{}
 	rememberedDirs = nil
 	preferredBins = map[string]string{}
@@ -906,7 +925,10 @@ func ResolveNpmBinAsync() string {
 // ResolveCliBinAsync = resolveCliBinAsync（写缓存）。
 func ResolveCliBinAsync(kind string) string {
 	WaitForShellPath(0)
-	return cacheBin(kind, probe(kind, which))
+	detMu.Lock()
+	gen := binCacheGen
+	detMu.Unlock()
+	return cacheBinIfGen(kind, probe(kind, which), gen)
 }
 
 // ReadVersionAsync = readVersionAsync。

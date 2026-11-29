@@ -98,7 +98,11 @@ rl.on('line', (line) => {
 	t.Setenv("ANTIGRAVITY_CLI_HOME", agyCliDir)
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	cli.ResetCliBinCache()
-	t.Cleanup(cli.ResetCliBinCache)
+	cli.ClearLocalAuthCache("")
+	t.Cleanup(func() {
+		cli.ResetCliBinCache()
+		cli.ClearLocalAuthCache("")
+	})
 
 	root := filepath.Join(tmp, "harness")
 	work := filepath.Join(tmp, "docs", "nomi")
@@ -290,7 +294,11 @@ rl.on('line', (line) => {
 	t.Setenv("ANTIGRAVITY_CLI_HOME", agyCliDir)
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	cli.ResetCliBinCache()
-	t.Cleanup(cli.ResetCliBinCache)
+	cli.ClearLocalAuthCache("")
+	t.Cleanup(func() {
+		cli.ResetCliBinCache()
+		cli.ClearLocalAuthCache("")
+	})
 
 	root := filepath.Join(tmp, "harness")
 	work := filepath.Join(tmp, "docs", "nomi")
@@ -394,7 +402,11 @@ rl.on('line', (line) => {
 	t.Setenv("ANTIGRAVITY_CLI_HOME", agyCliDir)
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	cli.ResetCliBinCache()
-	t.Cleanup(cli.ResetCliBinCache)
+	cli.ClearLocalAuthCache("")
+	t.Cleanup(func() {
+		cli.ResetCliBinCache()
+		cli.ClearLocalAuthCache("")
+	})
 
 	root := filepath.Join(tmp, "harness")
 	work := filepath.Join(tmp, "docs", "nomi")
@@ -519,7 +531,11 @@ rl.on('line', (line) => {
 	t.Setenv("MOCK_AGY_RPC_LOG", rpcLog)
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	cli.ResetCliBinCache()
-	t.Cleanup(cli.ResetCliBinCache)
+	cli.ClearLocalAuthCache("")
+	t.Cleanup(func() {
+		cli.ResetCliBinCache()
+		cli.ClearLocalAuthCache("")
+	})
 
 	root := filepath.Join(tmp, "harness")
 	work := filepath.Join(tmp, "docs", "nomi")
@@ -762,7 +778,11 @@ rl.on('line', (line) => {
 	t.Setenv("ANTIGRAVITY_CLI_HOME", agyCliDir)
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	cli.ResetCliBinCache()
-	t.Cleanup(cli.ResetCliBinCache)
+	cli.ClearLocalAuthCache("")
+	t.Cleanup(func() {
+		cli.ResetCliBinCache()
+		cli.ClearLocalAuthCache("")
+	})
 
 	root := filepath.Join(tmp, "harness")
 	work := filepath.Join(tmp, "docs", "nomi")
@@ -864,7 +884,11 @@ rl.on('line', (line) => {
 	t.Setenv("ANTIGRAVITY_CLI_HOME", agyCliDir)
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	cli.ResetCliBinCache()
-	t.Cleanup(cli.ResetCliBinCache)
+	cli.ClearLocalAuthCache("")
+	t.Cleanup(func() {
+		cli.ResetCliBinCache()
+		cli.ClearLocalAuthCache("")
+	})
 
 	root := filepath.Join(tmp, "harness")
 	work := filepath.Join(tmp, "docs", "nomi")

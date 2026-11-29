@@ -57,6 +57,7 @@ type StreamJsonDriver struct {
 	turn     *streamTurn
 	sid      *string
 	exited   bool
+	exitErr  error
 }
 
 func NewStreamJsonDriver(o StreamJsonDriverOptions) *StreamJsonDriver {
@@ -106,6 +107,11 @@ func (d *StreamJsonDriver) onExit(code *int, err error) {
 		return
 	}
 	d.exited = true
+	if err != nil {
+		d.exitErr = err
+	} else {
+		d.exitErr = errors.New(strOr(d.o.Messages.Exited, "process exited"))
+	}
 	waiters := d.takeControlsLocked()
 	d.asks = map[string]bool{}
 	turn := d.turn
@@ -318,8 +324,13 @@ func (d *StreamJsonDriver) Control(request *util.Obj) *util.Future[*util.Obj] {
 		if d.controls[requestID] == w {
 			delete(d.controls, requestID)
 		}
+		exitErr := d.exitErr
 		d.mu.Unlock()
-		p.Reject(errors.New(strOr(d.o.Messages.NotWritable, "stdin not writable")))
+		if exitErr != nil {
+			p.Reject(exitErr)
+		} else {
+			p.Reject(errors.New(strOr(d.o.Messages.NotWritable, "stdin not writable")))
+		}
 		return p
 	}
 
@@ -417,8 +428,13 @@ func (d *StreamJsonDriver) Send(input TurnInput) *util.Future[TurnResult] {
 			d.turn = nil
 			turn.settled = true
 		}
+		exitErr := d.exitErr
 		d.mu.Unlock()
-		p.Reject(errors.New("stdin not writable"))
+		if exitErr != nil {
+			p.Reject(exitErr)
+		} else {
+			p.Reject(errors.New("stdin not writable"))
+		}
 	}
 	return p
 }

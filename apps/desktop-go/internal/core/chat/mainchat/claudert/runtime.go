@@ -305,6 +305,7 @@ func (r *Runtime) Recover(ctx context.Context, q cr.RecoveryRequest) cr.Recovery
 		w, err = r.prepare(ctx, sid, false)
 	}
 	if err != nil {
+		stopped := stop(ctx, w)
 		var failure, stderr string
 		if w != nil {
 			w.mu.Lock()
@@ -312,7 +313,7 @@ func (r *Runtime) Recover(ctx context.Context, q cr.RecoveryRequest) cr.Recovery
 			stderr = w.stderr
 			w.mu.Unlock()
 		}
-		if stop(ctx, w) {
+		if stopped {
 			msg := "official CLI startup/initialization failed before user input"
 			if detail := formatFailureDetail(failure, err, stderr, ""); detail != "" {
 				msg += ": " + detail

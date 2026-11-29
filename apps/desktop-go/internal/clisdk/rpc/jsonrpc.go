@@ -124,6 +124,7 @@ type Connection struct {
 	pending  map[float64]*pending
 	order    []float64 // Map 插入序
 	closed   bool
+	closeErr error
 	inbound  int
 }
 
@@ -348,7 +349,11 @@ func (c *Connection) Request(method string, params Json, opts RequestOptions) *u
 
 	c.mu.Lock()
 	if c.closed {
+		cerr := c.closeErr
 		c.mu.Unlock()
+		if cerr != nil {
+			return util.RejectedFuture[any](cerr)
+		}
 		return util.RejectedFuture[any](errors.New("ACP connection closed"))
 	}
 	c.seq++
@@ -375,7 +380,14 @@ func (c *Connection) Request(method string, params Json, opts RequestOptions) *u
 
 	if !c.write(util.NewObj("jsonrpc", "2.0", "id", id, "method", method, "params", params)) {
 		c.settle(id)
-		pr.Reject(errors.New("ACP stdin not writable"))
+		c.mu.Lock()
+		cerr := c.closeErr
+		c.mu.Unlock()
+		if cerr != nil {
+			pr.Reject(cerr)
+		} else {
+			pr.Reject(errors.New("ACP stdin not writable"))
+		}
 		return pr
 	}
 
@@ -398,6 +410,7 @@ func (c *Connection) fail(e error) {
 		return
 	}
 	c.closed = true
+	c.closeErr = e
 	var ps []*pending
 	for _, id := range append([]float64{}, c.order...) {
 		if p := c.settleLocked(id); p != nil {

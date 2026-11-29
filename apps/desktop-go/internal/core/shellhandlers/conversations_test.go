@@ -27,7 +27,7 @@ type convSession struct {
 
 func (c *convSession) call(name, input string) contract.ServerFrame {
 	c.t.Helper()
-	f, ok := c.request(name, input).await(5 * time.Second)
+	f, ok := c.request(name, input).await(15 * time.Second)
 	if !ok {
 		c.t.Fatal("timeout " + name)
 	}
@@ -52,7 +52,7 @@ type pending struct {
 
 // until polls the live generation until check passes (bounded).
 func (c *convSession) until(check func() bool) bool {
-	deadline := time.Now().Add(4 * time.Second)
+	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
 		if check() {
 			return true

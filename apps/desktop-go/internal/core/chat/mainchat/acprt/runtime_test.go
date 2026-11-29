@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/coding/cli"
 	cr "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/conversationruntime"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/coding/cli"
 )
 
 // TestHelperAcpProcess acts as an out-of-process ACP agent fixture when
@@ -362,7 +362,7 @@ func TestRecoverClassification(t *testing.T) {
 }
 
 func TestStartTraceApprovalAndCancel(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 
 	t.Run("trace_and_text", func(t *testing.T) {

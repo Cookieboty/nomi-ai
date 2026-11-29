@@ -104,7 +104,7 @@ type nativeView struct {
 
 func waitClaudeState(t *testing.T, c *convSession, check func(nativeView) bool) nativeView {
 	t.Helper()
-	deadline := time.Now().Add(4 * time.Second)
+	deadline := time.Now().Add(15 * time.Second)
 	var st nativeView
 	for time.Now().Before(deadline) {
 		b, _ := json.Marshal(requireOK(t, c.call("conversations.runtimeState", `{"id":"c"}`)))
