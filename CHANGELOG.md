@@ -5,6 +5,10 @@ All notable changes to Nomi. Generated from [changesets](.changeset/) by
 
 ## Unreleased
 
+### Features
+
+- **providers:** 新增 RouterOne 第三方供应商预设与官方标识 (`@nomi-ai/ui` patch, `@nomi-ai/i18n` patch)
+
 ### Maintenance
 
 - **release:** empty changeset after archiving 2.5.5
