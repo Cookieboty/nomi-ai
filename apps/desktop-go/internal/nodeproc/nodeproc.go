@@ -115,6 +115,8 @@ type Child struct {
 	errVal     error
 	exitFired  bool
 	closeFired bool
+	replayQ    []func()
+	replaying  bool
 
 	onStdout, onStderr []func(string)
 	onStdoutBytes      []func([]byte)
@@ -160,12 +162,35 @@ func (c *Child) OnStderr(f func(string)) {
 	c.mu.Unlock()
 }
 
+func (c *Child) queueReplayLocked(fn func()) {
+	c.replayQ = append(c.replayQ, fn)
+	if c.replaying {
+		return
+	}
+	c.replaying = true
+	go func() {
+		for {
+			c.mu.Lock()
+			if len(c.replayQ) == 0 {
+				c.replaying = false
+				c.mu.Unlock()
+				return
+			}
+			next := c.replayQ[0]
+			c.replayQ[0] = nil
+			c.replayQ = c.replayQ[1:]
+			c.mu.Unlock()
+			util.Dispatch(next)
+		}
+	}()
+}
+
 func (c *Child) OnClose(f func(code *int, signal string)) {
 	c.mu.Lock()
 	if c.closeFired {
 		code, sig := c.exitCode, c.signalCode
+		c.queueReplayLocked(func() { f(code, sig) })
 		c.mu.Unlock()
-		go util.Dispatch(func() { f(code, sig) })
 		return
 	}
 	c.onClose = append(c.onClose, f)
@@ -176,8 +201,8 @@ func (c *Child) OnExit(f func(code *int, signal string)) {
 	c.mu.Lock()
 	if c.exitFired {
 		code, sig := c.exitCode, c.signalCode
+		c.queueReplayLocked(func() { f(code, sig) })
 		c.mu.Unlock()
-		go util.Dispatch(func() { f(code, sig) })
 		return
 	}
 	c.onExit = append(c.onExit, f)
@@ -188,8 +213,8 @@ func (c *Child) OnError(f func(error)) {
 	c.mu.Lock()
 	if c.errFired && c.errVal != nil {
 		err := c.errVal
+		c.queueReplayLocked(func() { f(err) })
 		c.mu.Unlock()
-		go util.Dispatch(func() { f(err) })
 		return
 	}
 	c.onError = append(c.onError, f)
@@ -242,17 +267,21 @@ func Spawn(file string, args []string, o Options) *Child {
 		e := &SpawnError{Code: code, Errno: errno, Syscall: "spawn", Path: file}
 		runFail := func() {
 			v := errno
+			c.Stdin.End()
 			c.mu.Lock()
 			c.exitCode = &v
 			c.errVal = e
 			c.errFired = true
-			c.mu.Unlock()
-			dispatchOne(cloneFns(&c.mu, &c.onError), error(e))
-			c.Stdin.End()
-			c.mu.Lock()
 			c.closeFired = true
+			for _, fn := range c.onError {
+				errFn := fn
+				c.queueReplayLocked(func() { errFn(e) })
+			}
+			for _, fn := range c.onClose {
+				closeFn := fn
+				c.queueReplayLocked(func() { closeFn(&v, "") })
+			}
 			c.mu.Unlock()
-			dispatchExit(cloneFns(&c.mu, &c.onClose), &v, "")
 		}
 		if o.Setup != nil {
 			o.Setup(c)
