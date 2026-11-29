@@ -244,15 +244,21 @@ function buildMinimalSplit(
     }
   } else {
     const hasActiveStep =
-      Boolean(opts.thinking) ||
-      segments.some(
-        (seg) =>
-          seg.type === 'activity' &&
-          seg.items.some(
-            (it) =>
-              !isPassthroughItem(it, opts.includeInterjectInPassthrough) && isRunningStepItem(it),
-          ),
-      );
+      opts.thinking === true ||
+      segments.some((seg, segIdx) => {
+        if (seg.type !== 'activity') return false;
+        const hasTextAfter = segments
+          .slice(segIdx + 1)
+          .some((later) => later.type === 'text' && later.text.trim().length > 0);
+        return seg.items.some((it) => {
+          if (isPassthroughItem(it, opts.includeInterjectInPassthrough)) return false;
+          if (it.type === 'thinking') {
+            if (opts.thinking === false || hasTextAfter) return false;
+            return Boolean(it.running);
+          }
+          return isRunningStepItem(it);
+        });
+      });
     if (!hasActiveStep) {
       let lastStepSegIdx = -1;
       for (let i = segments.length - 1; i >= 0; i--) {

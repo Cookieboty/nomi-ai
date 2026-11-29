@@ -28,7 +28,8 @@ func (o *observedRuntime) Start(ctx context.Context, request cr.RuntimeRequest, 
 		err := accept(e)
 		if err == nil {
 			if e.Kind == cr.EventStream || e.Kind == cr.EventTrace || e.Kind == cr.EventContext || e.Kind == cr.EventMeta {
-				o.scheduleStream(e.Kind != cr.EventStream)
+				immediate := e.Kind != cr.EventStream && !(e.Kind == cr.EventTrace && e.Trace != nil && e.Trace.Kind == "thinking")
+				o.scheduleStream(immediate)
 				return nil
 			}
 			if e.Kind == cr.EventCompleted && o.onCompleted != nil {

@@ -29,6 +29,10 @@ type activeAttempt struct {
 	streamThinking    string
 	thinkingStartedAt int64
 	thinkingActive    bool
+	model             string
+	effort            string
+	responseModel     string
+	usage             *TurnUsage
 	approvals         map[string]bool
 	approvalDetails   map[string]ApprovalInfo
 	trace             []TraceEntry
@@ -160,10 +164,10 @@ func (c *Session) SyncPermissionMode(mode string) {
 func (c *Session) SyncModel(model, effort string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if model != "" {
+	if model != "" && utf8OK(model) {
 		c.liveModel = model
 	}
-	if effort != "" {
+	if effort != "" && utf8OK(effort) {
 		c.liveEffort = effort
 	}
 }
@@ -239,11 +243,13 @@ func (c *Session) State() SessionState {
 	}
 	if a := c.active; a != nil {
 		s.Phase, s.Token, s.Recovery, s.Partial, s.Detail = a.phase, a.token, a.recovery, a.text, a.detail
-		if a.phase == PhaseRunning {
+		if a.phase == PhaseRunning || a.phase == PhaseCanceling {
 			if s.Partial == "" && a.streamText != "" {
 				s.Partial = a.streamText
 			}
 			s.Thinking = a.streamThinking
+		}
+		if a.phase == PhaseRunning {
 			s.ThinkingActive = a.thinkingActive
 			if a.ctxTokens != nil {
 				s.ContextTokens = cloneInt64Ptr(a.ctxTokens)

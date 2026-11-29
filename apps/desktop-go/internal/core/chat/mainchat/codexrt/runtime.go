@@ -41,9 +41,15 @@ type turn struct {
 	streamMu               sync.Mutex
 	pendingText            string
 	pendingThinking        string
+	pendingThinkTrace      *cr.TraceEntry
 	thinkingActive         bool
 	streamDirty            bool
 	streamWake             chan struct{}
+	thinkSeq               int
+	thinkID                string
+	thinkText              string
+	thinkStart             int64
+	thinkTextAt            int
 	model                  string
 	responseModel          string
 	usage                  *cr.TurnUsage
@@ -52,7 +58,19 @@ type turn struct {
 	costUsd                *float64
 }
 
-func (t *turn) pushStream(textDelta, thinkingDelta string, thinking bool) {
+func cloneTraceEntry(tr *cr.TraceEntry) *cr.TraceEntry {
+	if tr == nil {
+		return nil
+	}
+	cp := *tr
+	if tr.TextAt != nil {
+		v := *tr.TextAt
+		cp.TextAt = &v
+	}
+	return &cp
+}
+
+func (t *turn) pushStream(textDelta, thinkingDelta string, thinking bool, thinkTrace ...*cr.TraceEntry) {
 	if t == nil {
 		return
 	}
@@ -63,6 +81,9 @@ func (t *turn) pushStream(textDelta, thinkingDelta string, thinking bool) {
 	if thinkingDelta != "" {
 		t.pendingThinking += thinkingDelta
 	}
+	if len(thinkTrace) > 0 && thinkTrace[0] != nil {
+		t.pendingThinkTrace = cloneTraceEntry(thinkTrace[0])
+	}
 	t.thinkingActive = thinking
 	t.streamDirty = true
 	t.streamMu.Unlock()
@@ -72,12 +93,19 @@ func (t *turn) pushStream(textDelta, thinkingDelta string, thinking bool) {
 	}
 }
 
-func (t *turn) clearThinking() {
+func (t *turn) clearThinking(finalTrace ...*cr.TraceEntry) {
 	if t == nil {
 		return
 	}
 	t.streamMu.Lock()
 	wake := false
+	if len(finalTrace) > 0 && finalTrace[0] != nil {
+		t.pendingThinkTrace = cloneTraceEntry(finalTrace[0])
+		t.streamDirty = true
+		wake = true
+	} else if t.pendingThinkTrace != nil {
+		t.pendingThinkTrace = nil
+	}
 	if t.thinkingActive {
 		t.thinkingActive = false
 		t.streamDirty = true
@@ -92,23 +120,25 @@ func (t *turn) clearThinking() {
 	}
 }
 
-func (t *turn) drainStream() (text, thinking string, thinkingActive, ok bool) {
+func (t *turn) drainStream() (text, thinking string, thinkingActive bool, thinkTrace *cr.TraceEntry, ok bool) {
 	if t == nil {
-		return "", "", false, false
+		return "", "", false, nil, false
 	}
 	t.streamMu.Lock()
 	if !t.streamDirty {
 		t.streamMu.Unlock()
-		return "", "", false, false
+		return "", "", false, nil, false
 	}
 	text = t.pendingText
 	thinking = t.pendingThinking
+	thinkTrace = cloneTraceEntry(t.pendingThinkTrace)
 	t.pendingText = ""
 	t.pendingThinking = ""
+	t.pendingThinkTrace = nil
 	thinkingActive = t.thinkingActive
 	t.streamDirty = false
 	t.streamMu.Unlock()
-	return text, thinking, thinkingActive, true
+	return text, thinking, thinkingActive, thinkTrace, true
 }
 
 func (r *Runtime) SetTitleHandler(fn func(string)) {
@@ -552,7 +582,7 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 					return
 				}
 			case <-t.streamWake:
-				if stText, stThink, thActive, ok := t.drainStream(); ok {
+				if stText, stThink, thActive, thTrace, ok := t.drainStream(); ok {
 					se := event(t, cr.EventStream)
 					se.Text = stText
 					se.Thinking = stThink
@@ -561,9 +591,17 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 						w.fail("product rejected native stream event")
 						return
 					}
+					if thTrace != nil {
+						te := event(t, cr.EventTrace)
+						te.Trace = thTrace
+						if accept(te) != nil {
+							w.fail("product rejected native trace event")
+							return
+						}
+					}
 				}
 			case <-p.Done():
-				if stText, stThink, thActive, ok := t.drainStream(); ok {
+				if stText, stThink, thActive, thTrace, ok := t.drainStream(); ok {
 					se := event(t, cr.EventStream)
 					se.Text = stText
 					se.Thinking = stThink
@@ -571,6 +609,14 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 					if accept(se) != nil {
 						w.fail("product rejected native stream event")
 						return
+					}
+					if thTrace != nil {
+						te := event(t, cr.EventTrace)
+						te.Trace = thTrace
+						if accept(te) != nil {
+							w.fail("product rejected native trace event")
+							return
+						}
 					}
 				}
 				for {

@@ -198,6 +198,55 @@ describe('splitMinimalTurn', () => {
       ],
     });
   });
+
+  it('多轮思考→旁白→工具完成后等待下一轮步骤期间，历史旁白留在折叠区且不反复闪现', () => {
+    const segsBetweenSteps: BodySegment[] = [
+      { type: 'text', text: '我先查一下课程结构。' },
+      {
+        type: 'activity',
+        items: [
+          think('th1', { startedAt: 1000, endedAt: 1500 }),
+          { type: 'call', call: call('c1', 'fs_list_dir', { startedAt: 1500, endedAt: 2000 }) },
+        ],
+      },
+      { type: 'text', text: '每篇都有 slides 和 demo，继续扫清单。' },
+      {
+        type: 'activity',
+        items: [
+          think('th2', { startedAt: 2100, endedAt: 2500 }),
+          { type: 'call', call: call('c2', 'fs_read_text', { startedAt: 2500, endedAt: 3000 }) },
+        ],
+      },
+    ];
+    const betweenSteps = splitMinimalTurn(segsBetweenSteps, { live: true, thinking: false });
+    expect(betweenSteps.summaryText).toBeNull();
+    expect(betweenSteps.collapsed).toHaveLength(4);
+    expect(betweenSteps.collapsed[0]).toEqual({ type: 'text', text: '我先查一下课程结构。' });
+    expect(betweenSteps.collapsed[2]).toEqual({
+      type: 'text',
+      text: '每篇都有 slides 和 demo，继续扫清单。',
+    });
+  });
+
+  it('思考结束后（thinking: false 或思考后已有新正文），即使末尾 thinking.running 为 true 也实时外显流式正文', () => {
+    const segsWithFinishedThought: BodySegment[] = [
+      { type: 'text', text: '先扫一下目录。' },
+      {
+        type: 'activity',
+        items: [
+          { type: 'call', call: call('c1', 'fs_list_dir', { startedAt: 1000, endedAt: 1500 }) },
+          think('th-end', { running: true, startedAt: 1600 }),
+        ],
+      },
+      { type: 'text', text: '这是流式输出的最终总结。' },
+    ];
+    const splitFalse = splitMinimalTurn(segsWithFinishedThought, { live: true, thinking: false });
+    expect(splitFalse.summaryText).toBe('这是流式输出的最终总结。');
+    expect(splitFalse.collapsed).toHaveLength(2);
+
+    const splitUndefinedWithTextAfter = splitMinimalTurn(segsWithFinishedThought, { live: true });
+    expect(splitUndefinedWithTextAfter.summaryText).toBe('这是流式输出的最终总结。');
+  });
 });
 
 describe('formatWorkedDuration', () => {

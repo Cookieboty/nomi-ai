@@ -215,6 +215,7 @@ export async function sendManagedConversation(
   let events: ManagedRuntimeState[] = [];
   let revision = 0;
   let baseMessages: ChatMessage[] | null = null;
+  let baseMessagesPromise: Promise<ChatMessage[]> | null = null;
   let draftStartedAt = 0;
   let settled = false;
   let terminalSeen = false;
@@ -285,22 +286,39 @@ export async function sendManagedConversation(
       armIdleProbe();
     }
     const own = ++revision;
+    const isStreamingPhase = state.phase === 'running' || state.phase === 'canceling';
     let messages: ChatMessage[];
-    if (state.phase === 'running' && baseMessages !== null) {
+    if (isStreamingPhase && baseMessages !== null) {
       messages = baseMessages;
+    } else if (isStreamingPhase) {
+      if (!baseMessagesPromise) {
+        baseMessagesPromise = api.conversations.messages({ id }).then(
+          (res) => {
+            const fetched = res.messages as unknown as ChatMessage[];
+            if (baseMessagesPromise !== null) {
+              baseMessages = fetched;
+              baseMessagesPromise = null;
+            }
+            return fetched;
+          },
+          (err) => {
+            baseMessagesPromise = null;
+            throw err;
+          },
+        );
+      }
+      messages = await baseMessagesPromise;
+      if (own !== revision || settled) return;
     } else {
+      baseMessages = null;
+      baseMessagesPromise = null;
       const result = await api.conversations.messages({ id });
       if (own !== revision || settled) return;
       messages = result.messages as unknown as ChatMessage[];
-      if (state.phase === 'running') {
-        baseMessages = messages;
-      } else {
-        baseMessages = null;
-      }
     }
     const draftTrace = buildDraftTrace(state);
     const hasDraft =
-      state.phase === 'running' &&
+      isStreamingPhase &&
       Boolean(state.partial || state.thinking || state.thinkingActive || draftTrace?.length);
     if (hasDraft && !draftStartedAt) {
       draftStartedAt = Date.now();
@@ -319,7 +337,7 @@ export async function sendManagedConversation(
                 ? { modelId: state.model }
                 : {}),
               ...(draftTrace?.length ? { trace: draftTrace } : {}),
-              ...(state.thinkingActive ? { thinking: true } : {}),
+              thinking: Boolean(state.thinkingActive),
             },
           ]
         : messages,

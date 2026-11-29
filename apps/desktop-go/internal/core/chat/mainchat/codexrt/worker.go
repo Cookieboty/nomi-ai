@@ -3,6 +3,7 @@ package codexrt
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"math"
 	"os"
 	"strings"
@@ -460,6 +461,39 @@ func (w *worker) parsed(ev *util.Obj) {
 	}
 }
 
+func (w *worker) clearTurnThinkingLocked(t *turn, flushToEvents bool) string {
+	if t == nil {
+		return ""
+	}
+	var finalTrace *cr.TraceEntry
+	if t.thinkID != "" && t.thinkText != "" {
+		textAt := t.thinkTextAt
+		finalTrace = &cr.TraceEntry{
+			ID:      t.thinkID,
+			Kind:    "thinking",
+			Detail:  t.thinkText,
+			At:      t.thinkStart,
+			EndedAt: time.Now().UnixMilli(),
+			TextAt:  &textAt,
+		}
+	}
+	t.thinkID = ""
+	t.thinkText = ""
+	t.thinkStart = 0
+	t.thinkTextAt = 0
+	if flushToEvents {
+		t.clearThinking()
+		if finalTrace != nil {
+			te := event(t, cr.EventTrace)
+			te.Trace = finalTrace
+			return w.queueLocked(te)
+		}
+		return ""
+	}
+	t.clearThinking(finalTrace)
+	return ""
+}
+
 func (w *worker) parsedLocked(ev *util.Obj) (title string, onTitle func(string), failDetail string) {
 	if ev == nil || w.failure != "" {
 		return "", nil, ""
@@ -503,7 +537,9 @@ func (w *worker) parsedLocked(ev *util.Obj) (title string, onTitle func(string),
 			t.unsupported = true
 			return "", nil, "unsupported native approval/tool; never auto-approved"
 		}
-		t.clearThinking()
+		if fd := w.clearTurnThinkingLocked(t, true); fd != "" {
+			return "", nil, fd
+		}
 		id := util.Str(ev.Get("id"))
 		if id == "" {
 			id = util.Str(ev.Get("detail"))
@@ -516,6 +552,7 @@ func (w *worker) parsedLocked(ev *util.Obj) (title string, onTitle func(string),
 			if detail == "" {
 				detail = util.Str(ev.Get("detail"))
 			}
+			textAt := util.UTF16Len(t.text)
 			te := event(t, cr.EventTrace)
 			te.Trace = &cr.TraceEntry{
 				ID:      id,
@@ -526,11 +563,12 @@ func (w *worker) parsedLocked(ev *util.Obj) (title string, onTitle func(string),
 				Output:  util.Str(ev.Get("output")),
 				Status:  util.Str(ev.Get("status")),
 				At:      time.Now().UnixMilli(),
+				TextAt:  &textAt,
 			}
 			return "", nil, w.queueLocked(te)
 		}
 	case "done":
-		t.clearThinking()
+		_ = w.clearTurnThinkingLocked(t, false)
 		t.terminal = true
 		if t.text == "" {
 			t.text = util.Str(ev.Get("text"))
@@ -557,11 +595,33 @@ func (w *worker) parsedLocked(ev *util.Obj) (title string, onTitle func(string),
 			return "", nil, "native assistant output exceeds limit"
 		}
 		if len(t.text) > prevLen {
+			_ = w.clearTurnThinkingLocked(t, false)
 			t.pushStream(t.text[prevLen:], "", false)
 		}
 	case "thinking":
 		if th := util.Str(ev.Get("text")); th != "" {
-			t.pushStream("", th, true)
+			now := time.Now().UnixMilli()
+			if t.thinkID == "" {
+				t.thinkSeq++
+				t.thinkID = fmt.Sprintf("th-%d", t.thinkSeq)
+				t.thinkStart = now
+				t.thinkTextAt = util.UTF16Len(t.text)
+				t.thinkText = th
+			} else {
+				t.thinkText += th
+			}
+			if clisdk.Len(t.thinkText) > 20_000 {
+				t.thinkText = clisdk.Slice0(t.thinkText, 20_000)
+			}
+			textAt := t.thinkTextAt
+			t.pushStream("", th, true, &cr.TraceEntry{
+				ID:      t.thinkID,
+				Kind:    "thinking",
+				Detail:  t.thinkText,
+				At:      t.thinkStart,
+				EndedAt: now,
+				TextAt:  &textAt,
+			})
 		}
 	case "context":
 		if f, ok := asNonNegFloat(ev.Get("tokens")); ok {

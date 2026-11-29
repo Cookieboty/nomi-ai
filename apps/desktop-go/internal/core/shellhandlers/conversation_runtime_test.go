@@ -1200,3 +1200,99 @@ func TestRuntimeSendBudgetOverflowReturnsRequestTooLargeCode(t *testing.T) {
 		t.Fatalf("expected RUNTIME_REQUEST_TOO_LARGE error code, got %+v", resp)
 	}
 }
+
+func TestManagedIPCRuntimeCancelPersistsPartialStreamingMessageInConversationsMessages(t *testing.T) {
+	dir := t.TempDir()
+	_, r, c := fixtureIngress(t, dir)
+	f := &ingressFake{name: "claude", hold: true}
+	r.Register("claude", f.target)
+	seedIngress(t, c)
+	requireOK(t, c.call("conversations.runtimeAdopt", `{"id":"c","backend":"claude","confirm":true}`))
+	requireOK(t, sendIngress(t, c, "partial-turn"))
+
+	req := f.call(0)
+	f.mu.Lock()
+	emit := f.emits[0]
+	f.mu.Unlock()
+	if err := emit(cr.Event{Token: req.Token, NativeSessionID: req.NativeSessionID, Kind: cr.EventStream, Text: "Already generated reply paragraph", Thinking: "reasoning snippet", ThinkingActive: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := emit(cr.Event{Token: req.Token, NativeSessionID: req.NativeSessionID, Kind: cr.EventTrace, Trace: &cr.TraceEntry{ID: "tr-1", Kind: "tool", Tool: "fs_read_text", Status: "completed", Output: "ok", At: 10}}); err != nil {
+		t.Fatal(err)
+	}
+
+	stBytes, _ := json.Marshal(requireOK(t, c.call("conversations.runtimeState", `{"id":"c"}`)))
+	var st struct {
+		Phase   string `json:"phase"`
+		Partial string `json:"partial"`
+	}
+	_ = json.Unmarshal(stBytes, &st)
+	if st.Phase != "running" || st.Partial != "Already generated reply paragraph" {
+		t.Fatalf("unexpected running state before cancel: %s", string(stBytes))
+	}
+
+	requireOK(t, c.call("conversations.runtimeCancel", `{"id":"c"}`))
+
+	msgBytes, _ := json.Marshal(requireOK(t, c.call("conversations.messages", `{"id":"c"}`)))
+	var msgResp struct {
+		Messages []struct {
+			Role    string `json:"role"`
+			Content string `json:"content"`
+			Stopped bool   `json:"stopped"`
+			Trace   []any  `json:"trace"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(msgBytes, &msgResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(msgResp.Messages) != 3 {
+		t.Fatalf("expected 3 messages (seed + user + stopped assistant), got %d: %s", len(msgResp.Messages), string(msgBytes))
+	}
+	last := msgResp.Messages[2]
+	if last.Role != "assistant" || !last.Stopped || last.Content != "Already generated reply paragraph" || len(last.Trace) != 2 {
+		t.Fatalf("unexpected canceled assistant message projection: %+v", last)
+	}
+}
+
+func TestManagedIPCRuntimeCancelZeroOutputProjectsStoppedAssistant(t *testing.T) {
+	dir := t.TempDir()
+	_, r, c := fixtureIngress(t, dir)
+	f := &ingressFake{name: "claude", hold: true}
+	r.Register("claude", f.target)
+	seedIngress(t, c)
+	requireOK(t, c.call("conversations.runtimeAdopt", `{"id":"c","backend":"claude","confirm":true}`))
+	requireOK(t, sendIngress(t, c, "zero-output-turn"))
+
+	// 在 AI 尚无任何流式输出时立即取消
+	requireOK(t, c.call("conversations.runtimeCancel", `{"id":"c"}`))
+
+	msgBytes, _ := json.Marshal(requireOK(t, c.call("conversations.messages", `{"id":"c"}`)))
+	var msgResp struct {
+		Messages []struct {
+			ID      string `json:"id"`
+			Role    string `json:"role"`
+			Content string `json:"content"`
+			Stopped bool   `json:"stopped"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(msgBytes, &msgResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(msgResp.Messages) != 3 {
+		t.Fatalf("expected 3 messages (seed + user + stopped assistant), got %d: %s", len(msgResp.Messages), string(msgBytes))
+	}
+	last := msgResp.Messages[2]
+	if last.Role != "assistant" || !last.Stopped || last.Content != "" || !strings.HasPrefix(last.ID, "reply_") {
+		t.Fatalf("unexpected zero-output canceled assistant projection: %+v", last)
+	}
+
+	// Rewind 被取消的 user 消息后，合成的 stopped assistant 投影一同消失
+	requireOK(t, c.call("conversations.runtimeRewind", `{"id":"c","messageId":"zero-output-turn"}`))
+	afterBytes, _ := json.Marshal(requireOK(t, c.call("conversations.messages", `{"id":"c"}`)))
+	if err := json.Unmarshal(afterBytes, &msgResp); err != nil {
+		t.Fatal(err)
+	}
+	if len(msgResp.Messages) != 1 || msgResp.Messages[0].ID != "seed" {
+		t.Fatalf("expected only seed message after rewind, got %s", string(afterBytes))
+	}
+}

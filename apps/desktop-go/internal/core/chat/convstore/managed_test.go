@@ -541,3 +541,112 @@ func TestManagedProjectionPreservesToolTitleEndedAtAndSegmentedThinking(t *testi
 		t.Fatalf("second thinking = %v", t2)
 	}
 }
+
+func TestManagedProjectionIncludesStoppedPartialAssistantMessage(t *testing.T) {
+	_, s, _, c, f := diskFixture(t)
+	startDisk(t, c)
+	r := f.call(t, 0)
+
+	ev := diskEvent(r, cr.EventStream)
+	ev.Text = "partial output before stop"
+	ev.Thinking = "early thought"
+	ev.ThinkingActive = true
+	if err := c.AcceptRuntimeEvent(ev); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Cancel(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	msgs, err := s.Messages("c", 0)
+	if err != nil || len(msgs) != 3 {
+		t.Fatalf("Messages = %d %v", len(msgs), err)
+	}
+	var last map[string]any
+	if err := json.Unmarshal(msgs[len(msgs)-1], &last); err != nil {
+		t.Fatal(err)
+	}
+	if last["role"] != "assistant" || last["content"] != "partial output before stop" || last["stopped"] != true {
+		t.Fatalf("projected stopped message = %v", last)
+	}
+	tr, _ := last["trace"].([]any)
+	if len(tr) != 1 {
+		t.Fatalf("projected trace len = %d, want 1 (%v)", len(tr), tr)
+	}
+}
+
+func TestManagedProjectionSynthesizesStoppedReplyForZeroOutputCancel(t *testing.T) {
+	dir, s, lease, c, _ := diskFixture(t)
+	startDisk(t, c)
+	if _, err := c.Cancel(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	// 底层 ledger 不写空助手条目，保证状态机与重试语义不变
+	if got := c.Messages(); len(got) != 2 {
+		t.Fatalf("raw ledger len = %d, want 2 (%+v)", len(got), got)
+	}
+
+	msgs, err := s.Messages("c", 0)
+	if err != nil || len(msgs) != 3 {
+		t.Fatalf("projected Messages = %d %v", len(msgs), err)
+	}
+	var last map[string]any
+	if err := json.Unmarshal(msgs[2], &last); err != nil {
+		t.Fatal(err)
+	}
+	if last["role"] != "assistant" || last["content"] != "" || last["stopped"] != true {
+		t.Fatalf("synthesized stopped message = %v", last)
+	}
+	replyID, _ := last["id"].(string)
+	if len(replyID) == 0 || replyID[:6] != "reply_" {
+		t.Fatalf("synthesized id = %q, want reply_*", replyID)
+	}
+
+	// limit=1 仅返回这一条合成的 stopped 助手消息
+	limited, err := s.Messages("c", 1)
+	if err != nil || len(limited) != 1 {
+		t.Fatalf("Messages(limit=1) = %d %v", len(limited), err)
+	}
+	var only map[string]any
+	if err := json.Unmarshal(limited[0], &only); err != nil {
+		t.Fatal(err)
+	}
+	if only["id"] != replyID || only["stopped"] != true {
+		t.Fatalf("Messages(limit=1)[0] = %v", only)
+	}
+
+	// 关闭 lease 并重开 Store 后依然保留该投影
+	if err := lease.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened := New(dir)
+	afterRestart, err := reopened.Messages("c", 0)
+	if err != nil || len(afterRestart) != 3 {
+		t.Fatalf("Messages after restart = %d %v", len(afterRestart), err)
+	}
+	var restartedLast map[string]any
+	if err := json.Unmarshal(afterRestart[2], &restartedLast); err != nil {
+		t.Fatal(err)
+	}
+	if restartedLast["id"] != replyID || restartedLast["stopped"] != true {
+		t.Fatalf("restarted last message = %v", restartedLast)
+	}
+
+	// Rewind 该取消的用户消息后，合成投影自动清除
+	lease2, err := reopened.OpenManaged("c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease2.Close()
+	c2, err := lease2.Session()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c2.Rewind("new", nil); err != nil {
+		t.Fatal(err)
+	}
+	afterRewind, err := reopened.Messages("c", 0)
+	if err != nil || len(afterRewind) != 1 {
+		t.Fatalf("Messages after rewind = %d %v", len(afterRewind), err)
+	}
+}

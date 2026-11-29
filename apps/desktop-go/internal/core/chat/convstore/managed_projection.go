@@ -22,10 +22,26 @@ func projectManaged(d ManagedDocument, limit int) ([]json.RawMessage, error) {
 		}
 	}
 	sort.Slice(indexes, func(i, j int) bool { return d.State.History[indexes[i]].Order < d.State.History[indexes[j]].Order })
-	if limit > 0 && len(indexes) > limit {
-		indexes = indexes[len(indexes)-limit:]
+	canceledTail, err := projectCanceledTail(d, latest, indexes)
+	if err != nil {
+		return nil, err
 	}
-	out := make([]json.RawMessage, 0, len(indexes))
+	if limit > 0 {
+		keep := limit
+		if len(canceledTail) > 0 {
+			keep--
+		}
+		if keep <= 0 {
+			indexes = nil
+		} else if len(indexes) > keep {
+			indexes = indexes[len(indexes)-keep:]
+		}
+	}
+	outCap := len(indexes)
+	if len(canceledTail) > 0 {
+		outCap++
+	}
+	out := make([]json.RawMessage, 0, outCap)
 	for _, i := range indexes {
 		e := d.State.History[i]
 		obj := map[string]json.RawMessage{}
@@ -71,6 +87,11 @@ func projectManaged(d ManagedDocument, limit int) ([]json.RawMessage, error) {
 					obj["trace"], _ = json.Marshal(trace)
 				}
 			}
+			if e.Stopped {
+				if _, has := obj["stopped"]; !has {
+					obj["stopped"], _ = json.Marshal(true)
+				}
+			}
 		}
 		b, err := json.Marshal(obj)
 		if err != nil {
@@ -78,7 +99,40 @@ func projectManaged(d ManagedDocument, limit int) ([]json.RawMessage, error) {
 		}
 		out = append(out, b)
 	}
+	if len(canceledTail) > 0 {
+		out = append(out, canceledTail)
+	}
 	return out, nil
+}
+
+func projectCanceledTail(d ManagedDocument, latest map[string]int, indexes []int) (json.RawMessage, error) {
+	a := d.State.Active
+	if a == nil || a.Phase != cr.PhaseCanceled || a.Request.MessageID == "" || a.ReplyID == "" || len(indexes) == 0 {
+		return nil, nil
+	}
+	if _, hasReply := latest[a.ReplyID]; hasReply {
+		return nil, nil
+	}
+	lastEntry := d.State.History[indexes[len(indexes)-1]]
+	if lastEntry.Role != "user" || lastEntry.ID != a.Request.MessageID {
+		return nil, nil
+	}
+	obj := map[string]any{
+		"id":      a.ReplyID,
+		"role":    "assistant",
+		"content": "",
+		"stopped": true,
+	}
+	if lastEntry.Timestamp != 0 {
+		obj["timestamp"] = lastEntry.Timestamp
+	}
+	if backend := d.State.Selected.Identity.DriverID; backend != "" {
+		obj["runtimeBackend"] = backend
+	}
+	if model := d.State.Selected.Env.Model; model != "" && model != "cli-default" && model != "chat-route" {
+		obj["modelId"] = model
+	}
+	return json.Marshal(obj)
 }
 
 func projectTrace(entries []cr.TraceEntry) []map[string]any {

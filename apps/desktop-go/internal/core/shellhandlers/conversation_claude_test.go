@@ -304,10 +304,17 @@ func TestClaudeOfficialSubprocessCancelDropsBufferedLateText(t *testing.T) {
 	}
 	requireOK(t, c.call("conversations.runtimeCancel", `{"id":"c"}`))
 	awaitClaude(t, c, cr.PhaseCanceled)
+	atCancel, err := s.ReadManaged("c")
+	if err != nil || len(atCancel.State.Completed) != 0 || len(atCancel.State.Receipts) != 0 {
+		t.Fatalf("cancel modified completion or receipts: %+v %v", atCancel.State, err)
+	}
+	if len(atCancel.State.History) != 2 && (len(atCancel.State.History) != 3 || atCancel.State.History[2].Role != "assistant" || !atCancel.State.History[2].Stopped) {
+		t.Fatalf("unexpected history at cancel: %+v", atCancel.State.History)
+	}
 	time.Sleep(20 * time.Millisecond)
 	after, err := s.ReadManaged("c")
-	if err != nil || len(after.State.History) != 2 || len(after.State.Completed) != 0 || len(after.State.Receipts) != 0 {
-		t.Fatalf("late native bytes mutated authority: %+v %v", after.State, err)
+	if err != nil || after.Checksum != atCancel.Checksum || len(after.State.History) != len(atCancel.State.History) || len(after.State.Completed) != 0 || len(after.State.Receipts) != 0 {
+		t.Fatalf("late native bytes mutated authority: atCancel=%+v after=%+v err=%v", atCancel.State, after.State, err)
 	}
 	if c.call("conversations.runtimeApprove", `{"id":"c","approvalId":"permit","allow":true}`).T != "err" {
 		t.Fatal("canceled generation could approve")

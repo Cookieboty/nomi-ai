@@ -494,6 +494,222 @@ func TestManagedAgentToolArgsAndUTF8Truncation(t *testing.T) {
 	}
 }
 
+func TestManagedAgentTargetCancelWithSessionPreservesPartialOutputAndTrace(t *testing.T) {
+	prov := &agentStubProvider{}
+	emitted := make(chan struct{})
+	prov.onRun = func(ctx context.Context, _ *blm.ChatRequest, emit func(blm.ChatChunk)) error {
+		toolName := "fs_read_text"
+		callID := "call-1"
+		args := `{"path":"a.md"}`
+		out := "course content"
+		emit(blm.ChatChunk{Type: "reasoning", Content: "checking course"})
+		emit(blm.ChatChunk{Type: "tool_call.delta", ID: &callID, Name: &toolName, ArgumentsJSON: &args})
+		emit(blm.ChatChunk{Type: "tool_call.result", ID: &callID, Name: &toolName, Output: &out})
+		emit(blm.ChatChunk{Type: "delta", Content: "First point of analysis"})
+		close(emitted)
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	toolReg := tools.NewInMemory()
+	toolReg.Register(tools.Definition{Name: "fs_read_text"})
+	h := New(Options{
+		Chat: facade.NewChat(facade.Deps{
+			LLM:   func() facade.Registry { return stubLLMRegistry{prov} },
+			Tools: func() tools.Registry { return toolReg },
+		}),
+	})
+	target, err := h.ManagedAgentTarget("c-cancel-partial")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, err := cr.NewSession("c-cancel-partial", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sess.Select(target); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sess.Start(context.Background(), cr.Request{MessageID: "u1", TurnID: "t1", Text: "analyze"}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-emitted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for streamed chunks")
+	}
+	res, err := sess.Cancel(context.Background())
+	if err != nil || res.Kind != cr.CancelStopped {
+		t.Fatalf("Cancel = (%+v, %v)", res, err)
+	}
+	msgs := sess.Messages()
+	if len(msgs) != 2 {
+		t.Fatalf("expected user + stopped assistant, got %+v", msgs)
+	}
+	reply := msgs[1]
+	if reply.Role != "assistant" || !reply.Stopped || reply.Text != "First point of analysis" {
+		t.Fatalf("unexpected stopped assistant reply: %+v", reply)
+	}
+	if len(reply.Trace) != 2 || reply.Trace[0].Kind != "thinking" || reply.Trace[1].Tool != "fs_read_text" {
+		t.Fatalf("unexpected stopped assistant trace: %+v", reply.Trace)
+	}
+	if reply.Trace[0].TextAt == nil || *reply.Trace[0].TextAt != 0 || reply.Trace[1].TextAt == nil || *reply.Trace[1].TextAt != 0 {
+		t.Fatalf("expected zero TextAt on initial thinking/tool traces, got %+v", reply.Trace)
+	}
+}
+
+type countingCommitter struct {
+	mu    sync.Mutex
+	calls int
+}
+
+func (c *countingCommitter) Commit(cr.Checkpoint) error {
+	c.mu.Lock()
+	c.calls++
+	c.mu.Unlock()
+	return nil
+}
+
+func (c *countingCommitter) count() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.calls
+}
+
+func TestManagedAgentStreamDoesNotPersistPerChunkAndRecordsUTF16TextAt(t *testing.T) {
+	prov := &agentStubProvider{}
+	midStreamChecked := make(chan struct{})
+	proceedStep2 := make(chan struct{})
+
+	prov.onRun = func(_ context.Context, _ *blm.ChatRequest, emit func(blm.ChatChunk)) error {
+		tc1, tool1 := "tc-1", "fs_read_text"
+		tc2, tool2 := "tc-2", "fs_list_dir"
+		out1, out2 := "ok-1", "ok-2"
+		args := `{}`
+
+		// 第 1 轮：思考 → 40 个 delta chunk 旁白（含 emoji）→ 工具 1
+		emit(blm.ChatChunk{Type: "reasoning", Phase: "start"})
+		emit(blm.ChatChunk{Type: "reasoning", Content: "分析🚀第1步"})
+		emit(blm.ChatChunk{Type: "reasoning", Phase: "end"})
+		for _, ch := range []string{"旁", "白", "一", "🚀"} {
+			emit(blm.ChatChunk{Type: "delta", Content: ch})
+		}
+		for i := 0; i < 36; i++ {
+			emit(blm.ChatChunk{Type: "delta", Content: "."})
+		}
+		emit(blm.ChatChunk{Type: "tool_call.delta", ID: &tc1, Name: &tool1, ArgumentsJSON: &args})
+		emit(blm.ChatChunk{Type: "tool_call.result", ID: &tc1, Name: &tool1, Output: &out1})
+
+		// 流式中间点：通知主协程检查 sess.State()
+		close(midStreamChecked)
+		<-proceedStep2
+
+		// 第 2 轮：思考 2 → 40 个 delta chunk 旁白 2 → 工具 2 → 40 个最终回复 chunk
+		emit(blm.ChatChunk{Type: "reasoning", Content: "分析"})
+		emit(blm.ChatChunk{Type: "reasoning", Content: "第2步"})
+		emit(blm.ChatChunk{Type: "reasoning", Phase: "end"})
+		for _, ch := range []string{"旁", "白", "二"} {
+			emit(blm.ChatChunk{Type: "delta", Content: ch})
+		}
+		for i := 0; i < 37; i++ {
+			emit(blm.ChatChunk{Type: "delta", Content: "."})
+		}
+		emit(blm.ChatChunk{Type: "tool_call.delta", ID: &tc2, Name: &tool2, ArgumentsJSON: &args})
+		emit(blm.ChatChunk{Type: "tool_call.result", ID: &tc2, Name: &tool2, Output: &out2})
+		for i := 0; i < 40; i++ {
+			emit(blm.ChatChunk{Type: "delta", Content: "x"})
+		}
+		return nil
+	}
+
+	toolReg := tools.NewInMemory()
+	toolReg.Register(tools.Definition{Name: "fs_read_text"})
+	toolReg.Register(tools.Definition{Name: "fs_list_dir"})
+	h := New(Options{
+		Chat: facade.NewChat(facade.Deps{
+			LLM:   func() facade.Registry { return stubLLMRegistry{prov} },
+			Tools: func() tools.Registry { return toolReg },
+		}),
+	})
+	target, err := h.ManagedAgentTarget("c-stream-perf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess, err := cr.NewSession("c-stream-perf", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sink := &countingCommitter{}
+	if err := sess.AttachCommitter(sink); err != nil {
+		t.Fatal(err)
+	}
+	if err := sess.Select(target); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sess.Start(context.Background(), cr.Request{MessageID: "u1", TurnID: "t1", Text: "analyze"}); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case <-midStreamChecked:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for mid-stream checkpoint")
+	}
+
+	midState := sess.State()
+	wantMidText := "旁白一🚀" + strings.Repeat(".", 36)
+	if midState.Phase != cr.PhaseRunning || midState.Partial != wantMidText || midState.ThinkingActive {
+		t.Fatalf("unexpected mid-stream state: phase=%s partial=%q thinkingActive=%v", midState.Phase, midState.Partial, midState.ThinkingActive)
+	}
+	if len(midState.Trace) != 2 || midState.Trace[0].Kind != "thinking" || midState.Trace[1].Kind != "tool" {
+		t.Fatalf("unexpected mid-stream trace: %+v", midState.Trace)
+	}
+	close(proceedStep2)
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if sess.State().Phase == cr.PhaseCompleted {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if st := sess.State(); st.Phase != cr.PhaseCompleted {
+		t.Fatalf("session did not finish: %+v", st)
+	}
+
+	// Select + Start + Delivered + EventText + Completed 为常数级持久化；120 个流式 delta 绝不逐 chunk 写盘
+	if commits := sink.count(); commits > 10 {
+		t.Fatalf("expected O(1) commits during 120 streamed deltas, got %d", commits)
+	}
+
+	msgs := sess.Messages()
+	if len(msgs) != 2 {
+		t.Fatalf("expected user + assistant messages, got %d", len(msgs))
+	}
+	reply := msgs[1]
+	wantFinalText := wantMidText + "旁白二" + strings.Repeat(".", 37) + strings.Repeat("x", 40)
+	if reply.Text != wantFinalText {
+		t.Fatalf("final text mismatch: got len=%d want len=%d", len(reply.Text), len(wantFinalText))
+	}
+	if len(reply.Trace) != 4 {
+		t.Fatalf("expected 4 traces (2 thinking + 2 tools), got %d: %+v", len(reply.Trace), reply.Trace)
+	}
+	wantOffsets := []struct {
+		kind   string
+		textAt int
+	}{
+		{"thinking", 0},
+		{"tool", 41}, // "旁白一"(3) + "🚀"(2 UTF-16) + 36 "." = 41
+		{"thinking", 41},
+		{"tool", 81}, // 41 + "旁白二"(3) + 37 "." = 81
+	}
+	for i, w := range wantOffsets {
+		tr := reply.Trace[i]
+		if tr.Kind != w.kind || tr.TextAt == nil || *tr.TextAt != w.textAt {
+			t.Fatalf("trace[%d] = (kind=%s textAt=%v), want (kind=%s textAt=%d)", i, tr.Kind, tr.TextAt, w.kind, w.textAt)
+		}
+	}
+}
+
 func isValidUTF8(s string) bool {
 	return len(s) == 0 || s == strings.ToValidUTF8(s, "")
 }

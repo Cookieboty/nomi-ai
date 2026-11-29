@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -285,5 +286,150 @@ func TestSessionNoBudgetNoProbeAndNoTranscriptWrite(t *testing.T) {
 	r, s, _ := f.counts()
 	if r+s != 0 || len(c.Messages()) != 0 {
 		t.Fatal("over-budget request mutated or launched runtime")
+	}
+}
+
+func TestSessionCancelPersistsPartialDeliveredTextThinkingTraceAndMeta(t *testing.T) {
+	f := newFakeRuntime("r")
+	c := testSession(t, f, nil)
+	sink := &checkpointSink{}
+	expectErrIs(t, c.AttachCommitter(sink), nil)
+
+	sendFake(t, c, "u1")
+	call := f.call(t, 0)
+	expectErrIs(t, call.deliver(), nil)
+
+	th := call.event(EventStream)
+	th.Thinking = "step by step"
+	th.ThinkingActive = true
+	expectErrIs(t, call.emit(th), nil)
+
+	tr := call.event(EventTrace)
+	tr.Trace = &TraceEntry{ID: "tc1", Kind: "tool", Tool: "read_file", Status: "completed", Output: "ok", At: 100}
+	expectErrIs(t, call.emit(tr), nil)
+
+	inTok := int64(120)
+	outTok := int64(35)
+	ctxEv := call.event(EventContext)
+	ctxEv.Model = "provider/deepseek-v4"
+	ctxEv.ResponseModel = "deepseek-v4-0324"
+	ctxEv.Effort = "high"
+	ctxEv.Usage = &TurnUsage{InputTokens: &inTok, OutputTokens: &outTok}
+	expectErrIs(t, call.emit(ctxEv), nil)
+
+	tx := call.event(EventText)
+	tx.Text = "Course 1 has clear room for improvement."
+	expectErrIs(t, call.emit(tx), nil)
+
+	res, err := c.Cancel(context.Background())
+	expectErrIs(t, err, nil)
+	if res.Kind != CancelStopped {
+		t.Fatalf("cancel result = %+v", res)
+	}
+
+	cp := c.Checkpoint()
+	expectErrIs(t, ValidateCheckpoint(cp), nil)
+	if len(cp.Completed) != 0 {
+		t.Fatalf("cancel falsely marked request completed: %+v", cp.Completed)
+	}
+	msgs := c.Messages()
+	if len(msgs) != 2 {
+		t.Fatalf("messages len = %d, want 2 (%+v)", len(msgs), msgs)
+	}
+	reply := msgs[1]
+	if reply.Role != "assistant" || !reply.Stopped || reply.TurnID != "turn_u1" {
+		t.Fatalf("unexpected stopped reply: %+v", reply)
+	}
+	if reply.Text != "Course 1 has clear room for improvement." {
+		t.Fatalf("reply.Text = %q", reply.Text)
+	}
+	if reply.Model != "provider/deepseek-v4" || reply.ResponseModel != "deepseek-v4-0324" || reply.Effort != "high" {
+		t.Fatalf("reply metadata mismatch: %+v", reply)
+	}
+	if reply.Usage == nil || reply.Usage.InputTokens == nil || *reply.Usage.InputTokens != 120 || reply.Usage.OutputTokens == nil || *reply.Usage.OutputTokens != 35 {
+		t.Fatalf("reply.Usage = %+v", reply.Usage)
+	}
+	if len(reply.Trace) != 2 || reply.Trace[0].Kind != "thinking" || reply.Trace[0].Detail != "step by step" || reply.Trace[1].Tool != "read_file" {
+		t.Fatalf("reply.Trace = %+v", reply.Trace)
+	}
+
+	// 取消后迟到事件必须返回 ErrStaleEvent 且不得改写历史
+	for _, kind := range []EventKind{EventText, EventStream, EventCompleted, EventFailed} {
+		late := call.event(kind)
+		late.Text = "late tail"
+		expectErrIs(t, call.emit(late), ErrStaleEvent)
+	}
+	if !reflect.DeepEqual(c.Messages(), msgs) {
+		t.Fatal("late events mutated canceled transcript")
+	}
+
+	// Checkpoint 重启恢复后仍保留该条 Stopped 助手消息
+	restored, err := RestoreCheckpoint(cp)
+	expectErrIs(t, err, nil)
+	if !reflect.DeepEqual(restored.Messages(), msgs) {
+		t.Fatal("restored checkpoint dropped stopped assistant reply")
+	}
+}
+
+func TestSessionCancelPersistsStreamOnlyOutputFeedsNextPlanAndCanRewind(t *testing.T) {
+	f := newFakeRuntime("r")
+	c := testSession(t, f, nil)
+
+	sendFake(t, c, "u1")
+	call := f.call(t, 0)
+	// 不发 EventDelivered / EventText（模拟 CLI 流式阶段仅发出 EventStream / EventTrace）
+	st := call.event(EventStream)
+	st.Text = "partial stream output"
+	st.Thinking = "thinking stream"
+	st.ThinkingActive = true
+	expectErrIs(t, call.emit(st), nil)
+
+	tr := call.event(EventTrace)
+	tr.Trace = &TraceEntry{ID: "t1", Kind: "tool", Tool: "grep", Status: "running", At: 50}
+	expectErrIs(t, call.emit(tr), nil)
+
+	_, err := c.Cancel(context.Background())
+	expectErrIs(t, err, nil)
+
+	msgs := c.Messages()
+	if len(msgs) != 2 || !msgs[1].Stopped || msgs[1].Text != "partial stream output" {
+		t.Fatalf("stream-only cancel history = %+v", msgs)
+	}
+	if len(msgs[1].Trace) != 2 || msgs[1].Trace[0].Detail != "thinking stream" || msgs[1].Trace[1].Tool != "grep" {
+		t.Fatalf("stream-only cancel trace = %+v", msgs[1].Trace)
+	}
+
+	// Rewind u1 会连同被停止的部分回复一起 tombstone
+	expectErrIs(t, c.Rewind("u1", nil), nil)
+	for _, e := range c.Messages() {
+		if !e.Tombstone {
+			t.Fatalf("expected all entries tombstoned after Rewind, found %+v", e)
+		}
+	}
+
+	// 新一轮不经 Rewind 的后续对话应在 Plan.Payload 中携带先前已保留的部分回复
+	f2 := newFakeRuntime("r2")
+	c2 := testSession(t, f2, nil)
+	sendFake(t, c2, "q1")
+	ev := f2.call(t, 0).event(EventStream)
+	ev.Text = "kept partial answer"
+	expectErrIs(t, f2.call(t, 0).emit(ev), nil)
+	_, err = c2.Cancel(context.Background())
+	expectErrIs(t, err, nil)
+	sendFake(t, c2, "q2")
+	nextPlan := f2.call(t, 1).request.Plan
+	if !strings.Contains(nextPlan.Payload, "kept partial answer") {
+		t.Fatalf("next turn plan omitted preserved partial reply: %q", nextPlan.Payload)
+	}
+}
+
+func TestSessionCancelWithoutAnyOutputDoesNotAppendEmptyAssistantEntry(t *testing.T) {
+	f := newFakeRuntime("r")
+	c := testSession(t, f, nil)
+	sendFake(t, c, "u1")
+	_, err := c.Cancel(context.Background())
+	expectErrIs(t, err, nil)
+	if msgs := c.Messages(); len(msgs) != 1 || msgs[0].Role != "user" {
+		t.Fatalf("empty cancel appended unexpected entry: %+v", msgs)
 	}
 }

@@ -285,6 +285,7 @@ func (c *Session) handle(e Event) error {
 		return c.persistLocked()
 	case EventContext:
 		if e.Usage != nil {
+			a.usage = cloneTurnUsage(e.Usage)
 			if e.Usage.ContextTokens != nil {
 				a.ctxTokens = cloneInt64Ptr(e.Usage.ContextTokens)
 			}
@@ -297,6 +298,15 @@ func (c *Session) handle(e Event) error {
 		}
 		if e.ContextWindow != nil {
 			a.ctxWindow = cloneInt64Ptr(e.ContextWindow)
+		}
+		if e.Model != "" && utf8OK(e.Model) {
+			a.model = e.Model
+		}
+		if e.Effort != "" && utf8OK(e.Effort) {
+			a.effort = e.Effort
+		}
+		if e.ResponseModel != "" && utf8OK(e.ResponseModel) {
+			a.responseModel = e.ResponseModel
 		}
 		return nil
 	case EventMeta:
@@ -414,61 +424,27 @@ func (c *Session) handle(e Event) error {
 			return ErrProtocol
 		}
 		id := a.replyID
+		now := time.Now().UnixMilli()
 		durationMs := e.DurationMs
 		if durationMs <= 0 && a.startedAt > 0 {
-			if d := time.Now().UnixMilli() - a.startedAt; d > 0 {
+			if d := now - a.startedAt; d > 0 {
 				durationMs = d
 			}
 		}
-		model := e.Model
-		if model == "" {
-			model = a.target.Env.Model
-		}
-		if model == "cli-default" || model == "chat-route" {
-			model = ""
-		}
-		effort := e.Effort
-		if effort == "" {
-			effort = a.target.Effort
-		}
-		var traceOut []TraceEntry
-		hasThinking := false
-		for _, tr := range a.trace {
-			if tr.Kind == "thinking" {
-				hasThinking = true
-				break
-			}
-		}
-		if a.streamThinking != "" && !hasThinking {
-			thAt := a.thinkingStartedAt
-			if thAt == 0 {
-				thAt = a.startedAt
-			}
-			if thAt == 0 {
-				thAt = time.Now().UnixMilli()
-			}
-			traceOut = append(traceOut, TraceEntry{
-				ID:     "thinking",
-				Kind:   "thinking",
-				Detail: a.streamThinking,
-				At:     thAt,
-			})
-		}
-		if len(a.trace) > 0 {
-			traceOut = append(traceOut, a.trace...)
-		}
+		model, effort, respModel, usage := c.resolveAttemptMetaLocked(a, e.Model, e.Effort, e.ResponseModel, e.Usage)
+		traceOut := buildAttemptTrace(a, now)
 		entry, err := c.ledger.Append(Entry{
 			ID:            id,
 			TurnID:        a.request.TurnID,
 			Role:          "assistant",
 			Origin:        a.target.Identity.DriverID,
-			Timestamp:     time.Now().UnixMilli(),
+			Timestamp:     now,
 			Text:          a.text,
 			Model:         model,
 			Effort:        effort,
-			ResponseModel: e.ResponseModel,
+			ResponseModel: respModel,
 			DurationMs:    durationMs,
-			Usage:         cloneTurnUsage(e.Usage),
+			Usage:         usage,
 			Trace:         traceOut,
 		})
 		if err != nil {
@@ -481,6 +457,7 @@ func (c *Session) handle(e Event) error {
 		}
 		a.phase = PhaseCompleted
 		a.status = nil
+		a.thinkingActive = false
 		c.completed[a.request.MessageID] = a.plan.TargetRev
 		c.work = e.Work
 		if e.Work.Idle() {
@@ -498,6 +475,75 @@ func (c *Session) handle(e Event) error {
 
 // AcceptRuntimeEvent is an adapter-only ingress, not a view/IPC mutation.
 func (c *Session) AcceptRuntimeEvent(e Event) error { return c.handle(e) }
+
+func buildAttemptTrace(a *activeAttempt, now int64) []TraceEntry {
+	if a == nil {
+		return nil
+	}
+	var traceOut []TraceEntry
+	hasThinking := false
+	for _, tr := range a.trace {
+		if tr.Kind == "thinking" {
+			hasThinking = true
+			break
+		}
+	}
+	if a.streamThinking != "" && !hasThinking {
+		thAt := a.thinkingStartedAt
+		if thAt == 0 {
+			thAt = a.startedAt
+		}
+		if thAt == 0 {
+			thAt = now
+		}
+		traceOut = append(traceOut, TraceEntry{
+			ID:     "thinking",
+			Kind:   "thinking",
+			Detail: a.streamThinking,
+			At:     thAt,
+		})
+	}
+	if len(a.trace) > 0 {
+		traceOut = append(traceOut, cloneTraceEntries(a.trace)...)
+	}
+	return traceOut
+}
+
+func (c *Session) resolveAttemptMetaLocked(a *activeAttempt, evModel, evEffort, evRespModel string, evUsage *TurnUsage) (model, effort, respModel string, usage *TurnUsage) {
+	for _, cand := range []string{evModel, a.model, c.liveModel, a.target.Env.Model} {
+		if cand != "" {
+			if utf8OK(cand) {
+				model = cand
+			}
+			break
+		}
+	}
+	if model == "cli-default" || model == "chat-route" {
+		model = ""
+	}
+	for _, cand := range []string{evEffort, a.effort, c.liveEffort, a.target.Effort} {
+		if cand != "" {
+			if utf8OK(cand) {
+				effort = cand
+			}
+			break
+		}
+	}
+	for _, cand := range []string{evRespModel, a.responseModel} {
+		if cand != "" {
+			if utf8OK(cand) {
+				respModel = cand
+			}
+			break
+		}
+	}
+	if evUsage != nil {
+		usage = cloneTurnUsage(evUsage)
+	} else if a.usage != nil {
+		usage = cloneTurnUsage(a.usage)
+	}
+	return model, effort, respModel, usage
+}
 
 func copyHeld(in map[string]bool) map[string]bool {
 	if len(in) == 0 {

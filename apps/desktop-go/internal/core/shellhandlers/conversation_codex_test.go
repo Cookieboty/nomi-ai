@@ -698,10 +698,17 @@ func TestCodexOfficialSubprocessCancelWaitsProcessGroupAndDropsLateEvents(t *tes
 	if processGroupAlive(t, pid, pid) {
 		t.Fatal("cancel returned before the native process group exited")
 	}
+	atCancel, err := store.ReadManaged("c")
+	if err != nil || len(atCancel.State.Completed) != 0 || len(atCancel.State.Receipts) != 0 {
+		t.Fatalf("cancel modified completion or receipts: %+v %v", atCancel.State, err)
+	}
+	if len(atCancel.State.History) != 2 && (len(atCancel.State.History) != 3 || atCancel.State.History[2].Role != "assistant" || !atCancel.State.History[2].Stopped) {
+		t.Fatalf("unexpected history at cancel: %+v", atCancel.State.History)
+	}
 	time.Sleep(30 * time.Millisecond)
 	doc, err := store.ReadManaged("c")
-	if err != nil || len(doc.State.History) != 2 || len(doc.State.Completed) != 0 || len(doc.State.Receipts) != 0 {
-		t.Fatalf("late native bytes mutated authority: %+v %v", doc.State, err)
+	if err != nil || doc.Checksum != atCancel.Checksum || len(doc.State.History) != len(atCancel.State.History) || len(doc.State.Completed) != 0 || len(doc.State.Receipts) != 0 {
+		t.Fatalf("late native bytes mutated authority: atCancel=%+v doc=%+v err=%v", atCancel.State, doc.State, err)
 	}
 	if c.call("conversations.runtimeApprove", `{"id":"c","approvalId":"srv-approval","allow":true}`).T != "err" {
 		t.Fatal("canceled generation could approve")

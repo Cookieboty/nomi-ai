@@ -41,6 +41,7 @@ type Entry struct {
 	DurationMs    int64        `json:"durationMs,omitempty"`
 	Usage         *TurnUsage   `json:"usage,omitempty"`
 	Trace         []TraceEntry `json:"trace,omitempty"`
+	Stopped       bool         `json:"stopped,omitempty"`
 	Tombstone     bool         `json:"tombstone,omitempty"`
 }
 

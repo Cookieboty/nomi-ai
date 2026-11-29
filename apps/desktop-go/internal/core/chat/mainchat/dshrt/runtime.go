@@ -2,6 +2,7 @@ package dshrt
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"os"
 	"strings"
@@ -226,26 +227,46 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 		completed       bool
 		exitCode        *int
 		procErr         error
-		streamMu        sync.Mutex
-		pendingText     string
-		pendingThinking string
-		thinkingActive  bool
-		streamDirty     bool
-		turnModel       string
-		turnUsage       *cr.TurnUsage
-		ctxTokens       *int64
-		ctxWindow       *int64
-		costUsd         *float64
+		streamMu          sync.Mutex
+		pendingText       string
+		pendingThinking   string
+		pendingThinkTrace *cr.TraceEntry
+		thinkingActive    bool
+		streamDirty       bool
+		thinkSeq          int
+		thinkID           string
+		thinkText         string
+		thinkStart        int64
+		thinkTextAt       int
+		turnModel         string
+		turnUsage         *cr.TurnUsage
+		ctxTokens         *int64
+		ctxWindow         *int64
+		costUsd           *float64
 	)
+	cloneTrace := func(tr *cr.TraceEntry) *cr.TraceEntry {
+		if tr == nil {
+			return nil
+		}
+		cp := *tr
+		if tr.TextAt != nil {
+			v := *tr.TextAt
+			cp.TextAt = &v
+		}
+		return &cp
+	}
 	streamWake := make(chan struct{}, 1)
 	startedAt := time.Now()
-	pushStream := func(textDelta, thinkingDelta string, thinking bool) {
+	pushStream := func(textDelta, thinkingDelta string, thinking bool, thinkTrace ...*cr.TraceEntry) {
 		streamMu.Lock()
 		if textDelta != "" {
 			pendingText += textDelta
 		}
 		if thinkingDelta != "" {
 			pendingThinking += thinkingDelta
+		}
+		if len(thinkTrace) > 0 && thinkTrace[0] != nil {
+			pendingThinkTrace = cloneTrace(thinkTrace[0])
 		}
 		thinkingActive = thinking
 		streamDirty = true
@@ -255,9 +276,16 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 		default:
 		}
 	}
-	clearThinking := func() {
+	clearThinking := func(finalTrace ...*cr.TraceEntry) {
 		streamMu.Lock()
 		wake := false
+		if len(finalTrace) > 0 && finalTrace[0] != nil {
+			pendingThinkTrace = cloneTrace(finalTrace[0])
+			streamDirty = true
+			wake = true
+		} else if pendingThinkTrace != nil {
+			pendingThinkTrace = nil
+		}
 		if thinkingActive {
 			thinkingActive = false
 			streamDirty = true
@@ -271,20 +299,41 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 			}
 		}
 	}
-	drainStream := func() (stText, stThink string, thActive, ok bool) {
+	drainStream := func() (stText, stThink string, thActive bool, thTrace *cr.TraceEntry, ok bool) {
 		streamMu.Lock()
 		if !streamDirty {
 			streamMu.Unlock()
-			return "", "", false, false
+			return "", "", false, nil, false
 		}
 		stText = pendingText
 		stThink = pendingThinking
+		thTrace = cloneTrace(pendingThinkTrace)
 		pendingText = ""
 		pendingThinking = ""
+		pendingThinkTrace = nil
 		thActive = thinkingActive
 		streamDirty = false
 		streamMu.Unlock()
-		return stText, stThink, thActive, true
+		return stText, stThink, thActive, thTrace, true
+	}
+	consumeThinkingLocked := func() *cr.TraceEntry {
+		var finalTrace *cr.TraceEntry
+		if thinkID != "" && thinkText != "" {
+			at := thinkTextAt
+			finalTrace = &cr.TraceEntry{
+				ID:      thinkID,
+				Kind:    "thinking",
+				Detail:  thinkText,
+				At:      thinkStart,
+				EndedAt: time.Now().UnixMilli(),
+				TextAt:  &at,
+			}
+		}
+		thinkID = ""
+		thinkText = ""
+		thinkStart = 0
+		thinkTextAt = 0
+		return finalTrace
 	}
 
 	r.mu.Lock()
@@ -318,8 +367,10 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 				text = clisdk.AppendText(text, ev)
 				newLen := len(text)
 				var delta string
+				var closedTrace *cr.TraceEntry
 				if newLen > prevLen && newLen <= 2<<20 {
 					delta = text[prevLen:]
+					closedTrace = consumeThinkingLocked()
 				}
 				w.mu.Unlock()
 				if newLen > 2<<20 {
@@ -327,11 +378,36 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 					return
 				}
 				if delta != "" {
+					clearThinking(closedTrace)
 					pushStream(delta, "", false)
 				}
 			case "thinking":
 				if th := util.Str(ev.Get("text")); th != "" {
-					pushStream("", th, true)
+					now := time.Now().UnixMilli()
+					w.mu.Lock()
+					if thinkID == "" {
+						thinkSeq++
+						thinkID = fmt.Sprintf("th-%d", thinkSeq)
+						thinkStart = now
+						thinkTextAt = util.UTF16Len(text)
+						thinkText = th
+					} else {
+						thinkText += th
+					}
+					if clisdk.Len(thinkText) > 20_000 {
+						thinkText = clisdk.Slice0(thinkText, 20_000)
+					}
+					at := thinkTextAt
+					tr := &cr.TraceEntry{
+						ID:      thinkID,
+						Kind:    "thinking",
+						Detail:  thinkText,
+						At:      thinkStart,
+						EndedAt: now,
+						TextAt:  &at,
+					}
+					w.mu.Unlock()
+					pushStream("", th, true, tr)
 				}
 			case "context":
 				streamMu.Lock()
@@ -352,7 +428,24 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 				}
 				streamMu.Unlock()
 			case "tool":
+				w.mu.Lock()
+				closedTrace := consumeThinkingLocked()
+				textAt := util.UTF16Len(text)
+				w.mu.Unlock()
 				clearThinking()
+				if closedTrace != nil {
+					select {
+					case events <- cr.Event{
+						Token:           q.Token,
+						NativeSessionID: q.NativeSessionID,
+						Kind:            cr.EventTrace,
+						Trace:           closedTrace,
+					}:
+					default:
+						w.fail("native event queue exceeds limit")
+						return
+					}
+				}
 				id := util.Str(ev.Get("detail"))
 				name := util.Str(ev.Get("name"))
 				status := util.Str(ev.Get("status"))
@@ -360,6 +453,7 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 					id = name
 				}
 				if id != "" && name != "" {
+					ta := textAt
 					select {
 					case events <- cr.Event{
 						Token:           q.Token,
@@ -374,6 +468,7 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 							Output:  util.Str(ev.Get("output")),
 							Status:  status,
 							At:      time.Now().UnixMilli(),
+							TextAt:  &ta,
 						},
 					}:
 					default:
@@ -386,7 +481,6 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 					r.emitTitle(title)
 				}
 			case "done":
-				clearThinking()
 				if sid := strings.TrimSpace(util.Str(ev.Get("sessionId"))); sid != "" {
 					r.titleMu.Lock()
 					r.lastNativeSID = sid
@@ -394,6 +488,7 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 				}
 				comp := dsh.Exec.Completes(ev)
 				w.mu.Lock()
+				closedTrace := consumeThinkingLocked()
 				if comp {
 					completed = true
 				}
@@ -401,6 +496,7 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 					text = util.Str(ev.Get("text"))
 				}
 				w.mu.Unlock()
+				clearThinking(closedTrace)
 				streamMu.Lock()
 				if u := util.AsObj(ev.Get("usage")); u != nil {
 					turnUsage = buildTurnUsage(u, ctxTokens, ctxWindow, costUsd, 0)
@@ -480,7 +576,7 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 					return
 				}
 			case <-streamWake:
-				if stText, stThink, thActive, ok := drainStream(); ok {
+				if stText, stThink, thActive, thTrace, ok := drainStream(); ok {
 					if accept(cr.Event{
 						Token:           q.Token,
 						NativeSessionID: q.NativeSessionID,
@@ -492,9 +588,20 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 						w.fail("product rejected native stream event")
 						return
 					}
+					if thTrace != nil {
+						if accept(cr.Event{
+							Token:           q.Token,
+							NativeSessionID: q.NativeSessionID,
+							Kind:            cr.EventTrace,
+							Trace:           thTrace,
+						}) != nil {
+							w.fail("product rejected native trace event")
+							return
+						}
+					}
 				}
 			case err := <-doneCh:
-				if stText, stThink, thActive, ok := drainStream(); ok {
+				if stText, stThink, thActive, thTrace, ok := drainStream(); ok {
 					if accept(cr.Event{
 						Token:           q.Token,
 						NativeSessionID: q.NativeSessionID,
@@ -505,6 +612,17 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 					}) != nil {
 						w.fail("product rejected native stream event")
 						return
+					}
+					if thTrace != nil {
+						if accept(cr.Event{
+							Token:           q.Token,
+							NativeSessionID: q.NativeSessionID,
+							Kind:            cr.EventTrace,
+							Trace:           thTrace,
+						}) != nil {
+							w.fail("product rejected native trace event")
+							return
+						}
 					}
 				}
 				for {

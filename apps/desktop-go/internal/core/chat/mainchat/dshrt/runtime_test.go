@@ -38,6 +38,13 @@ func TestHelperDshProcess(t *testing.T) {
 		fmt.Println(`{"type":"session/title","data":{"title":"DSH 流式标题"}}`)
 		fmt.Println(`{"type":"text","text":"ok"}`)
 		fmt.Println(`{"type":"final","text":"ok"}`)
+	case "trace_text_at":
+		fmt.Println(`{"type":"text","text":"前缀🚀"}`)
+		fmt.Println(`{"type":"thinking","text":"思考一步"}`)
+		fmt.Println(`{"type":"tool_call","tool":"read_file","callId":"c-pos","input":{"path":"a.txt"}}`)
+		fmt.Println(`{"type":"tool_result","tool":"read_file","callId":"c-pos","status":"done","output":"ok"}`)
+		fmt.Println(`{"type":"text","text":"结尾"}`)
+		fmt.Println(`{"type":"final","text":"前缀🚀结尾"}`)
 	case "agent_fail":
 		fmt.Println(`{"type":"tool_call","tool":"subagent","callId":"a1","input":{"task":"x"}}`)
 	case "hang":
@@ -115,6 +122,60 @@ func TestHeadlessExecutionAndCancel(t *testing.T) {
 		last := <-done
 		if last.Kind != cr.EventCompleted || !sawTrace || !sawText || !sawCompleted {
 			t.Fatalf("last=%+v trace=%v text=%v completed=%v", last, sawTrace, sawText, sawCompleted)
+		}
+	})
+
+	t.Run("thinking_and_tool_record_utf16_text_at", func(t *testing.T) {
+		r, release := newHelperRuntime(t, "trace_text_at")
+		defer release()
+		tok := cr.AttemptToken{ConversationID: "conv", AttemptID: "d-text-at", Generation: 1}
+		rec := r.Recover(ctx, cr.RecoveryRequest{Token: tok})
+		if rec.Kind != cr.RecoveryNew || rec.NativeSessionID == "" {
+			t.Fatalf("recover=%+v", rec)
+		}
+		var mu sync.Mutex
+		var traces []cr.TraceEntry
+		done := make(chan cr.Event, 1)
+		r.Start(ctx, cr.RuntimeRequest{
+			Token:           tok,
+			NativeSessionID: rec.NativeSessionID,
+			Plan:            cr.Plan{ID: "p-pos", Payload: "inspect"},
+		}, func(e cr.Event) error {
+			if e.Kind == cr.EventTrace && e.Trace != nil {
+				cp := *e.Trace
+				if e.Trace.TextAt != nil {
+					v := *e.Trace.TextAt
+					cp.TextAt = &v
+				}
+				mu.Lock()
+				traces = append(traces, cp)
+				mu.Unlock()
+			}
+			if e.Kind == cr.EventCompleted || e.Kind == cr.EventFailed {
+				done <- e
+			}
+			return nil
+		})
+		last := <-done
+		if last.Kind != cr.EventCompleted {
+			t.Fatalf("unexpected completion: %+v", last)
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		var gotThinking, gotTool bool
+		for _, tr := range traces {
+			if tr.TextAt == nil || *tr.TextAt != 4 {
+				t.Fatalf("expected UTF-16 TextAt=4 (前缀=2, 🚀=2), got %+v", tr)
+			}
+			if tr.Kind == "thinking" {
+				gotThinking = true
+			}
+			if tr.Kind == "tool" && tr.Tool == "read_file" {
+				gotTool = true
+			}
+		}
+		if !gotThinking || !gotTool {
+			t.Fatalf("missing traces: gotThinking=%v gotTool=%v traces=%+v", gotThinking, gotTool, traces)
 		}
 	})
 
