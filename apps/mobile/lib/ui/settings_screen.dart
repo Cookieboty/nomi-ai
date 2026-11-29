@@ -1,67 +1,25 @@
-import 'dart:async';
-
 import 'package:material_ui/material_ui.dart';
 
 import '../core/client.dart';
+import 'devices_screen.dart';
+import 'features_screen.dart';
 import 'format.dart';
 import 'scope.dart';
 import 'strings.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-/// Grouped settings (principle 9): computer, paired devices, language, and the two ways out.
-class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key});
-  @override
-  State<SettingsScreen> createState() => _SettingsScreenState();
-}
+/// The "Me" tab. There is no account system, so the profile card is this phone and the
+/// computer it is paired with. Revoking this phone is the one way out at the bottom.
+class MeTab extends StatelessWidget {
+  const MeTab({super.key});
 
-class _SettingsScreenState extends State<SettingsScreen> {
-  bool _started = false;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (_started) return;
-    _started = true;
-    final c = AppScope.of(context).client;
-    if (c.phase == Phase.online) unawaited(c.refreshDevices().catchError((Object _) {}));
-  }
-
-  Future<bool> _confirm(String title, String body, String action) async {
-    final s = S.of(context);
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (context) {
-        final c = context.colors;
-        return AlertDialog(
-          title: Text(title),
-          content: Text(body),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              style: TextButton.styleFrom(foregroundColor: c.text),
-              child: Text(s.cancel),
-            ),
-            TextButton(
-              key: const Key('confirm-action'),
-              onPressed: () => Navigator.pop(context, true),
-              style: TextButton.styleFrom(foregroundColor: c.danger),
-              child: Text(action),
-            ),
-          ],
-        );
-      },
-    );
-    return ok == true;
-  }
-
-  Future<void> _revoke() async {
+  Future<void> _revoke(BuildContext context) async {
     final s = S.of(context);
     final c = AppScope.of(context).client;
     final nav = Navigator.of(context);
     final messenger = ScaffoldMessenger.of(context);
-    if (!await _confirm(s.revoke, s.revokeBody, s.revokeAction)) return;
+    if (!await confirmAction(context, title: s.revoke, body: s.revokeBody, action: s.revokeAction)) return;
     try {
       await c.revokeSelf();
       nav.popUntil((r) => r.isFirst);
@@ -70,110 +28,132 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
-  Future<void> _forget() async {
-    final s = S.of(context);
-    final c = AppScope.of(context).client;
-    final nav = Navigator.of(context);
-    if (!await _confirm(s.forget, s.forgetBody, s.forgetAction)) return;
-    await c.forget();
-    nav.popUntil((r) => r.isFirst);
-  }
-
   @override
   Widget build(BuildContext context) {
-    final scope = AppScope.of(context);
-    final client = scope.client;
+    final client = AppScope.of(context).client;
     final s = S.of(context);
     final c = context.colors;
     final t = context.type;
-    const iconInset = Space.x4 + IconSizes.md + Space.x3;
-    return Scaffold(
-      backgroundColor: c.bgGrouped,
-      appBar: AppBar(backgroundColor: c.bgGrouped, title: Text(s.settings)),
-      body: SignalBuilder(
+    return SafeArea(
+      bottom: false,
+      child: SignalBuilder(
         signal: client.changed,
         builder: (context) {
           final conn = client.conn;
           final online = client.phase == Phase.online;
-          return ListView(padding: const EdgeInsets.only(top: Space.x2, bottom: Space.x10), children: [
-            GroupedSection(header: s.computer, footer: s.fingerprintFooter, inset: iconInset, children: [
-              GroupedRow(
-                icon: Icons.laptop_mac_rounded,
-                title: s.name,
-                value: conn?.hostname.isNotEmpty == true ? conn!.hostname : (conn?.host ?? ''),
-              ),
-              GroupedRow(icon: Icons.wifi_tethering_rounded, title: s.route, valueWidget: const StatusLine()),
+          final host = conn?.hostname.isNotEmpty == true ? conn!.hostname : s.computer;
+          return ListView(
+            key: const Key('me'),
+            padding: const EdgeInsets.only(bottom: Space.x8),
+            children: [
+              PageHeader(title: s.tabMe, large: true, actions: const [ScanButton()]),
               Padding(
-                padding: const EdgeInsets.fromLTRB(Space.x4, Space.x3, Space.x4, Space.x3),
-                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Icon(Icons.verified_user_outlined, size: IconSizes.md, color: c.textSecondary),
-                  const SizedBox(width: Space.x3),
-                  Expanded(
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text(s.fingerprint, style: t.body.copyWith(height: 1.3)),
-                      const SizedBox(height: Space.x1),
-                      Text(shortPin(conn?.tlsPin ?? ''), style: t.mono.copyWith(color: c.textSecondary, fontSize: 13, letterSpacing: 0.3)),
-                    ]),
-                  ),
-                ]),
-              ),
-            ]),
-            GroupedSection(
-              header: s.devices,
-              footer: s.devicesFooter,
-              inset: iconInset,
-              children: client.devices.isEmpty
-                  ? [GroupedRow(title: online ? '—' : s.noDevices, enabled: false)]
-                  : [
-                      for (final d in client.devices)
-                        GroupedRow(
-                          key: Key('device-${d.id}'),
-                          icon: Icons.smartphone_rounded,
-                          title: d.name.isEmpty ? d.id : d.name,
-                          valueWidget: d.id == conn?.deviceId
-                              ? Container(
-                                  key: const Key('this-phone'),
-                                  padding: const EdgeInsets.symmetric(horizontal: Space.x2, vertical: 2),
-                                  decoration: BoxDecoration(color: c.accentSoft, borderRadius: BorderRadius.circular(Radii.pill)),
-                                  child: Text(s.thisPhone, style: t.caption.copyWith(color: c.accentText, fontWeight: FontWeight.w600)),
-                                )
-                              : (d.lastSeenAt > 0 ? Text(ago(s, d.lastSeenAt), style: t.subhead) : null),
+                padding: const EdgeInsets.fromLTRB(Space.page, Space.x2, Space.page, Space.x6),
+                child: AppCard(
+                  key: const Key('profile-card'),
+                  padding: const EdgeInsets.all(Space.x4),
+                  child: Row(
+                    children: [
+                      const MeAvatar(size: 60),
+                      const SizedBox(width: Space.x4),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              conn?.deviceName.isNotEmpty == true ? conn!.deviceName : client.deviceName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: t.headline,
+                            ),
+                            const SizedBox(height: 3),
+                            Text(s.pairedWith(host), maxLines: 1, overflow: TextOverflow.ellipsis, style: t.footnote),
+                            if ((conn?.pairedAt ?? 0) > 0) ...[
+                              const SizedBox(height: 2),
+                              Text(ago(s, conn!.pairedAt), style: t.caption),
+                            ],
+                          ],
                         ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: Space.x2, vertical: 3),
+                        decoration: BoxDecoration(color: c.accentSoft, borderRadius: BorderRadius.circular(Radii.pill)),
+                        child: Text(
+                          s.thisPhone,
+                          style: t.caption.copyWith(color: c.accentText, fontWeight: FontWeight.w600),
+                        ),
+                      ),
                     ],
-            ),
-            SignalBuilder(
-              signal: scope.prefs.changed,
-              builder: (context) => GroupedSection(header: s.language, children: [
-                for (final (value, label) in [('', s.followSystem), ('zh', '中文'), ('en', 'English')])
-                  GroupedRow(
-                    key: Key('language-${value.isEmpty ? 'system' : value}'),
-                    title: label,
-                    onTap: () => scope.prefs.setLanguage(value),
-                    trailing: scope.prefs.language == value
-                        ? Icon(Icons.check_rounded, size: IconSizes.md, color: c.accent)
-                        : const SizedBox(width: IconSizes.md),
                   ),
-              ]),
-            ),
-            GroupedSection(footer: online ? s.revokeFooter : s.revokeNeedsOnline, inset: iconInset, children: [
-              GroupedRow(
-                key: const Key('revoke'),
-                icon: Icons.phonelink_erase_rounded,
-                title: s.revoke,
-                destructive: true,
-                enabled: online,
-                onTap: _revoke,
+                ),
               ),
-              GroupedRow(
-                key: const Key('forget'),
-                icon: Icons.logout_rounded,
-                title: s.forget,
-                destructive: true,
-                onTap: _forget,
+              GroupedSection(
+                inset: GroupedRow.iconInset,
+                children: [
+                  GroupedRow(
+                    key: const Key('open-devices'),
+                    icon: Icons.laptop_mac_rounded,
+                    title: s.myComputer,
+                    value: host,
+                    onTap: () => push(context, const MyDevicesScreen()),
+                  ),
+                  GroupedRow(
+                    key: const Key('open-notifications'),
+                    icon: Icons.notifications_none_rounded,
+                    title: s.notifications,
+                    valueWidget: const SoonBadge(),
+                    onTap: () =>
+                        push(context, ComingSoonScreen(title: s.notifications, icon: Icons.notifications_none_rounded)),
+                  ),
+                  GroupedRow(
+                    key: const Key('open-general'),
+                    icon: Icons.tune_rounded,
+                    title: s.general,
+                    onTap: () => push(context, const GeneralScreen()),
+                  ),
+                ],
               ),
-            ]),
-            Center(child: Text(s.about, style: t.caption)),
-          ]);
+              GroupedSection(
+                inset: GroupedRow.iconInset,
+                children: [
+                  GroupedRow(
+                    key: const Key('open-about'),
+                    icon: Icons.info_outline_rounded,
+                    title: s.aboutNomi,
+                    onTap: () => push(context, const AboutScreen()),
+                  ),
+                  GroupedRow(
+                    key: const Key('open-help'),
+                    icon: Icons.help_outline_rounded,
+                    title: s.help,
+                    onTap: () => push(context, const GuideScreen()),
+                  ),
+                ],
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(Space.page, Space.x3, Space.page, 0),
+                child: OutlinedButton.icon(
+                  key: const Key('revoke'),
+                  onPressed: online ? () => _revoke(context) : null,
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: c.danger,
+                    side: BorderSide(color: online ? c.danger.withValues(alpha: 0.35) : c.border),
+                    minimumSize: const Size(double.infinity, Sizes.button),
+                  ),
+                  icon: const Icon(Icons.phonelink_erase_rounded, size: IconSizes.md),
+                  label: Text(s.revokeThisPhone),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(Space.x8, Space.x2, Space.x8, 0),
+                child: Text(
+                  online ? s.revokeMeFooter : s.revokeNeedsOnline,
+                  textAlign: TextAlign.center,
+                  style: t.caption.copyWith(color: c.textSecondary),
+                ),
+              ),
+            ],
+          );
         },
       ),
     );

@@ -6,12 +6,22 @@ import 'prefs.dart';
 
 /// Hands the client and prefs down the tree.
 class AppScope extends InheritedWidget {
-  const AppScope({super.key, required this.client, required this.prefs, required this.scanner, required super.child});
+  const AppScope({
+    super.key,
+    required this.client,
+    required this.prefs,
+    required this.scanner,
+    this.onLink,
+    required super.child,
+  });
   final NomiClient client;
   final Prefs prefs;
 
   /// Builds the QR scanner page; tests swap in a fake because the camera plugin has no test host.
   final WidgetBuilder scanner;
+
+  /// The app's pairing-link handler (asks before replacing a paired computer).
+  final Future<void> Function(String raw)? onLink;
 
   static AppScope of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<AppScope>()!;
 

@@ -32,6 +32,11 @@
   - `strings.dart`：中英文全部文案；`theme.dart`：全部设计 token（`NomiColors` / `NomiType` 两个 ThemeExtension 与
     间距、圆角、动效、尺寸常量），浅色 / 深色，中文按平台回退字体；`prefs.dart`：只存语言，
     放在 App 数据目录，不进钥匙串。
+- 第三版（2026-11-29，按用户设计稿）的页面：`home_screen.dart`（三栏外壳与首页）、`sessions_screen.dart`（任务页）、
+  `settings_screen.dart`（我的）、`devices_screen.dart`（我的设备、设备详情）、`features_screen.dart`（文件传输、任务同步、
+  连接指南、通用设置、关于）；`widgets.dart` 里有暖色背景、卡片、按钮、底部导航、「即将支持」页与代码画的笔记本 / 手机。
+- `assets/placeholder/`：**占位素材**，从设计稿裁出（logo、欢迎页插画、三个小人物、头像），自带桃色底，不是透明图；
+  正式发布前必须换成正式稿。界面里不用任何第三方商标图标，Agent 用两字母图标。
 - `lib/main.dart`：组装客户端、偏好与深链接流，启动 App。
 - `tool/e2e_client.dart`：给桌面 Go 测试 `TestDartClientEndToEnd` 用的集成脚本。
 
@@ -54,7 +59,7 @@ flutter pub get
 flutter analyze
 flutter test                            # 协议、共用加密向量、客户端状态机、存储、界面 widget 测试
 flutter build apk --debug               # build/app/outputs/flutter-apk/app-debug.apk
-# 主要界面截图（真字体渲染，输出 v2-*.png；字体目录里要有 NotoSansSC-Regular.otf / -Bold.otf、RobotoMono.ttf）：
+# 主要界面截图（真字体渲染，输出 v3-*.png；字体目录里要有 NotoSansSC-Regular.otf / -Bold.otf、RobotoMono.ttf）：
 NOMI_SHOT_FONTS=/workspace/toolchains/shot-fonts NOMI_SHOTS=/workspace/nomi-mobile-artifacts/screenshots \
   flutter test test/screenshots_test.dart --update-goldens
 # 真实控制服务 + 中继跑 Dart 客户端（在 apps/desktop-go 下）：

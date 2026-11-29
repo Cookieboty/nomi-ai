@@ -4,7 +4,7 @@ import 'package:nomi_mobile/core/client.dart';
 import 'package:nomi_mobile/core/store.dart';
 import 'package:nomi_mobile/ui/markdown.dart';
 import 'package:nomi_mobile/ui/session_screen.dart';
-import 'package:nomi_mobile/ui/settings_screen.dart';
+import 'package:nomi_mobile/ui/features_screen.dart';
 
 import 'ui_harness.dart';
 
@@ -12,6 +12,8 @@ void main() {
   group('pairing', () {
     testWidgets('paste: a foreign link is refused, a real one pairs and lands on the list', (t) async {
       final h = await boot(t, paired: false);
+      expect(find.text('让每一种 AI 能力，\n都为你所用。'), findsOneWidget);
+      await startPairing(t);
       expect(find.text('连接你的电脑'), findsOneWidget);
       await t.tap(find.byKey(const Key('pair-paste')));
       await settle(t);
@@ -26,7 +28,7 @@ void main() {
       await settle(t, 12);
       expect(h.dialer.dials.first, 'direct 192.168.1.20:47800 pair');
       expect(h.client.phase, Phase.online);
-      expect(find.byKey(const Key('session-list')), findsOneWidget);
+      expect(find.byKey(const Key('home')), findsOneWidget);
       expect(find.text('studio-mac'), findsOneWidget);
       expect(h.secrets.values[storageKey], contains('"token":"tok"'));
       await h.close(t);
@@ -35,12 +37,13 @@ void main() {
     testWidgets('scan: the scanner result pairs', (t) async {
       final h = await boot(t, paired: false);
       h.scanResult = pairLink();
+      await startPairing(t);
       await t.tap(find.byKey(const Key('pair-scan')));
       await settle(t);
       await t.tap(find.byKey(const Key('fake-scan')));
       await settle(t, 12);
       expect(h.client.phase, Phase.online);
-      expect(find.byKey(const Key('session-list')), findsOneWidget);
+      expect(find.byKey(const Key('home')), findsOneWidget);
       await h.close(t);
     });
 
@@ -49,7 +52,7 @@ void main() {
       h.links.add(Uri.parse(pairLink()));
       await settle(t, 12);
       expect(h.client.phase, Phase.online);
-      expect(find.byKey(const Key('session-list')), findsOneWidget);
+      expect(find.byKey(const Key('home')), findsOneWidget);
       await h.close(t);
     });
 
@@ -67,6 +70,7 @@ void main() {
 
     testWidgets('an unreachable computer shows a plain reason, not a code', (t) async {
       final h = await boot(t, paired: false, reachable: false);
+      await startPairing(t);
       await t.tap(find.byKey(const Key('pair-paste')));
       await settle(t);
       await t.enterText(find.byKey(const Key('pair-field')), pairLink());
@@ -80,6 +84,7 @@ void main() {
   group('session list', () {
     testWidgets('status line and needs-you sessions first', (t) async {
       final h = await boot(t);
+      await openTasks(t);
       expect(find.byKey(const Key('status-line')), findsOneWidget);
       expect(find.text('直连 · 局域网'), findsOneWidget);
       final waiting = t.getTopLeft(find.text('修复登录超时')).dy;
@@ -95,6 +100,8 @@ void main() {
     testWidgets('offline shows the reason and a retry countdown', (t) async {
       final h = await boot(t, reachable: false);
       expect(h.client.phase, Phase.offline);
+      expect(find.text('离线'), findsOneWidget);
+      await openTasks(t);
       expect(find.textContaining('离线 · 电脑要开着'), findsOneWidget);
       expect(find.textContaining('秒后重试'), findsOneWidget);
       await h.close(t);
@@ -102,7 +109,14 @@ void main() {
 
     testWidgets('a session.update event re-sorts the list', (t) async {
       final h = await boot(t);
-      h.server.push('session.update', {'sessionId': 'c:a', 'id': 'c:a', 'title': '整理发布说明', 'status': 'waitingApproval', 'updatedAt': 9});
+      await openTasks(t);
+      h.server.push('session.update', {
+        'sessionId': 'c:a',
+        'id': 'c:a',
+        'title': '整理发布说明',
+        'status': 'waitingApproval',
+        'updatedAt': 9,
+      });
       await settle(t);
       expect(find.byKey(const Key('needs-you-c:a')), findsOneWidget);
       await h.close(t);
@@ -112,6 +126,7 @@ void main() {
   group('session', () {
     Future<Harness> openWaiting(WidgetTester t) async {
       final h = await boot(t);
+      await openTasks(t);
       await t.tap(find.byKey(const Key('session-c:b')));
       await settle(t, 12);
       return h;
@@ -146,17 +161,22 @@ void main() {
     testWidgets('a plan card can only be rejected', (t) async {
       final srv = fakeComputer();
       srv.handlers['sessions.history'] = (p) => {
-            'session': {'id': p['sessionId'], 'status': 'waitingApproval'},
-            'events': [],
-            'approvals': [
-              {'id': 'p1', 'kind': 'plan', 'summary': '1. 改连接池 2. 加重试'}
-            ],
-            'watermark': 1,
-          };
-      srv.handlers['sessions.subscribe'] = (p) => {'session': {'id': p['sessionId'], 'status': 'waitingApproval'}, 'watermark': 1, 'approvals': [
-            {'id': 'p1', 'kind': 'plan', 'summary': '1. 改连接池 2. 加重试'}
-          ]};
+        'session': {'id': p['sessionId'], 'status': 'waitingApproval'},
+        'events': [],
+        'approvals': [
+          {'id': 'p1', 'kind': 'plan', 'summary': '1. 改连接池 2. 加重试'},
+        ],
+        'watermark': 1,
+      };
+      srv.handlers['sessions.subscribe'] = (p) => {
+        'session': {'id': p['sessionId'], 'status': 'waitingApproval'},
+        'watermark': 1,
+        'approvals': [
+          {'id': 'p1', 'kind': 'plan', 'summary': '1. 改连接池 2. 加重试'},
+        ],
+      };
       final h = await boot(t, server: srv);
+      await openTasks(t);
       await t.tap(find.byKey(const Key('session-c:b')));
       await settle(t, 12);
       expect(find.byKey(const Key('approval-reject')), findsOneWidget);
@@ -167,12 +187,13 @@ void main() {
 
     testWidgets('streaming text repaints only its own row; stop and send', (t) async {
       final h = await boot(t);
+      await openTasks(t);
       await t.tap(find.byKey(const Key('session-t:c')));
       await settle(t, 12);
       h.server.push('session.message', {
         'sessionId': 't:c',
         'seq': 5,
-        'message': {'id': 'm5', 'role': 'assistant', 'text': '正在', 'partial': true}
+        'message': {'id': 'm5', 'role': 'assistant', 'text': '正在', 'partial': true},
       });
       await settle(t);
       expect(find.text('正在 ●'), findsOneWidget);
@@ -180,7 +201,7 @@ void main() {
       h.server.push('session.message', {
         'sessionId': 't:c',
         'seq': 6,
-        'message': {'id': 'm5', 'role': 'assistant', 'text': '正在跑测试', 'partial': true}
+        'message': {'id': 'm5', 'role': 'assistant', 'text': '正在跑测试', 'partial': true},
       });
       await settle(t);
       expect(find.text('正在跑测试 ●'), findsOneWidget);
@@ -202,16 +223,20 @@ void main() {
 
     testWidgets('scrolling up shows 回到最新, tapping it returns to the bottom', (t) async {
       final srv = fakeComputer();
-      srv.handlers['sessions.subscribe'] = (p) => {'session': {'id': p['sessionId'], 'status': 'idle'}, 'watermark': 60};
+      srv.handlers['sessions.subscribe'] = (p) => {
+        'session': {'id': p['sessionId'], 'status': 'idle'},
+        'watermark': 60,
+      };
       srv.handlers['sessions.history'] = (p) => {
-            'session': {'id': p['sessionId'], 'status': 'idle'},
-            'events': [
-              for (var i = 0; i < 60; i++) {'id': 'x$i', 'role': i.isEven ? 'user' : 'assistant', 'text': '第 $i 条消息'}
-            ],
-            'approvals': [],
-            'watermark': 60,
-          };
+        'session': {'id': p['sessionId'], 'status': 'idle'},
+        'events': [
+          for (var i = 0; i < 60; i++) {'id': 'x$i', 'role': i.isEven ? 'user' : 'assistant', 'text': '第 $i 条消息'},
+        ],
+        'approvals': [],
+        'watermark': 60,
+      };
       final h = await boot(t, server: srv);
+      await openTasks(t);
       await t.tap(find.byKey(const Key('session-c:a')));
       await settle(t, 12);
       expect(find.text('第 59 条消息'), findsOneWidget);
@@ -229,15 +254,20 @@ void main() {
     testWidgets('scrolled up: a growing reply and a new message do not move what you are reading', (t) async {
       final srv = fakeComputer();
       srv.handlers['sessions.history'] = (p) => {
-            'session': {'id': p['sessionId'], 'status': 'running'},
-            'events': [
-              for (var i = 0; i < 40; i++) {'id': 'x$i', 'role': i.isEven ? 'user' : 'assistant', 'text': '第 $i 条消息', 'partial': i == 39}
-            ],
-            'approvals': [],
-            'watermark': 40,
-          };
-      srv.handlers['sessions.subscribe'] = (p) => {'session': {'id': p['sessionId'], 'status': 'running'}, 'watermark': 40};
+        'session': {'id': p['sessionId'], 'status': 'running'},
+        'events': [
+          for (var i = 0; i < 40; i++)
+            {'id': 'x$i', 'role': i.isEven ? 'user' : 'assistant', 'text': '第 $i 条消息', 'partial': i == 39},
+        ],
+        'approvals': [],
+        'watermark': 40,
+      };
+      srv.handlers['sessions.subscribe'] = (p) => {
+        'session': {'id': p['sessionId'], 'status': 'running'},
+        'watermark': 40,
+      };
       final h = await boot(t, server: srv);
+      await openTasks(t);
       await t.tap(find.byKey(const Key('session-t:c')));
       await settle(t, 12);
       await t.drag(find.byKey(const Key('transcript')), const Offset(0, 260));
@@ -249,7 +279,12 @@ void main() {
       h.server.push('session.message', {
         'sessionId': 't:c',
         'seq': 41,
-        'message': {'id': 'x39', 'role': 'assistant', 'text': '第 39 条消息\n\n多了一段\n\n又多了一段，而且这一段比较长，会在手机屏幕上折成两行甚至三行来显示。', 'partial': true}
+        'message': {
+          'id': 'x39',
+          'role': 'assistant',
+          'text': '第 39 条消息\n\n多了一段\n\n又多了一段，而且这一段比较长，会在手机屏幕上折成两行甚至三行来显示。',
+          'partial': true,
+        },
       });
       await settle(t);
       expect(t.getTopLeft(probe).dy, moreOrLessEquals(y0, epsilon: 0.5));
@@ -257,7 +292,7 @@ void main() {
       h.server.push('session.message', {
         'sessionId': 't:c',
         'seq': 42,
-        'message': {'id': 'x40', 'role': 'user', 'text': '新的一条'}
+        'message': {'id': 'x40', 'role': 'user', 'text': '新的一条'},
       });
       await settle(t);
       expect(t.getTopLeft(probe).dy, moreOrLessEquals(y0, epsilon: 0.5));
@@ -270,12 +305,13 @@ void main() {
 
     testWidgets('at the bottom, new output is followed', (t) async {
       final h = await boot(t);
+      await openTasks(t);
       await t.tap(find.byKey(const Key('session-c:b')));
       await settle(t, 12);
       h.server.push('session.message', {
         'sessionId': 'c:b',
         'seq': 5,
-        'message': {'id': 'm5', 'role': 'assistant', 'text': '好的，改完了。'}
+        'message': {'id': 'm5', 'role': 'assistant', 'text': '好的，改完了。'},
       });
       await settle(t);
       expect(find.text('好的，改完了。'), findsOneWidget);
@@ -286,16 +322,20 @@ void main() {
     testWidgets('code fences render as a code block; tool rows expand', (t) async {
       final srv = fakeComputer();
       srv.handlers['sessions.history'] = (p) => {
-            'session': {'id': p['sessionId'], 'status': 'idle'},
-            'events': [
-              {'id': 'a', 'role': 'assistant', 'text': '改成这样：\n\n```go\npool.Max = 16\n```'},
-              {'id': 'b', 'role': 'tool', 'text': 'Bash  go test ./...\nok  server/auth 0.41s'},
-            ],
-            'approvals': [],
-            'watermark': 2,
-          };
-      srv.handlers['sessions.subscribe'] = (p) => {'session': {'id': p['sessionId'], 'status': 'idle'}, 'watermark': 2};
+        'session': {'id': p['sessionId'], 'status': 'idle'},
+        'events': [
+          {'id': 'a', 'role': 'assistant', 'text': '改成这样：\n\n```go\npool.Max = 16\n```'},
+          {'id': 'b', 'role': 'tool', 'text': 'Bash  go test ./...\nok  server/auth 0.41s'},
+        ],
+        'approvals': [],
+        'watermark': 2,
+      };
+      srv.handlers['sessions.subscribe'] = (p) => {
+        'session': {'id': p['sessionId'], 'status': 'idle'},
+        'watermark': 2,
+      };
       final h = await boot(t, server: srv);
+      await openTasks(t);
       await t.tap(find.byKey(const Key('session-c:a')));
       await settle(t, 12);
       expect(find.byType(CodeBlock), findsOneWidget);
@@ -309,6 +349,7 @@ void main() {
 
     testWidgets('offline: composer is read-only and says why', (t) async {
       final h = await boot(t);
+      await openTasks(t);
       await t.tap(find.byKey(const Key('session-c:a')));
       await settle(t, 12);
       h.dialer.directResults.clear();
@@ -323,6 +364,7 @@ void main() {
 
     testWidgets('offline: a cached approval card stays visible but cannot be answered', (t) async {
       final h = await boot(t);
+      await openTasks(t);
       await t.tap(find.byKey(const Key('session-c:b')));
       await settle(t, 12);
       h.dialer.directResults.clear();
@@ -337,14 +379,22 @@ void main() {
   });
 
   group('settings', () {
-    testWidgets('device list marks this phone; revoke asks, calls devices.revoke and returns to pairing', (t) async {
+    testWidgets('device detail lists phones and the fingerprint; revoke on Me asks, calls devices.revoke', (t) async {
       final h = await boot(t);
-      await t.tap(find.byKey(const Key('open-settings')));
+      await t.tap(find.byKey(const Key('computer-card')));
       await settle(t);
+      await scrollTo(t, find.byKey(const Key('device-dev2')), find.byKey(const Key('device-detail')));
       expect(find.byKey(const Key('device-dev1')), findsOneWidget);
-      expect(find.byKey(const Key('device-dev2')), findsOneWidget);
-      expect(find.descendant(of: find.byKey(const Key('device-dev1')), matching: find.byKey(const Key('this-phone'))), findsOneWidget);
+      expect(
+        find.descendant(of: find.byKey(const Key('device-dev1')), matching: find.byKey(const Key('this-phone'))),
+        findsOneWidget,
+      );
       expect(find.text('abab abab abab abab\nabab abab abab abab'), findsOneWidget);
+      await t.tap(find.byKey(const Key('page-back')));
+      await settle(t, 16);
+      await t.tap(find.byKey(const Key('tab-me')));
+      await settle(t);
+      expect(find.text('已配对 studio-mac'), findsOneWidget);
       await t.ensureVisible(find.byKey(const Key('revoke')));
       await t.tap(find.byKey(const Key('revoke')));
       await settle(t);
@@ -360,26 +410,32 @@ void main() {
 
     testWidgets('language switch changes every screen to English', (t) async {
       final h = await boot(t);
-      await t.tap(find.byKey(const Key('open-settings')));
+      await t.tap(find.byKey(const Key('tab-me')));
+      await settle(t);
+      await t.tap(find.byKey(const Key('open-general')));
       await settle(t);
       await t.tap(find.text('English'));
       await settle(t);
       expect(h.prefs.language, 'en');
-      expect(find.text('Settings'), findsOneWidget);
-      expect(find.text('Paired devices'), findsOneWidget);
-      await t.pageBack();
+      expect(find.text('General'), findsOneWidget);
+      expect(find.text('Language'), findsOneWidget);
+      await t.tap(find.byKey(const Key('page-back')));
       await settle(t, 12);
-      expect(find.byType(SettingsScreen), findsNothing);
+      expect(find.byType(GeneralScreen), findsNothing);
+      expect(find.text('Revoke this phone'), findsOneWidget);
+      await t.tap(find.byKey(const Key('tab-home')));
+      await settle(t);
       expect(find.text('Direct · local network'), findsOneWidget);
+      await openTasks(t);
       expect(find.textContaining('Needs you'), findsOneWidget);
       await h.close(t);
     });
 
     testWidgets('forget clears only this phone (no devices.revoke)', (t) async {
       final h = await boot(t);
-      await t.tap(find.byKey(const Key('open-settings')));
+      await t.tap(find.byKey(const Key('computer-card')));
       await settle(t);
-      await t.ensureVisible(find.byKey(const Key('forget')));
+      await scrollTo(t, find.byKey(const Key('forget')), find.byKey(const Key('device-detail')));
       await t.tap(find.byKey(const Key('forget')));
       await settle(t);
       await t.tap(find.byKey(const Key('confirm-action')));
@@ -387,6 +443,92 @@ void main() {
       expect(h.server.calls, isNot(contains('devices.revoke')));
       expect(h.client.phase, Phase.unpaired);
       expect(find.text('连接你的电脑'), findsOneWidget);
+      await h.close(t);
+    });
+  });
+
+  group('home and new pages', () {
+    testWidgets('home counts running tasks and opens the tasks tab', (t) async {
+      final h = await boot(t);
+      expect(find.text('2 个任务正在运行'), findsOneWidget);
+      expect(find.text('1 个任务等你批准'), findsOneWidget);
+      expect(find.text('1 台设备在线'), findsOneWidget);
+      expect(find.text('在线 · 工作中'), findsOneWidget);
+      await t.tap(find.byKey(const Key('agents-card')));
+      await settle(t);
+      expect(find.byKey(const Key('session-list')), findsOneWidget);
+      await t.tap(find.byKey(const Key('filter-running')));
+      await settle(t);
+      expect(find.byKey(const Key('session-c:a')), findsNothing);
+      expect(find.byKey(const Key('session-t:c')), findsOneWidget);
+      await t.tap(find.byKey(const Key('filter-done')));
+      await settle(t);
+      expect(find.byKey(const Key('session-c:a')), findsOneWidget);
+      expect(find.byKey(const Key('session-c:b')), findsNothing);
+      await h.close(t);
+    });
+
+    testWidgets('unsupported entries open a coming-soon page, never fake data', (t) async {
+      final h = await boot(t);
+      await t.tap(find.byKey(const Key('quick-assist')));
+      await settle(t);
+      expect(find.byKey(const Key('coming-soon')), findsOneWidget);
+      await t.tap(find.byKey(const Key('page-back')));
+      await settle(t, 16);
+      await t.tap(find.byKey(const Key('quick-transfer')));
+      await settle(t);
+      expect(find.text('即将支持'), findsWidgets);
+      await t.tap(find.byKey(const Key('transfer-drop')));
+      await settle(t);
+      expect(find.byKey(const Key('coming-soon')), findsOneWidget);
+      await t.tap(find.byKey(const Key('page-back')).last);
+      await settle(t, 16);
+      await t.tap(find.byKey(const Key('page-back')).last);
+      await settle(t, 16);
+      await t.tap(find.byKey(const Key('computer-card')));
+      await settle(t);
+      expect(find.descendant(of: find.byKey(const Key('metrics')), matching: find.text('—')), findsNWidgets(3));
+      await h.close(t);
+    });
+
+    testWidgets('task sync really pulls the session list', (t) async {
+      final h = await boot(t);
+      await t.tap(find.byKey(const Key('quick-sync')));
+      await settle(t);
+      final before = h.server.calls.where((c) => c == 'sessions.list').length;
+      await t.tap(find.byKey(const Key('start-sync')));
+      await settle(t);
+      expect(h.server.calls.where((c) => c == 'sessions.list').length, before + 1);
+      expect(find.textContaining('已同步 3 个任务'), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const Key('sync-files')), matching: find.text('即将支持')), findsOneWidget);
+      await h.close(t);
+    });
+
+    testWidgets('add device asks, then forgets and goes to pairing', (t) async {
+      final h = await boot(t);
+      await t.tap(find.byKey(const Key('tab-me')));
+      await settle(t);
+      await t.tap(find.byKey(const Key('open-devices')));
+      await settle(t);
+      expect(find.text('上次活跃：刚刚'), findsOneWidget);
+      await t.tap(find.byKey(const Key('add-device')));
+      await settle(t);
+      expect(find.text('换一台电脑？'), findsOneWidget);
+      await t.tap(find.byKey(const Key('confirm-action')));
+      await settle(t, 12);
+      expect(h.client.phase, Phase.unpaired);
+      expect(find.text('连接你的电脑'), findsOneWidget);
+      await h.close(t);
+    });
+
+    testWidgets('scan on home goes through the replace prompt', (t) async {
+      final h = await boot(t);
+      h.scanResult = pairLink(hostname: 'other-pc');
+      await t.tap(find.byKey(const Key('scan-button')));
+      await settle(t);
+      await t.tap(find.byKey(const Key('fake-scan')));
+      await settle(t);
+      expect(find.text('换成另一台电脑？'), findsOneWidget);
       await h.close(t);
     });
   });

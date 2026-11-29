@@ -16,7 +16,12 @@ const relayKey = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
 const mailbox = 'BBBBBBBBBBBBBBBBBBBBBB';
 
 /// A nomi-phone://pair link exactly as the desktop builds it.
-String pairLink({String host = '192.168.1.20', int port = 47800, String secret = 'sec', String hostname = 'studio-mac'}) {
+String pairLink({
+  String host = '192.168.1.20',
+  int port = 47800,
+  String secret = 'sec',
+  String hostname = 'studio-mac',
+}) {
   final payload = jsonEncode({
     'v': 1,
     'host': host,
@@ -30,40 +35,48 @@ String pairLink({String host = '192.168.1.20', int port = 47800, String secret =
 
 FakeServer fakeComputer() {
   final s = FakeServer();
-  s.handlers['hello'] = (_) => {'protocol': 1, 'reachability': 'lan', 'tls': {'spkiSha256': pin}};
+  s.handlers['hello'] = (_) => {
+    'protocol': 1,
+    'reachability': 'lan',
+    'tls': {'spkiSha256': pin},
+  };
   s.handlers['sessions.list'] = (_) => {
-        'sessions': [
-          {'id': 'c:a', 'title': '整理发布说明', 'status': 'idle', 'backend': 'claude', 'updatedAt': _ago(90)},
-          {'id': 'c:b', 'title': '修复登录超时', 'status': 'waitingApproval', 'backend': 'codex', 'updatedAt': _ago(5)},
-          {'id': 't:c', 'title': '跑一遍端到端测试', 'status': 'running', 'backend': 'claude', 'updatedAt': _ago(1)},
-        ]
-      };
+    'sessions': [
+      {'id': 'c:a', 'title': '整理发布说明', 'status': 'idle', 'backend': 'claude', 'updatedAt': _ago(90)},
+      {'id': 'c:b', 'title': '修复登录超时', 'status': 'waitingApproval', 'backend': 'codex', 'updatedAt': _ago(5)},
+      {'id': 't:c', 'title': '跑一遍端到端测试', 'status': 'running', 'backend': 'claude', 'updatedAt': _ago(1)},
+    ],
+  };
   s.handlers['devices.list'] = (_) => {
-        'devices': [
-          {'id': 'dev1', 'name': 'Pixel 9', 'createdAt': _ago(60 * 24 * 3), 'lastSeenAt': _ago(0)},
-          {'id': 'dev2', 'name': 'iPhone', 'createdAt': _ago(60 * 24 * 9), 'lastSeenAt': _ago(60 * 26)},
-        ]
-      };
+    'devices': [
+      {'id': 'dev1', 'name': 'Pixel 9', 'createdAt': _ago(60 * 24 * 3), 'lastSeenAt': _ago(0)},
+      {'id': 'dev2', 'name': 'iPhone', 'createdAt': _ago(60 * 24 * 9), 'lastSeenAt': _ago(60 * 26)},
+    ],
+  };
   s.handlers['relay.info'] = (_) => {'enabled': false};
   s.handlers['pair.complete'] = (p) => {
-        'token': 'tok',
-        'device': {'id': 'dev1', 'name': 'Pixel 9'},
-        'relay': {'key': relayKey, 'mailbox': mailbox},
-      };
+    'token': 'tok',
+    'device': {'id': 'dev1', 'name': 'Pixel 9'},
+    'relay': {'key': relayKey, 'mailbox': mailbox},
+  };
   s.handlers['sessions.history'] = (p) => {
-        'session': _session(p['sessionId']),
-        'events': [
-          {'id': 'm1', 'role': 'user', 'text': '登录接口偶尔超时，帮我查一下原因'},
-          {'id': 'm2', 'role': 'assistant', 'text': '先看一下最近的超时日志和连接池配置。'},
-          {'id': 'm3', 'role': 'tool', 'text': 'Read  server/auth/pool.go'},
-          {'id': 'm4', 'role': 'assistant', 'text': '连接池上限是 4，高峰期会排队。我准备把上限改成 16 并加上超时重试。'},
-        ],
-        'approvals': _approvals(p['sessionId']),
-        'watermark': 4,
-      };
+    'session': _session(p['sessionId']),
+    'events': [
+      {'id': 'm1', 'role': 'user', 'text': '登录接口偶尔超时，帮我查一下原因'},
+      {'id': 'm2', 'role': 'assistant', 'text': '先看一下最近的超时日志和连接池配置。'},
+      {'id': 'm3', 'role': 'tool', 'text': 'Read  server/auth/pool.go'},
+      {'id': 'm4', 'role': 'assistant', 'text': '连接池上限是 4，高峰期会排队。我准备把上限改成 16 并加上超时重试。'},
+    ],
+    'approvals': _approvals(p['sessionId']),
+    'watermark': 4,
+  };
   // Like the desktop, subscribe returns the summary and the approvals still pending.
-  s.handlers['sessions.subscribe'] = (p) =>
-      {'session': _session(p['sessionId']), 'approvals': _approvals(p['sessionId']), 'watermark': 4, 'replay': []};
+  s.handlers['sessions.subscribe'] = (p) => {
+    'session': _session(p['sessionId']),
+    'approvals': _approvals(p['sessionId']),
+    'watermark': 4,
+    'replay': [],
+  };
   for (final m in ['sessions.send', 'sessions.cancel', 'sessions.approve', 'sessions.reject', 'devices.revoke']) {
     s.handlers[m] = (_) => {'ok': true};
   }
@@ -109,8 +122,14 @@ Future<void> settle(WidgetTester t, [int frames = 8]) async {
   }
 }
 
-Future<Harness> boot(WidgetTester t,
-    {bool paired = true, String language = 'zh', bool reachable = true, FakeServer? server, Key? boundary}) async {
+Future<Harness> boot(
+  WidgetTester t, {
+  bool paired = true,
+  String language = 'zh',
+  bool reachable = true,
+  FakeServer? server,
+  Key? boundary,
+}) async {
   // A phone-sized surface (390×844 pt at 3×) instead of the 800×600 default.
   t.view.physicalSize = const Size(1170, 2532);
   t.view.devicePixelRatio = 3;
@@ -135,28 +154,61 @@ Future<Harness> boot(WidgetTester t,
         'deviceName': 'Pixel 9',
         'hostname': 'studio-mac',
         'relay': {'key': relayKey, 'mailbox': mailbox},
-      }
+      },
     });
   }
   final client = NomiClient(
-      secrets: secrets, cache: MemoryCache(), dialer: dialer, discover: () async => [], random: Random(1), deviceName: 'Pixel 9');
+    secrets: secrets,
+    cache: MemoryCache(),
+    dialer: dialer,
+    discover: () async => [],
+    random: Random(1),
+    deviceName: 'Pixel 9',
+  );
   final prefs = Prefs(MemoryPrefsStore())..language = language;
   final h = Harness(srv, dialer, client, prefs, secrets);
-  await t.pumpWidget(RepaintBoundary(key: boundary, child: NomiApp(
-    client: client,
-    prefs: prefs,
-    links: h.links.stream,
-    scanner: (context) => Scaffold(
-      body: Center(
-        child: TextButton(
-          key: const Key('fake-scan'),
-          onPressed: () => Navigator.of(context).pop(h.scanResult),
-          child: const Text('scan'),
+  await t.pumpWidget(
+    RepaintBoundary(
+      key: boundary,
+      child: NomiApp(
+        client: client,
+        prefs: prefs,
+        links: h.links.stream,
+        scanner: (context) => Scaffold(
+          body: Center(
+            child: TextButton(
+              key: const Key('fake-scan'),
+              onPressed: () => Navigator.of(context).pop(h.scanResult),
+              child: const Text('scan'),
+            ),
+          ),
         ),
       ),
     ),
-  )));
+  );
   unawaited(client.start());
   await settle(t);
   return h;
+}
+
+/// Welcome → pairing step.
+Future<void> startPairing(WidgetTester t) async {
+  await t.tap(find.byKey(const Key('welcome-start')));
+  await settle(t);
+}
+
+/// Switch to the Tasks tab.
+Future<void> openTasks(WidgetTester t) async {
+  await t.tap(find.byKey(const Key('tab-tasks')));
+  await settle(t);
+}
+
+/// Scroll a lazily built list until [target] is built and visible.
+Future<void> scrollTo(WidgetTester t, Finder target, Finder list) async {
+  await t.scrollUntilVisible(
+    target,
+    200,
+    scrollable: find.descendant(of: list, matching: find.byType(Scrollable)).first,
+  );
+  await settle(t, 4);
 }

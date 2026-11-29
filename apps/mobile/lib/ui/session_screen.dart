@@ -9,6 +9,7 @@ import '../core/models.dart';
 import '../core/session_stream.dart';
 import 'markdown.dart';
 import 'scope.dart';
+import 'sessions_screen.dart' show sessionIcon;
 import 'strings.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -50,18 +51,20 @@ class _SessionScreenState extends State<SessionScreen> {
     super.didChangeDependencies();
     if (_client != null) return;
     _client = AppScope.of(context).client;
-    unawaited(_client!.openSession(widget.summary.id).then((s) {
-      if (!mounted) {
-        _client!.closeSession(s);
-        return;
-      }
-      s.changed.listen(_onStream);
-      setState(() {
-        _stream = s;
-        _shape = _shapeOf(s);
-        _lastId = s.messages.isEmpty ? null : s.messages.last.id;
-      });
-    }));
+    unawaited(
+      _client!.openSession(widget.summary.id).then((s) {
+        if (!mounted) {
+          _client!.closeSession(s);
+          return;
+        }
+        s.changed.listen(_onStream);
+        setState(() {
+          _stream = s;
+          _shape = _shapeOf(s);
+          _lastId = s.messages.isEmpty ? null : s.messages.last.id;
+        });
+      }),
+    );
   }
 
   @override
@@ -80,9 +83,16 @@ class _SessionScreenState extends State<SessionScreen> {
   /// rebuild; that row repaints alone through its revision (principle 8).
   static Object _shapeOf(SessionStream s) {
     final last = s.messages.isEmpty ? null : s.messages.last;
-    return Object.hash(s.messages.length, last?.id.isEmpty == true ? identityHashCode(last) : last?.id,
-        s.messages.isEmpty ? null : s.messages.first.id, Object.hashAll(s.approvals.map((a) => a.id)), s.summary?.status,
-        s.more, s.live, s.lastError);
+    return Object.hash(
+      s.messages.length,
+      last?.id.isEmpty == true ? identityHashCode(last) : last?.id,
+      s.messages.isEmpty ? null : s.messages.first.id,
+      Object.hashAll(s.approvals.map((a) => a.id)),
+      s.summary?.status,
+      s.more,
+      s.live,
+      s.lastError,
+    );
   }
 
   void _onStream() {
@@ -190,77 +200,113 @@ class _SessionScreenState extends State<SessionScreen> {
     final t = context.type;
     final stream = _stream;
     final summary = stream?.summary ?? widget.summary;
-    return Scaffold(
-      appBar: AppBar(
-        toolbarHeight: 60,
-        titleSpacing: 0,
-        title: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(summary.title.isEmpty ? s.untitled : summary.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.headline),
-          const SizedBox(height: 2),
-          const StatusLine(),
-        ]),
-      ),
-      body: SafeArea(
-        top: false,
-        child: Column(children: [
-          Expanded(
-            child: Stack(children: [
-              if (stream == null)
-                const _TranscriptSkeleton()
-              else if (stream.messages.isEmpty)
-                SignalBuilder(
-                  signal: _client!.changed,
-                  builder: (context) => _client!.phase == Phase.offline && !stream.live
-                      ? EmptyState(icon: Icons.cloud_off_rounded, title: s.noCache, body: s.noCacheBody)
-                      : EmptyState(icon: Icons.chat_bubble_outline_rounded, title: s.emptySession, body: s.emptySessionBody),
-                )
-              else
-                _Transcript(stream: stream, controller: _scroll, physics: _AnchorPhysics(_anchor), onBottomHeight: _onBottomHeight),
-              Positioned(
-                bottom: Space.x3,
-                left: 0,
-                right: 0,
-                child: Center(
-                  child: IgnorePointer(
-                    ignoring: !_showLatest,
-                    child: AnimatedOpacity(
-                      duration: Motion.normal,
-                      opacity: _showLatest ? 1 : 0,
-                      child: AnimatedScale(
-                        duration: Motion.normal,
-                        curve: Motion.curve,
-                        scale: _showLatest ? 1 : 0.9,
-                        child: _showLatest ? _BackToLatest(onTap: _toLatest) : const SizedBox.shrink(),
-                      ),
+    return WarmBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(
+          toolbarHeight: 60,
+          titleSpacing: 0,
+          title: Row(
+            children: [
+              AgentIcon(
+                backend: summary.backend.isNotEmpty ? summary.backend : widget.summary.backend,
+                fallback: sessionIcon(widget.summary),
+                size: 36,
+              ),
+              const SizedBox(width: Space.x3),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      summary.title.isEmpty ? s.untitled : summary.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: t.headline,
                     ),
-                  ),
+                    const SizedBox(height: 2),
+                    const StatusLine(),
+                  ],
                 ),
               ),
-            ]),
+            ],
           ),
-          if (stream != null && stream.approvals.isNotEmpty)
-            SignalBuilder(
-              signal: _client!.changed,
-              builder: (context) => ApprovalCard(
-                approval: stream.approvals.first,
-                more: stream.approvals.length - 1,
-                busy: _answering || _client!.phase != Phase.online,
-                offline: _client!.phase != Phase.online,
-                onAnswer: _answer,
+        ),
+        body: SafeArea(
+          top: false,
+          child: Column(
+            children: [
+              Expanded(
+                child: Stack(
+                  children: [
+                    if (stream == null)
+                      const _TranscriptSkeleton()
+                    else if (stream.messages.isEmpty)
+                      SignalBuilder(
+                        signal: _client!.changed,
+                        builder: (context) => _client!.phase == Phase.offline && !stream.live
+                            ? EmptyState(icon: Icons.cloud_off_rounded, title: s.noCache, body: s.noCacheBody)
+                            : EmptyState(
+                                icon: Icons.chat_bubble_outline_rounded,
+                                title: s.emptySession,
+                                body: s.emptySessionBody,
+                              ),
+                      )
+                    else
+                      _Transcript(
+                        stream: stream,
+                        controller: _scroll,
+                        physics: _AnchorPhysics(_anchor),
+                        onBottomHeight: _onBottomHeight,
+                      ),
+                    Positioned(
+                      bottom: Space.x3,
+                      left: 0,
+                      right: 0,
+                      child: Center(
+                        child: IgnorePointer(
+                          ignoring: !_showLatest,
+                          child: AnimatedOpacity(
+                            duration: Motion.normal,
+                            opacity: _showLatest ? 1 : 0,
+                            child: AnimatedScale(
+                              duration: Motion.normal,
+                              curve: Motion.curve,
+                              scale: _showLatest ? 1 : 0.9,
+                              child: _showLatest ? _BackToLatest(onTap: _toLatest) : const SizedBox.shrink(),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
-          SignalBuilder(
-            signal: _client!.changed,
-            builder: (context) => Composer(
-              controller: _text,
-              online: _client!.phase == Phase.online,
-              running: summary.status == SessionStatus.running || summary.status == SessionStatus.waitingApproval,
-              sending: _sending,
-              onSend: _send,
-              onStop: _stop,
-            ),
+              if (stream != null && stream.approvals.isNotEmpty)
+                SignalBuilder(
+                  signal: _client!.changed,
+                  builder: (context) => ApprovalCard(
+                    approval: stream.approvals.first,
+                    more: stream.approvals.length - 1,
+                    busy: _answering || _client!.phase != Phase.online,
+                    offline: _client!.phase != Phase.online,
+                    onAnswer: _answer,
+                  ),
+                ),
+              SignalBuilder(
+                signal: _client!.changed,
+                builder: (context) => Composer(
+                  controller: _text,
+                  online: _client!.phase == Phase.online,
+                  running: summary.status == SessionStatus.running || summary.status == SessionStatus.waitingApproval,
+                  sending: _sending,
+                  onSend: _send,
+                  onStop: _stop,
+                ),
+              ),
+            ],
           ),
-        ]),
+        ),
       ),
     );
   }
@@ -277,7 +323,9 @@ class _BackToLatest extends StatelessWidget {
       key: const Key('back-to-latest'),
       color: c.surface,
       elevation: 0,
-      shape: StadiumBorder(side: BorderSide(color: c.border, width: Sizes.hairline * 2)),
+      shape: StadiumBorder(
+        side: BorderSide(color: c.border, width: Sizes.hairline * 2),
+      ),
       shadowColor: c.shadow,
       child: InkWell(
         customBorder: const StadiumBorder(),
@@ -285,14 +333,20 @@ class _BackToLatest extends StatelessWidget {
         child: Container(
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(Radii.pill),
-            boxShadow: [BoxShadow(color: c.shadow, blurRadius: 16, offset: const Offset(0, 4))],
+            boxShadow: [BoxShadow(color: c.shadow, blurRadius: 16, spreadRadius: -3, offset: const Offset(0, 4))],
           ),
           padding: const EdgeInsets.symmetric(horizontal: Space.x4, vertical: Space.x2),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Icon(Icons.arrow_downward_rounded, size: IconSizes.sm, color: c.text),
-            const SizedBox(width: Space.x1 + 2),
-            Text(S.of(context).backToLatest, style: t.footnote.copyWith(color: c.text, fontWeight: FontWeight.w600)),
-          ]),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.arrow_downward_rounded, size: IconSizes.sm, color: c.text),
+              const SizedBox(width: Space.x1 + 2),
+              Text(
+                S.of(context).backToLatest,
+                style: t.footnote.copyWith(color: c.text, fontWeight: FontWeight.w600),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -303,30 +357,38 @@ class _TranscriptSkeleton extends StatelessWidget {
   const _TranscriptSkeleton();
   @override
   Widget build(BuildContext context) => Skeleton(
-        child: ListView(
-          key: const Key('transcript-skeleton'),
-          reverse: true,
-          physics: const NeverScrollableScrollPhysics(),
-          padding: const EdgeInsets.all(Space.page),
-          children: const [
-            Bone(height: 12, width: 260),
-            SizedBox(height: Space.x2),
-            Bone(height: 12),
-            SizedBox(height: Space.x2),
-            Bone(height: 12),
-            SizedBox(height: Space.x6),
-            Align(alignment: Alignment.centerRight, child: Bone(width: 180, height: 40, radius: Radii.lg)),
-            SizedBox(height: Space.x6),
-            Bone(height: 12, width: 200),
-            SizedBox(height: Space.x2),
-            Bone(height: 12),
-          ],
+    child: ListView(
+      key: const Key('transcript-skeleton'),
+      reverse: true,
+      physics: const NeverScrollableScrollPhysics(),
+      padding: const EdgeInsets.all(Space.page),
+      children: const [
+        Bone(height: 12, width: 260),
+        SizedBox(height: Space.x2),
+        Bone(height: 12),
+        SizedBox(height: Space.x2),
+        Bone(height: 12),
+        SizedBox(height: Space.x6),
+        Align(
+          alignment: Alignment.centerRight,
+          child: Bone(width: 180, height: 40, radius: Radii.lg),
         ),
-      );
+        SizedBox(height: Space.x6),
+        Bone(height: 12, width: 200),
+        SizedBox(height: Space.x2),
+        Bone(height: 12),
+      ],
+    ),
+  );
 }
 
 class _Transcript extends StatelessWidget {
-  const _Transcript({required this.stream, required this.controller, required this.physics, required this.onBottomHeight});
+  const _Transcript({
+    required this.stream,
+    required this.controller,
+    required this.physics,
+    required this.onBottomHeight,
+  });
   final SessionStream stream;
   final ScrollController controller;
   final ScrollPhysics physics;
@@ -416,7 +478,11 @@ class _AnchorPhysics extends ScrollPhysics {
       return newPosition.pixels + d;
     }
     return super.adjustPositionForNewDimensions(
-        oldPosition: oldPosition, newPosition: newPosition, isScrolling: isScrolling, velocity: velocity);
+      oldPosition: oldPosition,
+      newPosition: newPosition,
+      isScrolling: isScrolling,
+      velocity: velocity,
+    );
   }
 }
 
@@ -514,36 +580,42 @@ class _MessageTileState extends State<MessageTile> {
             child: AnimatedOpacity(
               duration: Motion.normal,
               opacity: m.pending ? 0.6 : 1,
-              child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: c.surfaceMuted,
-                    borderRadius: const BorderRadius.only(
-                      topLeft: Radius.circular(Radii.lg),
-                      topRight: Radius.circular(Radii.lg),
-                      bottomLeft: Radius.circular(Radii.lg),
-                      bottomRight: Radius.circular(Radii.xs),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: c.bubble,
+                      borderRadius: const BorderRadius.only(
+                        topLeft: Radius.circular(Radii.lg),
+                        topRight: Radius.circular(Radii.lg),
+                        bottomLeft: Radius.circular(Radii.lg),
+                        bottomRight: Radius.circular(Radii.xs),
+                      ),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: Space.x4, vertical: Space.x2 + 2),
+                      child: Text([m.text, if (imgs.isNotEmpty) imgs].join('\n'), style: t.body.copyWith(height: 1.45)),
                     ),
                   ),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: Space.x4, vertical: Space.x2 + 2),
-                    child: Text([m.text, if (imgs.isNotEmpty) imgs].join('\n'), style: t.body.copyWith(height: 1.45)),
-                  ),
-                ),
-                if (m.pending)
-                  Padding(
-                    padding: const EdgeInsets.only(top: Space.x1, right: Space.x1),
-                    child: Text(s.sending, style: t.caption),
-                  ),
-              ]),
+                  if (m.pending)
+                    Padding(
+                      padding: const EdgeInsets.only(top: Space.x1, right: Space.x1),
+                      child: Text(s.sending, style: t.caption),
+                    ),
+                ],
+              ),
             ),
           ),
         );
       case 'assistant':
-        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          MarkdownLite(text: m.text, streaming: m.partial),
-          if (imgs.isNotEmpty) ...[const SizedBox(height: Space.x2), Text(imgs, style: t.footnote)],
-        ]);
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            MarkdownLite(text: m.text, streaming: m.partial),
+            if (imgs.isNotEmpty) ...[const SizedBox(height: Space.x2), Text(imgs, style: t.footnote)],
+          ],
+        );
       case 'tool':
         return ToolRow(text: m.text);
       default:
@@ -563,7 +635,9 @@ IconData toolIcon(String name) {
   if (n.startsWith('bash') || n.startsWith('shell') || n.startsWith('run')) return Icons.terminal_rounded;
   if (n.startsWith('read') || n.startsWith('view') || n.startsWith('open')) return Icons.description_outlined;
   if (n.startsWith('edit') || n.startsWith('write') || n.startsWith('patch')) return Icons.edit_outlined;
-  if (n.startsWith('grep') || n.startsWith('search') || n.startsWith('find') || n.startsWith('glob')) return Icons.search_rounded;
+  if (n.startsWith('grep') || n.startsWith('search') || n.startsWith('find') || n.startsWith('glob')) {
+    return Icons.search_rounded;
+  }
   if (n.startsWith('web') || n.startsWith('fetch')) return Icons.public_rounded;
   return Icons.build_outlined;
 }
@@ -584,40 +658,52 @@ class _ToolRowState extends State<ToolRow> {
     final t = context.type;
     final first = widget.text.split('\n').first;
     final more = widget.text.contains('\n') || first.length > 48;
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      InkWell(
-        borderRadius: BorderRadius.circular(Radii.sm),
-        onTap: more ? () => setState(() => _open = !_open) : null,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: Space.x1),
-          child: Row(children: [
-            Icon(toolIcon(first), size: IconSizes.sm, color: c.textTertiary),
-            const SizedBox(width: Space.x2),
-            Flexible(child: Text(first, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.footnote)),
-            if (more)
-              AnimatedRotation(
-                turns: _open ? 0.5 : 0,
-                duration: Motion.fast,
-                child: Icon(Icons.expand_more_rounded, size: IconSizes.sm, color: c.textTertiary),
-              ),
-          ]),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        InkWell(
+          borderRadius: BorderRadius.circular(Radii.sm),
+          onTap: more ? () => setState(() => _open = !_open) : null,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: Space.x3, vertical: Space.x1 + 2),
+            decoration: BoxDecoration(
+              color: c.surface.withValues(alpha: 0.7),
+              borderRadius: BorderRadius.circular(Radii.sm),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(toolIcon(first), size: IconSizes.sm, color: c.accent),
+                const SizedBox(width: Space.x2),
+                Flexible(
+                  child: Text(first, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.footnote),
+                ),
+                if (more)
+                  AnimatedRotation(
+                    turns: _open ? 0.5 : 0,
+                    duration: Motion.fast,
+                    child: Icon(Icons.expand_more_rounded, size: IconSizes.sm, color: c.textTertiary),
+                  ),
+              ],
+            ),
+          ),
         ),
-      ),
-      AnimatedSize(
-        duration: Motion.normal,
-        curve: Motion.curve,
-        alignment: Alignment.topLeft,
-        child: _open
-            ? Container(
-                width: double.infinity,
-                margin: const EdgeInsets.only(top: Space.x1, bottom: Space.x1),
-                padding: const EdgeInsets.all(Space.x3),
-                decoration: BoxDecoration(color: c.surfaceSunken, borderRadius: BorderRadius.circular(Radii.sm)),
-                child: Text(widget.text, style: t.mono.copyWith(color: c.textSecondary)),
-              )
-            : const SizedBox(width: double.infinity),
-      ),
-    ]);
+        AnimatedSize(
+          duration: Motion.normal,
+          curve: Motion.curve,
+          alignment: Alignment.topLeft,
+          child: _open
+              ? Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(top: Space.x1, bottom: Space.x1),
+                  padding: const EdgeInsets.all(Space.x3),
+                  decoration: BoxDecoration(color: c.surface, borderRadius: BorderRadius.circular(Radii.sm)),
+                  child: Text(widget.text, style: t.mono.copyWith(color: c.textSecondary)),
+                )
+              : const SizedBox(width: double.infinity),
+        ),
+      ],
+    );
   }
 }
 
@@ -625,8 +711,14 @@ class _ToolRowState extends State<ToolRow> {
 /// calm: a raised card with an accent hairline, not a coloured slab. Plans are only rejected
 /// from the phone.
 class ApprovalCard extends StatelessWidget {
-  const ApprovalCard(
-      {super.key, required this.approval, required this.more, required this.busy, this.offline = false, required this.onAnswer});
+  const ApprovalCard({
+    super.key,
+    required this.approval,
+    required this.more,
+    required this.busy,
+    this.offline = false,
+    required this.onAnswer,
+  });
   final PendingApproval approval;
   final int more;
   final bool busy;
@@ -649,71 +741,114 @@ class ApprovalCard extends StatelessWidget {
         decoration: BoxDecoration(
           color: c.surface,
           borderRadius: BorderRadius.circular(Radii.lg),
-          border: Border.all(color: c.accent.withValues(alpha: 0.35)),
-          boxShadow: [BoxShadow(color: c.shadow, blurRadius: 24, offset: const Offset(0, 6))],
+          border: Border.all(color: c.accent.withValues(alpha: 0.28)),
+          boxShadow: [
+            BoxShadow(
+              color: c.accent.withValues(alpha: 0.14),
+              blurRadius: 28,
+              spreadRadius: -7,
+              offset: const Offset(0, 8),
+            ),
+          ],
         ),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Container(
-              width: 36,
-              height: 36,
-              decoration: BoxDecoration(color: c.accentSoft, borderRadius: BorderRadius.circular(Radii.sm)),
-              child: Icon(a.isPlan ? Icons.checklist_rounded : toolIcon(a.toolName), size: IconSizes.md, color: c.accentText),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(color: c.accentSoft, borderRadius: BorderRadius.circular(Radii.sm)),
+                  child: Icon(
+                    a.isPlan ? Icons.checklist_rounded : toolIcon(a.toolName),
+                    size: IconSizes.md,
+                    color: c.accent,
+                  ),
+                ),
+                const SizedBox(width: Space.x3),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        s.approvalEyebrow,
+                        style: t.caption.copyWith(color: c.accentText, fontWeight: FontWeight.w600),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(head, style: t.headline),
+                    ],
+                  ),
+                ),
+                if (more > 0)
+                  Container(
+                    key: const Key('approval-more'),
+                    padding: const EdgeInsets.symmetric(horizontal: Space.x2, vertical: 3),
+                    decoration: BoxDecoration(color: c.surfaceMuted, borderRadius: BorderRadius.circular(Radii.pill)),
+                    child: Text(s.moreApprovals(more), style: t.caption.copyWith(color: c.textSecondary)),
+                  ),
+              ],
             ),
-            const SizedBox(width: Space.x3),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(s.approvalEyebrow, style: t.caption.copyWith(color: c.accentText, fontWeight: FontWeight.w600)),
-                const SizedBox(height: 2),
-                Text(head, style: t.headline),
-              ]),
-            ),
-            if (more > 0)
+            if (a.summary.isNotEmpty) ...[
+              const SizedBox(height: Space.x3),
               Container(
-                key: const Key('approval-more'),
-                padding: const EdgeInsets.symmetric(horizontal: Space.x2, vertical: 3),
-                decoration: BoxDecoration(color: c.surfaceMuted, borderRadius: BorderRadius.circular(Radii.pill)),
-                child: Text(s.moreApprovals(more), style: t.caption.copyWith(color: c.textSecondary)),
-              ),
-          ]),
-          if (a.summary.isNotEmpty) ...[
-            const SizedBox(height: Space.x3),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: Space.x3, vertical: Space.x2 + 2),
-              decoration: BoxDecoration(color: c.surfaceSunken, borderRadius: BorderRadius.circular(Radii.sm)),
-              child: Text(a.summary,
-                  maxLines: 4, overflow: TextOverflow.ellipsis, style: a.isPlan ? t.callout : t.mono.copyWith(fontSize: 13.5)),
-            ),
-          ],
-          if (a.isPlan || offline) ...[
-            const SizedBox(height: Space.x2),
-            Text(offline ? s.answerNeedsOnline : s.planOnComputer,
-                key: offline ? const Key('approval-offline') : null, style: t.footnote),
-          ],
-          const SizedBox(height: Space.x4),
-          Row(children: [
-            Expanded(
-              child: OutlinedButton(
-                key: const Key('approval-reject'),
-                style: OutlinedButton.styleFrom(minimumSize: const Size(0, Sizes.buttonSm + 4)),
-                onPressed: busy ? null : () => onAnswer(a, false),
-                child: Text(s.reject),
-              ),
-            ),
-            if (!a.isPlan) ...[
-              const SizedBox(width: Space.x3),
-              Expanded(
-                child: FilledButton(
-                  key: const Key('approval-approve'),
-                  style: FilledButton.styleFrom(minimumSize: const Size(0, Sizes.buttonSm + 4)),
-                  onPressed: busy ? null : () => onAnswer(a, true),
-                  child: Text(s.approve),
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: Space.x3, vertical: Space.x2 + 2),
+                decoration: BoxDecoration(color: c.surfaceMuted, borderRadius: BorderRadius.circular(Radii.sm)),
+                child: Text(
+                  a.summary,
+                  maxLines: 4,
+                  overflow: TextOverflow.ellipsis,
+                  style: a.isPlan ? t.callout : t.mono.copyWith(fontSize: 13.5),
                 ),
               ),
             ],
-          ]),
-        ]),
+            if (a.isPlan || offline) ...[
+              const SizedBox(height: Space.x2),
+              Text(
+                offline ? s.answerNeedsOnline : s.planOnComputer,
+                key: offline ? const Key('approval-offline') : null,
+                style: t.footnote,
+              ),
+            ],
+            const SizedBox(height: Space.x4),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    key: const Key('approval-reject'),
+                    style: OutlinedButton.styleFrom(minimumSize: const Size(0, Sizes.buttonSm + 4)),
+                    onPressed: busy ? null : () => onAnswer(a, false),
+                    child: Text(s.reject),
+                  ),
+                ),
+                if (!a.isPlan) ...[
+                  const SizedBox(width: Space.x3),
+                  Expanded(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: busy ? null : c.accentGradient,
+                        borderRadius: BorderRadius.circular(Radii.pill),
+                      ),
+                      child: FilledButton(
+                        key: const Key('approval-approve'),
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size(0, Sizes.buttonSm + 4),
+                          backgroundColor: Colors.transparent,
+                          foregroundColor: c.onAccent,
+                          disabledBackgroundColor: c.surfaceMuted,
+                        ),
+                        onPressed: busy ? null : () => onAnswer(a, true),
+                        child: Text(s.approve),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -721,14 +856,15 @@ class ApprovalCard extends StatelessWidget {
 
 /// Rounded capsule: text field plus one round action that morphs between send and stop.
 class Composer extends StatelessWidget {
-  const Composer(
-      {super.key,
-      required this.controller,
-      required this.online,
-      required this.running,
-      required this.sending,
-      required this.onSend,
-      required this.onStop});
+  const Composer({
+    super.key,
+    required this.controller,
+    required this.online,
+    required this.running,
+    required this.sending,
+    required this.onSend,
+    required this.onStop,
+  });
   final TextEditingController controller;
   final bool online;
   final bool running;
@@ -750,8 +886,8 @@ class Composer extends StatelessWidget {
             tooltip: s.stop,
             onPressed: onStop,
             style: IconButton.styleFrom(
-              backgroundColor: c.text,
-              foregroundColor: c.bg,
+              backgroundColor: c.brand,
+              foregroundColor: c.onBrand,
               fixedSize: const Size.square(Sizes.composerAction),
               minimumSize: const Size.square(Sizes.composerAction),
               padding: EdgeInsets.zero,
@@ -779,36 +915,39 @@ class Composer extends StatelessWidget {
         constraints: const BoxConstraints(minHeight: Space.x12),
         padding: const EdgeInsets.fromLTRB(Space.x4, Space.x1 + 2, Space.x1 + 2, Space.x1 + 2),
         decoration: BoxDecoration(
-          color: c.surfaceMuted,
+          color: c.surface,
           borderRadius: BorderRadius.circular(Radii.xl),
-          border: Border.all(color: c.separator, width: Sizes.hairline * 2),
+          boxShadow: c.cardShadow,
         ),
-        child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.only(bottom: Space.x2 - 1),
-              child: TextField(
-                key: const Key('composer'),
-                controller: controller,
-                enabled: online,
-                minLines: 1,
-                maxLines: 6,
-                style: t.body.copyWith(height: 1.4),
-                textInputAction: TextInputAction.newline,
-                decoration: InputDecoration(
-                  hintText: online ? s.composerHint : s.composerOffline,
-                  contentPadding: EdgeInsets.zero,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: Space.x2 - 1),
+                child: TextField(
+                  key: const Key('composer'),
+                  controller: controller,
+                  enabled: online,
+                  minLines: 1,
+                  maxLines: 6,
+                  style: t.body.copyWith(height: 1.4),
+                  textInputAction: TextInputAction.newline,
+                  decoration: InputDecoration(
+                    hintText: online ? s.composerHint : s.composerOffline,
+                    contentPadding: EdgeInsets.zero,
+                  ),
                 ),
               ),
             ),
-          ),
-          const SizedBox(width: Space.x2),
-          AnimatedSwitcher(
-            duration: Motion.fast,
-            transitionBuilder: (child, a) => ScaleTransition(scale: a, child: child),
-            child: KeyedSubtree(key: ValueKey(showStop), child: action),
-          ),
-        ]),
+            const SizedBox(width: Space.x2),
+            AnimatedSwitcher(
+              duration: Motion.fast,
+              transitionBuilder: (child, a) => ScaleTransition(scale: a, child: child),
+              child: KeyedSubtree(key: ValueKey(showStop), child: action),
+            ),
+          ],
+        ),
       ),
     );
   }

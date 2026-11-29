@@ -8,12 +8,12 @@ import 'pair_screen.dart';
 import 'prefs.dart';
 import 'scan_screen.dart';
 import 'scope.dart';
-import 'sessions_screen.dart';
+import 'home_screen.dart';
 import 'strings.dart';
 import 'theme.dart';
+import 'widgets.dart';
 
-/// The whole app: one navigation stack, pairing when there is no credential, the session list
-/// otherwise (principle 1). Deep links arrive on [links].
+/// The whole app: welcome + pairing when there is no credential, the three-tab home otherwise. Deep links arrive on [links].
 class NomiApp extends StatefulWidget {
   const NomiApp({super.key, required this.client, required this.prefs, this.links, this.scanner});
   final NomiClient client;
@@ -55,7 +55,11 @@ class _NomiAppState extends State<NomiApp> {
   }
 
   int _kind = -1;
-  static int _kindOf(Phase p) => switch (p) { Phase.loading => 0, Phase.unpaired => 1, _ => 2 };
+  static int _kindOf(Phase p) => switch (p) {
+    Phase.loading => 0,
+    Phase.unpaired => 1,
+    _ => 2,
+  };
 
   void _onClient() {
     final k = _kindOf(widget.client.phase);
@@ -97,7 +101,11 @@ class _NomiAppState extends State<NomiApp> {
         content: Text(s.replaceBody),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context, false), child: Text(s.cancel)),
-          TextButton(key: const Key('confirm-replace'), onPressed: () => Navigator.pop(context, true), child: Text(s.confirm)),
+          TextButton(
+            key: const Key('confirm-replace'),
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(s.confirm),
+          ),
         ],
       ),
     );
@@ -111,14 +119,15 @@ class _NomiAppState extends State<NomiApp> {
   Widget build(BuildContext context) {
     final c = widget.client;
     final Widget home = switch (c.phase) {
-      Phase.loading => const Scaffold(body: SizedBox.expand()),
+      Phase.loading => const WarmBackground(child: SizedBox.expand()),
       Phase.unpaired => PairScreen(key: _pair),
-      _ => const SessionsScreen(key: Key('sessions-home')),
+      _ => const HomeShell(key: Key('sessions-home')),
     };
     return AppScope(
       client: c,
       prefs: widget.prefs,
       scanner: widget.scanner ?? (_) => const ScanScreen(),
+      onLink: _onLink,
       child: MaterialApp(
         navigatorKey: _nav,
         title: 'Nomi',
@@ -128,7 +137,8 @@ class _NomiAppState extends State<NomiApp> {
         locale: widget.prefs.locale,
         supportedLocales: S.supported,
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
-        localeResolutionCallback: (l, supported) => l != null && l.languageCode == 'zh' ? const Locale('zh') : const Locale('en'),
+        localeResolutionCallback: (l, supported) =>
+            l != null && l.languageCode == 'zh' ? const Locale('zh') : const Locale('en'),
         home: home,
       ),
     );

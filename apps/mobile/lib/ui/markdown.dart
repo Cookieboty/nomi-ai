@@ -108,7 +108,12 @@ List<InlineSpan> inlineSpans(String text, TextStyle code) {
     if (m.group(1) != null) {
       spans.add(TextSpan(text: m.group(1), style: code));
     } else {
-      spans.add(TextSpan(text: m.group(2), style: const TextStyle(fontWeight: FontWeight.w600)));
+      spans.add(
+        TextSpan(
+          text: m.group(2),
+          style: const TextStyle(fontWeight: FontWeight.w600),
+        ),
+      );
     }
     at = m.end;
   }
@@ -129,17 +134,27 @@ class _TextBlock extends StatelessWidget {
     final style = block.kind == _Kind.heading ? t.headline : t.body;
     final spans = [
       ...inlineSpans(block.text, code),
-      if (cursor) TextSpan(text: block.text.isEmpty ? '●' : ' ●', style: TextStyle(color: c.textTertiary, fontSize: 11)),
+      if (cursor)
+        TextSpan(
+          text: block.text.isEmpty ? '●' : ' ●',
+          style: TextStyle(color: c.textTertiary, fontSize: 11),
+        ),
     ];
     final body = Text.rich(TextSpan(children: spans), style: style);
     if (block.kind == _Kind.bullet || block.kind == _Kind.number) {
-      return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        SizedBox(
-          width: Space.x6,
-          child: Text(block.kind == _Kind.bullet ? '•' : block.marker, style: t.body.copyWith(color: c.textSecondary)),
-        ),
-        Expanded(child: body),
-      ]);
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: Space.x6,
+            child: Text(
+              block.kind == _Kind.bullet ? '•' : block.marker,
+              style: t.body.copyWith(color: c.textSecondary),
+            ),
+          ),
+          Expanded(child: body),
+        ],
+      );
     }
     return body;
   }
@@ -158,35 +173,41 @@ class CodeBlock extends StatelessWidget {
     return Container(
       width: double.infinity,
       decoration: BoxDecoration(
-        color: c.surfaceSunken,
+        color: c.surface,
         borderRadius: BorderRadius.circular(Radii.md),
         border: Border.all(color: c.separator, width: Sizes.hairline * 2),
       ),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(Space.x3, Space.x1, Space.x1, 0),
-          child: Row(children: [
-            Expanded(child: Text(language.isEmpty ? s.code : language, style: t.caption)),
-            IconButton(
-              tooltip: s.copy,
-              visualDensity: VisualDensity.compact,
-              iconSize: IconSizes.sm,
-              onPressed: () async {
-                await Clipboard.setData(ClipboardData(text: code));
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s.copied), duration: const Duration(seconds: 1)));
-                }
-              },
-              icon: Icon(Icons.content_copy_rounded, color: c.textTertiary),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(Space.x3, Space.x1, Space.x1, 0),
+            child: Row(
+              children: [
+                Expanded(child: Text(language.isEmpty ? s.code : language, style: t.caption)),
+                IconButton(
+                  tooltip: s.copy,
+                  visualDensity: VisualDensity.compact,
+                  iconSize: IconSizes.sm,
+                  onPressed: () async {
+                    await Clipboard.setData(ClipboardData(text: code));
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context)
+                          .showSnackBar(SnackBar(content: Text(s.copied), duration: const Duration(seconds: 1)));
+                    }
+                  },
+                  icon: Icon(Icons.content_copy_rounded, color: c.textTertiary),
+                ),
+              ],
             ),
-          ]),
-        ),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.fromLTRB(Space.x3, 0, Space.x3, Space.x3),
-          child: Text(code, style: t.mono),
-        ),
-      ]),
+          ),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.fromLTRB(Space.x3, 0, Space.x3, Space.x3),
+            child: Text(code, style: t.mono),
+          ),
+        ],
+      ),
     );
   }
 }

@@ -8,8 +8,9 @@ import 'strings.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-/// Welcome + pairing: brand, three short steps, one primary action (scan), paste as the quiet
-/// alternative. Deep links arrive through app.dart, which calls [pairWith].
+/// Welcome, then pairing. The welcome page (logo, headline, hero art, "Get started →") is only
+/// shown to someone who has never paired; anyone sent back here (revoked, forgotten) lands on
+/// the pairing step directly. Deep links arrive through app.dart, which calls [pairWith].
 class PairScreen extends StatefulWidget {
   const PairScreen({super.key});
   @override
@@ -19,6 +20,7 @@ class PairScreen extends StatefulWidget {
 class PairScreenState extends State<PairScreen> {
   final _paste = TextEditingController();
   bool _showPaste = false;
+  bool? _welcome;
   bool _busy = false;
   String _error = '';
 
@@ -32,10 +34,14 @@ class PairScreenState extends State<PairScreen> {
     final s = S.of(context);
     final link = tryPairLink(raw);
     if (link == null) {
-      setState(() => _error = s.badLink);
+      setState(() {
+        _welcome = false;
+        _error = s.badLink;
+      });
       return;
     }
     setState(() {
+      _welcome = false;
       _busy = true;
       _error = '';
     });
@@ -65,19 +71,95 @@ class PairScreenState extends State<PairScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final reason = AppScope.of(context).client.unpairedReason;
+    final welcome = _welcome ??= reason.isEmpty;
+    return WarmScaffold(
+      body: AnimatedSwitcher(
+        duration: Motion.normal,
+        switchInCurve: Motion.curve,
+        child: welcome ? _welcomePage(context) : _pairPage(context, reason),
+      ),
+    );
+  }
+
+  Widget _welcomePage(BuildContext context) {
     final s = S.of(context);
     final c = context.colors;
     final t = context.type;
-    final reason = AppScope.of(context).client.unpairedReason;
+    final h = MediaQuery.sizeOf(context).height;
+    return SafeArea(
+      key: const ValueKey('welcome'),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(Space.x6, Space.x4, Space.x6, Space.x4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const NomiLogo(height: 38),
+            SizedBox(height: h < 700 ? Space.x5 : Space.x8),
+            Text(s.welcomeTitle, key: const Key('welcome-title'), style: t.display.copyWith(fontSize: 30, height: 1.3)),
+            const SizedBox(height: Space.x3),
+            Text(s.welcomeSub, style: t.callout.copyWith(color: c.textSecondary, letterSpacing: 0.2)),
+            Expanded(
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: Space.x4),
+                  child: AspectRatio(
+                    aspectRatio: 284 / 384,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(Radii.xl + 6),
+                        boxShadow: [
+                          BoxShadow(color: c.shadow, blurRadius: 40, spreadRadius: -15, offset: const Offset(0, 16)),
+                        ],
+                      ),
+                      child: const ArtImage(Art.hero, radius: Radii.xl + 6),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            PrimaryButton(
+              key: const Key('welcome-start'),
+              label: s.getStarted,
+              arrow: true,
+              onPressed: () => setState(() => _welcome = false),
+            ),
+            const SizedBox(height: Space.x3),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _pairPage(BuildContext context, String reason) {
+    final s = S.of(context);
+    final c = context.colors;
+    final t = context.type;
     final top = <Widget>[
-      SizedBox(height: MediaQuery.sizeOf(context).height < 700 ? Space.x8 : Space.x16),
-      const Align(alignment: Alignment.centerLeft, child: BrandMark(size: 56)),
-      const SizedBox(height: Space.x6),
+      Padding(
+        padding: const EdgeInsets.only(top: Space.x2),
+        child: Row(
+          children: [
+            if (reason.isEmpty)
+              Padding(
+                padding: const EdgeInsets.only(right: Space.x3),
+                child: RoundIconButton(
+                  key: const Key('pair-back'),
+                  icon: Icons.arrow_back_rounded,
+                  tooltip: s.back,
+                  onPressed: _busy ? null : () => setState(() => _welcome = true),
+                ),
+              ),
+            const NomiLogo(height: 34),
+          ],
+        ),
+      ),
+      SizedBox(height: MediaQuery.sizeOf(context).height < 700 ? Space.x6 : Space.x10),
       Text(s.pairTitle, style: t.display),
       const SizedBox(height: Space.x2),
       Text(s.pairTagline, style: t.body.copyWith(color: c.textSecondary)),
-      const SizedBox(height: Space.x8),
-      _Steps(steps: [s.pairStep1, s.pairStep2, s.pairStep3]),
+      const SizedBox(height: Space.x6),
+      PairSteps(steps: [s.pairStep1, s.pairStep2, s.pairStep3]),
       const SizedBox(height: Space.x6),
     ];
     final bottom = <Widget>[
@@ -117,23 +199,22 @@ class PairScreenState extends State<PairScreen> {
       Text(s.pairFootnote, textAlign: TextAlign.center, style: t.caption),
       const SizedBox(height: Space.x4),
     ];
-    return Scaffold(
-      body: SafeArea(
-        child: LayoutBuilder(
-          builder: (context, box) => SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: Space.x6),
-            child: ConstrainedBox(
-              // No intrinsics: the two halves are pushed apart by spaceBetween inside a box at
-              // least as tall as the screen.
-              constraints: BoxConstraints(minHeight: box.maxHeight),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: top),
-                  Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: bottom),
-                ],
-              ),
+    return SafeArea(
+      key: const ValueKey('pair'),
+      child: LayoutBuilder(
+        builder: (context, box) => SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(horizontal: Space.x6),
+          child: ConstrainedBox(
+            // No intrinsics: the two halves are pushed apart by spaceBetween inside a box at
+            // least as tall as the screen.
+            constraints: BoxConstraints(minHeight: box.maxHeight),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: top),
+                Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: bottom),
+              ],
             ),
           ),
         ),
@@ -142,47 +223,53 @@ class PairScreenState extends State<PairScreen> {
   }
 
   Widget _pasteField(S s, NomiColors c, NomiType t) => Padding(
-        padding: const EdgeInsets.only(bottom: Space.x3),
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(Space.x4, Space.x1, Space.x1, Space.x1),
-          decoration: BoxDecoration(color: c.surfaceMuted, borderRadius: BorderRadius.circular(Radii.pill)),
-          child: Row(children: [
-            Expanded(
-              child: TextField(
-                key: const Key('pair-field'),
-                controller: _paste,
-                autofocus: true,
-                autocorrect: false,
-                enableSuggestions: false,
-                keyboardType: TextInputType.url,
-                style: t.callout,
-                decoration: InputDecoration(
-                  hintText: s.pasteHint,
-                  contentPadding: const EdgeInsets.symmetric(vertical: Space.x3),
-                ),
-                onSubmitted: _busy ? null : pairWith,
+    padding: const EdgeInsets.only(bottom: Space.x3),
+    child: Container(
+      padding: const EdgeInsets.fromLTRB(Space.x4, Space.x1, Space.x1, Space.x1),
+      decoration: BoxDecoration(
+        color: c.surface,
+        borderRadius: BorderRadius.circular(Radii.pill),
+        boxShadow: c.cardShadow,
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: TextField(
+              key: const Key('pair-field'),
+              controller: _paste,
+              autofocus: true,
+              autocorrect: false,
+              enableSuggestions: false,
+              keyboardType: TextInputType.url,
+              style: t.callout,
+              decoration: InputDecoration(
+                hintText: s.pasteHint,
+                contentPadding: const EdgeInsets.symmetric(vertical: Space.x3),
               ),
+              onSubmitted: _busy ? null : pairWith,
             ),
-            IconButton(
-              tooltip: s.pasteFromClipboard,
-              onPressed: _fromClipboard,
-              icon: Icon(Icons.content_paste_rounded, size: IconSizes.md, color: c.textSecondary),
-            ),
-          ]),
-        ),
-      );
+          ),
+          IconButton(
+            tooltip: s.pasteFromClipboard,
+            onPressed: _fromClipboard,
+            icon: Icon(Icons.content_paste_rounded, size: IconSizes.md, color: c.textSecondary),
+          ),
+        ],
+      ),
+    ),
+  );
 }
 
-class _Steps extends StatelessWidget {
-  const _Steps({required this.steps});
+/// Numbered steps on a white card with orange step numbers (pairing page and the guide).
+class PairSteps extends StatelessWidget {
+  const PairSteps({super.key, required this.steps});
   final List<String> steps;
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
     final t = context.type;
-    return Container(
+    return AppCard(
       padding: const EdgeInsets.symmetric(horizontal: Space.x4, vertical: Space.x2),
-      decoration: BoxDecoration(color: c.surfaceMuted, borderRadius: BorderRadius.circular(Radii.lg)),
       child: Column(
         children: [
           for (var i = 0; i < steps.length; i++)
@@ -195,10 +282,10 @@ class _Steps extends StatelessWidget {
                     width: Space.x6,
                     height: Space.x6,
                     alignment: Alignment.center,
-                    decoration: BoxDecoration(color: c.surface, shape: BoxShape.circle),
+                    decoration: BoxDecoration(color: c.accentSoft, shape: BoxShape.circle),
                     child: Text(
                       '${i + 1}',
-                      style: t.footnote.copyWith(color: c.text, fontWeight: FontWeight.w600, height: 1),
+                      style: t.footnote.copyWith(color: c.accentText, fontWeight: FontWeight.w700, height: 1),
                     ),
                   ),
                   const SizedBox(width: Space.x3),

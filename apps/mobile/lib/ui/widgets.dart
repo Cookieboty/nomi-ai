@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -9,66 +10,108 @@ import 'theme.dart';
 
 // Shared building blocks. Everything reads tokens from theme.dart.
 
-/// The app mark: a rounded tile in the accent with a link glyph (phone ↔ computer).
-class BrandMark extends StatelessWidget {
-  const BrandMark({super.key, this.size = Space.x16});
-  final double size;
+/// Placeholder illustrations cut from the design draft (peach backgrounds, not transparent).
+/// They must be replaced with final artwork before release; see apps/mobile/README.md.
+abstract final class Art {
+  static const logo = 'assets/placeholder/logo.png';
+  static const hero = 'assets/placeholder/hero.png';
+  static const homeMascot = 'assets/placeholder/home_mascot.png';
+  static const agentsMascot = 'assets/placeholder/agents_mascot.png';
+  static const devicesMascot = 'assets/placeholder/devices_mascot.png';
+  static const avatar = 'assets/placeholder/settings_avatar.png';
+  static const all = [logo, hero, homeMascot, agentsMascot, devicesMascot, avatar];
+}
+
+/// An illustration on its own peach backdrop, clipped (circle / rounded) and optionally
+/// feathered at the edges so it melts into the page gradient instead of showing a box.
+class ArtImage extends StatelessWidget {
+  const ArtImage(
+    this.asset, {
+    super.key,
+    this.width,
+    this.height,
+    this.circle = false,
+    this.radius,
+    this.feather = 0,
+    this.fit = BoxFit.cover,
+    this.alignment = Alignment.center,
+  });
+  final String asset;
+  final double? width;
+  final double? height;
+  final bool circle;
+  final double? radius;
+
+  /// Fraction of each side that fades to transparent (0 = hard edge).
+  final double feather;
+  final BoxFit fit;
+  final Alignment alignment;
+
   @override
   Widget build(BuildContext context) {
-    final c = context.colors;
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(size * 0.28),
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color.lerp(c.accent, Colors.white, 0.18)!, c.accent],
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: c.accent.withValues(alpha: 0.25),
-            blurRadius: size * 0.4,
-            spreadRadius: -size * 0.12,
-            offset: Offset(0, size * 0.14),
-          ),
-        ],
-      ),
-      child: CustomPaint(painter: _MarkPainter(c.onAccent)),
+    Widget img = Image.asset(
+      asset,
+      width: width,
+      height: height,
+      fit: fit,
+      alignment: alignment,
+      filterQuality: FilterQuality.medium,
+      excludeFromSemantics: true,
     );
+    if (feather > 0) {
+      Shader edge(Rect r, Alignment a, Alignment b) => LinearGradient(
+        begin: a,
+        end: b,
+        colors: const [Color(0x00000000), Color(0xFF000000), Color(0xFF000000), Color(0x00000000)],
+        stops: [0, feather, 1 - feather, 1],
+      ).createShader(r);
+      img = ShaderMask(
+        blendMode: BlendMode.dstIn,
+        shaderCallback: (r) => edge(r, Alignment.topCenter, Alignment.bottomCenter),
+        child: ShaderMask(
+          blendMode: BlendMode.dstIn,
+          shaderCallback: (r) => edge(r, Alignment.centerLeft, Alignment.centerRight),
+          child: img,
+        ),
+      );
+    }
+    if (circle) return ClipOval(child: img);
+    if (radius != null) return ClipRRect(borderRadius: BorderRadius.circular(radius!), child: img);
+    return img;
   }
 }
 
-class _MarkPainter extends CustomPainter {
-  _MarkPainter(this.color);
-  final Color color;
+/// The "Nomi 诺米" wordmark. Its peach backdrop melts into the light page; on dark it sits on a
+/// rounded peach chip so the brown ink stays readable.
+class NomiLogo extends StatelessWidget {
+  const NomiLogo({super.key, this.height = 40});
+  final double height;
   @override
-  void paint(Canvas canvas, Size s) {
-    final p = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = s.width * 0.085
-      ..strokeCap = StrokeCap.round;
-    // A lowercase "n" whose arch reads as a bridge between two points.
-    final w = s.width, h = s.height;
-    final left = w * 0.32, right = w * 0.68, base = h * 0.70, top = h * 0.40;
-    final path = Path()
-      ..moveTo(left, base)
-      ..lineTo(left, top + w * 0.02)
-      ..moveTo(left, top + w * 0.12)
-      ..arcToPoint(Offset(right, top + w * 0.12), radius: Radius.circular((right - left) / 2))
-      ..lineTo(right, base);
-    canvas.drawPath(path, p);
-    canvas.drawCircle(
-      Offset(right + w * 0.0, h * 0.27),
-      s.width * 0.055,
-      Paint()..color = color.withValues(alpha: 0.9),
-    );
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final w = height * 168 / 76;
+    return dark
+        ? ArtImage(Art.logo, height: height, width: w, radius: Radii.sm)
+        : ArtImage(Art.logo, height: height, width: w, feather: 0.12);
   }
+}
 
+/// Round avatar for this phone (placeholder art).
+class MeAvatar extends StatelessWidget {
+  const MeAvatar({super.key, this.size = Sizes.avatar});
+  final double size;
   @override
-  bool shouldRepaint(_MarkPainter old) => old.color != color;
+  Widget build(BuildContext context) => Container(
+    width: size,
+    height: size,
+    padding: const EdgeInsets.all(2),
+    decoration: BoxDecoration(
+      color: context.colors.surface,
+      shape: BoxShape.circle,
+      boxShadow: context.colors.cardShadow,
+    ),
+    child: ArtImage(Art.avatar, circle: true, width: size, height: size),
+  );
 }
 
 /// "Direct · local network" / "Via relay · end-to-end encrypted" / "Offline · retry in 4s".
@@ -102,6 +145,12 @@ class StatusLine extends StatefulWidget {
 }
 
 class _StatusLineState extends State<StatusLine> {
+  String _countdown(S s, NomiClient c) {
+    final next = c.nextRetry;
+    final left = next == null ? 0 : next.difference(DateTime.now()).inSeconds + 1;
+    return left > 0 ? s.retryIn(left) : s.offlineShort;
+  }
+
   Timer? _tick;
 
   @override
@@ -158,7 +207,7 @@ class _StatusLineState extends State<StatusLine> {
               const SizedBox(width: 6),
               Flexible(
                 child: Text(
-                  statusText(s, client),
+                  widget.compact && phase == Phase.offline ? _countdown(s, client) : statusText(s, client),
                   key: const Key('status-line'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -193,8 +242,7 @@ class Skeleton extends StatefulWidget {
 }
 
 class _SkeletonState extends State<Skeleton> with SingleTickerProviderStateMixin {
-  late final _a = AnimationController(vsync: this, duration: const Duration(milliseconds: 1100))
-    ..repeat(reverse: true);
+  late final _a = AnimationController(vsync: this, duration: const Duration(milliseconds: 1100))..repeat(reverse: true);
   @override
   void dispose() {
     _a.dispose();
@@ -221,14 +269,16 @@ class Bone extends StatelessWidget {
   );
 }
 
-/// Centered empty / error state: a soft icon tile, a title, one line of help, optional action.
+/// Centered empty / error state: a soft icon tile (or a mascot), a title, one line of help,
+/// optional action.
 class EmptyState extends StatelessWidget {
-  const EmptyState({super.key, required this.icon, required this.title, this.body, this.action, this.tone});
+  const EmptyState({super.key, required this.icon, required this.title, this.body, this.action, this.tone, this.art});
   final IconData icon;
   final String title;
   final String? body;
   final Widget? action;
   final Color? tone;
+  final String? art;
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
@@ -239,12 +289,23 @@ class EmptyState extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Container(
-              width: Space.x16,
-              height: Space.x16,
-              decoration: BoxDecoration(color: c.surfaceMuted, borderRadius: BorderRadius.circular(Radii.lg)),
-              child: Icon(icon, size: 28, color: tone ?? c.textSecondary),
-            ),
+            if (art != null)
+              Container(
+                padding: const EdgeInsets.all(3),
+                decoration: BoxDecoration(color: c.surface, shape: BoxShape.circle, boxShadow: c.cardShadow),
+                child: ArtImage(art!, width: 112, height: 112, circle: true, alignment: const Alignment(0.3, 0)),
+              )
+            else
+              Container(
+                width: Space.x16,
+                height: Space.x16,
+                decoration: BoxDecoration(
+                  color: c.surface,
+                  borderRadius: BorderRadius.circular(Radii.lg),
+                  boxShadow: c.cardShadow,
+                ),
+                child: Icon(icon, size: 28, color: tone ?? c.accent),
+              ),
             const SizedBox(height: Space.x5),
             Text(title, textAlign: TextAlign.center, style: t.headline),
             if (body != null) ...[
@@ -296,14 +357,296 @@ class Notice extends StatelessWidget {
   }
 }
 
-/// iOS-style grouped section: small header, rounded card of rows with inset hairlines, footer.
+/// The page wash: cream-peach gradient top to bottom with two faint light arcs. Every screen
+/// sits on it; the status bar area stays transparent over it.
+class WarmBackground extends StatelessWidget {
+  const WarmBackground({super.key, required this.child});
+  final Widget child;
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return DecoratedBox(
+      decoration: BoxDecoration(gradient: c.page),
+      child: CustomPaint(painter: _GlowPainter(c.glow), child: child),
+    );
+  }
+}
+
+class _GlowPainter extends CustomPainter {
+  _GlowPainter(this.color);
+  final Color color;
+  @override
+  void paint(Canvas canvas, Size s) {
+    final p = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..color = color
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 18);
+    // A curved band hugging the top-right corner and a fainter one rising from the left edge.
+    p.strokeWidth = s.width * 0.09;
+    canvas.drawArc(
+      Rect.fromCircle(center: Offset(s.width * 0.98, s.height * 0.02), radius: s.width * 0.6),
+      1.62,
+      1.45,
+      false,
+      p,
+    );
+    p.strokeWidth = s.width * 0.06;
+    canvas.drawArc(
+      Rect.fromCircle(center: Offset(s.width * 0.02, s.height * 0.8), radius: s.width * 0.55),
+      -1.5,
+      1.35,
+      false,
+      p,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_GlowPainter old) => old.color != color;
+}
+
+/// A transparent scaffold over [WarmBackground].
+class WarmScaffold extends StatelessWidget {
+  const WarmScaffold({super.key, required this.body, this.bottom, this.appBar});
+  final Widget body;
+  final Widget? bottom;
+  final PreferredSizeWidget? appBar;
+  @override
+  Widget build(BuildContext context) => WarmBackground(
+    child: Scaffold(backgroundColor: Colors.transparent, appBar: appBar, body: body, bottomNavigationBar: bottom),
+  );
+}
+
+/// White card: large radius, soft warm shadow, no border.
+class AppCard extends StatelessWidget {
+  const AppCard({
+    super.key,
+    required this.child,
+    this.padding = const EdgeInsets.all(Space.x4),
+    this.onTap,
+    this.radius = Radii.lg,
+    this.color,
+  });
+  final Widget child;
+  final EdgeInsets padding;
+  final VoidCallback? onTap;
+  final double radius;
+  final Color? color;
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final r = BorderRadius.circular(radius);
+    return DecoratedBox(
+      decoration: BoxDecoration(color: color ?? c.surface, borderRadius: r, boxShadow: c.cardShadow),
+      child: Material(
+        type: MaterialType.transparency,
+        borderRadius: r,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(padding: padding, child: child),
+        ),
+      ),
+    );
+  }
+}
+
+/// Page header: optional back button or leading widget, title (+ subtitle), trailing actions.
+class PageHeader extends StatelessWidget {
+  const PageHeader({
+    super.key,
+    required this.title,
+    this.subtitle,
+    this.leading,
+    this.actions = const [],
+    this.back = false,
+    this.large = false,
+    this.padded = true,
+  });
+  final bool padded;
+  final String title;
+  final Widget? subtitle;
+  final Widget? leading;
+  final List<Widget> actions;
+  final bool back;
+  final bool large;
+  @override
+  Widget build(BuildContext context) {
+    final t = context.type;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        back ? Space.x2 : (padded ? Space.page : 0),
+        Space.x2,
+        padded ? Space.page : 0,
+        Space.x2,
+      ),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 48),
+        child: Row(
+          children: [
+            if (back) ...[
+              IconButton(
+                key: const Key('page-back'),
+                tooltip: S.of(context).back,
+                icon: const Icon(Icons.arrow_back_rounded),
+                onPressed: () => Navigator.of(context).maybePop(),
+              ),
+              const SizedBox(width: Space.x1),
+            ],
+            if (leading != null) ...[leading!, const SizedBox(width: Space.x3)],
+            Expanded(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: large ? t.title : t.headline),
+                  if (subtitle != null) ...[const SizedBox(height: 2), subtitle!],
+                ],
+              ),
+            ),
+            ...actions,
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A round white icon button with a soft shadow (scan, more, close).
+class RoundIconButton extends StatelessWidget {
+  const RoundIconButton({super.key, required this.icon, required this.onPressed, this.tooltip, this.size = 40});
+  final IconData icon;
+  final VoidCallback? onPressed;
+  final String? tooltip;
+  final double size;
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Tooltip(
+      message: tooltip ?? '',
+      child: Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(color: c.surface, shape: BoxShape.circle, boxShadow: c.cardShadow),
+        child: Material(
+          type: MaterialType.transparency,
+          shape: const CircleBorder(),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onPressed,
+            child: Icon(icon, size: IconSizes.md, color: c.text),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Scan-to-pair from anywhere: the result goes through the app's link handler, which asks
+/// before replacing the current computer.
+class ScanButton extends StatelessWidget {
+  const ScanButton({super.key});
+  @override
+  Widget build(BuildContext context) {
+    final scope = AppScope.of(context);
+    return RoundIconButton(
+      key: const Key('scan-button'),
+      icon: Icons.qr_code_scanner_rounded,
+      tooltip: S.of(context).scanCode,
+      onPressed: () async {
+        final raw = await Navigator.of(context)
+            .push<String>(MaterialPageRoute(fullscreenDialog: true, builder: scope.scanner));
+        if (raw != null) await scope.onLink?.call(raw);
+      },
+    );
+  }
+}
+
+/// Section title with an optional trailing widget ("View all >", "● 1 online").
+class SectionHeader extends StatelessWidget {
+  const SectionHeader({super.key, required this.title, this.trailing});
+  final String title;
+  final Widget? trailing;
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(Space.x1, 0, Space.x1, Space.x3),
+    child: Row(
+      children: [
+        Expanded(child: Text(title, style: context.type.headline)),
+        ?trailing,
+      ],
+    ),
+  );
+}
+
+/// "View all >" style link.
+class LinkText extends StatelessWidget {
+  const LinkText({super.key, required this.label, required this.onTap});
+  final String label;
+  final VoidCallback onTap;
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(Radii.pill),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: Space.x1, vertical: Space.x1),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(label, style: context.type.footnote),
+            Icon(Icons.chevron_right_rounded, size: IconSizes.sm, color: c.textSecondary),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Small "Coming soon" pill.
+class SoonBadge extends StatelessWidget {
+  const SoonBadge({super.key});
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: Space.x2, vertical: 2),
+      decoration: BoxDecoration(color: c.surfaceMuted, borderRadius: BorderRadius.circular(Radii.pill)),
+      child: Text(S.of(context).comingSoon, style: context.type.caption.copyWith(color: c.textSecondary)),
+    );
+  }
+}
+
+/// A coloured dot (online / error) with optional label.
+class Dot extends StatelessWidget {
+  const Dot({super.key, required this.color, this.size = 8});
+  final Color color;
+  final double size;
+  @override
+  Widget build(BuildContext context) => Container(
+    width: size,
+    height: size,
+    decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+  );
+}
+
+/// iOS-style grouped section in a white card: small header, rows with inset hairlines, footer.
 class GroupedSection extends StatelessWidget {
-  const GroupedSection({super.key, this.header, this.footer, this.inset = Space.x4, required this.children});
+  const GroupedSection({
+    super.key,
+    this.header,
+    this.footer,
+    this.inset = Space.x4,
+    this.padded = true,
+    required this.children,
+  });
 
   /// Where hairlines start: the text column (past a leading icon), like iOS.
   final double inset;
   final String? header;
   final String? footer;
+  final bool padded;
   final List<Widget> children;
   @override
   Widget build(BuildContext context) {
@@ -322,25 +665,22 @@ class GroupedSection extends StatelessWidget {
       rows.add(children[i]);
     }
     return Padding(
-      padding: const EdgeInsets.fromLTRB(Space.page, 0, Space.page, Space.x6),
+      padding: EdgeInsets.fromLTRB(padded ? Space.page : 0, 0, padded ? Space.page : 0, Space.x5),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (header != null)
             Padding(
-              padding: const EdgeInsets.fromLTRB(Space.x4, 0, Space.x4, Space.x2),
-              child: Text(header!, style: t.footnote),
+              padding: const EdgeInsets.fromLTRB(Space.x1, 0, Space.x1, Space.x2),
+              child: Text(header!, style: t.footnote.copyWith(fontWeight: FontWeight.w600)),
             ),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(Radii.md),
-            child: ColoredBox(
-              color: c.surface,
-              child: Column(children: rows),
-            ),
+          AppCard(
+            padding: EdgeInsets.zero,
+            child: Column(children: rows),
           ),
           if (footer != null)
             Padding(
-              padding: const EdgeInsets.fromLTRB(Space.x4, Space.x2, Space.x4, 0),
+              padding: const EdgeInsets.fromLTRB(Space.x1, Space.x2, Space.x1, 0),
               child: Text(footer!, style: t.footnote),
             ),
         ],
@@ -349,6 +689,7 @@ class GroupedSection extends StatelessWidget {
   }
 }
 
+/// A row in a [GroupedSection]: an orange line icon in a soft tile, title, value, chevron.
 class GroupedRow extends StatelessWidget {
   const GroupedRow({
     super.key,
@@ -371,6 +712,10 @@ class GroupedRow extends StatelessWidget {
   final bool destructive;
   final bool enabled;
   final String? subtitle;
+
+  /// Hairline inset for rows that carry an icon tile.
+  static const iconInset = Space.x4 + 32 + Space.x3;
+
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
@@ -379,13 +724,21 @@ class GroupedRow extends StatelessWidget {
     return InkWell(
       onTap: enabled ? onTap : null,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: Sizes.groupedRow),
+        constraints: const BoxConstraints(minHeight: Sizes.groupedRow + 4),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: Space.x4, vertical: Space.x3),
           child: Row(
             children: [
               if (icon != null) ...[
-                Icon(icon, size: IconSizes.md, color: destructive && enabled ? c.danger : c.textSecondary),
+                Container(
+                  width: 32,
+                  height: 32,
+                  decoration: BoxDecoration(
+                    color: destructive ? c.dangerSoft : c.accentSoft,
+                    borderRadius: BorderRadius.circular(Radii.sm),
+                  ),
+                  child: Icon(icon, size: 18, color: !enabled ? c.textTertiary : (destructive ? c.danger : c.accent)),
+                ),
                 const SizedBox(width: Space.x3),
               ],
               Expanded(
@@ -409,7 +762,7 @@ class GroupedRow extends StatelessWidget {
                           value!,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: t.body.copyWith(color: c.textSecondary, height: 1.3),
+                          style: t.callout.copyWith(color: c.textSecondary, height: 1.3),
                         ),
                   ),
                 ),
@@ -427,83 +780,565 @@ class GroupedRow extends StatelessWidget {
   }
 }
 
-/// Primary pill button that shows a small spinner while [busy].
+/// Deep-brown pill (the main action: "Get started →", "Scan to pair"). Shows a spinner while
+/// [busy]; [arrow] adds the trailing →.
 class PrimaryButton extends StatelessWidget {
-  const PrimaryButton({super.key, required this.label, this.icon, this.onPressed, this.busy = false});
+  const PrimaryButton({
+    super.key,
+    required this.label,
+    this.icon,
+    this.onPressed,
+    this.busy = false,
+    this.arrow = false,
+  });
   final String label;
   final IconData? icon;
   final VoidCallback? onPressed;
   final bool busy;
+  final bool arrow;
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    return FilledButton(
-      onPressed: busy ? null : onPressed,
-      style: busy
-          ? FilledButton.styleFrom(disabledBackgroundColor: c.accent, disabledForegroundColor: c.onAccent)
-          : null,
-      child: AnimatedSwitcher(
-        duration: Motion.fast,
-        child: busy
-            ? SizedBox(
-                key: const ValueKey('busy'),
-                width: IconSizes.md,
-                height: IconSizes.md,
-                child: CircularProgressIndicator(strokeWidth: 2, color: c.onAccent),
-              )
-            : Row(
-                key: const ValueKey('label'),
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (icon != null) ...[Icon(icon, size: IconSizes.md), const SizedBox(width: Space.x2)],
-                  Text(label),
-                ],
-              ),
+    return SizedBox(
+      width: double.infinity,
+      child: FilledButton(
+        onPressed: busy ? null : onPressed,
+        style: busy
+            ? FilledButton.styleFrom(disabledBackgroundColor: c.brand, disabledForegroundColor: c.onBrand)
+            : null,
+        child: AnimatedSwitcher(
+          duration: Motion.fast,
+          child: busy
+              ? SizedBox(
+                  key: const ValueKey('busy'),
+                  width: IconSizes.md,
+                  height: IconSizes.md,
+                  child: CircularProgressIndicator(strokeWidth: 2, color: c.onBrand),
+                )
+              : Row(
+                  key: const ValueKey('label'),
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (icon != null) ...[Icon(icon, size: IconSizes.md), const SizedBox(width: Space.x2)],
+                    Text(label),
+                    if (arrow) ...[
+                      const SizedBox(width: Space.x2),
+                      const Icon(Icons.arrow_forward_rounded, size: IconSizes.md),
+                    ],
+                  ],
+                ),
+        ),
       ),
     );
   }
 }
 
-/// A small circular avatar for a session: kind glyph on a muted disc, plus a status dot.
-class SessionAvatar extends StatelessWidget {
-  const SessionAvatar({super.key, required this.icon, this.dot, this.dotKey, this.pulse = false});
-  final IconData icon;
-  final Color? dot;
-  final Key? dotKey;
-  final bool pulse;
+/// Orange gradient pill ("Start syncing", "Approve").
+class GradientButton extends StatelessWidget {
+  const GradientButton({
+    super.key,
+    required this.label,
+    this.onPressed,
+    this.busy = false,
+    this.height = Sizes.button,
+    this.icon,
+  });
+  final String label;
+  final VoidCallback? onPressed;
+  final bool busy;
+  final double height;
+  final IconData? icon;
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
+    final t = context.type;
+    final on = onPressed != null && !busy;
+    final r = BorderRadius.circular(Radii.pill);
+    return AnimatedOpacity(
+      duration: Motion.fast,
+      opacity: on || busy ? 1 : 0.45,
+      child: Container(
+        height: height,
+        decoration: BoxDecoration(
+          gradient: c.accentGradient,
+          borderRadius: r,
+          boxShadow: on
+              ? [
+                  BoxShadow(
+                    color: c.accent.withValues(alpha: 0.3),
+                    blurRadius: 16,
+                    spreadRadius: -5,
+                    offset: const Offset(0, 6),
+                  ),
+                ]
+              : null,
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          borderRadius: r,
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: on ? onPressed : null,
+            child: Center(
+              child: busy
+                  ? SizedBox(
+                      width: IconSizes.md,
+                      height: IconSizes.md,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: c.onAccent),
+                    )
+                  : Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (icon != null) ...[
+                          Icon(icon, size: IconSizes.md, color: c.onAccent),
+                          const SizedBox(width: Space.x2),
+                        ],
+                        Text(label, style: t.label.copyWith(color: c.onAccent)),
+                      ],
+                    ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Tint pair for an agent backend tile; warm variations only.
+({Color bg, Color fg}) agentTint(NomiColors c, String backend) {
+  final tints = [
+    (bg: c.accentSoft, fg: c.accentText),
+    (bg: Color.lerp(c.surfaceMuted, c.brand, 0.10)!, fg: c.text),
+    (bg: Color.lerp(c.accentSoft, c.warning, 0.22)!, fg: c.text),
+    (bg: Color.lerp(c.surfaceMuted, c.success, 0.14)!, fg: c.text),
+  ];
+  return switch (backend.toLowerCase()) {
+    'claude' => tints[0],
+    'codex' => tints[1],
+    'gemini' => tints[2],
+    'grok' => tints[3],
+    _ => tints[backend.codeUnits.fold<int>(0, (a, b) => a + b) % tints.length],
+  };
+}
+
+/// Product name for a backend id, plain text (no third-party marks).
+String backendName(String backend) => switch (backend.toLowerCase()) {
+  'claude' => 'Claude Code',
+  'codex' => 'Codex',
+  'gemini' => 'Gemini',
+  'grok' => 'Grok',
+  '' => '',
+  _ => backend,
+};
+
+/// Two-letter monogram for a backend tile: Cl, Cx, Ge, Gr …
+String backendMonogram(String backend) {
+  final b = backend.trim();
+  if (b.isEmpty) return '';
+  if (b.toLowerCase() == 'codex') return 'Cx';
+  return b.length == 1 ? b.toUpperCase() : b[0].toUpperCase() + b[1].toLowerCase();
+}
+
+/// 44pt rounded-square agent tile: monogram (or a generic glyph), plus an optional status dot.
+class AgentIcon extends StatelessWidget {
+  const AgentIcon({
+    super.key,
+    required this.backend,
+    required this.fallback,
+    this.dot,
+    this.dotKey,
+    this.size = Sizes.avatar,
+  });
+  final String backend;
+  final IconData fallback;
+  final Color? dot;
+  final Key? dotKey;
+  final double size;
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final tint = agentTint(c, backend);
+    final mono = backendMonogram(backend);
     return SizedBox(
-      width: Sizes.avatar,
-      height: Sizes.avatar,
+      width: size,
+      height: size,
       child: Stack(
         clipBehavior: Clip.none,
         children: [
           Container(
-            decoration: BoxDecoration(color: c.surfaceMuted, shape: BoxShape.circle),
+            decoration: BoxDecoration(color: tint.bg, borderRadius: BorderRadius.circular(Radii.md)),
             alignment: Alignment.center,
-            child: Icon(icon, size: IconSizes.md, color: c.textSecondary),
+            child: mono.isEmpty
+                ? Icon(fallback, size: IconSizes.md, color: tint.fg)
+                : Text(
+                    mono,
+                    style: context.type.label.copyWith(color: tint.fg, fontSize: size * 0.36, letterSpacing: -0.3),
+                  ),
           ),
           if (dot != null)
             Positioned(
-              right: -1,
-              bottom: -1,
+              right: -3,
+              bottom: -3,
               child: Container(
                 key: dotKey,
                 width: 14,
                 height: 14,
-                decoration: BoxDecoration(color: c.bg, shape: BoxShape.circle),
+                decoration: BoxDecoration(color: c.surface, shape: BoxShape.circle),
                 alignment: Alignment.center,
-                child: Container(
-                  width: 9,
-                  height: 9,
-                  decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
-                ),
+                child: Dot(color: dot!, size: 9),
               ),
             ),
         ],
       ),
     );
   }
+}
+
+/// The Nomi agent tile: orange gradient square with a sparkle.
+class NomiTile extends StatelessWidget {
+  const NomiTile({super.key, this.size = Sizes.avatar});
+  final double size;
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [c.accentEnd, c.accent]),
+        borderRadius: BorderRadius.circular(Radii.md),
+        boxShadow: [
+          BoxShadow(
+            color: c.accent.withValues(alpha: 0.3),
+            blurRadius: 12,
+            spreadRadius: -3,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Icon(Icons.auto_awesome_rounded, color: c.onAccent, size: size * 0.5),
+    );
+  }
+}
+
+/// Decorative waveform bars (the "agents at work" card).
+class Waveform extends StatelessWidget {
+  const Waveform({super.key, this.width = 72, this.height = 28, this.active = true});
+  final double width;
+  final double height;
+  final bool active;
+  @override
+  Widget build(BuildContext context) => CustomPaint(
+    size: Size(width, height),
+    painter: _WavePainter(active ? context.colors.accent : context.colors.textTertiary),
+  );
+}
+
+class _WavePainter extends CustomPainter {
+  _WavePainter(this.color);
+  final Color color;
+  @override
+  void paint(Canvas canvas, Size s) {
+    const n = 12;
+    final gap = s.width / n;
+    final p = Paint()
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = gap * 0.42;
+    for (var i = 0; i < n; i++) {
+      final h =
+          s.height * (0.25 + 0.75 * (0.5 + 0.5 * math.sin(i * 1.1)).abs() * (0.55 + 0.45 * math.cos(i * 0.47)).abs());
+      p.color = color.withValues(alpha: 0.25 + 0.6 * i / n);
+      final x = gap * (i + 0.5);
+      canvas.drawLine(Offset(x, (s.height - h) / 2), Offset(x, (s.height + h) / 2), p);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_WavePainter old) => old.color != color;
+}
+
+/// A drawn laptop (no photo, no brand): brown bezel, warm screen, light base.
+class LaptopArt extends StatelessWidget {
+  const LaptopArt({super.key, this.width = 64, this.lit = true});
+  final double width;
+  final bool lit;
+  @override
+  Widget build(BuildContext context) =>
+      CustomPaint(size: Size(width, width * 0.68), painter: _LaptopPainter(context.colors, lit));
+}
+
+class _LaptopPainter extends CustomPainter {
+  _LaptopPainter(this.c, this.lit);
+  final NomiColors c;
+  final bool lit;
+  @override
+  void paint(Canvas canvas, Size s) {
+    final w = s.width, h = s.height;
+    final bezel = RRect.fromRectAndRadius(Rect.fromLTWH(w * 0.12, 0, w * 0.76, h * 0.74), Radius.circular(w * 0.07));
+    canvas.drawRRect(bezel, Paint()..color = Color.lerp(c.brand, c.text, 0.2)!);
+    final screen = Rect.fromLTWH(w * 0.165, h * 0.06, w * 0.67, h * 0.6);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(screen, Radius.circular(w * 0.03)),
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: lit ? [c.accentEnd, c.accent] : [c.surfaceMuted, c.skeleton],
+        ).createShader(screen),
+    );
+    final ui = Paint()
+      ..color = const Color(0xCCFFFFFF)
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = h * 0.05;
+    canvas.drawLine(
+      Offset(screen.left + screen.width * 0.18, screen.top + screen.height * 0.36),
+      Offset(screen.left + screen.width * 0.62, screen.top + screen.height * 0.36),
+      ui,
+    );
+    ui.color = const Color(0x80FFFFFF);
+    canvas.drawLine(
+      Offset(screen.left + screen.width * 0.18, screen.top + screen.height * 0.62),
+      Offset(screen.left + screen.width * 0.46, screen.top + screen.height * 0.62),
+      ui,
+    );
+    final base = Path()
+      ..moveTo(w * 0.04, h * 0.8)
+      ..lineTo(w * 0.96, h * 0.8)
+      ..quadraticBezierTo(w * 0.98, h * 0.94, w * 0.88, h * 0.96)
+      ..lineTo(w * 0.12, h * 0.96)
+      ..quadraticBezierTo(w * 0.02, h * 0.94, w * 0.04, h * 0.8)
+      ..close();
+    canvas.drawPath(base, Paint()..color = Color.lerp(c.border, c.brand, 0.18)!);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(Rect.fromLTWH(w * 0.42, h * 0.8, w * 0.16, h * 0.04), Radius.circular(h * 0.02)),
+      Paint()..color = Color.lerp(c.border, c.brand, 0.35)!,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_LaptopPainter old) => old.c != c || old.lit != lit;
+}
+
+/// A drawn phone outline (sync illustration).
+class PhoneArt extends StatelessWidget {
+  const PhoneArt({super.key, this.height = 72});
+  final double height;
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Container(
+      width: height * 0.52,
+      height: height,
+      padding: EdgeInsets.all(height * 0.045),
+      decoration: BoxDecoration(
+        color: Color.lerp(c.brand, c.text, 0.2),
+        borderRadius: BorderRadius.circular(height * 0.12),
+        boxShadow: c.cardShadow,
+      ),
+      child: Container(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [c.accentSoft, c.surface],
+          ),
+          borderRadius: BorderRadius.circular(height * 0.09),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            for (final f in [0.6, 0.42, 0.52])
+              Container(
+                width: height * 0.52 * f,
+                height: height * 0.05,
+                margin: EdgeInsets.symmetric(vertical: height * 0.025),
+                decoration: BoxDecoration(
+                  color: c.accent.withValues(alpha: 0.5),
+                  borderRadius: BorderRadius.circular(Radii.pill),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The three-item bottom navigation: selected item in deep brown, others grey.
+class BottomTabs extends StatelessWidget {
+  const BottomTabs({super.key, required this.index, required this.onTap, required this.items});
+  final int index;
+  final ValueChanged<int> onTap;
+  final List<({String key, String label, IconData icon, IconData selected})> items;
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final t = context.type;
+    final sel = Theme.of(context).brightness == Brightness.dark ? c.brand : c.brand;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: c.surface.withValues(alpha: 0.96),
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(Radii.lg)),
+        boxShadow: [BoxShadow(color: c.shadow, blurRadius: 20, spreadRadius: -3, offset: const Offset(0, -4))],
+      ),
+      child: SafeArea(
+        top: false,
+        child: SizedBox(
+          height: 62,
+          child: Row(
+            children: [
+              for (var i = 0; i < items.length; i++)
+                Expanded(
+                  child: InkResponse(
+                    key: Key(items[i].key),
+                    onTap: () => onTap(i),
+                    radius: 36,
+                    child: Semantics(
+                      selected: i == index,
+                      button: true,
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            i == index ? items[i].selected : items[i].icon,
+                            size: IconSizes.lg,
+                            color: i == index ? sel : c.textTertiary,
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            items[i].label,
+                            style: t.caption.copyWith(
+                              color: i == index ? sel : c.textTertiary,
+                              fontWeight: i == index ? FontWeight.w600 : FontWeight.w500,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Full page for an entry the backend does not support yet: mascot, title, one line, back.
+class ComingSoonScreen extends StatelessWidget {
+  const ComingSoonScreen({super.key, required this.title, this.icon = Icons.hourglass_top_rounded, this.body});
+  final String title;
+  final IconData icon;
+  final String? body;
+  @override
+  Widget build(BuildContext context) {
+    final s = S.of(context);
+    final c = context.colors;
+    final t = context.type;
+    return WarmScaffold(
+      body: SafeArea(
+        child: Column(
+          children: [
+            PageHeader(title: title, back: true),
+            Expanded(
+              child: Center(
+                key: const Key('coming-soon'),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: Space.x10),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(4),
+                            decoration: BoxDecoration(
+                              color: c.surface,
+                              shape: BoxShape.circle,
+                              boxShadow: c.cardShadow,
+                            ),
+                            child: const ArtImage(
+                              Art.homeMascot,
+                              width: 128,
+                              height: 128,
+                              circle: true,
+                              alignment: Alignment(0.3, 0),
+                            ),
+                          ),
+                          Positioned(
+                            right: -4,
+                            bottom: 4,
+                            child: Container(
+                              width: 40,
+                              height: 40,
+                              decoration: BoxDecoration(
+                                color: c.surface,
+                                shape: BoxShape.circle,
+                                boxShadow: c.cardShadow,
+                              ),
+                              child: Icon(icon, size: IconSizes.md, color: c.accent),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: Space.x6),
+                      Text(s.comingSoon, style: t.title),
+                      const SizedBox(height: Space.x2),
+                      Text(body ?? s.comingSoonBody, textAlign: TextAlign.center, style: t.subhead),
+                      const SizedBox(height: Space.x8),
+                      SizedBox(
+                        width: 200,
+                        child: PrimaryButton(label: s.gotIt, onPressed: () => Navigator.of(context).maybePop()),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Push a page with the platform's default transition.
+Future<T?> push<T>(BuildContext context, Widget page) =>
+    Navigator.of(context).push<T>(MaterialPageRoute(builder: (_) => page));
+
+/// Confirm dialog shared by revoke / forget / switch-computer.
+Future<bool> confirmAction(
+  BuildContext context, {
+  required String title,
+  required String body,
+  required String action,
+  bool danger = true,
+}) async {
+  final s = S.of(context);
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (context) {
+      final c = context.colors;
+      return AlertDialog(
+        title: Text(title),
+        content: Text(body),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            style: TextButton.styleFrom(foregroundColor: c.textSecondary),
+            child: Text(s.cancel),
+          ),
+          TextButton(
+            key: const Key('confirm-action'),
+            onPressed: () => Navigator.pop(context, true),
+            style: TextButton.styleFrom(foregroundColor: danger ? c.danger : c.accentText),
+            child: Text(action),
+          ),
+        ],
+      );
+    },
+  );
+  return ok == true;
 }

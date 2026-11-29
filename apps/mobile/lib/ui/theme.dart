@@ -54,25 +54,31 @@ abstract final class Sizes {
   static const double hairline = 0.5;
 }
 
-/// Colour palette. One accent (iris); success/warning/danger are semantic only (status dot,
-/// destructive rows, error banner), never decoration.
+/// Colour palette: warm cream-peach paper, deep-brown ink, one vivid orange accent. Green /
+/// red are semantic only (online dot, destructive rows, error notice), never decoration.
 @immutable
 class NomiColors extends ThemeExtension<NomiColors> {
   const NomiColors({
+    required this.bgTop,
+    required this.bgBottom,
+    required this.glow,
     required this.bg,
-    required this.bgGrouped,
     required this.surface,
     required this.surfaceMuted,
     required this.surfaceSunken,
+    required this.bubble,
     required this.text,
     required this.textSecondary,
     required this.textTertiary,
     required this.separator,
     required this.border,
     required this.accent,
+    required this.accentEnd,
     required this.onAccent,
     required this.accentSoft,
     required this.accentText,
+    required this.brand,
+    required this.onBrand,
     required this.success,
     required this.warning,
     required this.danger,
@@ -81,71 +87,102 @@ class NomiColors extends ThemeExtension<NomiColors> {
     required this.skeleton,
   });
 
-  final Color bg; // plain screens
-  final Color bgGrouped; // grouped lists (settings)
-  final Color surface; // cards, grouped rows, sheets
-  final Color surfaceMuted; // user bubble, composer, chips
-  final Color surfaceSunken; // code blocks, tool output
+  final Color bgTop; // page gradient, top
+  final Color bgBottom; // page gradient, bottom
+  final Color glow; // soft light bands over the gradient
+  final Color bg; // solid page colour (gradient average)
+  final Color surface; // cards, sheets, composer
+  final Color surfaceMuted; // chips, icon tiles, pressed rows
+  final Color surfaceSunken; // code blocks, tool output, metric tiles
+  final Color bubble; // the user message bubble
   final Color text;
   final Color textSecondary;
   final Color textTertiary;
   final Color separator;
   final Color border;
-  final Color accent;
+  final Color accent; // vivid orange: emphasis, selection, gradient primary
+  final Color accentEnd; // second stop of the orange gradient
   final Color onAccent;
-  final Color accentSoft;
-  final Color accentText;
+  final Color accentSoft; // tinted backgrounds (icon tiles, approval)
+  final Color accentText; // orange text on light surfaces
+  final Color brand; // deep brown pill buttons, selected tab
+  final Color onBrand; // text on [brand]
   final Color success;
   final Color warning;
   final Color danger;
   final Color dangerSoft;
-  final Color shadow;
+  final Color shadow; // warm soft card shadow
   final Color skeleton;
 
+  /// Top-to-bottom page wash.
+  LinearGradient get page =>
+      LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [bgTop, bgBottom]);
+
+  /// The orange primary-button gradient.
+  LinearGradient get accentGradient =>
+      LinearGradient(begin: Alignment.centerLeft, end: Alignment.centerRight, colors: [accent, accentEnd]);
+
+  /// Soft warm shadow for cards: wide blur, no hard edge.
+  List<BoxShadow> get cardShadow => [
+    BoxShadow(color: shadow, blurRadius: 24, spreadRadius: -7, offset: const Offset(0, 8)),
+  ];
+
   static const light = NomiColors(
-    bg: Color(0xFFFFFFFF),
-    bgGrouped: Color(0xFFF2F2F7),
+    bgTop: Color(0xFFFDEADB),
+    bgBottom: Color(0xFFFDF4EC),
+    glow: Color(0x8CFFFFFF),
+    bg: Color(0xFFFDF0E6),
     surface: Color(0xFFFFFFFF),
-    surfaceMuted: Color(0xFFF3F3F6),
-    surfaceSunken: Color(0xFFF6F6F8),
-    text: Color(0xFF111114),
-    textSecondary: Color(0xFF6B6B76),
-    textTertiary: Color(0xFFA2A2AC),
-    separator: Color(0xFFE6E6EB),
-    border: Color(0xFFDCDCE3),
-    accent: Color(0xFF5B5BD6),
+    surfaceMuted: Color(0xFFFBEEE4),
+    surfaceSunken: Color(0xFFFBF3ED),
+    bubble: Color(0xFFFFE4D0),
+    text: Color(0xFF2B1D18),
+    textSecondary: Color(0xFF8A766C),
+    textTertiary: Color(0xFFB9A79D),
+    separator: Color(0xFFF3E7DE),
+    border: Color(0xFFEDDCCF),
+    accent: Color(0xFFF47B2A),
+    accentEnd: Color(0xFFFFA24D),
     onAccent: Color(0xFFFFFFFF),
-    accentSoft: Color(0xFFEEEEFC),
-    accentText: Color(0xFF4A4AC4),
-    success: Color(0xFF2FA66A),
-    warning: Color(0xFFD9822B),
-    danger: Color(0xFFD93F3F),
-    dangerSoft: Color(0xFFFDEEEE),
-    shadow: Color(0x1A16162B),
-    skeleton: Color(0xFFEDEDF1),
+    accentSoft: Color(0xFFFFEADB),
+    accentText: Color(0xFFDB6418),
+    brand: Color(0xFF4A2A20),
+    onBrand: Color(0xFFFFFFFF),
+    success: Color(0xFF2EAA5C),
+    warning: Color(0xFFE39A2E),
+    danger: Color(0xFFE0483E),
+    dangerSoft: Color(0xFFFDE9E5),
+    shadow: Color(0x1FB0643A),
+    skeleton: Color(0xFFF6E6DA),
   );
 
   static const dark = NomiColors(
-    bg: Color(0xFF0C0C0E),
-    bgGrouped: Color(0xFF0C0C0E),
-    surface: Color(0xFF1A1A1E),
-    surfaceMuted: Color(0xFF202025),
-    surfaceSunken: Color(0xFF16161A),
-    text: Color(0xFFF2F2F5),
-    textSecondary: Color(0xFFA3A3AE),
-    textTertiary: Color(0xFF6E6E7A),
-    separator: Color(0xFF26262C),
-    border: Color(0xFF33333B),
-    accent: Color(0xFF7B7BEA),
+    bgTop: Color(0xFF2A1C16),
+    bgBottom: Color(0xFF16100D),
+    glow: Color(0x0DFFFFFF),
+    bg: Color(0xFF1D1511),
+    surface: Color(0xFF2A201B),
+    surfaceMuted: Color(0xFF342822),
+    surfaceSunken: Color(0xFF221A16),
+    bubble: Color(0xFF4A2F22),
+    text: Color(0xFFF7EDE6),
+    textSecondary: Color(0xFFBDA89B),
+    textTertiary: Color(0xFF86736A),
+    separator: Color(0xFF3A2D26),
+    border: Color(0xFF4A3A31),
+    accent: Color(0xFFF68A45),
+    accentEnd: Color(0xFFFFAA62),
     onAccent: Color(0xFFFFFFFF),
-    accentSoft: Color(0xFF24243F),
-    accentText: Color(0xFF9D9DF5),
-    success: Color(0xFF3DBE7E),
-    warning: Color(0xFFE8A04E),
-    danger: Color(0xFFF06464),
-    dangerSoft: Color(0xFF2E1A1C),
+    accentSoft: Color(0xFF46291A),
+    accentText: Color(0xFFFFA468),
+    brand: Color(0xFFF3E2D5),
+    onBrand: Color(0xFF3A2219),
+    success: Color(0xFF3DC173),
+    warning: Color(0xFFF0B04E),
+    danger: Color(0xFFF06A5E),
+    dangerSoft: Color(0xFF3E221D),
     shadow: Color(0x66000000),
-    skeleton: Color(0xFF1F1F24),
+    skeleton: Color(0xFF342822),
   );
 
   @override
@@ -156,20 +193,26 @@ class NomiColors extends ThemeExtension<NomiColors> {
     if (other == null) return this;
     Color l(Color a, Color b) => Color.lerp(a, b, t)!;
     return NomiColors(
+      bgTop: l(bgTop, other.bgTop),
+      bgBottom: l(bgBottom, other.bgBottom),
+      glow: l(glow, other.glow),
       bg: l(bg, other.bg),
-      bgGrouped: l(bgGrouped, other.bgGrouped),
       surface: l(surface, other.surface),
       surfaceMuted: l(surfaceMuted, other.surfaceMuted),
       surfaceSunken: l(surfaceSunken, other.surfaceSunken),
+      bubble: l(bubble, other.bubble),
       text: l(text, other.text),
       textSecondary: l(textSecondary, other.textSecondary),
       textTertiary: l(textTertiary, other.textTertiary),
       separator: l(separator, other.separator),
       border: l(border, other.border),
       accent: l(accent, other.accent),
+      accentEnd: l(accentEnd, other.accentEnd),
       onAccent: l(onAccent, other.onAccent),
       accentSoft: l(accentSoft, other.accentSoft),
       accentText: l(accentText, other.accentText),
+      brand: l(brand, other.brand),
+      onBrand: l(onBrand, other.onBrand),
       success: l(success, other.success),
       warning: l(warning, other.warning),
       danger: l(danger, other.danger),
@@ -197,17 +240,16 @@ class NomiType extends ThemeExtension<NomiType> {
   final String? family;
   final String monoFamily;
 
-
   TextStyle _s(double size, double height, FontWeight w, Color color, {double spacing = 0}) => TextStyle(
-        fontFamily: family,
-        fontSize: size,
-        height: height,
-        fontWeight: w,
-        color: color,
-        letterSpacing: spacing,
-        fontFamilyFallback: cjk,
-        leadingDistribution: TextLeadingDistribution.even,
-      );
+    fontFamily: family,
+    fontSize: size,
+    height: height,
+    fontWeight: w,
+    color: color,
+    letterSpacing: spacing,
+    fontFamilyFallback: cjk,
+    leadingDistribution: TextLeadingDistribution.even,
+  );
 
   TextStyle get display => _s(30, 1.2, FontWeight.w700, c.text, spacing: -0.4);
   TextStyle get title => _s(22, 1.27, FontWeight.w700, c.text, spacing: -0.2);
@@ -220,13 +262,8 @@ class NomiType extends ThemeExtension<NomiType> {
   TextStyle get footnote => _s(13, 1.35, FontWeight.w400, c.textSecondary);
   TextStyle get caption => _s(12, 1.3, FontWeight.w500, c.textTertiary, spacing: 0.1);
   TextStyle get label => _s(15, 1.2, FontWeight.w600, c.text);
-  TextStyle get mono => TextStyle(
-        fontFamily: monoFamily,
-        fontFamilyFallback: cjk,
-        fontSize: 13,
-        height: 1.5,
-        color: c.text,
-      );
+  TextStyle get mono =>
+      TextStyle(fontFamily: monoFamily, fontFamilyFallback: cjk, fontSize: 13, height: 1.5, color: c.text);
 
   @override
   NomiType copyWith() => this;
@@ -257,10 +294,10 @@ ThemeData buildTheme(Brightness b) {
     primaryContainer: c.accentSoft,
     onPrimaryContainer: c.accentText,
     secondary: c.text,
-    onSecondary: c.bg,
+    onSecondary: c.surface,
     error: c.danger,
     onError: c.onAccent,
-    surface: c.bg,
+    surface: c.surface,
     onSurface: c.text,
     onSurfaceVariant: c.textSecondary,
     outline: c.border,
@@ -279,13 +316,14 @@ ThemeData buildTheme(Brightness b) {
     colorScheme: scheme,
     extensions: [c, t],
     scaffoldBackgroundColor: c.bg,
+    canvasColor: c.bg,
     fontFamilyFallback: t.cjk,
     highlightColor: c.text.withValues(alpha: 0.04),
     splashColor: c.text.withValues(alpha: 0.06),
     dividerTheme: DividerThemeData(color: c.separator, space: Sizes.hairline, thickness: Sizes.hairline),
     iconTheme: IconThemeData(color: c.text, size: IconSizes.lg),
     appBarTheme: AppBarTheme(
-      backgroundColor: c.bg,
+      backgroundColor: Colors.transparent,
       foregroundColor: c.text,
       elevation: 0,
       scrolledUnderElevation: 0,
@@ -310,8 +348,8 @@ ThemeData buildTheme(Brightness b) {
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
-        backgroundColor: c.accent,
-        foregroundColor: c.onAccent,
+        backgroundColor: c.brand,
+        foregroundColor: c.onBrand,
         disabledBackgroundColor: c.surfaceMuted,
         disabledForegroundColor: c.textTertiary,
         minimumSize: const Size(64, Sizes.button),
@@ -328,6 +366,7 @@ ThemeData buildTheme(Brightness b) {
         minimumSize: const Size(64, Sizes.button),
         padding: const EdgeInsets.symmetric(horizontal: Space.x6),
         textStyle: t.label,
+        backgroundColor: c.surface,
         side: BorderSide(color: c.border),
         shape: pill,
       ),
@@ -368,8 +407,8 @@ ThemeData buildTheme(Brightness b) {
     ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
-      backgroundColor: c.text,
-      contentTextStyle: t.callout.copyWith(color: c.bg),
+      backgroundColor: c.brand,
+      contentTextStyle: t.callout.copyWith(color: c.onBrand),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.md)),
       elevation: 0,
     ),
