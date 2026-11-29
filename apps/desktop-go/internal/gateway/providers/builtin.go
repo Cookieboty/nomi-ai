@@ -31,8 +31,13 @@ var (
 			KeepAlive: []KeepAlive{{Field: "item_id", Equals: "SSE-Keep-Alive"}, {Field: "SSE-Keep-Alive", Equals: true}},
 			Events:    map[string]EventRule{"response.metadata": {Drop: true}},
 		}}
+	RouterOne = &Spec{ID: "routerone", Presets: []string{"routerone"}, Hosts: []string{"gateway.routerone.ai"},
+		Resp: &Response{
+			KeepAlive: []KeepAlive{{Field: "item_id", Equals: "SSE-Keep-Alive"}, {Field: "SSE-Keep-Alive", Equals: true}},
+			Events:    map[string]EventRule{"response.metadata": {Drop: true}},
+		}}
 	Generic = &Spec{ID: "generic"}
 )
 
 // BuiltinSpecs is BUILTIN_SPECS.
-var BuiltinSpecs = []*Spec{Anthropic, OpenAI, DeepSeek, Zhipu, Kimi, MiniMax, Amux}
+var BuiltinSpecs = []*Spec{Anthropic, OpenAI, DeepSeek, Zhipu, Kimi, MiniMax, Amux, RouterOne}

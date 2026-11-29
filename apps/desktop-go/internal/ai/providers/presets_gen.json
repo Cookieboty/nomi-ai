@@ -602,6 +602,35 @@
     "hint": "ai-runtime.providers.hint-amux"
   },
   {
+    "id": "routerone",
+    "name": "ai-runtime.providers.preset-routerone",
+    "category": "platform",
+    "protocol": "openai-chat",
+    "baseURL": "https://gateway.routerone.ai/v1",
+    "urls": {
+      "chat": "https://gateway.routerone.ai/v1",
+      "responses": "https://gateway.routerone.ai/v1",
+      "messages": "https://gateway.routerone.ai"
+    },
+    "defaultModel": "",
+    "models": [],
+    "requiresApiKey": true,
+    "websiteUrl": "https://routerone.ai",
+    "apiKeyUrl": "https://routerone.ai/keys",
+    "docsUrl": "https://routerone.ai/api-reference",
+    "modelsEndpoint": true,
+    "verified": true,
+    "checkedAt": "2026-11-29",
+    "icon": "routerone",
+    "keywords": [
+      "routerone",
+      "router one",
+      "routerone.ai",
+      "gateway"
+    ],
+    "hint": "ai-runtime.providers.hint-routerone"
+  },
+  {
     "id": "ollama",
     "name": "ai-runtime.providers.preset-ollama",
     "category": "platform",

@@ -16,6 +16,13 @@ describe('shared brand assets', () => {
     }
   });
 
+  it('ships the official RouterOne mark distinct from the Amux artwork', () => {
+    expect(BRAND_ICONS.routerone!.mono).toBe(true);
+    expect(BRAND_ICONS.routerone!.svg).toContain('fill-rule="evenodd"');
+    expect(BRAND_ICONS.routerone!.svg).toContain('viewBox="15.6175 14.946 570.054 570.054"');
+    expect(BRAND_ICONS.routerone!.svg).not.toBe(BRAND_ICONS.amux!.svg);
+  });
+
   it('ships the same product artwork in the chat and standalone island', () => {
     const html = fs.readFileSync(
       repoPath('apps/desktop-go/internal/core/companion/island/island.html'),
