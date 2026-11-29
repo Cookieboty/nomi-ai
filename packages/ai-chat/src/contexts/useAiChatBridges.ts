@@ -113,6 +113,10 @@ export function useAiChatBridges({
         const liveIsCurrent = !targetId || liveCurrentId === targetId;
         const key = convoKey(targetId ?? liveCurrentId);
         const beforeId = streamingBeforeId(targetId ?? liveCurrentId);
+        const effectiveTargetId = targetId ?? liveCurrentId;
+        const managed = Boolean(
+          effectiveTargetId && ipcClient.isManagedConversation?.(effectiveTargetId),
+        );
         const persist = (msg: ChatMessage) => {
           if (!alive) return;
           const addOpts = !msg.hidden && beforeId ? { beforeId } : undefined;
@@ -121,10 +125,14 @@ export function useAiChatBridges({
             if (ipcClient.currentConversationId?.() === targetId) {
               dispatch({ type: 'ADD_MESSAGE', payload: msg, ...addOpts });
             }
-            void ipcClient.saveMessageTo(msg, targetId);
+            if (!managed) {
+              void ipcClient.saveMessageTo(msg, targetId).catch(() => undefined);
+            }
           } else {
             dispatch({ type: 'ADD_MESSAGE', payload: msg, ...addOpts });
-            void ipcClient.saveMessage(msg);
+            if (!managed) {
+              void ipcClient.saveMessage(msg).catch(() => undefined);
+            }
           }
         };
 

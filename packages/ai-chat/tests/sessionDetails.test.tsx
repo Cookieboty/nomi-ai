@@ -12,6 +12,7 @@ import { SessionDetailsDock, SessionDetailsToggle } from '../src/components/Sess
 import {
   collectSessionAgents,
   countRunning,
+  delegateTaskIds,
   pendingDelegateTaskIds,
   sessionAgentTarget,
   sideChatAgents,
@@ -643,6 +644,24 @@ describe('会话详情：异步委派的状态与工作区改动', () => {
       collectSessionAgents(msgs, idle, {}, {}, { t1: failed }, { t1: followDone })[0]?.status,
     ).toBe('done');
     expect(collectSessionAgents(msgs, idle, {}, {}, { t1: failed })[0]?.status).toBe('error');
+
+    // 同步失败委派（输出直接是 error）也能收集到 taskId，且 results 为空、仅 followUps 有终态 done 时同步成 done
+    const syncFailedMsgs = asyncMessages({
+      ok: true,
+      data: { taskId: 't-sync', cli: 'codex', status: 'error', error: 'error_during_execution' },
+    });
+    expect(delegateTaskIds(syncFailedMsgs)).toEqual(['t-sync']);
+    expect(pendingDelegateTaskIds(syncFailedMsgs)).toEqual([]);
+    const syncFollowDone = {
+      taskId: 't-sync',
+      cli: 'codex',
+      status: 'done',
+      followUp: true,
+    } as never;
+    expect(
+      collectSessionAgents(syncFailedMsgs, idle, {}, {}, {}, { 't-sync': syncFollowDone })[0]
+        ?.status,
+    ).toBe('done');
   });
 
   it('Nomi 这一轮出错后「继续」：旧消息里被关掉的委派调用，标签还在跑就显示进行中', () => {

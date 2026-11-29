@@ -28,6 +28,9 @@ func (s *Service) announceTask(id string) {
 		return
 	}
 	port.MarkAnnounced(id, attempt.ID)
+	s.mu.Lock()
+	delete(s.followUps, id)
+	s.mu.Unlock()
 	s.d.Events.Publish("delegate.completed", s.resultFromTask(rec))
 }
 
@@ -238,7 +241,10 @@ func (s *Service) finalize(task *bgTask, status, text, errMsg, errCode string, u
 		changed = mergeFiles(nil, edited)
 	}
 	// 落地处理完整的变更集合；只有给模型 / 界面看的列表截到 50 个（#255）
-	isoNote := task.iso.Note
+	isoNote := ""
+	if task.iso != nil {
+		isoNote = task.iso.Note
+	}
 	conflictedFiles := []string{}
 	// 直接改：同期别的任务改的文件不算自己的；让给了优先级更高的任务的写进说明
 	if out := s.d.Claims.Finish(task.id()); out != nil {
@@ -256,7 +262,7 @@ func (s *Service) finalize(task *bgTask, status, text, errMsg, errCode string, u
 	if landedCwd == "" {
 		landedCwd = util.Str(task.o.Get("cwd"))
 	}
-	if task.iso.Kind == IsoWorktree {
+	if task.iso != nil && task.iso.Kind == IsoWorktree {
 		if takenOver {
 			landedCwd = task.iso.WorktreePath
 		} else {
@@ -354,6 +360,8 @@ func (s *Service) finalize(task *bgTask, status, text, errMsg, errCode string, u
 	}
 
 	s.mu.Lock()
+	delete(s.followUps, task.id())
+	task.o.Delete("followUp")
 	task.o.Set("status", status)
 	if v, ok := res.Lookup("cancelledBy"); ok {
 		task.o.Set("cancelledBy", v)

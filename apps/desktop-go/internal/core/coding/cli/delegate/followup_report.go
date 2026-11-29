@@ -20,7 +20,7 @@ func NomiTaskOf(tabs *util.Obj, tabID string) string {
 // 这一轮改过的文件（汇报里列的 + 这一轮改文件的工具事件）也带回去：原来只回报文字，
 // 来源对话（和那边的 Nomi）不知道子任务改了什么。失败 / 被停下的一轮已经改了的同样带上。
 func (s *Service) ReportFollowUp(taskID, tabID string, ok bool, text string, errMsg *string, durationMs float64) {
-	base := s.StatusOf(taskID)
+	base := s.baseStatusOf(taskID)
 	if base == nil {
 		return
 	}
@@ -72,5 +72,15 @@ func (s *Service) ReportFollowUp(taskID, tabID string, ok bool, text string, err
 	if cid, ok := base.Get("conversationId").(string); ok && cid != "" {
 		res.Set("conversationId", cid)
 	}
+	s.mu.Lock()
+	if s.followUps == nil {
+		s.followUps = map[string]*util.Obj{}
+	}
+	s.followUps[taskID] = res.Clone()
+	if t := s.tasks[taskID]; t != nil {
+		t.o.Set("followUp", res.Clone())
+		s.persistTasks()
+	}
+	s.mu.Unlock()
 	s.d.Events.Publish("delegate.completed", res)
 }

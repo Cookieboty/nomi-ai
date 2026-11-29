@@ -213,9 +213,33 @@ func (s *Service) executeStop(_ context.Context, raw any, _ tools.ExecContext) (
 }
 
 func (s *Service) findTab(id string) *util.Obj {
+	if s == nil || s.d.Harness == nil {
+		return nil
+	}
 	for _, t := range util.AsArr(s.d.Harness.ListTabs().Get("tabs")) {
 		if t.Get("id") == id {
 			return t
+		}
+	}
+	return nil
+}
+
+func (s *Service) findTabByTaskID(taskID string) *util.Obj {
+	if s == nil || s.d.Harness == nil || taskID == "" {
+		return nil
+	}
+	tabs := util.AsArr(s.d.Harness.ListTabs().Get("tabs"))
+	for _, t := range tabs {
+		if d := delegationOf(t); d != nil && util.Str(d.Get("taskId")) == taskID {
+			return t
+		}
+	}
+	for _, t := range tabs {
+		if util.Str(t.Get("id")) == taskID {
+			d := delegationOf(t)
+			if d == nil || util.Str(d.Get("taskId")) == "" || util.Str(d.Get("taskId")) == taskID {
+				return t
+			}
 		}
 	}
 	return nil
@@ -229,8 +253,8 @@ func delegationOf(tab *util.Obj) *util.Obj {
 	return d
 }
 
-// StatusOf：后台任务当前结果（终态或 running 占位）；没有返回 nil
-func (s *Service) StatusOf(taskID string) *util.Obj {
+// baseStatusOf：委派任务自身的基础结果（不叠加热运行中的标签或手动 followUp）；没有返回 nil
+func (s *Service) baseStatusOf(taskID string) *util.Obj {
 	if rec := s.taskRecord(taskID); rec != nil {
 		return s.resultFromTask(rec)
 	}
@@ -251,6 +275,56 @@ func (s *Service) StatusOf(taskID string) *util.Obj {
 		"summary", cliName[t.cli()]+" 仍在后台执行："+slice(util.Str(t.o.Get("goal")), 80),
 		"filesVerified", false, "approvals", s.approvalsOf(t.id()),
 		"durationMs", s.d.Now()-t.started(), "isolationNote", t.iso.Note)
+}
+
+// StatusOf：后台任务当前结果（关联标签手动继续运行时实时返回 running；结束后优先返回最新 followUp）
+func (s *Service) StatusOf(taskID string) *util.Obj {
+	base := s.baseStatusOf(taskID)
+	if base == nil {
+		return nil
+	}
+	var followUp *util.Obj
+	s.mu.Lock()
+	if s.followUps != nil && s.followUps[taskID] != nil {
+		followUp = s.followUps[taskID].Clone()
+	} else if t := s.tasks[taskID]; t != nil {
+		if fu, ok := t.o.Get("followUp").(*util.Obj); ok && fu != nil {
+			followUp = fu.Clone()
+		}
+	}
+	s.mu.Unlock()
+
+	if tab := s.findTabByTaskID(taskID); tab != nil {
+		if st := util.Str(tab.Get("status")); (st == "running" || st == "queued") && util.Str(base.Get("status")) != "running" {
+			running := base.Clone()
+			cli := util.Str(running.Get("cli"))
+			name := cliName[cli]
+			if name == "" {
+				name = cli
+			}
+			running.Set("status", "running")
+			running.Delete("error")
+			running.Delete("errorCode")
+			running.Delete("report")
+			if tid := util.Str(tab.Get("id")); tid != "" {
+				running.Set("tabId", tid)
+			}
+			running.Set("summary", name+" 正在继续执行")
+			return running
+		}
+	}
+
+	if followUp != nil {
+		for _, k := range []string{"tabId", "conversationId", "background", "isolationNote"} {
+			if _, ok := followUp.Lookup(k); !ok {
+				if v, exists := base.Lookup(k); exists {
+					followUp.Set(k, v)
+				}
+			}
+		}
+		return followUp
+	}
+	return base
 }
 
 // slotFreeLocked：running 任务 + 已占名额 + 持续任务那边在跑的，还没到上限（调度策略是两边合计）。调用方持有 s.mu。
@@ -432,6 +506,8 @@ func (s *Service) followup(taskID, message string, c *execCtx, t0 float64) (*uti
 	s.mu.Lock()
 	task.o.Set("status", "running")
 	task.o.Set("result", util.Undefined)
+	task.o.Delete("followUp")
+	delete(s.followUps, taskID)
 	task.ctx = c
 	task.lent = lent
 	task.o.Set("startedAt", t0)
@@ -507,6 +583,9 @@ func (s *Service) followupTask(rec *tasks.Record, message string, c *execCtx, t0
 		}
 		return nil, derr("busy", "现在不能追问（"+reason+"）")
 	}
+	s.mu.Lock()
+	delete(s.followUps, task.ID)
+	s.mu.Unlock()
 	next := s.d.Tasks.Get(task.ID)
 	if next == nil {
 		next = rec

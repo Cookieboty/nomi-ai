@@ -222,13 +222,14 @@ func (t *bgTask) started() float64 { f, _ := t.o.Get("startedAt").(float64); ret
 
 // Service：DelegateService
 type Service struct {
-	d        Deps
-	mu       sync.Mutex
-	settings *util.Obj
-	pins     map[string]pin
-	order    []string
-	tasks    map[string]*bgTask
-	reserved int
+	d         Deps
+	mu        sync.Mutex
+	settings  *util.Obj
+	pins      map[string]pin
+	order     []string
+	tasks     map[string]*bgTask
+	followUps map[string]*util.Obj
+	reserved  int
 	// running：正在跑的同步委派 + 已占的名额（running + reserved），给持续任务那边合计上限用（不用拿 mu）
 	running atomic.Int32
 	// sharedLoad：同一个上限里别处在跑的（持续任务）；onFreed：名额空出来时通知别处再排一次队
@@ -263,7 +264,7 @@ func New(d Deps) *Service {
 	if d.Random == nil {
 		d.Random = rand.Float64
 	}
-	s := &Service{d: d, pins: map[string]pin{}, tasks: map[string]*bgTask{}}
+	s := &Service{d: d, pins: map[string]pin{}, tasks: map[string]*bgTask{}, followUps: map[string]*util.Obj{}}
 	s.settings = s.load()
 	s.loadTasks()
 	// 后台委派任务结束：把结果回报给来源对话（只报一次，记在任务日志里）。
