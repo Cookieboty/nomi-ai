@@ -50,6 +50,25 @@ func (s *Service) loadOwned() {
 
 // rememberOwned：记下标签当前的会话 id；有新的立刻写盘，老的「最后见到」每 ownedFlushMs 写一次
 func (s *Service) rememberOwned(tabs []*util.Obj) {
+	s.mu.Lock()
+	data, p, now := s.rememberOwnedLocked(tabs)
+	s.mu.Unlock()
+	if len(data) == 0 || p == "" {
+		return
+	}
+	s.ownedWriteMu.Lock()
+	err := os.WriteFile(p, data, 0o666)
+	s.ownedWriteMu.Unlock()
+	if err == nil {
+		s.mu.Lock()
+		if now > s.ownedSavedAt {
+			s.ownedSavedAt = now // 写失败不记，下一次观测再试
+		}
+		s.mu.Unlock()
+	}
+}
+
+func (s *Service) rememberOwnedLocked(tabs []*util.Obj) ([]byte, string, float64) {
 	if s.owned == nil {
 		s.owned = map[string]float64{}
 	}
@@ -67,22 +86,32 @@ func (s *Service) rememberOwned(tabs []*util.Obj) {
 		seen = true
 	}
 	if !added && !(seen && now-s.ownedSavedAt >= ownedFlushMs) {
-		return
+		return nil, "", 0
 	}
 	for k, at := range s.owned {
 		if now-at >= ownedKeepMs {
 			delete(s.owned, k)
 		}
 	}
-	if p := s.ownedFile(); p != "" {
-		if b, err := json.Marshal(s.owned); err == nil && os.WriteFile(p, b, 0o666) == nil {
-			s.ownedSavedAt = now // 写失败不记，下一次观测再试
-		}
+	p := s.ownedFile()
+	if p == "" {
+		return nil, "", 0
 	}
+	b, err := json.Marshal(s.owned)
+	if err != nil {
+		return nil, "", 0
+	}
+	return b, p, now
 }
 
 // ownedBy：这个会话（「backend:会话 id」）是不是 Nomi 标签用过的
 func (s *Service) ownedBy(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.ownedByLocked(id)
+}
+
+func (s *Service) ownedByLocked(id string) bool {
 	_, ok := s.owned[id]
 	return ok
 }

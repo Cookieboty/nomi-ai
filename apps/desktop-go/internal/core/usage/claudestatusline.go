@@ -17,7 +17,6 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/desktop/reminders"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/utils"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/nodefs"
 )
 
@@ -213,7 +212,7 @@ func readStatuslineSettings(file string) slSettings {
 	return slSettings{ok: false}
 }
 
-func jsThrow(msg string) error { return jsrt.JSThrow{Name: "Error", Message: msg} }
+func jsThrow(msg string) error { return util.JSError{Name: "Error", Message: msg} }
 
 // writeStatuslineSettings：原子写 settings.json，并保持原文件权限位（writePrivateFileAtomic 默认收紧到 0600）。
 func writeStatuslineSettings(file, text string) error {

@@ -11,10 +11,7 @@
 package ports
 
 import (
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk/rpc"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 // HarnessTabSource / HarnessBackend 的字符串取值。
@@ -77,9 +74,9 @@ type HarnessGateway interface {
 
 // HarnessGatewayTabs = launchForTab/releaseTab/updateTab 三个可选方法；网关实现了才断言成功。
 type HarnessGatewayTabs interface {
-	LaunchForTab(kind BuiltinCliId, tabId, model string, effort *string, longContext *bool) *jsrt.Promise[*GatewayTabLaunch]
+	LaunchForTab(kind BuiltinCliId, tabId, model string, effort *string, longContext *bool) (*GatewayTabLaunch, error)
 	ReleaseTab(kind BuiltinCliId, tabId string, generation *float64)
-	UpdateTab(kind BuiltinCliId, tabId, model string, effort *string) *jsrt.Promise[bool]
+	UpdateTab(kind BuiltinCliId, tabId, model string, effort *string) (bool, error)
 }
 
 type AccountLaunch struct {
@@ -107,42 +104,4 @@ type AccountSignInPresence interface {
 // AccountSessionNoter = 可选的 noteSession。
 type AccountSessionNoter interface {
 	NoteSession(kind AccountBackend, sessionId string, accountId *string)
-}
-
-// ---- 模型发现 ----
-
-type ModelDiscoveryDeps struct {
-	Spawn     func(backend string, args []string) (clisdk.ChildLike, error)
-	TimeoutMs *float64
-}
-
-// ModelDiscovery = discoverModels；结果为 BackendModelCatalog 的 JSON 形状（*util.Obj）。
-type ModelDiscovery interface {
-	DiscoverModels(backend string, deps ModelDiscoveryDeps) *jsrt.Promise[*util.Obj]
-}
-
-// ---- gemini（acp / trust / trustedFolders） ----
-
-type GeminiTrustResult struct {
-	Folder   string
-	File     string
-	Previous *string
-}
-
-type GeminiTrust interface {
-	AcpTimeoutMessage(method string, timeoutMs int) string
-	NewAcpConnection(child clisdk.ChildLike, h rpc.Handlers) *rpc.Connection
-	IsGeminiUntrustedExit(exitCode *int, stderr string) bool
-	// UntrustedError 构造 GeminiUntrustedError（Name() == "GeminiUntrustedError"）。
-	UntrustedError(folder string, cause error) error
-	IsBroadGeminiFolder(folder, home string, extra []string, platform string) bool
-	// TrustGeminiFolder 阻塞；Orchestrator 在 jsrt 外调用。
-	TrustGeminiFolder(folder string, home string, env *util.Obj, platform string) (*GeminiTrustResult, error)
-}
-
-// ---- 会话模型 / 历史（SessionHistoryService）只读回调 ----
-
-// QualitySink = d.quality。
-type QualitySink interface {
-	AddCli(record *util.Obj)
 }

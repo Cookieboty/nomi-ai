@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk"
@@ -14,7 +15,6 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/deps"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/usage"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/nodeproc"
 )
 
@@ -64,8 +64,11 @@ type loginSession struct {
 	child               *nodeproc.Child
 	out                 string
 	last                *util.Obj
-	timer               *jsrt.Timer
+	timer               *time.Timer
 	finished            bool
+	closedCh            chan struct{}
+	closeOnce           sync.Once
+	cleanupOnce         sync.Once
 }
 
 // LoginDeps = AccountLogin 构造参数。
@@ -77,8 +80,9 @@ type LoginDeps struct {
 	TimeoutMs    int
 }
 
-// AccountLogin = AccountLogin（方法持 jsrt 锁调用）。
+// AccountLogin = AccountLogin（线程安全，外部回调与等待均在锁外执行）。
 type AccountLogin struct {
+	mu       sync.Mutex
 	d        LoginDeps
 	sessions map[string]*loginSession
 	order    []string
@@ -88,19 +92,34 @@ func NewAccountLogin(d LoginDeps) *AccountLogin {
 	return &AccountLogin{d: d, sessions: map[string]*loginSession{}}
 }
 
-func (l *AccountLogin) send(s *loginSession, e *util.Obj) {
+func makeLoginEvent(s *loginSession, e *util.Obj) *util.Obj {
 	ev := util.NewObj("id", s.id, "kind", s.kind)
 	for _, k := range e.Keys() {
 		ev.Set(k, e.Get(k))
 	}
-	s.last = ev
-	l.d.Emit(ev)
+	return ev
 }
 
-func (l *AccountLogin) delSession(id string) {
-	delete(l.sessions, id)
+func (l *AccountLogin) emit(ev *util.Obj) {
+	if ev != nil && l.d.Emit != nil {
+		l.d.Emit(ev)
+	}
+}
+
+func stopTimerLocked(s *loginSession) {
+	if s.timer != nil {
+		s.timer.Stop()
+		s.timer = nil
+	}
+}
+
+func (l *AccountLogin) delSessionLocked(s *loginSession) {
+	if cur, ok := l.sessions[s.id]; !ok || cur != s {
+		return
+	}
+	delete(l.sessions, s.id)
 	for i, x := range l.order {
-		if x == id {
+		if x == s.id {
 			l.order = append(l.order[:i], l.order[i+1:]...)
 			return
 		}
@@ -109,10 +128,13 @@ func (l *AccountLogin) delSession(id string) {
 
 func errMessage(err error) string {
 	switch e := err.(type) {
-	case jsrt.JSThrow:
+	case util.JSError:
 		return e.Message
-	case *jsrt.JSThrow:
-		return e.Message
+	case *util.JSError:
+		if e != nil {
+			return e.Message
+		}
+		return ""
 	}
 	return err.Error()
 }
@@ -125,144 +147,218 @@ var loginNodeExec = func() string {
 }
 
 // Start = start(kind, accountId)（accountId nil = undefined）。
-func (l *AccountLogin) Start(kind string, accountID *string) *jsrt.Promise[*util.Obj] {
-	return jsrt.Async(func() (ev *util.Obj, err error) {
-		defer catchJS(&err)
-		if !isKind(kind) {
-			// resolveCliBin 里 `for (const c of CANDIDATES[kind])` 的 TypeError
-			panic(typeErr("CANDIDATES[kind] is not iterable"))
+func (l *AccountLogin) Start(kind string, accountID *string) (ev *util.Obj, err error) {
+	defer catchJS(&err)
+	if !isKind(kind) {
+		// resolveCliBin 里 `for (const c of CANDIDATES[kind])` 的 TypeError
+		panic(typeErr("CANDIDATES[kind] is not iterable"))
+	}
+	bin := harness.ResolveHarnessBin(kind)
+	if bin == "" {
+		panic(jsThrow("Error", t("electron.common.isn-t-installed-yet-install-it-first", kind)))
+	}
+	created := accountID == nil
+	var account string
+	if accountID != nil {
+		account = *accountID
+	} else {
+		accObj, cerr := l.d.Accounts.Create(kind, undef)
+		if cerr != nil {
+			return nil, cerr
 		}
-		bin := harness.ResolveHarnessBin(kind)
-		if bin == "" {
-			panic(jsThrow("Error", t("electron.common.isn-t-installed-yet-install-it-first", kind)))
-		}
-		created := accountID == nil
-		var account string
-		if accountID != nil {
-			account = *accountID
-		} else {
-			account = jsStr(l.d.Accounts.create(kind, undef).Get("id"))
-		}
-		if _, err := jsrt.Await(l.d.Accounts.PrepareLogin(account)); err != nil {
-			return nil, err
-		}
-		target := l.d.Accounts.loginTarget(account)
-		if target.Kind != kind {
-			panic(jsThrow("Error", t("electron.common.account-not-found")))
-		}
-		id := account
-		if _, ok := l.sessions[id]; ok {
-			l.Cancel(id)
-		}
-		// 登录用的 CLI 不在账号目录里跑：工作目录在账号目录里时，lsof 会把它（和它拉起的原生程序）
-		// 算成「在用这个账号的进程」，登录卡住 / 没退干净时账号就删不掉。用一个空的临时目录。
-		cwd := os.TempDir()
-		if d, err := os.MkdirTemp("", "nomi-acct-login-"); err == nil {
-			cwd = d
-		}
-		args := LoginArgs(kind)
-		script := harness.IsScript(bin)
-		extra := util.NewObj()
-		if script {
-			extra.Set("ELECTRON_RUN_AS_NODE", "1")
-		}
-		env := cli.BuildCliEnv(target.Env, extra)
-		file, argv := bin, args
-		if script {
-			file, argv = loginNodeExec(), append([]string{bin}, args...)
-		}
-		launch := cli.ResolveHarnessLaunch(file, argv, env, usage.Platform(), nil)
-		child := nodeproc.Spawn(launch.File, launch.Args, nodeproc.Options{Cwd: cwd, Env: usage.EnvSlice(launch.Env), Verbatim: launch.Verbatim})
-		s := &loginSession{id: id, kind: kind, accountID: account, created: created, cwd: cwd, child: child,
-			last: util.NewObj("id", id, "kind", kind, "state", "starting")}
-		tm := l.d.TimeoutMs
-		if tm == 0 {
-			tm = loginTimeoutMs
-		}
-		s.timer = jsrt.SetTimeout(time.Duration(tm)*time.Millisecond, func() {
-			l.fail(s, t("electron.common.sign-in-timed-out-try-again"))
-		})
-		l.sessions[id] = s
-		l.order = append(l.order, id)
-		onData := func(c string) {
+		account = jsStr(accObj.Get("id"))
+	}
+	if err := l.d.Accounts.PrepareLogin(account); err != nil {
+		return nil, err
+	}
+	target, err := l.d.Accounts.LoginTarget(account)
+	if err != nil {
+		return nil, err
+	}
+	if target.Kind != kind {
+		panic(jsThrow("Error", t("electron.common.account-not-found")))
+	}
+	id := account
+	l.Cancel(id)
+	// 登录用的 CLI 不在账号目录里跑：工作目录在账号目录里时，lsof 会把它（和它拉起的原生程序）
+	// 算成「在用这个账号的进程」，登录卡住 / 没退干净时账号就删不掉。用一个空的临时目录。
+	cwd := os.TempDir()
+	if d, err := os.MkdirTemp("", "nomi-acct-login-"); err == nil {
+		cwd = d
+	}
+	args := LoginArgs(kind)
+	script := harness.IsScript(bin)
+	extra := util.NewObj()
+	if script {
+		extra.Set("ELECTRON_RUN_AS_NODE", "1")
+	}
+	env := cli.BuildCliEnv(target.Env, extra)
+	file, argv := bin, args
+	if script {
+		file, argv = loginNodeExec(), append([]string{bin}, args...)
+	}
+	launch := cli.ResolveHarnessLaunch(file, argv, env, usage.Platform(), nil)
+	startEv := util.NewObj("id", id, "kind", kind, "state", "starting")
+	s := &loginSession{
+		id:        id,
+		kind:      kind,
+		accountID: account,
+		created:   created,
+		cwd:       cwd,
+		last:      startEv,
+		closedCh:  make(chan struct{}),
+	}
+	tm := l.d.TimeoutMs
+	if tm == 0 {
+		tm = loginTimeoutMs
+	}
+	onData := func(c string) {
+		var emitEv *util.Obj
+		l.mu.Lock()
+		if !s.finished {
 			s.out += c
 			if n := len16(s.out); n > 64*1024 {
 				s.out = slice16(s.out, n-64*1024, n)
 			}
-			p := ParseLoginOutput(s.out)
-			if s.last.Get("state") == "verifying" {
-				return
-			}
-			if p.Has("url") || p.Has("code") || p.Get("needsCode") == true {
-				e := util.NewObj("state", "waiting")
-				for _, k := range p.Keys() {
-					e.Set(k, p.Get(k))
+			if s.last.Get("state") != "verifying" {
+				p := ParseLoginOutput(s.out)
+				if p.Has("url") || p.Has("code") || p.Get("needsCode") == true {
+					e := util.NewObj("state", "waiting")
+					for _, k := range p.Keys() {
+						e.Set(k, p.Get(k))
+					}
+					emitEv = makeLoginEvent(s, e)
+					s.last = emitEv
 				}
-				l.send(s, e)
 			}
 		}
-		child.OnStdout(onData)
-		child.OnStderr(onData)
-		child.OnError(func(e error) { l.fail(s, errMessage(e)) })
-		child.OnClose(func(code *int, _ string) { l.onExit(s, code) })
-		l.d.Emit(s.last)
-		return s.last, nil
+		l.mu.Unlock()
+		l.emit(emitEv)
+	}
+	nodeproc.Spawn(launch.File, launch.Args, nodeproc.Options{
+		Cwd:          cwd,
+		Env:          usage.EnvSlice(launch.Env),
+		Verbatim:     launch.Verbatim,
+		RawCallbacks: true,
+		Setup: func(child *nodeproc.Child) {
+			s.child = child
+			l.mu.Lock()
+			l.sessions[id] = s
+			l.order = append(l.order, id)
+			l.mu.Unlock()
+			l.emit(startEv)
+			l.mu.Lock()
+			if !s.finished {
+				s.timer = time.AfterFunc(time.Duration(tm)*time.Millisecond, func() {
+					l.fail(s, t("electron.common.sign-in-timed-out-try-again"))
+				})
+			}
+			l.mu.Unlock()
+			child.OnStdout(onData)
+			child.OnStderr(onData)
+			child.OnError(func(e error) { l.fail(s, errMessage(e)) })
+			child.OnClose(func(code *int, _ string) {
+				s.closeOnce.Do(func() { close(s.closedCh) })
+				l.onExit(s, code)
+			})
+		},
 	})
+	return startEv, nil
 }
 
 func (l *AccountLogin) collect(s *loginSession) {
+	l.mu.Lock()
 	if s.finished {
+		l.mu.Unlock()
 		return
 	}
 	s.finished = true
-	account, err := jsrt.Await(l.d.Accounts.Refresh(s.accountID))
+	stopTimerLocked(s)
+	l.delSessionLocked(s)
+	l.mu.Unlock()
+
+	account, err := l.d.Accounts.Refresh(s.accountID)
 	if err == nil && account.Get("loggedIn") != true && !truthy(account.Get("loggedIn")) {
 		err = jsThrow("Error", t("electron.common.sign-in-finished-but-the-cli-still-reports"))
 	}
 	if err != nil {
-		l.send(s, util.NewObj("state", "error", "message", errMessage(err)))
-		l.cleanup(s, true)
+		l.emit(makeLoginEvent(s, util.NewObj("state", "error", "message", errMessage(err))))
+		l.scheduleCleanup(s, true)
 		return
 	}
-	l.send(s, util.NewObj("state", "done", "account", account))
-	l.cleanup(s, false)
+	l.emit(makeLoginEvent(s, util.NewObj("state", "done", "account", account)))
+	l.scheduleCleanup(s, false)
 }
 
 // Input = input(id, text).
 func (l *AccountLogin) Input(id string, text any) bool {
+	var stdin *nodeproc.Stdin
+	var emitEv *util.Obj
+	l.mu.Lock()
 	s := l.sessions[id]
-	if s == nil || s.finished || !s.child.Stdin.Writable() {
+	if s == nil || s.finished || s.child == nil || !s.child.Stdin.Writable() {
+		l.mu.Unlock()
 		return false
 	}
-	s.child.Stdin.Write(slice16(util.JSTrim(jsStr(text)), 0, 2000) + "\n")
+	stdin = s.child.Stdin
 	e := s.last.Clone()
 	e.Set("state", "verifying")
 	e.Set("needsCode", false)
-	l.send(s, e)
+	emitEv = makeLoginEvent(s, e)
+	s.last = emitEv
+	l.mu.Unlock()
+
+	stdin.Write(slice16(util.JSTrim(jsStr(text)), 0, 2000) + "\n")
+	l.emit(emitEv)
 	return true
 }
 
 // Cancel = cancel(id).
 func (l *AccountLogin) Cancel(id string) bool {
-	s := l.sessions[id]
+	var s *loginSession
+	var child *nodeproc.Child
+	l.mu.Lock()
+	s = l.sessions[id]
 	if s == nil || s.finished {
+		l.mu.Unlock()
 		return false
 	}
 	s.finished = true
-	cli.KillProcessTree(clisdk.ProcChild{Child: s.child})
-	l.send(s, util.NewObj("state", "cancelled"))
-	l.cleanup(s, true)
+	stopTimerLocked(s)
+	l.delSessionLocked(s)
+	child = s.child
+	ev := makeLoginEvent(s, util.NewObj("state", "cancelled"))
+	s.last = ev
+	l.mu.Unlock()
+
+	if child != nil {
+		cli.KillProcessTree(clisdk.ProcChild{Child: child})
+	}
+	l.emit(ev)
+	l.scheduleCleanup(s, true)
 	return true
 }
 
 func (l *AccountLogin) fail(s *loginSession, message string) {
+	var out string
+	var child *nodeproc.Child
+	l.mu.Lock()
 	if s.finished {
+		l.mu.Unlock()
 		return
 	}
 	s.finished = true
-	cli.KillProcessTree(clisdk.ProcChild{Child: s.child})
-	ev := util.NewObj("state", "error", "message", message)
-	if blockedRe.MatchString(StripTerminal(s.out)) || blockedRe.MatchString(message) {
+	stopTimerLocked(s)
+	l.delSessionLocked(s)
+	out = s.out
+	child = s.child
+	l.mu.Unlock()
+
+	if child != nil {
+		cli.KillProcessTree(clisdk.ProcChild{Child: child})
+	}
+	ev := makeLoginEvent(s, util.NewObj("state", "error", "message", message))
+	if blockedRe.MatchString(StripTerminal(out)) || blockedRe.MatchString(message) {
 		// 官方服务拒绝了这个网络（地区不受支持 / 代理没生效）：界面给出明显的提示和代理开关
 		ev.Set("hint", "network-blocked")
 		ev.Set("useShellProxy", cli.UseShellProxy())
@@ -270,15 +366,22 @@ func (l *AccountLogin) fail(s *loginSession, message string) {
 			ev.Set("shellProxy", p)
 		}
 	}
-	l.send(s, ev)
-	l.cleanup(s, true)
+	l.emit(ev)
+	l.scheduleCleanup(s, true)
 }
 
 // blockedRe：登录请求被官方服务以 403 拒绝（Codex 设备码：device code request failed with status 403 Forbidden）
 var blockedRe = regexp.MustCompile(`(?i)status 403\b|403 Forbidden|unsupported_country`)
 
 func (l *AccountLogin) onExit(s *loginSession, code *int) {
-	if s.finished {
+	l.mu.Lock()
+	finished := s.finished
+	var tail string
+	if !finished && (code == nil || *code != 0) {
+		tail = l.tailLocked(s)
+	}
+	l.mu.Unlock()
+	if finished {
 		return
 	}
 	if code == nil || *code != 0 {
@@ -286,13 +389,10 @@ func (l *AccountLogin) onExit(s *loginSession, code *int) {
 		if code != nil {
 			c = jsStr(float64(*code))
 		}
-		l.fail(s, orStr(l.tail(s), t("electron.common.sign-in-didn-t-finish-exit-code", c)))
+		l.fail(s, orStr(tail, t("electron.common.sign-in-didn-t-finish-exit-code", c)))
 		return
 	}
-	jsrt.Async(func() (struct{}, error) {
-		l.collect(s)
-		return struct{}{}, nil
-	})
+	l.collect(s)
 }
 
 func orStr(a, b string) string {
@@ -302,7 +402,7 @@ func orStr(a, b string) string {
 	return b
 }
 
-func (l *AccountLogin) tail(s *loginSession) string {
+func (l *AccountLogin) tailLocked(s *loginSession) string {
 	lines := strings.Split(util.JSTrim(StripTerminal(s.out)), "\n")
 	if len(lines) > 3 {
 		lines = lines[len(lines)-3:]
@@ -310,45 +410,36 @@ func (l *AccountLogin) tail(s *loginSession) string {
 	return strings.Join(lines, "\n")
 }
 
-func (l *AccountLogin) cleanup(s *loginSession, failed bool) {
-	jsrt.ClearTimeout(s.timer)
-	l.delSession(s.id)
-	if s.cwd != os.TempDir() && strings.HasPrefix(filepath.Base(s.cwd), "nomi-acct-login-") {
-		dir := s.cwd
-		if s.child.ExitCode() == nil && s.child.SignalCode() == "" {
-			s.child.OnClose(func(*int, string) { _ = os.RemoveAll(dir) })
-		} else {
-			_ = os.RemoveAll(dir)
-		}
-	}
-	if !failed || !s.created {
-		return
-	}
-	drop := func() {
-		p := l.d.Accounts.Remove(s.accountID, true)
-		jsrt.Async(func() (struct{}, error) {
-			if _, err := jsrt.Await(p); err != nil && l.d.Logger != nil {
+func (l *AccountLogin) scheduleCleanup(s *loginSession, failed bool) {
+	s.cleanupOnce.Do(func() {
+		clean := func() {
+			if s.cwd != os.TempDir() && strings.HasPrefix(filepath.Base(s.cwd), "nomi-acct-login-") {
+				_ = os.RemoveAll(s.cwd)
+			}
+			if !failed || !s.created {
+				return
+			}
+			if err := l.d.Accounts.Remove(s.accountID, true); err != nil && l.d.Logger != nil {
 				l.d.Logger.Warn("login account cleanup failed", errString(err))
 			}
-			return struct{}{}, nil
-		})
-	}
-	if s.child.ExitCode() == nil && s.child.SignalCode() == "" {
-		once := false
-		s.child.OnClose(func(*int, string) {
-			if !once {
-				once = true
-				drop()
-			}
-		})
-	} else {
-		drop()
-	}
+		}
+		if s.closedCh == nil {
+			clean()
+			return
+		}
+		go func() {
+			<-s.closedCh
+			clean()
+		}()
+	})
 }
 
 // Dispose = dispose.
 func (l *AccountLogin) Dispose() {
-	for _, id := range append([]string(nil), l.order...) {
+	l.mu.Lock()
+	ids := append([]string(nil), l.order...)
+	l.mu.Unlock()
+	for _, id := range ids {
 		l.Cancel(id)
 	}
 }

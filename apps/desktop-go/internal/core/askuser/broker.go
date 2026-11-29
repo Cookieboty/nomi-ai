@@ -14,8 +14,6 @@ import (
 	"encoding/hex"
 	"sync"
 	"time"
-
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 const (
@@ -80,12 +78,15 @@ type Item struct {
 	At int64
 }
 
-// Options：Emit 把事件推到对话窗口；Changed 让看板与灵动岛重读
+// Options：Emit 把事件推到对话窗口；Changed 让看板与灵动岛重读；
+// DispatchAsync/DispatchAnswer 为过渡期宿主调度注入钩子（默认异步 go / 同步直调）。
 type Options struct {
-	Now     func() int64
-	Timeout time.Duration
-	Emit    func(Event)
-	Changed func()
+	Now            func() int64
+	Timeout        time.Duration
+	Emit           func(Event)
+	Changed        func()
+	DispatchAsync  func(func())
+	DispatchAnswer func(func())
 }
 
 type waiter struct {
@@ -98,13 +99,15 @@ type waiter struct {
 
 // Broker：进行中的问题。Ask 阻塞到有结果；Offer 登记一条外部（CLI）提问，答复经 reply 送回。
 type Broker struct {
-	mu      sync.Mutex
-	order   []string
-	waits   map[string]*waiter
-	now     func() int64
-	timeout time.Duration
-	emit    func(Event)
-	changed func()
+	mu             sync.Mutex
+	order          []string
+	waits          map[string]*waiter
+	now            func() int64
+	timeout        time.Duration
+	emit           func(Event)
+	changed        func()
+	dispatchAsync  func(func())
+	dispatchAnswer func(func())
 }
 
 func New(o Options) *Broker {
@@ -124,7 +127,23 @@ func New(o Options) *Broker {
 	if changed == nil {
 		changed = func() {}
 	}
-	return &Broker{waits: map[string]*waiter{}, now: now, timeout: timeout, emit: emit, changed: changed}
+	dispatchAsync := o.DispatchAsync
+	if dispatchAsync == nil {
+		dispatchAsync = func(fn func()) { go fn() }
+	}
+	dispatchAnswer := o.DispatchAnswer
+	if dispatchAnswer == nil {
+		dispatchAnswer = func(fn func()) { fn() }
+	}
+	return &Broker{
+		waits:          map[string]*waiter{},
+		now:            now,
+		timeout:        timeout,
+		emit:           emit,
+		changed:        changed,
+		dispatchAsync:  dispatchAsync,
+		dispatchAnswer: dispatchAnswer,
+	}
 }
 
 func newID() string {
@@ -201,7 +220,7 @@ func (b *Broker) Offer(id, source, conversationID, tabID string, questions []Que
 			return
 		}
 		res := Result{Action: ActionTimeout}
-		jsrt.Go(func() { taken.reply(res) })
+		b.dispatchAsync(func() { taken.reply(res) })
 		b.emit(Event{ID: id, Closed: true})
 		b.changed()
 	})
@@ -262,14 +281,14 @@ func (b *Broker) finish(w *waiter, res Result, sync bool) {
 			w.reply(res)
 		} else {
 			reply := w.reply
-			jsrt.Go(func() { reply(res) })
+			b.dispatchAsync(func() { reply(res) })
 		}
 	}
 	b.emit(Event{ID: w.ev.ID, Closed: true})
 	b.changed()
 }
 
-// Answer：用户提交或跳过。调用方须已持有 jsrt 锁（CLI 的 reply 会在这里同步写回子进程）。
+// Answer：用户提交或跳过（CLI 的 reply 经 DispatchAnswer 包装）。
 func (b *Broker) Answer(id string, res Result) bool {
 	w, ok := b.take(id)
 	if !ok {
@@ -280,6 +299,15 @@ func (b *Broker) Answer(id string, res Result) bool {
 	}
 	b.finish(w, res, true)
 	return true
+}
+
+// AnswerDispatched 在预设 DispatchAnswer 上下文中执行 Answer。
+func (b *Broker) AnswerDispatched(id string, res Result) bool {
+	var ok bool
+	b.dispatchAnswer(func() {
+		ok = b.Answer(id, res)
+	})
+	return ok
 }
 
 // CancelConversation：这个对话里还在等的问题全部取消（删会话、停止这一轮）

@@ -1,14 +1,15 @@
 package accounts
 
 import (
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/builtin"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/builtin"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/shared"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/cli"
@@ -18,7 +19,6 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/usage"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/utils"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/nodefs"
 )
 
@@ -115,11 +115,13 @@ func (s *sessionMapT) set(k, v string) {
 	s.m[k] = v
 }
 
-// AccountService = AccountService（所有方法持 jsrt 锁调用）。
+// AccountService = AccountService（线程安全，外部回调与 I/O 均在锁外执行）。
 type AccountService struct {
-	d        ServiceDeps
-	data     *storeT
-	sessions *sessionMapT
+	mu         sync.Mutex
+	d          ServiceDeps
+	data       *storeT
+	sessions   *sessionMapT
+	initNotify bool
 }
 
 // NewAccountService = new AccountService(d)（mkdirSync root）。
@@ -230,7 +232,7 @@ func t(key string, args ...any) string { return i18n.T(key, args...) }
 
 /* --------------------------------- store --------------------------------- */
 
-func (s *AccountService) store() *storeT {
+func (s *AccountService) storeLocked() *storeT {
 	if s.data != nil {
 		return s.data
 	}
@@ -325,7 +327,8 @@ func (s *AccountService) dropRetiredKinds() {
 				s.warn("drop retired accounts: save failed", r)
 			}
 		}()
-		s.save()
+		s.saveLocked()
+		s.initNotify = true
 	}()
 }
 
@@ -371,10 +374,19 @@ func (st *storeT) deleteDefault(kind string) {
 	}
 }
 
-func (s *AccountService) save() {
-	if err := utils.WritePrivateFileAtomicNode(s.file(), []byte(s.store().json())); err != nil {
+func (s *AccountService) saveLocked() {
+	if err := utils.WritePrivateFileAtomicNode(s.file(), []byte(s.storeLocked().json())); err != nil {
 		panic(err)
 	}
+}
+
+func (s *AccountService) takeNotifyLocked(saved bool) bool {
+	n := saved || s.initNotify
+	s.initNotify = false
+	return n
+}
+
+func (s *AccountService) notifyChanged() {
 	if s.d.OnChanged != nil {
 		s.d.OnChanged()
 	}
@@ -533,8 +545,8 @@ func (s *AccountService) migrateVault() {
 	}
 }
 
-func (s *AccountService) find(id string) any {
-	for _, a := range s.store().accounts {
+func (s *AccountService) findLocked(id string) any {
+	for _, a := range s.storeLocked().accounts {
 		if prop(a, "id") == id {
 			return a
 		}
@@ -542,9 +554,9 @@ func (s *AccountService) find(id string) any {
 	panic(accountErr("not-found", t("electron.common.account-not-found")))
 }
 
-// defaultID：设过且还在的默认账号 > 第一个已登录的账号 > 第一个账号；一个都没有 = ""（没有官方账号）。
-func (s *AccountService) defaultID(kind string) string {
-	st := s.store()
+// defaultIDLocked：设过且还在的默认账号 > 第一个已登录的账号 > 第一个账号；一个都没有 = ""（没有官方账号）。
+func (s *AccountService) defaultIDLocked(kind string) string {
+	st := s.storeLocked()
 	id := st.getDefault(kind)
 	if truthy(id) {
 		for _, a := range st.accounts {
@@ -576,7 +588,17 @@ func (s *AccountService) HasAccount(kind string) (ok bool) {
 			ok = false
 		}
 	}()
-	return s.defaultID(kind) != ""
+	var notify bool
+	func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		ok = s.defaultIDLocked(kind) != ""
+		notify = s.takeNotifyLocked(false)
+	}()
+	if notify {
+		s.notifyChanged()
+	}
+	return ok
 }
 
 // HasSignedInAccount：有没有已登录的 Nomi 官方账号
@@ -586,30 +608,60 @@ func (s *AccountService) HasSignedInAccount(kind string) (ok bool) {
 			ok = false
 		}
 	}()
-	for _, a := range s.store().accounts {
-		if prop(a, "kind") == kind && truthy(prop(a, "loggedIn")) {
-			return true
+	var notify bool
+	func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		for _, a := range s.storeLocked().accounts {
+			if prop(a, "kind") == kind && truthy(prop(a, "loggedIn")) {
+				ok = true
+				break
+			}
 		}
+		notify = s.takeNotifyLocked(false)
+	}()
+	if notify {
+		s.notifyChanged()
 	}
-	return false
+	return ok
 }
 
 // DefaultID = defaultId.
 func (s *AccountService) DefaultID(kind string) (id string, err error) {
 	defer catchJS(&err)
-	return s.defaultID(kind), nil
+	var notify bool
+	func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		id = s.defaultIDLocked(kind)
+		notify = s.takeNotifyLocked(false)
+	}()
+	if notify {
+		s.notifyChanged()
+	}
+	return id, nil
 }
 
 // DefaultDir = defaultDir（nil = null）。
 func (s *AccountService) DefaultDir(kind string) (dir any, err error) {
 	defer catchJS(&err)
-	def := s.defaultID(kind)
-	for _, a := range s.store().accounts {
-		if prop(a, "id") == def {
-			return orElse(prop(a, "dir"), nil), nil
+	var notify bool
+	func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		def := s.defaultIDLocked(kind)
+		for _, a := range s.storeLocked().accounts {
+			if prop(a, "id") == def {
+				dir = orElse(prop(a, "dir"), nil)
+				break
+			}
 		}
+		notify = s.takeNotifyLocked(false)
+	}()
+	if notify {
+		s.notifyChanged()
 	}
-	return nil, nil
+	return dir, nil
 }
 
 func problemsJSON(ps []HomeProblem) []any {
@@ -640,43 +692,95 @@ func isActiveAccount(a any) bool {
 	return truthy(prop(a, "loggedIn")) && !truthy(prop(a, "needsLogin"))
 }
 
-func (s *AccountService) inUseFor(a any) any {
-	if !isActiveAccount(a) {
-		return float64(0)
-	}
-	return s.inUse(kindOf(a), prop(a, "id"))
+type viewSnap struct {
+	id         any
+	kindRaw    any
+	kind       string
+	label      any
+	dir        *string
+	identity   any
+	active     bool
+	isActive   bool
+	loggedIn   any
+	needsLogin bool
+	dup        any
+	createdAt  any
+	lastUsedAt any
 }
 
-func (s *AccountService) view(a any) *util.Obj {
+func cloneRecordVal(v any) any {
+	if o, ok := v.(*util.Obj); ok && o != nil {
+		return o.Clone()
+	}
+	return v
+}
+
+func (s *AccountService) snapshotViewLocked(a any) viewSnap {
 	kind := kindOf(a)
-	dir := dirOf(a)
+	var dirCopy *string
+	if d := dirOf(a); d != nil {
+		ds := *d
+		dirCopy = &ds
+	}
+	id := prop(a, "id")
+	active := isActiveAccount(a)
+	return viewSnap{
+		id:         id,
+		kindRaw:    prop(a, "kind"),
+		kind:       kind,
+		label:      prop(a, "label"),
+		dir:        dirCopy,
+		identity:   cloneRecordVal(prop(a, "identity")),
+		active:     active && s.defaultIDLocked(kind) == id,
+		isActive:   active,
+		loggedIn:   prop(a, "loggedIn"),
+		needsLogin: truthy(prop(a, "needsLogin")),
+		dup:        s.duplicateOfLocked(a),
+		createdAt:  prop(a, "createdAt"),
+		lastUsedAt: prop(a, "lastUsedAt"),
+	}
+}
+
+func (s *AccountService) buildView(snap viewSnap) *util.Obj {
+	return s.buildViewWithProblems(snap, nil, false)
+}
+
+func (s *AccountService) buildViewWithProblems(snap viewSnap, preProblems []HomeProblem, hasPreProblems bool) *util.Obj {
 	var problems []HomeProblem
-	if hasDir(dir) {
-		problems = s.ensureHome(kind, *dir)
-		if len(problems) > 0 {
-			s.warn("account home shared entries not linked", util.NewObj("kind", prop(a, "kind"), "id", prop(a, "id"), "problems", problemsJSON(problems)))
+	if hasDir(snap.dir) {
+		if hasPreProblems {
+			problems = preProblems
 		} else {
-			problems = nil
+			problems = s.ensureHome(snap.kind, *snap.dir)
+			if len(problems) > 0 {
+				s.warn("account home shared entries not linked", util.NewObj("kind", snap.kindRaw, "id", snap.id, "problems", problemsJSON(problems)))
+			} else {
+				problems = nil
+			}
 		}
 	}
-	v := util.NewObj("id", prop(a, "id"), "kind", prop(a, "kind"), "label", prop(a, "label"),
-		"identity", prop(a, "identity"),
-		"active", isActiveAccount(a) && s.defaultID(kind) == prop(a, "id"),
-		"loggedIn", prop(a, "loggedIn"))
-	if truthy(prop(a, "needsLogin")) {
+	v := util.NewObj("id", snap.id, "kind", snap.kindRaw, "label", snap.label,
+		"identity", snap.identity,
+		"active", snap.active,
+		"loggedIn", snap.loggedIn)
+	if snap.needsLogin {
 		v.Set("needsLogin", true)
 	}
-	v.Set("inUse", s.inUseFor(a))
-	v.Set("duplicateOf", s.duplicateOf(a))
-	if hasDir(dir) {
-		v.Set("terminalCommand", s.terminalCommand(kind, *dir))
+	inUseVal := any(float64(0))
+	if snap.isActive {
+		inUseVal = s.inUse(snap.kind, snap.id)
+	}
+	v.Set("inUse", inUseVal)
+	v.Set("duplicateOf", snap.dup)
+	if hasDir(snap.dir) {
+		v.Set("terminalCommand", s.terminalCommand(snap.kind, *snap.dir))
 	}
 	if len(problems) > 0 {
 		v.Set("problems", problemsJSON(problems))
 	}
-	v.Set("createdAt", prop(a, "createdAt"))
-	if lu := prop(a, "lastUsedAt"); truthy(lu) {
-		v.Set("lastUsedAt", lu)
+	v.Set("createdAt", snap.createdAt)
+	if truthy(snap.lastUsedAt) {
+		v.Set("lastUsedAt", snap.lastUsedAt)
 	}
 	return v
 }
@@ -693,7 +797,7 @@ func (s *AccountService) terminalCommand(kind, dir string) string {
 	return shared.TerminalLine(cmd.Command, cmd.Args, []shared.KV{{K: HomeEnv(kind), V: dir}}, s.platform())
 }
 
-func (s *AccountService) duplicateOf(a any) any {
+func (s *AccountService) duplicateOfLocked(a any) any {
 	key := ""
 	if k := opt(prop(a, "identity"), "key"); truthy(k) {
 		key = primaryKey(k)
@@ -701,7 +805,7 @@ func (s *AccountService) duplicateOf(a any) any {
 	if key == "" || !truthy(prop(a, "loggedIn")) {
 		return undef
 	}
-	for _, x := range s.store().accounts {
+	for _, x := range s.storeLocked().accounts {
 		if prop(x, "id") != prop(a, "id") && prop(x, "kind") == prop(a, "kind") && truthy(prop(x, "loggedIn")) {
 			xk := opt(prop(x, "identity"), "key")
 			if truthy(xk) && primaryKey(xk) == key {
@@ -715,17 +819,26 @@ func (s *AccountService) duplicateOf(a any) any {
 // List = list(kind)（kind "" = 全部）。
 func (s *AccountService) List(kind string) (out []any, err error) {
 	defer catchJS(&err)
-	return s.list(kind), nil
-}
-
-func (s *AccountService) list(kind string) []any {
-	out := []any{}
-	for _, a := range s.store().accounts {
-		if kind == "" || prop(a, "kind") == kind {
-			out = append(out, s.view(a))
+	var snaps []viewSnap
+	var notify bool
+	func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		for _, a := range s.storeLocked().accounts {
+			if kind == "" || prop(a, "kind") == kind {
+				snaps = append(snaps, s.snapshotViewLocked(a))
+			}
 		}
+		notify = s.takeNotifyLocked(false)
+	}()
+	if notify {
+		s.notifyChanged()
 	}
-	return out
+	out = make([]any, 0, len(snaps))
+	for _, snap := range snaps {
+		out = append(out, s.buildView(snap))
+	}
+	return out, nil
 }
 
 // FindByAccountID = findByAccountId（nil = undefined）。
@@ -735,35 +848,54 @@ func (s *AccountService) FindByAccountID(kind, accountID string) (v *util.Obj, e
 	if id == "" {
 		return nil, nil
 	}
-	for _, x := range s.store().accounts {
-		if prop(x, "kind") != kind {
-			continue
-		}
-		ident := prop(x, "identity")
-		if opt(ident, "org") == id {
-			return s.view(x), nil
-		}
-		if nullish(ident) {
-			continue
-		}
-		key := prop(ident, "key")
-		ks, ok := key.(string)
-		if !ok {
-			if nullish(key) {
-				panic(typeErr("Cannot read properties of " + jsStr(key) + " (reading 'split')"))
+	var match *viewSnap
+	var notify bool
+	func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		defer func() {
+			notify = s.takeNotifyLocked(false)
+		}()
+		for _, x := range s.storeLocked().accounts {
+			if prop(x, "kind") != kind {
+				continue
 			}
-			panic(typeErr("x.identity?.key.split is not a function"))
-		}
-		for _, p := range strings.Split(ks, "|") {
-			if p == id {
-				return s.view(x), nil
+			ident := prop(x, "identity")
+			if opt(ident, "org") == id {
+				snap := s.snapshotViewLocked(x)
+				match = &snap
+				return
+			}
+			if nullish(ident) {
+				continue
+			}
+			key := prop(ident, "key")
+			ks, ok := key.(string)
+			if !ok {
+				if nullish(key) {
+					panic(typeErr("Cannot read properties of " + jsStr(key) + " (reading 'split')"))
+				}
+				panic(typeErr("x.identity?.key.split is not a function"))
+			}
+			for _, p := range strings.Split(ks, "|") {
+				if p == id {
+					snap := s.snapshotViewLocked(x)
+					match = &snap
+					return
+				}
 			}
 		}
+	}()
+	if notify {
+		s.notifyChanged()
 	}
-	return nil, nil
+	if match == nil {
+		return nil, nil
+	}
+	return s.buildView(*match), nil
 }
 
-func (s *AccountService) sessionMap() *sessionMapT {
+func (s *AccountService) sessionMapLocked() *sessionMapT {
 	if s.sessions != nil {
 		return s.sessions
 	}
@@ -794,26 +926,43 @@ func (s *AccountService) NoteSession(kind, sessionID string, accountID *string) 
 	if sid == "" {
 		return nil
 	}
-	id := s.resolve(kind, accountID)
-	m := s.sessionMap()
-	key := kind + ":" + sid
-	if v, ok := m.m[key]; ok && v == id {
+	var data string
+	var write bool
+	var notify bool
+	func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		defer func() {
+			notify = s.takeNotifyLocked(false)
+		}()
+		id := s.resolveLocked(kind, accountID)
+		m := s.sessionMapLocked()
+		key := kind + ":" + sid
+		if v, ok := m.m[key]; ok && v == id {
+			return
+		}
+		m.del(key)
+		m.set(key, id)
+		for len(m.keys) > maxSessions {
+			m.del(m.keys[0])
+		}
+		pairs := make([]any, len(m.keys))
+		for i, k := range m.keys {
+			pairs[i] = []any{k, m.m[k]}
+		}
+		data = util.Stringify(util.NewObj("version", float64(1), "sessions", pairs))
+		write = true
+	}()
+	if notify {
+		s.notifyChanged()
+	}
+	if !write {
 		return nil
 	}
-	m.del(key)
-	m.set(key, id)
-	for len(m.keys) > maxSessions {
-		m.del(m.keys[0])
-	}
-	pairs := make([]any, len(m.keys))
-	for i, k := range m.keys {
-		pairs[i] = []any{k, m.m[k]}
-	}
-	data := util.Stringify(util.NewObj("version", float64(1), "sessions", pairs))
-	p := utils.WritePrivateFileAtomicAsync(filepath.Join(s.d.Root, sessionsFile), []byte(data))
+	errCh := utils.WritePrivateFileAtomicAsync(filepath.Join(s.d.Root, sessionsFile), []byte(data))
 	go func() {
-		if _, err := jsrt.Block(p); err != nil {
-			jsrt.Run(func() { s.warn("session-accounts write failed", errString(err)) })
+		if err := <-errCh; err != nil {
+			s.warn("session-accounts write failed", errString(err))
 		}
 	}()
 	return nil
@@ -822,102 +971,144 @@ func (s *AccountService) NoteSession(kind, sessionID string, accountID *string) 
 // SessionAccount = sessionAccount（nil = undefined）。
 func (s *AccountService) SessionAccount(kind, sessionID string) (v *util.Obj, err error) {
 	defer catchJS(&err)
-	id, ok := s.sessionMap().m[kind+":"+sessionID]
-	if !ok || id == "" {
-		return nil, nil
-	}
-	for _, a := range s.store().accounts {
-		if prop(a, "id") == id && prop(a, "kind") == kind {
-			return util.NewObj("id", prop(a, "id"), "label", orElse(opt(prop(a, "identity"), "name"), orElse(opt(prop(a, "identity"), "email"), prop(a, "label")))), nil
+	var notify bool
+	func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		defer func() {
+			notify = s.takeNotifyLocked(false)
+		}()
+		id, ok := s.sessionMapLocked().m[kind+":"+sessionID]
+		if !ok || id == "" {
+			return
 		}
+		for _, a := range s.storeLocked().accounts {
+			if prop(a, "id") == id && prop(a, "kind") == kind {
+				v = util.NewObj("id", prop(a, "id"), "label", orElse(opt(prop(a, "identity"), "name"), orElse(opt(prop(a, "identity"), "email"), prop(a, "label"))))
+				return
+			}
+		}
+	}()
+	if notify {
+		s.notifyChanged()
 	}
-	return nil, nil
+	return v, nil
 }
 
 // IdentityKey = identityKey（accountId nil = null / undefined；结果 nil = null）。
 func (s *AccountService) IdentityKey(kind string, accountID *string) (k any, err error) {
 	defer catchJS(&err)
-	want := ""
-	if accountID != nil {
-		want = *accountID
-	} else {
-		want = s.defaultID(kind)
-	}
-	if want == "" {
-		return nil, nil
-	}
-	for _, a := range s.store().accounts {
-		if prop(a, "id") == want {
-			return orElse(opt(prop(a, "identity"), "key"), nil), nil
+	var notify bool
+	func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		defer func() {
+			notify = s.takeNotifyLocked(false)
+		}()
+		want := ""
+		if accountID != nil {
+			want = *accountID
+		} else {
+			want = s.defaultIDLocked(kind)
 		}
+		if want == "" {
+			return
+		}
+		for _, a := range s.storeLocked().accounts {
+			if prop(a, "id") == want {
+				k = orElse(opt(prop(a, "identity"), "key"), nil)
+				return
+			}
+		}
+	}()
+	if notify {
+		s.notifyChanged()
 	}
-	return nil, nil
+	return k, nil
 }
 
 // Refresh = refresh(id)。
-func (s *AccountService) Refresh(id string) *jsrt.Promise[*util.Obj] {
-	return jsrt.Async(func() (v *util.Obj, err error) {
-		defer catchJS(&err)
-		return s.refresh(id), nil
-	})
-}
-
-func (s *AccountService) refresh(id string) *util.Obj {
-	a := s.find(id)
-	prev := prop(a, "identity")
-	kind := kindOf(a)
-	d := IdentityDeps{}
-	if s.d.Identity != nil {
-		d = *s.d.Identity
-	}
-	if d.Env == nil {
-		d.Env = s.env()
-	}
-	d.Home = s.d.Home
-	d.WithAccountID = kind == "codex" && !truthy(opt(prev, "accountIdChecked"))
+func (s *AccountService) Refresh(id string) (v *util.Obj, err error) {
+	defer catchJS(&err)
+	var kind string
 	var dir *string
-	if dv := prop(a, "dir"); !nullish(dv) {
-		ds := jsStr(dv)
-		dir = &ds
+	var d IdentityDeps
+	var notify bool
+	func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		a := s.findLocked(id)
+		prev := prop(a, "identity")
+		kind = kindOf(a)
+		if s.d.Identity != nil {
+			d = *s.d.Identity
+		}
+		if d.Env == nil {
+			d.Env = s.env()
+		}
+		d.Home = s.d.Home
+		d.WithAccountID = kind == "codex" && !truthy(opt(prev, "accountIdChecked"))
+		if dv := prop(a, "dir"); !nullish(dv) {
+			ds := jsStr(dv)
+			dir = &ds
+		}
+		notify = s.takeNotifyLocked(false)
+	}()
+	if notify {
+		s.notifyChanged()
 	}
+
 	r := ReadIdentity(kind, dir, d)
-	setProp(a, "loggedIn", r.Get("loggedIn"))
-	if r.Get("loggedIn") == true {
-		delProp(a, "needsLogin")
-		rkey, hasKey := r.Lookup("key")
-		if !hasKey {
-			rkey = undef
-		}
-		same := truthy(prev) && truthy(rkey) && primaryKey(prop(prev, "key")) == primaryKey(rkey)
-		var key any
-		if truthy(rkey) && same && !truthy(r.Get("accountIdChecked")) {
-			key = prop(prev, "key")
-		} else {
-			key = orElse(rkey, orElse(opt(prev, "key"), prop(a, "id")))
-		}
-		checked := truthy(r.Get("accountIdChecked")) || (same && truthy(opt(prev, "accountIdChecked")))
-		ident := util.NewObj("key", key)
-		for _, f := range []string{"name", "email", "plan", "org"} {
-			if v := r.Get(f); truthy(v) {
-				ident.Set(f, v)
+
+	var snap viewSnap
+	func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		a := s.findLocked(id)
+		prev := prop(a, "identity")
+		setProp(a, "loggedIn", r.Get("loggedIn"))
+		if r.Get("loggedIn") == true {
+			delProp(a, "needsLogin")
+			rkey, hasKey := r.Lookup("key")
+			if !hasKey {
+				rkey = undef
+			}
+			same := truthy(prev) && truthy(rkey) && primaryKey(prop(prev, "key")) == primaryKey(rkey)
+			var key any
+			if truthy(rkey) && same && !truthy(r.Get("accountIdChecked")) {
+				key = prop(prev, "key")
+			} else {
+				key = orElse(rkey, orElse(opt(prev, "key"), prop(a, "id")))
+			}
+			checked := truthy(r.Get("accountIdChecked")) || (same && truthy(opt(prev, "accountIdChecked")))
+			ident := util.NewObj("key", key)
+			for _, f := range []string{"name", "email", "plan", "org"} {
+				if fv := r.Get(f); truthy(fv) {
+					ident.Set(f, fv)
+				}
+			}
+			if checked {
+				ident.Set("accountIdChecked", true)
+			}
+			setProp(a, "identity", ident)
+			if truthy(prop(a, "dir")) && isDefaultOfficialLabel(prop(a, "label")) {
+				preferred := strTrim(r.Get("name"))
+				if preferred == "" {
+					preferred = strTrim(r.Get("email"))
+				}
+				if preferred != "" {
+					setProp(a, "label", slice16(preferred, 0, 60))
+				}
 			}
 		}
-		if checked {
-			ident.Set("accountIdChecked", true)
-		}
-		setProp(a, "identity", ident)
-		if truthy(prop(a, "dir")) && isDefaultOfficialLabel(prop(a, "label")) {
-			preferred := strTrim(r.Get("name"))
-			if preferred == "" {
-				preferred = strTrim(r.Get("email"))
-			}
-			if preferred != "" {
-				setProp(a, "label", slice16(preferred, 0, 60))
-			}
-		}
+		s.saveLocked()
+		snap = s.snapshotViewLocked(a)
+		notify = s.takeNotifyLocked(true)
+	}()
+	if notify {
+		s.notifyChanged()
 	}
-	s.save()
-	return s.view(a)
+	return s.buildView(snap), nil
 }
 
 func isDefaultOfficialLabel(lbl any) bool {
@@ -933,48 +1124,64 @@ func isDefaultOfficialLabel(lbl any) bool {
 }
 
 // RefreshAll = refreshAll(kind)。
-func (s *AccountService) RefreshAll(kind string) *jsrt.Promise[[]any] {
-	return jsrt.Async(func() (v []any, err error) {
-		defer catchJS(&err)
-		var ids []string
-		for _, a := range s.store().accounts {
+func (s *AccountService) RefreshAll(kind string) (out []any, err error) {
+	defer catchJS(&err)
+	var ids []string
+	var notify bool
+	func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		for _, a := range s.storeLocked().accounts {
 			if prop(a, "kind") == kind {
 				id, _ := prop(a, "id").(string)
 				ids = append(ids, id)
 			}
 		}
-		for _, id := range ids {
-			if _, err := jsrt.Await(s.Refresh(id)); err != nil {
-				s.warn("account identity refresh failed", errString(err))
-			}
+		notify = s.takeNotifyLocked(false)
+	}()
+	if notify {
+		s.notifyChanged()
+	}
+	for _, id := range ids {
+		if _, rerr := s.Refresh(id); rerr != nil {
+			s.warn("account identity refresh failed", errString(rerr))
 		}
-		return s.list(kind), nil
-	})
+	}
+	return s.List(kind)
 }
 
 // Create = create(kind, label)（label undefined = util.Undefined）。
 func (s *AccountService) Create(kind string, label any) (v *util.Obj, err error) {
 	defer catchJS(&err)
-	return s.create(kind, label), nil
-}
-
-func (s *AccountService) create(kind string, label any) *util.Obj {
 	id := uuid.NewString()
 	dir := AccountDirFor(s.d.Root, kind, id)
 	problems := s.ensureHome(kind, dir)
 	if len(problems) > 0 {
 		s.warn("account home shared entries not linked", util.NewObj("kind", kind, "problems", problemsJSON(problems)))
+	} else {
+		problems = nil
 	}
 	off := t("electron.common.official-account")
 	lbl := slice16(jsStr(orElse(label, off)), 0, 60)
 	if lbl == "" {
 		lbl = off
 	}
-	a := util.NewObj("id", id, "kind", kind, "label", lbl, "dir", dir, "identity", nil, "loggedIn", false, "createdAt", s.now())
-	st := s.store()
-	st.accounts = append(st.accounts, a)
-	s.save()
-	return s.view(a)
+	var snap viewSnap
+	var notify bool
+	func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		a := util.NewObj("id", id, "kind", kind, "label", lbl, "dir", dir, "identity", nil, "loggedIn", false, "createdAt", s.now())
+		st := s.storeLocked()
+		st.accounts = append(st.accounts, a)
+		s.saveLocked()
+		snap = s.snapshotViewLocked(a)
+		notify = s.takeNotifyLocked(true)
+	}()
+	if notify {
+		s.notifyChanged()
+	}
+	return s.buildViewWithProblems(snap, problems, true), nil
 }
 
 // LoginTarget = loginTarget(id)（Dir nil = null）。
@@ -986,61 +1193,94 @@ type LoginTarget struct {
 
 func (s *AccountService) LoginTarget(id string) (lt LoginTarget, err error) {
 	defer catchJS(&err)
-	return s.loginTarget(id), nil
-}
-
-func (s *AccountService) loginTarget(id string) LoginTarget {
-	a := s.find(id)
-	kind := kindOf(a)
-	dir := dirOf(a)
+	var kind string
+	var dir *string
+	var baseEnv *util.Obj
+	var notify bool
+	func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		a := s.findLocked(id)
+		kind = kindOf(a)
+		if d := dirOf(a); d != nil {
+			ds := *d
+			dir = &ds
+		}
+		baseEnv = cli.WithCliPath(s.env())
+		notify = s.takeNotifyLocked(false)
+	}()
+	if notify {
+		s.notifyChanged()
+	}
 	if hasDir(dir) {
 		s.ensureHome(kind, *dir)
 	}
-	return LoginTarget{Kind: kind, Dir: dir, Env: OfficialAccountEnv(kind, cli.WithCliPath(s.env()), dir)}
+	return LoginTarget{Kind: kind, Dir: dir, Env: OfficialAccountEnv(kind, baseEnv, dir)}, nil
 }
 
 // SetDefault = setDefault(kind, id).
 func (s *AccountService) SetDefault(kind, id string) (v *util.Obj, err error) {
 	defer catchJS(&err)
-	a := s.find(id)
-	if prop(a, "kind") != kind {
-		panic(accountErr("not-found", t("electron.common.account-not-found")))
+	var before string
+	var snap viewSnap
+	var notify bool
+	func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		a := s.findLocked(id)
+		if prop(a, "kind") != kind {
+			panic(accountErr("not-found", t("electron.common.account-not-found")))
+		}
+		before = s.defaultIDLocked(kind)
+		s.storeLocked().setDefault(kind, id)
+		setProp(a, "lastUsedAt", s.now())
+		s.saveLocked()
+		snap = s.snapshotViewLocked(a)
+		notify = s.takeNotifyLocked(true)
+	}()
+	if notify {
+		s.notifyChanged()
 	}
-	before := s.defaultID(kind)
-	s.store().setDefault(kind, id)
-	setProp(a, "lastUsedAt", s.now())
-	s.save()
 	if before != id && s.d.OnDefaultChanged != nil {
 		s.d.OnDefaultChanged(kind)
 	}
-	return s.view(a), nil
+	return s.buildView(snap), nil
 }
 
 // Rename = rename(id, label).
 func (s *AccountService) Rename(id string, label any) (v *util.Obj, err error) {
 	defer catchJS(&err)
-	a := s.find(id)
 	next := slice16(util.JSTrim(jsStr(orElse(label, ""))), 0, 60)
 	if next == "" {
-		panic(jsrt.JSThrow{Name: "Error", Message: t("electron.common.title-cannot-be-empty")})
+		panic(util.JSError{Name: "Error", Message: t("electron.common.title-cannot-be-empty")})
 	}
-	setProp(a, "label", next)
-	s.save()
-	return s.view(a), nil
+	var snap viewSnap
+	var notify bool
+	func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		a := s.findLocked(id)
+		setProp(a, "label", next)
+		s.saveLocked()
+		snap = s.snapshotViewLocked(a)
+		notify = s.takeNotifyLocked(true)
+	}()
+	if notify {
+		s.notifyChanged()
+	}
+	return s.buildView(snap), nil
 }
 
 // Remove = remove(id, { force }).
-func (s *AccountService) Remove(id string, force bool) *jsrt.Promise[struct{}] {
+func (s *AccountService) Remove(id string, force bool) error {
 	return s.RemoveWith(id, RemoveOpts{Force: force})
 }
 
 // RemoveWith = remove(id, opts)。
-func (s *AccountService) RemoveWith(id string, o RemoveOpts) *jsrt.Promise[struct{}] {
-	return jsrt.Async(func() (v struct{}, err error) {
-		defer catchJS(&err)
-		s.remove(id, o)
-		return struct{}{}, nil
-	})
+func (s *AccountService) RemoveWith(id string, o RemoveOpts) (err error) {
+	defer catchJS(&err)
+	s.remove(id, o)
+	return nil
 }
 
 // liveCheck：这个账号目录还有没有 Nomi 之外的 CLI 进程在用（读不到 = unknown）
@@ -1122,7 +1362,7 @@ func (s *AccountService) stopConfirmed(kind, dir string, confirmed []float64) Li
 	sleep := s.d.Sleep
 	if sleep == nil {
 		sleep = func(ms int) {
-			jsrt.Sleep(time.Duration(ms) * time.Millisecond)
+			time.Sleep(time.Duration(ms) * time.Millisecond)
 		}
 	}
 	targets := map[float64]bool{}
@@ -1159,15 +1399,37 @@ func (s *AccountService) stopConfirmed(kind, dir string, confirmed []float64) Li
 
 func (s *AccountService) remove(id string, o RemoveOpts) {
 	force := o.Force
-	a := s.find(id)
-	kind := kindOf(a)
-	dir := dirOf(a)
-	if !hasDir(dir) {
-		panic(accountErr("not-found", t("electron.common.account-not-found")))
+	var kind string
+	var dir *string
+	var active, loggedIn bool
+	var recID, recKind any
+	var notify bool
+	func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		a := s.findLocked(id)
+		kind = kindOf(a)
+		if d := dirOf(a); d != nil {
+			ds := *d
+			dir = &ds
+		}
+		if !hasDir(dir) {
+			panic(accountErr("not-found", t("electron.common.account-not-found")))
+		}
+		active = isActiveAccount(a)
+		loggedIn = truthy(prop(a, "loggedIn"))
+		recID = prop(a, "id")
+		recKind = prop(a, "kind")
+		notify = s.takeNotifyLocked(false)
+	}()
+	if notify {
+		s.notifyChanged()
 	}
-	busy := s.inUseFor(a)
-	if f, ok := busy.(float64); ok && f > 0 {
-		panic(accountErr("in-use", t("electron.common.tab-s-still-use-this-account-close-them", jsStr(busy))))
+	if active {
+		busy := s.inUse(kind, recID)
+		if f, ok := busy.(float64); ok && f > 0 {
+			panic(accountErr("in-use", t("electron.common.tab-s-still-use-this-account-close-them", jsStr(busy))))
+		}
 	}
 	live := s.liveCheck(kind, *dir)
 	if o.StopExternal && len(o.StopPids) > 0 && live.State != "unknown" {
@@ -1190,9 +1452,9 @@ func (s *AccountService) remove(id string, o RemoveOpts) {
 	case live.State == "unknown" && !force:
 		panic(accountErr("unknown-live", t("electron.common.could-not-confirm-whether-a-cli-is-still")))
 	case live.State == "unknown":
-		s.warn("account remove forced while liveProcesses unknown", util.NewObj("id", prop(a, "id"), "kind", prop(a, "kind")))
+		s.warn("account remove forced while liveProcesses unknown", util.NewObj("id", recID, "kind", recKind))
 	}
-	if truthy(prop(a, "loggedIn")) {
+	if loggedIn {
 		env := OfficialAccountEnv(kind, cli.WithCliPath(s.env()), dir)
 		var lerr error
 		func() {
@@ -1207,45 +1469,74 @@ func (s *AccountService) remove(id string, o RemoveOpts) {
 			s.warn("account logout failed", errString(lerr))
 		}
 	}
-	s.removeKeychainEntry(a)
+	s.removeKeychainEntry(kind, dir)
 	_ = nodefs.RmForce(*dir)
-	st := s.store()
-	wasDefault := st.getDefault(kind) == id || (isActiveAccount(a) && s.defaultID(kind) == id)
-	kept := []any{}
-	for _, x := range st.accounts {
-		if prop(x, "id") != id {
-			kept = append(kept, x)
+	var wasDefault bool
+	func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		st := s.storeLocked()
+		var target any
+		kept := make([]any, 0, len(st.accounts))
+		for _, x := range st.accounts {
+			if prop(x, "id") == id {
+				target = x
+			} else {
+				kept = append(kept, x)
+			}
 		}
+		if target == nil {
+			panic(accountErr("not-found", t("electron.common.account-not-found")))
+		}
+		wasDefault = st.getDefault(kind) == id || (isActiveAccount(target) && s.defaultIDLocked(kind) == id)
+		st.accounts = kept
+		if st.getDefault(kind) == id {
+			st.deleteDefault(kind)
+		}
+		s.saveLocked()
+		notify = s.takeNotifyLocked(true)
+	}()
+	if notify {
+		s.notifyChanged()
 	}
-	st.accounts = kept
-	if st.getDefault(kind) == id {
-		st.deleteDefault(kind)
-	}
-	s.save()
 	if wasDefault && s.d.OnDefaultChanged != nil {
 		s.d.OnDefaultChanged(kind)
 	}
 }
 
-func (s *AccountService) removeKeychainEntry(a any) {
-	dir := dirOf(a)
-	if kindOf(a) != "claude" || !hasDir(dir) || s.platform() != "darwin" {
+func (s *AccountService) removeKeychainEntry(kind string, dir *string) {
+	if kind != "claude" || !hasDir(dir) || s.platform() != "darwin" {
 		return
 	}
 	kc := s.d.Keychain
 	if kc == nil {
 		kc = MacKeychain
 	}
-	_, _ = jsrt.Await(kc.Remove(ClaudeKeychainService(util.NewObj("CLAUDE_CONFIG_DIR", *dir), *dir), ClaudeAccountName(s.env())))
+	_ = kc.Remove(ClaudeKeychainService(util.NewObj("CLAUDE_CONFIG_DIR", *dir), *dir), ClaudeAccountName(s.env()))
 }
 
 // PrepareLogin = prepareLogin(id).
-func (s *AccountService) PrepareLogin(id string) *jsrt.Promise[struct{}] {
-	return jsrt.Async(func() (v struct{}, err error) {
-		defer catchJS(&err)
-		s.removeKeychainEntry(s.find(id))
-		return struct{}{}, nil
-	})
+func (s *AccountService) PrepareLogin(id string) (err error) {
+	defer catchJS(&err)
+	var kind string
+	var dir *string
+	var notify bool
+	func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		a := s.findLocked(id)
+		kind = kindOf(a)
+		if d := dirOf(a); d != nil {
+			ds := *d
+			dir = &ds
+		}
+		notify = s.takeNotifyLocked(false)
+	}()
+	if notify {
+		s.notifyChanged()
+	}
+	s.removeKeychainEntry(kind, dir)
+	return nil
 }
 
 // OfficialLaunch = OfficialLaunch.
@@ -1261,45 +1552,51 @@ type OfficialLaunch struct {
 // OfficialLaunch = officialLaunch(kind, accountId).
 func (s *AccountService) OfficialLaunch(kind string, accountID *string) (out OfficialLaunch, err error) {
 	defer catchJS(&err)
-	id := ""
-	if accountID != nil && *accountID != "" {
-		for _, a := range s.store().accounts {
-			if prop(a, "id") == *accountID {
-				id = *accountID
-				break
+	var dir *string
+	var sigID string
+	var notify bool
+	func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		defer func() {
+			notify = s.takeNotifyLocked(false)
+		}()
+		id := ""
+		if accountID != nil && *accountID != "" {
+			for _, a := range s.storeLocked().accounts {
+				if prop(a, "id") == *accountID {
+					id = *accountID
+					break
+				}
 			}
 		}
+		if id == "" {
+			id = s.defaultIDLocked(kind)
+		}
+		if id == "" {
+			panic(noAccountErr(kind))
+		}
+		a := s.findLocked(id)
+		d := dirOf(a)
+		if !hasDir(d) {
+			panic(noAccountErr(kind))
+		}
+		ds := *d
+		dir = &ds
+		sigID = jsStr(prop(a, "id"))
+	}()
+	if notify {
+		s.notifyChanged()
 	}
-	if id == "" {
-		id = s.defaultID(kind)
-	}
-	if id == "" {
-		panic(noAccountErr(kind))
-	}
-	a := s.find(id)
-	dir := dirOf(a)
-	if !hasDir(dir) {
-		panic(noAccountErr(kind))
-	}
-	problems := []HomeProblem{}
-	if hasDir(dir) {
-		problems = s.ensureHome(kind, *dir)
-	}
+	problems := s.ensureHome(kind, *dir)
 	env := util.NewObj()
 	he := HomeEnv(kind)
-	if hasDir(dir) {
-		env.Set(he, *dir)
-		if kind == "claude" {
-			env.Set("CLAUDE_CODE_DISABLE_AGENT_VIEW", "1")
-		}
+	env.Set(he, *dir)
+	if kind == "claude" {
+		env.Set("CLAUDE_CODE_DISABLE_AGENT_VIEW", "1")
 	}
-	strip := []string{}
-	for _, k := range OfficialStrip(kind) {
-		if hasDir(dir) || k != he {
-			strip = append(strip, k)
-		}
-	}
-	return OfficialLaunch{Dir: dir, Env: env, Strip: strip, Args: OfficialAccountArgs(kind, dir), Sig: "official:" + jsStr(prop(a, "id")), Problems: problems}, nil
+	strip := append([]string{}, OfficialStrip(kind)...)
+	return OfficialLaunch{Dir: dir, Env: env, Strip: strip, Args: OfficialAccountArgs(kind, dir), Sig: "official:" + sigID, Problems: problems}, nil
 }
 
 // noAccountErr：没有官方账号时启动官方来源的标签（不再退回 CLI 自己的登录）
@@ -1314,18 +1611,28 @@ func noAccountErr(kind string) *AccountError {
 // Resolve = resolve(kind, accountId).
 func (s *AccountService) Resolve(kind string, accountID *string) (id string, err error) {
 	defer catchJS(&err)
-	return s.resolve(kind, accountID), nil
+	var notify bool
+	func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		id = s.resolveLocked(kind, accountID)
+		notify = s.takeNotifyLocked(false)
+	}()
+	if notify {
+		s.notifyChanged()
+	}
+	return id, nil
 }
 
-func (s *AccountService) resolve(kind string, accountID *string) string {
+func (s *AccountService) resolveLocked(kind string, accountID *string) string {
 	if accountID != nil && *accountID != "" {
-		for _, a := range s.store().accounts {
+		for _, a := range s.storeLocked().accounts {
 			if prop(a, "id") == *accountID && prop(a, "kind") == kind {
 				return *accountID
 			}
 		}
 	}
-	return s.defaultID(kind)
+	return s.defaultIDLocked(kind)
 }
 
 // BroadcastChanged = broadcastChanged.
@@ -1341,7 +1648,7 @@ type HarnessAdapter struct{ S *AccountService }
 func (h HarnessAdapter) Launch(kind ports.AccountBackend, accountID *string) ports.AccountLaunch {
 	l, err := h.S.OfficialLaunch(string(kind), accountID)
 	if err != nil {
-		panic(jsrt.JSThrow{Name: "Error", Message: err.Error()})
+		panic(util.JSError{Name: "Error", Message: err.Error()})
 	}
 	return ports.AccountLaunch{Env: l.Env, Strip: l.Strip, Args: l.Args, Sig: l.Sig}
 }
@@ -1358,7 +1665,7 @@ func (h HarnessAdapter) HasSignedInAccount(kind ports.AccountBackend) bool {
 
 func (h HarnessAdapter) NoteSession(kind ports.AccountBackend, sessionID string, accountID *string) {
 	if err := h.S.NoteSession(string(kind), sessionID, accountID); err != nil {
-		panic(jsrt.JSThrow{Name: "Error", Message: err.Error()})
+		panic(util.JSError{Name: "Error", Message: err.Error()})
 	}
 }
 
@@ -1384,7 +1691,7 @@ func cliLogout(kind string, env *util.Obj) error {
 		return jsThrow("Error", err.Error())
 	}
 	defer os.RemoveAll(cwd)
-	_, err = jsrt.Await(usage.RunLimited(bin, a, usage.RunOptions{Cwd: cwd, Env: env, TimeoutMs: logoutTimeoutMs, MaxBytes: usage.StdoutLimit}))
+	_, err = usage.RunLimited(bin, a, usage.RunOptions{Cwd: cwd, Env: env, TimeoutMs: logoutTimeoutMs, MaxBytes: usage.StdoutLimit})
 	return err
 }
 

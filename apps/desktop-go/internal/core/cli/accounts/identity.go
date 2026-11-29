@@ -9,7 +9,6 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/cli"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/usage"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 const statusTimeoutMs = 15_000
@@ -20,7 +19,7 @@ type RunStatusResult struct {
 	Code   *int
 }
 
-// IdentityDeps = IdentityDeps（所有函数持 jsrt 锁调用；nil 字段 = 未注入）。
+// IdentityDeps = IdentityDeps（nil 字段 = 未注入）。
 type IdentityDeps struct {
 	Run           func(kind string, args []string, env *util.Obj) *RunStatusResult
 	GrokAuth      func(env *util.Obj) (string, bool)
@@ -48,7 +47,7 @@ func runStatus(kind string, args []string, env *util.Obj) *RunStatusResult {
 		panic(jsThrow("Error", err.Error()))
 	}
 	defer os.RemoveAll(cwd)
-	r, err := jsrt.Await(usage.RunLimited(bin, args, usage.RunOptions{Cwd: cwd, Env: env, TimeoutMs: statusTimeoutMs, MaxBytes: usage.StdoutLimit}))
+	r, err := usage.RunLimited(bin, args, usage.RunOptions{Cwd: cwd, Env: env, TimeoutMs: statusTimeoutMs, MaxBytes: usage.StdoutLimit})
 	if err != nil {
 		return nil
 	}
@@ -232,7 +231,7 @@ var (
 	notLoggedInRe = regexp.MustCompile(`(?i)not logged in`)
 )
 
-// ReadIdentity = readIdentity（持 jsrt 锁调用；panic(JSThrow) = 拒绝）。accountDir nil = null。
+// ReadIdentity = readIdentity（panic(util.JSError) = 拒绝）。accountDir nil = null。
 func ReadIdentity(kind string, accountDir *string, d IdentityDeps) *util.Obj {
 	baseEnv := d.Env
 	if baseEnv == nil {
@@ -287,10 +286,12 @@ func ReadIdentity(kind string, accountDir *string, d IdentityDeps) *util.Obj {
 			func() {
 				defer func() {
 					if r := recover(); r != nil {
-						if _, ok := r.(jsrt.JSThrow); !ok {
+						switch r.(type) {
+						case util.JSError, *util.JSError:
+							acct = nil
+						default:
 							panic(r)
 						}
-						acct = nil
 					}
 				}()
 				a, err := via(env, OfficialAccountArgs("codex", accountDir), d.WithAccountID)

@@ -14,7 +14,6 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/cli/accounts"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/desktop"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/gwstore"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/deps"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/usage"
@@ -73,12 +72,12 @@ func usageForgetAccountQuota(kind string) {
 }
 
 // nomiUsageRecorder：ProviderStore onCall → usage.record({ source: 'nomi', via: 'chat', ... })。
-// onCall 在调用方 goroutine 上触发；排进串行队列，由单个 goroutine 按序持锁记账（不在调用方持锁时重入 GIL）。
+// onCall 在调用方 goroutine 上触发；排进串行队列，由单个 goroutine 按序记账（不阻塞调用方）。
 func nomiUsageRecorder() func(any) {
 	q := make(chan *util.Obj, 1024)
 	go func() {
 		for e := range q {
-			jsrt.Run(func() { recordNomiCall(e) })
+			recordNomiCall(e)
 		}
 	}()
 	return func(v any) {
@@ -120,16 +119,14 @@ func recordNomiCall(e *util.Obj) {
 	s.Record(in)
 }
 
-// gatewayUsageQ：网关用量事件排队后在 jsrt.Run 里记账（网关回调在自己的 goroutine）
+// gatewayUsageQ：网关用量事件排队后按序记账（网关回调在自己的 goroutine）
 var gatewayUsageQ = func() chan *util.Obj {
 	q := make(chan *util.Obj, 1024)
 	go func() {
 		for e := range q {
-			jsrt.Run(func() {
-				if s := usageRef.Load(); s != nil {
-					s.RecordGateway(e)
-				}
-			})
+			if s := usageRef.Load(); s != nil {
+				s.RecordGateway(e)
+			}
 		}
 	}()
 	return q
@@ -159,96 +156,92 @@ var usageSvcRef atomic.Pointer[usage.UsageService]
 func wireUsage(router *contract.Router, userData string, desktopSvc *desktop.Service, gw *gwstore.Service) func() {
 	onData, needsFull := gw.ModelsDataHooks()
 	logger := qualityLogger{deps.StdLogger{Prefix: "[usage]"}}
-	var s *usage.UsageService
-	jsrt.Run(func() {
-		s = usage.NewUsageService(usage.ServiceDeps{
-			Root:    filepath.Join(userData, "usage"),
-			Logger:  logger,
-			Publish: func(ev string, p any) { router.Emit(ev, p) },
-			ProviderName: func(id string) (string, bool) {
-				for _, x := range gw.ListOpenAiCompatible() {
-					if p, ok := x.(*util.Obj); ok && p.Get("id") == id {
-						n, ok := p.Get("name").(string)
-						return n, ok
-					}
+	s := usage.NewUsageService(usage.ServiceDeps{
+		Root:    filepath.Join(userData, "usage"),
+		Logger:  logger,
+		Publish: func(ev string, p any) { router.Emit(ev, p) },
+		ProviderName: func(id string) (string, bool) {
+			for _, x := range gw.ListOpenAiCompatible() {
+				if p, ok := x.(*util.Obj); ok && p.Get("id") == id {
+					n, ok := p.Get("name").(string)
+					return n, ok
 				}
-				return "", false
-			},
-			GrokAccountKey: func() *string {
-				a := accountsRef.Load()
-				if a == nil {
-					return nil
-				}
-				k, err := a.IdentityKey("grok", nil)
-				if err != nil {
-					panic(jsrt.JSThrow{Name: "Error", Message: err.Error()})
-				}
-				if v, ok := k.(string); ok {
-					return &v
-				}
+			}
+			return "", false
+		},
+		GrokAccountKey: func() *string {
+			a := accountsRef.Load()
+			if a == nil {
 				return nil
-			},
-			OnModelsData:        onData,
-			NeedsFullModelsData: needsFull,
-			CliInvocation:       cli.LauncherProbeInvocation,
-			PreferCliAuth: func(kind string) bool {
-				return (kind == "claude" || kind == "codex") && cli.LauncherFor(kind).Enabled
-			},
-			OfficialAccount: func(kind string, prepare bool) (*usage.OfficialAccount, error) {
-				if cli.LauncherManagesLogin(kind) {
-					return nil, nil // Keep the same local login/network configuration as chat.
-				}
-				a := accountsRef.Load()
-				if a == nil {
-					return nil, errors.New("accounts not ready")
-				}
-				if !prepare {
-					d, err := a.DefaultDir(kind)
-					if err != nil {
-						return nil, err
-					}
-					out := &usage.OfficialAccount{Args: []string{}}
-					if v, ok := d.(string); ok {
-						out.Dir = &v
-					}
-					return out, nil
-				}
-				l, err := a.OfficialLaunch(kind, nil)
+			}
+			k, err := a.IdentityKey("grok", nil)
+			if err != nil {
+				panic(util.JSError{Name: "Error", Message: err.Error()})
+			}
+			if v, ok := k.(string); ok {
+				return &v
+			}
+			return nil
+		},
+		OnModelsData:        onData,
+		NeedsFullModelsData: needsFull,
+		CliInvocation:       cli.LauncherProbeInvocation,
+		PreferCliAuth: func(kind string) bool {
+			return (kind == "claude" || kind == "codex") && cli.LauncherFor(kind).Enabled
+		},
+		OfficialAccount: func(kind string, prepare bool) (*usage.OfficialAccount, error) {
+			if cli.LauncherManagesLogin(kind) {
+				return nil, nil // Keep the same local login/network configuration as chat.
+			}
+			a := accountsRef.Load()
+			if a == nil {
+				return nil, errors.New("accounts not ready")
+			}
+			if !prepare {
+				d, err := a.DefaultDir(kind)
 				if err != nil {
 					return nil, err
 				}
-				return &usage.OfficialAccount{Dir: l.Dir, Args: l.Args}, nil
-			},
-			Alert: func(al usage.UsageAlert) bool {
-				if desktopSvc.NotifyPolicy != nil && desktopSvc.NotifyPolicy.Quiet() {
-					return false
+				out := &usage.OfficialAccount{Args: []string{}}
+				if v, ok := d.(string); ok {
+					out.Dir = &v
 				}
-				desktopSvc.Notify(desktop.DesktopNotice{Kind: "info", Status: "attention", Title: al.Title, Body: al.Text,
-					Text: util.UTF16Slice0(al.Text, 140), Bubble: util.NewObj("voice", "none")})
-				return true
-			},
-			WithCliPath: cli.WithCliPath,
-			AccountEnv:  accounts.OfficialAccountEnv,
-			ZstdDecode:  func(b []byte) (string, error) { return cli.ZstdDecode(b, cli.ZstdMaxOutputBytes) },
-		})
-		usageSvcRef.Store(s)
-		usageRef.Store(s)
-		// 第三方模型「按哪个已知模型处理」：计价也按它查
-		s.SetPriceAlias(gw.PriceAlias)
-		s.Start()
-		// 启动时自动同步模型数据（cfg.autoSyncModels 缺省 = 开）
-		p := s.AutoSync()
-		go func() {
-			if _, err := jsrt.Block(p); err != nil {
-				logger.Warn("models data auto sync failed", err.Error())
+				return out, nil
 			}
-			// models.dev api.json（约 6 MB）解析成 util.Obj 峰值约 55 MiB 堆，解析完即成垃圾；
-			// Go 的 scavenger 要几分钟才把空闲页还给系统，空闲 USS 因此高约 60 MiB，这里立刻归还
-			debug.FreeOSMemory()
-		}()
+			l, err := a.OfficialLaunch(kind, nil)
+			if err != nil {
+				return nil, err
+			}
+			return &usage.OfficialAccount{Dir: l.Dir, Args: l.Args}, nil
+		},
+		Alert: func(al usage.UsageAlert) bool {
+			if desktopSvc.NotifyPolicy != nil && desktopSvc.NotifyPolicy.Quiet() {
+				return false
+			}
+			desktopSvc.Notify(desktop.DesktopNotice{Kind: "info", Status: "attention", Title: al.Title, Body: al.Text,
+				Text: util.UTF16Slice0(al.Text, 140), Bubble: util.NewObj("voice", "none")})
+			return true
+		},
+		WithCliPath: cli.WithCliPath,
+		AccountEnv:  accounts.OfficialAccountEnv,
+		ZstdDecode:  func(b []byte) (string, error) { return cli.ZstdDecode(b, cli.ZstdMaxOutputBytes) },
 	})
+	usageSvcRef.Store(s)
+	usageRef.Store(s)
+	// 第三方模型「按哪个已知模型处理」：计价也按它查
+	s.SetPriceAlias(gw.PriceAlias)
+	s.Start()
+	// 启动时自动同步模型数据（cfg.autoSyncModels 缺省 = 开）
+	go func() {
+		if _, err := s.AutoSync(); err != nil {
+			logger.Warn("models data auto sync failed", err.Error())
+		}
+		// models.dev api.json（约 6 MB）解析成 util.Obj 峰值约 55 MiB 堆，解析完即成垃圾；
+		// Go 的 scavenger 要几分钟才把空闲页还给系统，空闲 USS 因此高约 60 MiB，这里立刻归还
+		debug.FreeOSMemory()
+	}()
 	usage.Install(router, usageRef.Load)
-	return func() { jsrt.Run(func() { s.Stop() }) }
+	return func() { s.Stop() }
 }
 
 // usageOf / taskCost：AgentProgressService 的依赖
@@ -263,14 +256,12 @@ func agentsUsageOf(source, session string) *util.Obj {
 	return nil
 }
 
-func agentsTaskCost(q agents.CostQuery) *jsrt.Promise[string] {
-	return jsrt.Async(func() (string, error) {
-		s := usageRef.Load()
-		if s == nil {
-			return "", nil
-		}
-		// 日志有延迟：先追平一次再算
-		_, _ = jsrt.Await(s.Scan())
-		return s.TaskCostLine(usage.CostQuery{Source: q.Source, Session: q.Session, Since: q.Since}), nil
-	})
+func agentsTaskCost(q agents.CostQuery) string {
+	s := usageRef.Load()
+	if s == nil {
+		return ""
+	}
+	// 日志有延迟：先追平一次再算
+	_, _ = s.Scan()
+	return s.TaskCostLine(usage.CostQuery{Source: q.Source, Session: q.Session, Since: q.Since})
 }

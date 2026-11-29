@@ -9,7 +9,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
-// Agents = AgentProgressService 的公开面（持 GIL 调用）
+// Agents = AgentProgressService 的公开面（线程安全，无需持 GIL 调用）
 type Agents interface {
 	State() *util.Obj
 	ScanNow() (*util.Obj, error)
@@ -21,15 +21,15 @@ var _ Agents = (*agents.Service)(nil)
 // RegisterAgents 挂上 agents.state / agents.scan / agents.setSettings（getter 返回 nil = UNAVAILABLE）
 func RegisterAgents(r *contract.Router, get func() Agents) {
 	ag := func() Agents { return need(get, "agents") }
-	contract.CallTyped(r, gen.ProcAgentsState, gilFn(func(gen.AgentsStateInputT) (gen.AgentsStateOutputT, error) {
+	contract.CallTyped(r, gen.ProcAgentsState, plainFn(func(gen.AgentsStateInputT) (gen.AgentsStateOutputT, error) {
 		return contract.Transcode[gen.AgentsStateOutputT](ag().State())
 	}))
-	contract.CallTyped(r, gen.ProcAgentsScan, gilFn(func(gen.AgentsScanInputT) (gen.AgentsScanOutputT, error) {
+	contract.CallTyped(r, gen.ProcAgentsScan, plainFn(func(gen.AgentsScanInputT) (gen.AgentsScanOutputT, error) {
 		v, err := ag().ScanNow()
 		throwIf(err)
 		return contract.Transcode[gen.AgentsScanOutputT](v)
 	}))
-	contract.CallTyped(r, gen.ProcAgentsSetSettings, gilFn(func(in gen.AgentsSetSettingsInputT) (gen.AgentsSetSettingsOutputT, error) {
+	contract.CallTyped(r, gen.ProcAgentsSetSettings, plainFn(func(in gen.AgentsSetSettingsInputT) (gen.AgentsSetSettingsOutputT, error) {
 		v, err := ag().SetSettings(structToObj(in))
 		throwIf(err)
 		return contract.Transcode[gen.AgentsSetSettingsOutputT](v)

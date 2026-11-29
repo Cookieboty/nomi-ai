@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 // 「还有 N 个 Nomi 之外的 CLI 进程在用这个账号」：Nomi 自己拉起的进程（登录、额度读取、标签）和
@@ -54,18 +53,18 @@ func TestClaudeLiveIgnoresNomiChildrenAndStaleSessionFiles(t *testing.T) {
 	}
 	alive := func(pid float64) bool { return pid != 7777 }
 	d := LiveDeps{Alive: alive, Procs: procs, Self: self}
-	got := jsrt.Call(func() LiveCheck { return LiveProcesses("claude", dir, d) })
+	got := LiveProcesses("claude", dir, d)
 	if got.State != "busy" || len(got.Pids) != 1 || got.Pids[0] != 4242 {
 		t.Fatalf("got %+v, want busy [4242]", got)
 	}
 	// 只剩 Nomi 自己的：不挡删除
 	_ = os.Remove(filepath.Join(dir, "sessions", "4242.json"))
-	if got := jsrt.Call(func() LiveCheck { return LiveProcesses("claude", dir, d) }); got.State != "idle" {
+	if got := LiveProcesses("claude", dir, d); got.State != "idle" {
 		t.Fatalf("got %+v, want idle", got)
 	}
 	// 读不到进程表：保持原来的判断（宁可多报，不误删）
 	d.Procs = func() []ProcRow { return nil }
-	if got := jsrt.Call(func() LiveCheck { return LiveProcesses("claude", dir, d) }); got.State != "busy" {
+	if got := LiveProcesses("claude", dir, d); got.State != "busy" {
 		t.Fatalf("without a process table got %+v, want busy", got)
 	}
 }
@@ -74,11 +73,11 @@ func TestLsofLiveIgnoresNomiOwnLoginProcesses(t *testing.T) {
 	dir := t.TempDir()
 	open := []float64{26348, 26351}
 	d := LiveDeps{Platform: "darwin", Procs: procs, Self: self, OpenFiles: func(string) ([]float64, error) { return open, nil }}
-	if got := jsrt.Call(func() LiveCheck { return LiveProcesses("codex", dir, d) }); got.State != "idle" {
+	if got := LiveProcesses("codex", dir, d); got.State != "idle" {
 		t.Fatalf("Nomi's own login processes counted as external: %+v", got)
 	}
 	open = []float64{26351, 4343}
-	got := jsrt.Call(func() LiveCheck { return LiveProcesses("codex", dir, d) })
+	got := LiveProcesses("codex", dir, d)
 	if got.State != "busy" || len(got.Pids) != 1 || got.Pids[0] != 4343 {
 		t.Fatalf("got %+v, want busy [4343]", got)
 	}
@@ -88,21 +87,20 @@ func newTestService(t *testing.T, live func() LiveCheck, kill func(int, string) 
 	t.Helper()
 	root := t.TempDir()
 	home := t.TempDir()
-	var s *AccountService
-	jsrt.Run(func() {
-		var err error
-		s, err = NewAccountService(ServiceDeps{
-			Root: root, Home: home, Platform: "darwin", Env: util.NewObj("HOME", home),
-			LiveProcesses: func(string, string) (LiveCheck, error) { return live(), nil },
-			KillPid:       kill,
-			Sleep:         func(int) {},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
+	s, err := NewAccountService(ServiceDeps{
+		Root: root, Home: home, Platform: "darwin", Env: util.NewObj("HOME", home),
+		LiveProcesses: func(string, string) (LiveCheck, error) { return live(), nil },
+		KillPid:       kill,
+		Sleep:         func(int) {},
 	})
-	id := jsrt.Call(func() string { return jsStr(s.create("codex", undef).Get("id")) })
-	return s, id
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := s.Create("codex", undef)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s, jsStr(a.Get("id"))
 }
 
 func TestRemoveReportsExternalProcessesAndCanStopThem(t *testing.T) {
@@ -120,28 +118,30 @@ func TestRemoveReportsExternalProcessesAndCanStopThem(t *testing.T) {
 		return nil
 	}
 	s, id := newTestService(t, live, kill)
-	_, err := jsrt.Block(jsrt.Call(func() *jsrt.Promise[struct{}] { return s.Remove(id, false) }))
+	err := s.Remove(id, false)
 	var ae *AccountError
 	if !errors.As(err, &ae) || ae.Code != "external-busy" || len(ae.Pids) != 1 || ae.Pids[0] != 4343 {
 		t.Fatalf("err=%v, want external-busy with pid 4343", err)
 	}
 	// force 不越过真正在外面跑的进程
-	if _, err := jsrt.Block(jsrt.Call(func() *jsrt.Promise[struct{}] { return s.Remove(id, true) })); err == nil {
+	if err := s.Remove(id, true); err == nil {
 		t.Fatal("force must not delete an account an external CLI is using")
 	}
 	if len(signals) != 0 {
 		t.Fatalf("killed without consent: %v", signals)
 	}
 	// 用户确认「结束这些进程再删除」：提交时带上确认过的进程快照（#426）
-	if _, err := jsrt.Block(jsrt.Call(func() *jsrt.Promise[struct{}] {
-		return s.RemoveWith(id, RemoveOpts{StopExternal: true, StopPids: []float64{4343}})
-	})); err != nil {
+	if err := s.RemoveWith(id, RemoveOpts{StopExternal: true, StopPids: []float64{4343}}); err != nil {
 		t.Fatalf("remove with stop: %v", err)
 	}
 	if len(signals) != 1 || signals[0] != "4343:SIGTERM" {
 		t.Fatalf("signals=%v want [4343:SIGTERM]", signals)
 	}
-	for _, a := range jsrt.Call(func() []any { return s.list("codex") }) {
+	list, err := s.List("codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range list {
 		if prop(a, "id") == id {
 			t.Fatalf("account %s still listed", id)
 		}
@@ -163,9 +163,7 @@ func TestRemoveStopDoesNotKillProcessesThatAppearedLater(t *testing.T) {
 		signals = append(signals, strconv.Itoa(pid)+":"+sig)
 		return nil
 	})
-	_, err := jsrt.Block(jsrt.Call(func() *jsrt.Promise[struct{}] {
-		return s.RemoveWith(id, RemoveOpts{StopExternal: true, StopPids: []float64{4343}})
-	}))
+	err := s.RemoveWith(id, RemoveOpts{StopExternal: true, StopPids: []float64{4343}})
 	var ae *AccountError
 	if !errors.As(err, &ae) || ae.Code != "external-busy" || ae.Pids[0] != 9999 {
 		t.Fatalf("err=%v, want external-busy for 9999", err)
@@ -192,7 +190,7 @@ func TestLiveProcessesKeepsPidsMissingFromCachedProcessTable(t *testing.T) {
 					return []ProcRow{{Pid: self, Ppid: 1, Name: "Nomi"}, {Pid: 26351, Ppid: self, Name: "codex"}}
 				},
 			}
-			got := jsrt.Call(func() LiveCheck { return LiveProcesses(kind, dir, d) })
+			got := LiveProcesses(kind, dir, d)
 			if got.State != "busy" || len(got.Pids) != 1 || got.Pids[0] != 4242 {
 				t.Fatalf("live CLI missing from cached table: got %+v, want busy [4242]", got)
 			}
@@ -218,15 +216,14 @@ func TestRemovePreservesAccountUsedByPidMissingFromCachedProcessTable(t *testing
 			if err != nil {
 				t.Fatal(err)
 			}
-			var id, dir string
-			jsrt.Run(func() {
-				a, err := s.Create(kind, "Test")
-				if err != nil {
-					t.Fatal(err)
-				}
-				id = a.Get("id").(string)
-				dir = *dirOf(s.find(id))
-			})
+			a, err := s.Create(kind, "Test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := a.Get("id").(string)
+			s.mu.Lock()
+			dir := *dirOf(s.findLocked(id))
+			s.mu.Unlock()
 			writeSession(t, dir, 4242)
 			credential := filepath.Join(dir, ".credentials.json")
 			contents := `{"oauth":"test-only"}`
@@ -234,7 +231,7 @@ func TestRemovePreservesAccountUsedByPidMissingFromCachedProcessTable(t *testing
 				t.Fatal(err)
 			}
 			for _, force := range []bool{false, true} {
-				_, err := jsrt.Block(jsrt.Call(func() *jsrt.Promise[struct{}] { return s.Remove(id, force) }))
+				err := s.Remove(id, force)
 				var ae *AccountError
 				if !errors.As(err, &ae) || ae.Code != "external-busy" || len(ae.Pids) != 1 || ae.Pids[0] != 4242 {
 					t.Fatalf("remove(force=%v): err=%v, want external-busy [4242]", force, err)
@@ -242,8 +239,9 @@ func TestRemovePreservesAccountUsedByPidMissingFromCachedProcessTable(t *testing
 				if b, err := os.ReadFile(credential); err != nil || string(b) != contents {
 					t.Fatalf("remove(force=%v) changed credentials: contents=%q err=%v", force, b, err)
 				}
-				if list := jsrt.Call(func() []any { return s.list(kind) }); len(list) != 1 || prop(list[0], "id") != id {
-					t.Fatalf("remove(force=%v) changed account records: %v", force, list)
+				list, err := s.List(kind)
+				if err != nil || len(list) != 1 || prop(list[0], "id") != id {
+					t.Fatalf("remove(force=%v) changed account records: %v (err=%v)", force, list, err)
 				}
 			}
 		})
@@ -337,9 +335,7 @@ func TestRemoveWithStopOnlyHandlesConfirmedSnapshot(t *testing.T) {
 				tc.after(running)
 			}
 			s, id := newTestService(t, scan, kill)
-			_, err := jsrt.Block(jsrt.Call(func() *jsrt.Promise[struct{}] {
-				return s.RemoveWith(id, RemoveOpts{StopExternal: true, StopPids: tc.stopPids})
-			}))
+			err := s.RemoveWith(id, RemoveOpts{StopExternal: true, StopPids: tc.stopPids})
 			if !samePidsStr(signals, tc.wantKill) {
 				t.Fatalf("signals=%v want %v (outcome=%q)", signals, tc.wantKill, outcome)
 			}
@@ -358,7 +354,11 @@ func TestRemoveWithStopOnlyHandlesConfirmedSnapshot(t *testing.T) {
 				t.Fatalf("remove: %v", err)
 			}
 			listed := false
-			for _, a := range jsrt.Call(func() []any { return s.list("codex") }) {
+			list, lerr := s.List("codex")
+			if lerr != nil {
+				t.Fatal(lerr)
+			}
+			for _, a := range list {
 				if prop(a, "id") == id {
 					listed = true
 				}
@@ -390,9 +390,7 @@ func TestRemoveStopKillsOnlyConfirmedPidsWhenNewProcessAppearsWhileStopping(t *t
 		return nil
 	}
 	s, id := newTestService(t, live, kill)
-	_, err := jsrt.Block(jsrt.Call(func() *jsrt.Promise[struct{}] {
-		return s.RemoveWith(id, RemoveOpts{StopExternal: true, StopPids: []float64{4343}})
-	}))
+	err := s.RemoveWith(id, RemoveOpts{StopExternal: true, StopPids: []float64{4343}})
 	var ae *AccountError
 	if !errors.As(err, &ae) || ae.Code != "external-busy" || !samePids(ae.Pids, []float64{9999}) {
 		t.Fatalf("err=%v, want external-busy [9999] (not a success)", err)
@@ -402,7 +400,11 @@ func TestRemoveStopKillsOnlyConfirmedPidsWhenNewProcessAppearsWhileStopping(t *t
 			t.Fatalf("killed a process the user never confirmed: %v", signals)
 		}
 	}
-	for _, a := range jsrt.Call(func() []any { return s.list("codex") }) {
+	list, lerr := s.List("codex")
+	if lerr != nil {
+		t.Fatal(lerr)
+	}
+	for _, a := range list {
 		if prop(a, "id") == id {
 			return
 		}
@@ -427,17 +429,15 @@ func TestRemoveWithStopDoesNotKillWhenRescanIsUnknown(t *testing.T) {
 				signals = append(signals, strconv.Itoa(pid)+":"+sig)
 				return nil
 			})
-			_, err := jsrt.Block(jsrt.Call(func() *jsrt.Promise[struct{}] {
-				return s.RemoveWith(id, RemoveOpts{Force: force, StopExternal: true, StopPids: []float64{4343}})
-			}))
+			err := s.RemoveWith(id, RemoveOpts{Force: force, StopExternal: true, StopPids: []float64{4343}})
 			if err == nil {
 				t.Fatalf("remove(force=%v) reported success although the confirmed processes could not be re-checked", force)
 			}
 			if len(signals) != 0 {
 				t.Fatalf("killed processes without re-checking the confirmed range: %v", signals)
 			}
-			if list := jsrt.Call(func() []any { return s.list("codex") }); len(list) != 1 || prop(list[0], "id") != id {
-				t.Fatalf("remove(force=%v) changed account records: %v", force, list)
+			if list, lerr := s.List("codex"); lerr != nil || len(list) != 1 || prop(list[0], "id") != id {
+				t.Fatalf("remove(force=%v) changed account records: %v (err=%v)", force, list, lerr)
 			}
 		})
 	}

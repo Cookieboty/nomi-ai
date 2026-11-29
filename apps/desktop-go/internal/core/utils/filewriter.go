@@ -6,8 +6,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 // Produce：写入时才生成内容。
@@ -24,16 +22,17 @@ type inflightWrite struct {
 }
 
 // FileWriter：按文件去抖、合并、原子写（CoalescedWriter）。
-// 只在 jsrt 线程上调用；异步写在 goroutine 里做，rename 前按代次判断是否已被更新的写覆盖。
+// 异步写在 goroutine 里做，rename 前按代次判断是否已被更新的写覆盖。
 type FileWriter struct {
 	mu       sync.Mutex
 	delay    time.Duration
+	dispatch func(func())
 	onError  func(file string, err error)
 	pending  map[string]Produce
 	order    []string
 	inflight map[string]inflightWrite
 	gen      map[string]int
-	timer    *jsrt.Timer
+	timer    *time.Timer
 	chain    chan struct{}
 	seq      int
 	// commitHook runs on the write goroutine after the temp file is written and
@@ -61,24 +60,45 @@ func NewFileWriter(delayMs int, onError func(string, error)) *FileWriter {
 	return w
 }
 
+// SetDispatch 设置触发定时刷盘与异步失败回调的调度器（可选，用于过渡期串行化 Produce/onError）。
+func (w *FileWriter) SetDispatch(fn func(func())) {
+	w.mu.Lock()
+	w.dispatch = fn
+	w.mu.Unlock()
+}
+
+func (w *FileWriter) runDispatched(fn func()) {
+	w.mu.Lock()
+	d := w.dispatch
+	w.mu.Unlock()
+	if d != nil {
+		d(fn)
+		return
+	}
+	fn()
+}
+
 func (w *FileWriter) Schedule(file string, produce Produce) {
 	w.mu.Lock()
 	if _, ok := w.pending[file]; !ok {
 		w.order = append(w.order, file)
 	}
 	w.pending[file] = produce
-	armed := w.timer != nil
-	w.mu.Unlock()
-	if armed {
+	if w.timer != nil {
+		w.mu.Unlock()
 		return
 	}
-	t := jsrt.SetTimeout(w.delay, func() {
+	var t *time.Timer
+	t = time.AfterFunc(w.delay, func() {
 		w.mu.Lock()
+		if w.timer != t {
+			w.mu.Unlock()
+			return
+		}
 		w.timer = nil
 		w.mu.Unlock()
-		w.Flush()
+		w.runDispatched(func() { w.Flush() })
 	})
-	w.mu.Lock()
 	w.timer = t
 	w.mu.Unlock()
 }
@@ -157,7 +177,7 @@ type fwJob struct {
 
 func (w *FileWriter) take() []fwJob {
 	if w.timer != nil {
-		jsrt.ClearTimeout(w.timer)
+		w.timer.Stop()
 		w.timer = nil
 	}
 	batch := make([]fwJob, 0, len(w.order))
@@ -231,7 +251,7 @@ func (w *FileWriter) Flush() <-chan struct{} {
 				fail := func(err error) {
 					failed = true
 					_ = os.Remove(j.tmp)
-					jsrt.Go(func() { w.onError(j.file, err) })
+					go w.runDispatched(func() { w.onError(j.file, err) })
 				}
 				if err := os.WriteFile(j.tmp, []byte(j.data), 0o666); err != nil {
 					fail(err)

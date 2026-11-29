@@ -144,18 +144,11 @@ func wireFleet(router *contract.Router, userData string, ts *tasks.Service, chat
 			return out
 		},
 		External: func() ([]fleet.ExtSession, map[float64]string, map[float64]string) {
-			if agentsSvc == nil {
+			ag := agentsSvc.Load()
+			if ag == nil {
 				return nil, nil, nil
 			}
-			type res struct {
-				s    []fleet.ExtSession
-				cwd  map[float64]string
-				sess map[float64]string
-			}
-			r := jsrt.Call(func() res {
-				return res{fleetExternal(agentsSvc.State()), agentsSvc.ProcCwds(), agentsSvc.ProcSessions()}
-			})
-			return r.s, r.cwd, r.sess
+			return fleetExternal(ag.State()), ag.ProcCwds(), ag.ProcSessions()
 		},
 		Emit: func(st fleet.State) { router.Emit("fleet.changed", st) },
 		// 只给用户手动关闭空闲的外部 agent 进程用（fleet.closeIdle）
@@ -199,8 +192,8 @@ func wireFleet(router *contract.Router, userData string, ts *tasks.Service, chat
 		if o != nil {
 			o.Events().On("tabs", func(any) { s.Changed() })
 		}
-		onAgentsChanged = s.Changed
 	})
+	setOnAgentsChanged(s.Changed)
 	codinghandlers.RegisterFleet(router, func() codinghandlers.Fleet { return s })
 	// 内存紧张时，agent 与后台 Nomi 的任务先排着；不再紧张时马上再排一次队
 	if ts != nil {

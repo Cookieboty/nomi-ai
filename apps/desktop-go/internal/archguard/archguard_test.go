@@ -226,26 +226,17 @@ func TestJsrtAllowlist(t *testing.T) {
 	jsrtImport := modulePath + "/internal/jsrt"
 
 	allowed := map[string]bool{
-		".":                            true,
-		"internal/ai/mcp":              true,
-		"internal/clisdk":              true,
-		"internal/clisdk/drivers":      true,
-		"internal/clisdk/rpc":          true,
-		"internal/core/agents":         true,
-		"internal/core/askuser":        true,
-		"internal/core/cli":            true,
-		"internal/core/cli/accounts":   true,
-		"internal/core/cli/harness":    true,
-		"internal/core/cli/ports":      true,
-		"internal/core/codinghandlers": true,
-		"internal/core/mainchat/acprt": true,
+		".":                              true,
+		"internal/clisdk":                true,
+		"internal/clisdk/drivers":        true,
+		"internal/clisdk/rpc":            true,
+		"internal/core/cli":              true,
+		"internal/core/cli/harness":      true,
+		"internal/core/codinghandlers":   true,
+		"internal/core/mainchat/acprt":   true,
 		"internal/core/mainchat/claudert": true,
-		"internal/core/mainchat/codexrt":  true,
-		"internal/core/mainchat/dshrt":    true,
-		"internal/core/mainchat/host":     true,
-		"internal/core/usage":          true,
-		"internal/core/utils":          true,
-		"internal/nodeproc":            true,
+		"internal/core/mainchat/codexrt": true,
+		"internal/nodeproc":              true,
 	}
 
 	walkNonTestGo(t, modRoot, func(path, relDir string) {

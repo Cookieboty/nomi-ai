@@ -20,7 +20,6 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/utils"
 	gwnet "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/net"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 const PriceSyncURL = "https://models.dev/api.json"
@@ -369,7 +368,7 @@ type PriceFetch func(req *http.Request) (*http.Response, error)
 var psClient = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 // errFetchFailed：undici 网络错误（String(e) = "TypeError: fetch failed"）
-var errFetchFailed = jsrt.JSThrow{Name: "TypeError", Message: "fetch failed"}
+var errFetchFailed = util.JSError{Name: "TypeError", Message: "fetch failed"}
 
 // psFetchDefaults：undici fetch 缺省补的请求头（大小写不敏感判断；规范名写入，否则 net/http 会再补自己的 User-Agent）
 func psFetchDefaults(h http.Header) {
@@ -566,18 +565,17 @@ func (p *PriceSync) Reset() {
 // WaitWrites 等待已发起的异步缓存写盘完成（测试清理 TempDir 前用）。
 func (p *PriceSync) WaitWrites() { p.writes.Wait() }
 
-// save：异步写盘，失败只记日志（调用方持锁）
-func (p *PriceSync) save() {
-	if p.cache == nil {
+// writePayload：异步写盘，失败只记日志（在锁外调用）
+func (p *PriceSync) writePayload(payload string) {
+	if payload == "" {
 		return
 	}
 	_ = os.MkdirAll(p.d.Root, 0o755)
-	pr := utils.WritePrivateFileAtomicAsync(p.file, []byte(util.Stringify(p.cache.obj())))
+	errCh := utils.WritePrivateFileAtomicAsync(p.file, []byte(payload))
 	p.writes.Add(1)
 	go func() {
 		defer p.writes.Done()
-		<-pr.Done()
-		if _, err := pr.Result(); err != nil && p.d.Logger != nil {
+		if err := <-errCh; err != nil && p.d.Logger != nil {
 			p.d.Logger.Warn("price sync cache write failed", jsString(err))
 		}
 	}()
@@ -653,10 +651,11 @@ func (p *PriceSync) Sync() PriceSyncResult {
 	p.mu.Lock()
 	if res.StatusCode == 304 && p.cache != nil {
 		p.cache.checkedAt = now
-		p.save()
+		payload := util.Stringify(p.cache.obj())
 		p.ver++
 		n := len(p.cache.entries)
 		p.mu.Unlock()
+		p.writePayload(payload)
 		return PriceSyncResult{OK: true, Status: "not-modified", Count: n}
 	}
 	p.mu.Unlock()
@@ -708,8 +707,9 @@ func (p *PriceSync) Sync() PriceSyncResult {
 	p.mu.Lock()
 	p.cache = c
 	p.ver++
-	p.save()
+	payload := util.Stringify(p.cache.obj())
 	p.mu.Unlock()
+	p.writePayload(payload)
 	return PriceSyncResult{OK: true, Status: "updated", Count: len(ex.Entries), Skipped: ex.Skipped}
 }
 
@@ -718,7 +718,7 @@ const psAbortText = "AbortError: This operation was aborted"
 
 // jsString = String(e)：JS 抛出值按 `${name}: ${message}`，其它 Go 错误当作 Error
 func jsString(err error) string {
-	var t jsrt.JSThrow
+	var t util.JSError
 	if errors.As(err, &t) {
 		if t.Name == "" {
 			return "Error: " + t.Message

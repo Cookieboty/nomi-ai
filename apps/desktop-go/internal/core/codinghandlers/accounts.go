@@ -7,24 +7,23 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract/gen"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/cli"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/cli/accounts"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // Accounts = AccountService 的公开面（cliAccount.* 用到的部分）
 type Accounts interface {
 	List(kind string) ([]any, error)
-	RefreshAll(kind string) *jsrt.Promise[[]any]
+	RefreshAll(kind string) ([]any, error)
 	SetDefault(kind, id string) (*util.Obj, error)
 	Rename(id string, label any) (*util.Obj, error)
-	Remove(id string, force bool) *jsrt.Promise[struct{}]
+	Remove(id string, force bool) error
 	// RemoveWith：o.StopExternal 时要带 o.StopPids（用户确认过的进程快照）
-	RemoveWith(id string, o accounts.RemoveOpts) *jsrt.Promise[struct{}]
+	RemoveWith(id string, o accounts.RemoveOpts) error
 }
 
 // AccountLogin = AccountLogin 的公开面
 type AccountLogin interface {
-	Start(kind string, accountID *string) *jsrt.Promise[*util.Obj]
+	Start(kind string, accountID *string) (*util.Obj, error)
 	Input(id string, text any) bool
 	Cancel(id string) bool
 	OpenURL(raw string) (bool, error)
@@ -53,6 +52,18 @@ var accountCodes = map[string]string{
 	"external-busy": "ACCOUNT_EXTERNAL_BUSY",
 }
 
+func rethrowAccountJSError(err error) {
+	var t util.JSError
+	if errors.As(err, &t) {
+		panic(t)
+	}
+	var tp *util.JSError
+	if errors.As(err, &tp) && tp != nil {
+		panic(*tp)
+	}
+	panic(util.JSError{Message: err.Error()})
+}
+
 // accountCall = accountCall：AccountError 按契约错误码失败（ctx.fail），其余错误照常抛出
 func accountCall(err error) {
 	if err == nil {
@@ -72,28 +83,14 @@ func accountCall(err error) {
 			panic(ce)
 		}
 	}
-	var t jsrt.JSThrow
-	if errors.As(err, &t) {
-		panic(t)
-	}
-	panic(jsrt.JSThrow{Message: err.Error()})
-}
-
-func awaitAccount[T any](p *jsrt.Promise[T]) T {
-	v, err := jsrt.Await(p)
-	accountCall(err)
-	return v
+	rethrowAccountJSError(err)
 }
 
 // accountKind：解析账号种类（未知种类按普通异常抛出）
 func accountKind(v any) string {
 	k, err := accounts.ParseAccountKind(v)
 	if err != nil {
-		var t jsrt.JSThrow
-		if errors.As(err, &t) {
-			panic(t)
-		}
-		panic(jsrt.JSThrow{Message: err.Error()})
+		rethrowAccountJSError(err)
 	}
 	return k
 }
@@ -113,7 +110,7 @@ func RegisterAccounts(r *contract.Router, s AccountServices) {
 	acc := func() Accounts { return need(s.Accounts, "accounts") }
 	login := func() AccountLogin { return need(s.Login, "accountLogin") }
 
-	contract.CallTyped(r, gen.ProcCliAccountList, gilFn(func(in gen.CliAccountListInputT) (gen.CliAccountListOutputT, error) {
+	contract.CallTyped(r, gen.ProcCliAccountList, plainFn(func(in gen.CliAccountListInputT) (gen.CliAccountListOutputT, error) {
 		kind := ""
 		if in.Kind != nil && *in.Kind != "" {
 			kind = accountKind(*in.Kind)
@@ -126,25 +123,26 @@ func RegisterAccounts(r *contract.Router, s AccountServices) {
 		}
 		return contract.NonNilSlice(out), nil
 	}))
-	contract.CallTyped(r, gen.ProcCliAccountRefresh, gilFn(func(in gen.CliAccountRefreshInputT) (gen.CliAccountRefreshOutputT, error) {
-		v := awaitAccount(acc().RefreshAll(accountKind(in.Kind)))
+	contract.CallTyped(r, gen.ProcCliAccountRefresh, plainFn(func(in gen.CliAccountRefreshInputT) (gen.CliAccountRefreshOutputT, error) {
+		v, err := acc().RefreshAll(accountKind(in.Kind))
+		accountCall(err)
 		out, err := contract.Transcode[gen.CliAccountRefreshOutputT](v)
 		if err != nil {
 			return nil, err
 		}
 		return contract.NonNilSlice(out), nil
 	}))
-	contract.CallTyped(r, gen.ProcCliAccountSetDefault, gilFn(func(in gen.CliAccountSetDefaultInputT) (gen.CliAccountSetDefaultOutputT, error) {
+	contract.CallTyped(r, gen.ProcCliAccountSetDefault, plainFn(func(in gen.CliAccountSetDefaultInputT) (gen.CliAccountSetDefaultOutputT, error) {
 		v, err := acc().SetDefault(accountKind(in.Kind), in.Id)
 		accountCall(err)
 		return contract.Transcode[gen.CliAccountSetDefaultOutputT](v)
 	}))
-	contract.CallTyped(r, gen.ProcCliAccountRename, gilFn(func(in gen.CliAccountRenameInputT) (gen.CliAccountRenameOutputT, error) {
+	contract.CallTyped(r, gen.ProcCliAccountRename, plainFn(func(in gen.CliAccountRenameInputT) (gen.CliAccountRenameOutputT, error) {
 		v, err := acc().Rename(in.Id, in.Label)
 		accountCall(err)
 		return contract.Transcode[gen.CliAccountRenameOutputT](v)
 	}))
-	contract.CallTyped(r, gen.ProcCliAccountRemove, gilFn(func(in gen.CliAccountRemoveInputT) (gen.CliAccountRemoveOutputT, error) {
+	contract.CallTyped(r, gen.ProcCliAccountRemove, plainFn(func(in gen.CliAccountRemoveInputT) (gen.CliAccountRemoveOutputT, error) {
 		// 这个账号还开着登录（登录卡在浏览器那一步时常见）：先取消，登录用的 CLI 不再挡着删除
 		if s.Login != nil {
 			if l := s.Login(); l != nil {
@@ -152,36 +150,37 @@ func RegisterAccounts(r *contract.Router, s AccountServices) {
 			}
 		}
 		// stopPids：确认弹窗里列出生效的那批进程（ACCOUNT_EXTERNAL_BUSY 的 data.pids），内核只结束这几个
-		awaitAccount(acc().RemoveWith(in.Id, accounts.RemoveOpts{
+		accountCall(acc().RemoveWith(in.Id, accounts.RemoveOpts{
 			Force:        derefBool(in.Force),
 			StopExternal: derefBool(in.StopExternal),
 			StopPids:     stopPidsToFloat64(in.StopPids),
 		}))
 		return nil, nil
 	}))
-	contract.CallTyped(r, gen.ProcCliAccountLoginStart, gilFn(func(in gen.CliAccountLoginStartInputT) (gen.CliAccountLoginStartOutputT, error) {
+	contract.CallTyped(r, gen.ProcCliAccountLoginStart, plainFn(func(in gen.CliAccountLoginStartInputT) (gen.CliAccountLoginStartOutputT, error) {
 		var id *string
 		if in.AccountId != nil && *in.AccountId != "" {
 			id = in.AccountId
 		}
-		v := awaitAccount(login().Start(accountKind(in.Kind), id))
+		v, err := login().Start(accountKind(in.Kind), id)
+		accountCall(err)
 		return contract.Transcode[gen.CliAccountLoginStartOutputT](v)
 	}))
-	contract.CallTyped(r, gen.ProcCliAccountLoginInput, gilFn(func(in gen.CliAccountLoginInputInputT) (gen.CliAccountLoginInputOutputT, error) {
+	contract.CallTyped(r, gen.ProcCliAccountLoginInput, plainFn(func(in gen.CliAccountLoginInputInputT) (gen.CliAccountLoginInputOutputT, error) {
 		return login().Input(in.Id, in.Text), nil
 	}))
-	contract.CallTyped(r, gen.ProcCliAccountLoginCancel, gilFn(func(in gen.CliAccountLoginCancelInputT) (gen.CliAccountLoginCancelOutputT, error) {
+	contract.CallTyped(r, gen.ProcCliAccountLoginCancel, plainFn(func(in gen.CliAccountLoginCancelInputT) (gen.CliAccountLoginCancelOutputT, error) {
 		return login().Cancel(in.Id), nil
 	}))
-	contract.CallTyped(r, gen.ProcCliAccountOpenUrl, gilFn(func(in gen.CliAccountOpenUrlInputT) (gen.CliAccountOpenUrlOutputT, error) {
+	contract.CallTyped(r, gen.ProcCliAccountOpenUrl, plainFn(func(in gen.CliAccountOpenUrlInputT) (gen.CliAccountOpenUrlOutputT, error) {
 		ok, err := login().OpenURL(in.Url)
 		throwIf(err)
 		return ok, nil
 	}))
-	contract.CallTyped(r, gen.ProcCliAccountNetworkGet, gilFn(func(gen.CliAccountNetworkGetInputT) (gen.CliAccountNetworkGetOutputT, error) {
+	contract.CallTyped(r, gen.ProcCliAccountNetworkGet, plainFn(func(gen.CliAccountNetworkGetInputT) (gen.CliAccountNetworkGetOutputT, error) {
 		return cliNetworkState(), nil
 	}))
-	contract.CallTyped(r, gen.ProcCliAccountNetworkSet, gilFn(func(in gen.CliAccountNetworkSetInputT) (gen.CliAccountNetworkSetOutputT, error) {
+	contract.CallTyped(r, gen.ProcCliAccountNetworkSet, plainFn(func(in gen.CliAccountNetworkSetInputT) (gen.CliAccountNetworkSetOutputT, error) {
 		throwIf(cli.SetUseShellProxy(in.UseShellProxy))
 		return gen.CliAccountNetworkSetOutput(cliNetworkState()), nil
 	}))

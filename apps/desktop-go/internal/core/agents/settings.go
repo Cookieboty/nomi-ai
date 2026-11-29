@@ -37,6 +37,15 @@ func allTools() map[AgentKind]bool {
 	return m
 }
 
+func (s Settings) clone() Settings {
+	tools := make(map[AgentKind]bool, len(s.Tools))
+	for k, v := range s.Tools {
+		tools[k] = v
+	}
+	s.Tools = tools
+	return s
+}
+
 func (s Settings) toolsObj() *util.Obj {
 	o := util.NewObj()
 	for _, k := range Kinds {

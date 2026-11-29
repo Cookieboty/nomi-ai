@@ -30,16 +30,16 @@ func (g *effortGateway) OfficialEnv(env *util.Obj) *util.Obj { return env }
 func (g *effortGateway) Models() []ports.GatewayModel        { return g.models }
 func (g *effortGateway) ReleaseAgent(string, string)         {}
 func (g *effortGateway) ReleaseTab(string, string, *float64) {}
-func (g *effortGateway) LaunchForTab(string, string, string, *string, *bool) *jsrt.Promise[*ports.GatewayTabLaunch] {
-	return jsrt.Async(func() (*ports.GatewayTabLaunch, error) { return nil, nil })
+func (g *effortGateway) LaunchForTab(string, string, string, *string, *bool) (*ports.GatewayTabLaunch, error) {
+	return nil, nil
 }
-func (g *effortGateway) UpdateTab(_, _, model string, effort *string) *jsrt.Promise[bool] {
+func (g *effortGateway) UpdateTab(_, _, model string, effort *string) (bool, error) {
 	e := ""
 	if effort != nil {
 		e = *effort
 	}
 	g.updates = append(g.updates, model+"|"+e)
-	return jsrt.Async(func() (bool, error) { return true, nil })
+	return true, nil
 }
 
 func effortTestOrch(t *testing.T) (*Orchestrator, *effortGateway) {

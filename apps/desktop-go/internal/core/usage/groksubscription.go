@@ -9,11 +9,11 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/desktop/reminders"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/nodefs"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/nodeproc"
 )
@@ -100,14 +100,15 @@ type GrokBillingDeps struct {
 // GrokBillingFetcher = class GrokBillingFetcher。
 type GrokBillingFetcher struct {
 	d           GrokBillingDeps
+	mu          sync.Mutex
 	unsupported bool
 }
 
 func NewGrokBillingFetcher(d GrokBillingDeps) *GrokBillingFetcher { return &GrokBillingFetcher{d: d} }
 
-// Fetch = async fetch()。须在 jsrt 线程内调用。
-func (g *GrokBillingFetcher) Fetch() *jsrt.Promise[FetchOutcome] {
-	return jsrt.Async(func() (FetchOutcome, error) { return g.fetch(), nil })
+// Fetch = fetch()。
+func (g *GrokBillingFetcher) Fetch() (FetchOutcome, error) {
+	return g.fetch()
 }
 
 type grokBillingResult struct {
@@ -117,13 +118,16 @@ type grokBillingResult struct {
 	timedOut bool
 }
 
-func (g *GrokBillingFetcher) fetch() (out FetchOutcome) {
-	if g.unsupported {
-		return FetchOutcome{Kind: "transient", Reason: "unsupported"}
+func (g *GrokBillingFetcher) fetch() (out FetchOutcome, retErr error) {
+	g.mu.Lock()
+	unsup := g.unsupported
+	g.mu.Unlock()
+	if unsup {
+		return FetchOutcome{Kind: "transient", Reason: "unsupported"}, nil
 	}
 	bin := resolveBinSafe(g.d.ResolveBin, DefaultGrokBin)
 	if bin == "" {
-		return FetchOutcome{Kind: "transient", Reason: "not-installed"}
+		return FetchOutcome{Kind: "transient", Reason: "not-installed"}, nil
 	}
 	root := g.d.TmpRoot
 	if root == "" {
@@ -131,7 +135,7 @@ func (g *GrokBillingFetcher) fetch() (out FetchOutcome) {
 	}
 	dir, err := NodeMkdtemp(filepath.Join(root, "nomi-grok-billing-"))
 	if err != nil {
-		panic(jsrt.JSThrow{Name: "Error", Message: nodefs.Message(err, "mkdtemp", filepath.Join(root, "nomi-grok-billing-XXXXXX"))})
+		return FetchOutcome{}, util.JSError{Name: "Error", Message: nodefs.Message(err, "mkdtemp", filepath.Join(root, "nomi-grok-billing-XXXXXX"))}
 	}
 	var env *util.Obj
 	switch {
@@ -149,7 +153,7 @@ func (g *GrokBillingFetcher) fetch() (out FetchOutcome) {
 	launch := ResolveCliLaunch(bin, GrokBillingArgs, env, platform, UnwrapCmdDeps{})
 	if launch == nil {
 		_ = nodefs.RmForce(dir)
-		return FetchOutcome{Kind: "transient", Reason: "spawn-failed"}
+		return FetchOutcome{Kind: "transient", Reason: "spawn-failed"}, nil
 	}
 	var child *nodeproc.Child
 	defer func() {
@@ -161,6 +165,7 @@ func (g *GrokBillingFetcher) fetch() (out FetchOutcome) {
 	defer func() {
 		if r := recover(); r != nil {
 			out = FetchOutcome{Kind: "transient", Reason: "spawn-failed"}
+			retErr = nil
 		}
 	}()
 	sp := g.d.SpawnFn
@@ -169,28 +174,119 @@ func (g *GrokBillingFetcher) fetch() (out FetchOutcome) {
 	}
 	childEnv := env.Clone()
 	childEnv.Set("NO_COLOR", "1")
+
+	resCh := make(chan grokBillingResult, 1)
+	var mu sync.Mutex
+	settled := false
+	bytesCount := 0
+	buf := ""
+	billingSent := false
+	var timer *time.Timer
+	finish := func(v grokBillingResult) {
+		mu.Lock()
+		if settled {
+			mu.Unlock()
+			return
+		}
+		settled = true
+		t := timer
+		timer = nil
+		mu.Unlock()
+		if t != nil {
+			t.Stop()
+		}
+		resCh <- v
+	}
+	send := func(ch *nodeproc.Child, m *util.Obj) {
+		if ch != nil && ch.Stdin != nil {
+			ch.Stdin.Write(util.Stringify(m) + "\n")
+		}
+	}
+	setupCalled := false
+	setup := func(ch *nodeproc.Child) {
+		ch.OnError(func(error) { finish(grokBillingResult{}) })
+		ch.OnClose(func(*int, string) { finish(grokBillingResult{}) })
+		ch.OnStdout(func(s string) {
+			mu.Lock()
+			if settled {
+				mu.Unlock()
+				return
+			}
+			bytesCount += len(s) // Buffer.byteLength
+			if bytesCount > StdoutLimit {
+				mu.Unlock()
+				finish(grokBillingResult{})
+				return
+			}
+			buf += s
+			var lines []string
+			for {
+				i := indexByteStr(buf, '\n')
+				if i < 0 {
+					break
+				}
+				lines = append(lines, buf[:i])
+				buf = buf[i+1:]
+			}
+			mu.Unlock()
+
+			for _, line := range lines {
+				v, err := util.ParseString(line)
+				if err != nil {
+					continue
+				}
+				m, _ := v.(*util.Obj) // message?.id 对数组 / 原始值都是 undefined
+				if m == nil {
+					continue
+				}
+				id, hasID := m.Get("id").(float64)
+				e := m.Get("error")
+				eObj := isJSObject(e)
+				if hasID && id == 1 && util.Truthy(e) && eObj != nil {
+					finish(grokBillingResult{errObj: eObj})
+					return
+				}
+				if hasID && id == 1 && util.Truthy(m.Get("result")) {
+					mu.Lock()
+					shouldSend := !billingSent && !settled
+					if shouldSend {
+						billingSent = true
+					}
+					mu.Unlock()
+					if shouldSend {
+						send(ch, util.NewObj("jsonrpc", "2.0", "method", "initialized", "params", util.NewObj()))
+						send(ch, util.NewObj("jsonrpc", "2.0", "id", float64(2), "method", "_x.ai/billing", "params", util.NewObj()))
+					}
+				} else if hasID && id == 2 {
+					if util.Truthy(e) && eObj != nil {
+						finish(grokBillingResult{errObj: eObj})
+					} else {
+						finish(grokBillingResult{raw: m.Get("result"), hasRaw: true})
+					}
+					return
+				}
+			}
+		})
+	}
 	func() {
 		defer func() {
 			if r := recover(); r != nil {
 				child = nil
 			}
 		}()
-		child = sp(launch.File, launch.Args, nodeproc.Options{Cwd: dir, Env: EnvSlice(childEnv), IgnoreStderr: true, Verbatim: launch.Via == ViaCmdShim})
-	}()
-	// 让出期间 jsrt 可能先跑 spawn 失败的 'error' 宏任务（error 应在挂监听之后才到）：
-	// 先记下，挂好监听后补发，结果确定。
-	earlyErr, hooked := false, false
-	if child != nil {
-		child.OnError(func(error) {
-			if !hooked {
-				earlyErr = true
-			}
+		child = sp(launch.File, launch.Args, nodeproc.Options{
+			Cwd: dir, Env: EnvSlice(childEnv), IgnoreStderr: true, Verbatim: launch.Via == ViaCmdShim, RawCallbacks: true,
+			Setup: func(ch *nodeproc.Child) {
+				setupCalled = true
+				setup(ch)
+			},
 		})
-	}
-	// child = await new Promise(...)：即使同步 resolve，await 也让出一次
-	jsrt.Await(jsrt.Resolved(struct{}{}))
+	}()
 	if child == nil {
-		return FetchOutcome{Kind: "transient", Reason: "spawn-failed"}
+		return FetchOutcome{Kind: "transient", Reason: "spawn-failed"}, nil
+	}
+	if !setupCalled {
+		setup(child)
 	}
 	var now float64
 	if g.d.Now != nil {
@@ -198,102 +294,40 @@ func (g *GrokBillingFetcher) fetch() (out FetchOutcome) {
 	} else {
 		now = nowMs()
 	}
-	p := jsrt.NewPromise[grokBillingResult]()
-	settled := false
-	bytes := 0
-	buf := ""
-	var timer *jsrt.Timer
-	finish := func(v grokBillingResult) {
-		if settled {
-			return
-		}
-		settled = true
-		jsrt.ClearTimeout(timer)
-		p.Resolve(v)
-	}
 	to := g.d.TimeoutMs
 	if to == 0 {
 		to = GrokBillingTimeoutMs
 	}
-	timer = jsrt.SetTimeout(time.Duration(to)*time.Millisecond, func() { finish(grokBillingResult{timedOut: true}) })
-	child.OnError(func(error) { finish(grokBillingResult{}) })
-	child.OnClose(func(*int, string) { finish(grokBillingResult{}) })
-	hooked = true
-	if earlyErr {
-		finish(grokBillingResult{})
+	t := time.AfterFunc(time.Duration(to)*time.Millisecond, func() { finish(grokBillingResult{timedOut: true}) })
+	mu.Lock()
+	if settled {
+		mu.Unlock()
+		t.Stop()
+	} else {
+		timer = t
+		mu.Unlock()
 	}
-	billingSent := false
-	send := func(m *util.Obj) {
-		if child.Stdin != nil {
-			child.Stdin.Write(util.Stringify(m) + "\n")
-		}
-	}
-	child.OnStdout(func(s string) {
-		bytes += len(s) // Buffer.byteLength
-		if bytes > StdoutLimit {
-			finish(grokBillingResult{})
-			return
-		}
-		buf += s
-		for {
-			i := indexByteStr(buf, '\n')
-			if i < 0 {
-				break
-			}
-			line := buf[:i]
-			buf = buf[i+1:]
-			v, err := util.ParseString(line)
-			if err != nil {
-				continue
-			}
-			m, _ := v.(*util.Obj) // message?.id 对数组 / 原始值都是 undefined
-			if m == nil {
-				continue
-			}
-			id, _ := m.Get("id").(float64)
-			hasID := false
-			if _, ok := m.Get("id").(float64); ok {
-				hasID = true
-			}
-			e := m.Get("error")
-			eObj := isJSObject(e)
-			if hasID && id == 1 && util.Truthy(e) && eObj != nil {
-				finish(grokBillingResult{errObj: eObj})
-				return
-			}
-			if hasID && id == 1 && util.Truthy(m.Get("result")) && !billingSent {
-				billingSent = true
-				send(util.NewObj("jsonrpc", "2.0", "method", "initialized", "params", util.NewObj()))
-				send(util.NewObj("jsonrpc", "2.0", "id", float64(2), "method", "_x.ai/billing", "params", util.NewObj()))
-			} else if hasID && id == 2 {
-				if util.Truthy(e) && eObj != nil {
-					finish(grokBillingResult{errObj: eObj})
-				} else {
-					finish(grokBillingResult{raw: m.Get("result"), hasRaw: true})
-				}
-				return
-			}
-		}
-	})
-	send(util.NewObj("jsonrpc", "2.0", "id", float64(1), "method", "initialize", "params",
+	send(child, util.NewObj("jsonrpc", "2.0", "id", float64(1), "method", "initialize", "params",
 		util.NewObj("protocolVersion", float64(1),
 			"clientInfo", util.NewObj("name", "nomi_usage", "title", "Nomi", "version", "1.0.0"),
 			"clientCapabilities", util.NewObj())))
-	result, _ := jsrt.Await(p)
+	result := <-resCh
 	if result.timedOut {
-		return FetchOutcome{Kind: "transient", Reason: "timeout"}
+		return FetchOutcome{Kind: "transient", Reason: "timeout"}, nil
 	}
 	if result.errObj != nil {
 		if c, ok := result.errObj.Get("code").(float64); ok && c == -32601 {
+			g.mu.Lock()
 			g.unsupported = true
-			return FetchOutcome{Kind: "transient", Reason: "unsupported"}
+			g.mu.Unlock()
+			return FetchOutcome{Kind: "transient", Reason: "unsupported"}, nil
 		}
-		return FetchOutcome{Kind: "transient", Reason: "network"}
+		return FetchOutcome{Kind: "transient", Reason: "network"}, nil
 	}
 	if reading := ParseGrokBilling(result.raw, now); reading != nil {
-		return FetchOutcome{Kind: "ok", Reading: reading}
+		return FetchOutcome{Kind: "ok", Reading: reading}, nil
 	}
-	return FetchOutcome{Kind: "transient", Reason: "no-limits"}
+	return FetchOutcome{Kind: "transient", Reason: "no-limits"}, nil
 }
 
 // isJSObject：typeof v === 'object' 且非 null（数组也算；数组没有 .code，结果同普通对象）。

@@ -24,9 +24,9 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/quality"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/terminal"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/usage"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/hostports"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/nodeproc"
 )
 
@@ -96,24 +96,32 @@ func wireHarness(router *contract.Router, userData, home string, hp hostPorts, g
 	})
 	// AccountService
 	var acc *accounts.AccountService
-	jsrt.Run(func() {
+	{
 		a, err := accounts.NewAccountService(accounts.ServiceDeps{
 			Root: filepath.Join(userData, "cli-accounts"), Logger: deps.StdLogger{Prefix: "[cli-accounts]"},
 			Events: hostEvents{router},
 			OnDefaultChanged: func(kind string) {
-				o.RecycleDefaultAccount(kind)
-				usageForgetAccountQuota(kind)
+				jsrt.Run(func() {
+					if o != nil {
+						o.RecycleDefaultAccount(kind)
+					}
+					usageForgetAccountQuota(kind)
+				})
 			},
 			InUse: func(kind, id string) any {
 				n := 0.0
-				for _, a := range o.OfficialAccountTabs(kind) {
+				var tabs []any
+				if o != nil {
+					tabs = jsrt.Call(func() []any { return o.OfficialAccountTabs(kind) })
+				}
+				for _, a := range tabs {
 					var ap *string
 					if s, ok := a.(string); ok {
 						ap = &s
 					}
 					r, err := acc.Resolve(kind, ap)
 					if err != nil {
-						panic(jsrt.JSThrow{Name: "Error", Message: err.Error()})
+						panic(util.JSError{Name: "Error", Message: err.Error()})
 					}
 					if r == id {
 						n++
@@ -136,12 +144,12 @@ func wireHarness(router *contract.Router, userData, home string, hp hostPorts, g
 		})
 		if err != nil {
 			log.Printf("[desktop-go] AccountService: %v", err)
-			return
+		} else {
+			acc = a
+			accountsRef.Store(a) // usage_wiring.go：grokAccountKey / officialAccount
+			harnessAccounts = a  // coding_wiring.go：history 的 accountLabel / sessionAccount
 		}
-		acc = a
-		accountsRef.Store(a) // usage_wiring.go：grokAccountKey / officialAccount
-		harnessAccounts = a  // coding_wiring.go：history 的 accountLabel / sessionAccount
-	})
+	}
 	var accPort ports.HarnessOfficialAccounts
 	// AccountLogin（emit = loginBroadcaster → cliAccount.login）
 	var login *accounts.AccountLogin
@@ -224,11 +232,11 @@ func wireHarness(router *contract.Router, userData, home string, hp hostPorts, g
 		if offGw != nil {
 			offGw()
 		}
+		// lifecycle 'cli-account-login'：退出时结束还在进行的登录
+		if login != nil {
+			login.Dispose()
+		}
 		jsrt.Run(func() {
-			// lifecycle 'cli-account-login'：退出时结束还在进行的登录
-			if login != nil {
-				login.Dispose()
-			}
 			o.Dispose()
 		})
 	}

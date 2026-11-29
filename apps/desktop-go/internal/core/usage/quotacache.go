@@ -6,11 +6,12 @@ package usage
 //   - 降级：只有「暂时性失败」才保留旧值并标 stale；「认证失效类」清掉旧值；
 //   - 节流：同一个来源两次真实拉取至少间隔 TTL（60 秒），期间直接返回 throttled；同时只会有一个进行中的拉取。
 //
-// 所有方法都在 jsrt 锁内调用（= 主线程）。
+// 所有方法均线程安全；回调（onChange / load）均在锁外调用。
 
 import (
+	"sync"
+
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 const QuotaTTLMs = 60_000
@@ -68,13 +69,19 @@ func (s QuotaSnapshot) ToObj() *util.Obj {
 
 func (s QuotaSnapshot) MarshalJSON() ([]byte, error) { return []byte(util.Stringify(s.ToObj())), nil }
 
+type quotaInflight struct {
+	done chan struct{}
+	res  RefreshResult
+}
+
 // IdentityQuotaCache = class IdentityQuotaCache。
 type IdentityQuotaCache struct {
+	mu            sync.Mutex
 	identity      *string
 	value         *QuotaReading
 	stale         bool
 	lastAttemptAt float64
-	inflight      *jsrt.Promise[RefreshResult]
+	inflight      *quotaInflight
 	// 代际：clear / 换号 / 认证失效都会 +1。拉取开始时捕获，返回时对不上就丢弃
 	gen         int
 	inflightGen int
@@ -95,18 +102,24 @@ func NewIdentityQuotaCache(now func() float64, ttlMs float64) *IdentityQuotaCach
 	return &IdentityQuotaCache{now: now, ttlMs: ttlMs}
 }
 
-func (c *IdentityQuotaCache) SetOnChange(fn func()) { c.onChange = fn }
+func (c *IdentityQuotaCache) SetOnChange(fn func()) {
+	c.mu.Lock()
+	c.onChange = fn
+	c.mu.Unlock()
+}
 
-func (c *IdentityQuotaCache) changed() {
-	if c.onChange == nil {
+func callOnChange(fn func()) {
+	if fn == nil {
 		return
 	}
 	defer func() { _ = recover() }() // 落盘失败不影响内存里的值
-	c.onChange()
+	fn()
 }
 
 // Snapshot：落盘用（不含 stale 标记）；nil = null。
 func (c *IdentityQuotaCache) Snapshot() *QuotaSnapshot {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.value == nil {
 		return nil
 	}
@@ -125,6 +138,8 @@ func truthyStr(p *string) bool { return p != nil && *p != "" }
 
 // Restore：启动时恢复上一次的值；身份已知且不同（换了号）就不恢复。
 func (c *IdentityQuotaCache) Restore(identity *string, value *QuotaReading) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if truthyStr(c.identity) && truthyStr(identity) && *c.identity != *identity {
 		return false
 	}
@@ -138,6 +153,8 @@ func (c *IdentityQuotaCache) Restore(identity *string, value *QuotaReading) bool
 
 // Get = { ...value, ...(stale ? { stale: true } : {}) }。
 func (c *IdentityQuotaCache) Get() *QuotaReading {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.value == nil {
 		return nil
 	}
@@ -148,11 +165,20 @@ func (c *IdentityQuotaCache) Get() *QuotaReading {
 	return r
 }
 
-func (c *IdentityQuotaCache) IsStale() bool { return c.value != nil && c.stale }
+func (c *IdentityQuotaCache) IsStale() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.value != nil && c.stale
+}
 
-func (c *IdentityQuotaCache) CurrentIdentity() *string { return c.identity }
+func (c *IdentityQuotaCache) CurrentIdentity() *string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return cloneStr(c.identity)
+}
 
 func (c *IdentityQuotaCache) Clear() {
+	c.mu.Lock()
 	c.gen++
 	had := c.value != nil || truthyStr(c.identity)
 	c.value = nil
@@ -160,15 +186,16 @@ func (c *IdentityQuotaCache) Clear() {
 	c.identity = nil
 	// 用户清空之后立即刷新：不能被清空前那次拉取的 60 秒节流挡住（#45）
 	c.lastAttemptAt = 0
+	fn := c.onChange
+	c.mu.Unlock()
 	if had {
-		c.changed()
+		callOnChange(fn)
 	}
 }
 
-// ObserveIdentity：已知身份变化时换号清旧值。
-func (c *IdentityQuotaCache) ObserveIdentity(fp *string) bool {
+func (c *IdentityQuotaCache) observeIdentityLocked(fp *string) (switched, changed bool) {
 	if !truthyStr(fp) {
-		return false
+		return false, false
 	}
 	if truthyStr(c.identity) && *c.identity != *fp {
 		c.gen++
@@ -176,19 +203,26 @@ func (c *IdentityQuotaCache) ObserveIdentity(fp *string) bool {
 		c.stale = false
 		c.identity = cloneStr(fp)
 		c.lastAttemptAt = 0 // 新账号不受旧账号的节流限制
-		c.changed()
-		return true
+		return true, true
 	}
 	was := c.identity
 	c.identity = cloneStr(fp)
-	if was == nil || *was != *fp {
-		c.changed()
-	}
-	return false
+	return false, was == nil || *was != *fp
 }
 
-// RetryInMs：距离下一次允许真实拉取还有多久（ms，0 = 现在就可以）。
-func (c *IdentityQuotaCache) RetryInMs() float64 {
+// ObserveIdentity：已知身份变化时换号清旧值。
+func (c *IdentityQuotaCache) ObserveIdentity(fp *string) bool {
+	c.mu.Lock()
+	switched, changed := c.observeIdentityLocked(fp)
+	fn := c.onChange
+	c.mu.Unlock()
+	if changed {
+		callOnChange(fn)
+	}
+	return switched
+}
+
+func (c *IdentityQuotaCache) retryInMsLocked() float64 {
 	d := c.lastAttemptAt + c.ttlMs - c.now()
 	if d > 0 {
 		return d
@@ -196,79 +230,92 @@ func (c *IdentityQuotaCache) RetryInMs() float64 {
 	return 0
 }
 
-// Refresh：load 里 panic / 返回的 promise 拒绝 = transient spawn-failed。
-func (c *IdentityQuotaCache) Refresh(fp *string, load func() *jsrt.Promise[FetchOutcome]) *jsrt.Promise[RefreshResult] {
+// RetryInMs：距离下一次允许真实拉取还有多久（ms，0 = 现在就可以）。
+func (c *IdentityQuotaCache) RetryInMs() float64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.retryInMsLocked()
+}
+
+// Refresh：load 里 panic / 返回 error = transient spawn-failed。
+func (c *IdentityQuotaCache) Refresh(fp *string, load func() (FetchOutcome, error)) (RefreshResult, error) {
 	c.ObserveIdentity(fp)
+	c.mu.Lock()
 	// 只复用同一代际的进行中拉取
 	if c.inflight != nil && c.inflightGen == c.gen {
-		return c.inflight
+		inf := c.inflight
+		c.mu.Unlock()
+		<-inf.done
+		return inf.res, nil
 	}
-	if c.RetryInMs() > 0 {
-		return jsrt.Resolved(RefreshResult{State: "throttled"})
+	if c.retryInMsLocked() > 0 {
+		c.mu.Unlock()
+		return RefreshResult{State: "throttled"}, nil
 	}
 	c.lastAttemptAt = c.now()
 	gen := c.gen
-	var p *jsrt.Promise[RefreshResult]
-	p = jsrt.Async(func() (RefreshResult, error) {
-		// p.finally(() => { if (this.inflight === p) this.inflight = null; })
-		defer func() {
-			if c.inflight == p {
-				c.inflight = nil
-			}
-		}()
-		out, err := callLoad(load)
-		if err != nil {
-			out = FetchOutcome{Kind: "transient", Reason: "spawn-failed"}
+	inf := &quotaInflight{done: make(chan struct{})}
+	c.inflight = inf
+	c.inflightGen = gen
+	c.mu.Unlock()
+
+	var res RefreshResult
+	var needChange bool
+	var onCh func()
+	defer func() {
+		if needChange {
+			callOnChange(onCh)
 		}
-		// 开始之后被清空 / 换号过：一律不再回写
-		if gen != c.gen {
-			return RefreshResult{State: "superseded"}, nil
-		}
+		close(inf.done)
+	}()
+
+	out, err := callLoad(load)
+	if err != nil {
+		out = FetchOutcome{Kind: "transient", Reason: "spawn-failed"}
+	}
+
+	c.mu.Lock()
+	if c.inflight == inf {
+		c.inflight = nil
+	}
+	// 开始之后被清空 / 换号过：一律不再回写
+	if gen != c.gen {
+		res = RefreshResult{State: "superseded"}
+	} else {
 		switch out.Kind {
 		case "ok":
-			c.ObserveIdentity(out.Identity)
+			_, _ = c.observeIdentityLocked(out.Identity)
 			c.value = out.Reading
 			c.stale = false
-			c.changed()
-			return RefreshResult{State: "ok"}, nil
+			needChange = true
+			onCh = c.onChange
+			res = RefreshResult{State: "ok"}
 		case "transient":
 			if c.value != nil {
 				c.stale = true
 			}
-			return RefreshResult{State: "transient", Reason: out.Reason, Stale: c.value != nil}, nil
+			res = RefreshResult{State: "transient", Reason: out.Reason, Stale: c.value != nil}
+		default:
+			c.gen++
+			c.value = nil
+			c.stale = false
+			c.identity = nil
+			needChange = true
+			onCh = c.onChange
+			res = RefreshResult{State: "auth", Reason: out.Reason}
 		}
-		c.gen++
-		c.value = nil
-		c.stale = false
-		c.identity = nil
-		c.changed()
-		return RefreshResult{State: "auth", Reason: out.Reason}, nil
-	})
-	c.inflight = p
-	c.inflightGen = gen
-	if p.Settled() {
-		// load 同步抛错时 async 函数同步跑完：finally 回调仍在微任务里才清 inflight（同 JS）
-		jsrt.QueueMicrotask(func() {
-			if c.inflight == p {
-				c.inflight = nil
-			}
-		})
 	}
-	return p
+	inf.res = res
+	c.mu.Unlock()
+	return res, nil
 }
 
-func callLoad(load func() *jsrt.Promise[FetchOutcome]) (out FetchOutcome, err error) {
-	var pr *jsrt.Promise[FetchOutcome]
-	func() {
-		defer func() {
-			if r := recover(); r != nil {
-				err = jsrt.JSThrow{Message: "load threw"}
-			}
-		}()
-		pr = load()
+func callLoad(load func() (FetchOutcome, error)) (out FetchOutcome, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			out = FetchOutcome{}
+			err = util.JSError{Message: "load threw"}
+		}
 	}()
-	if err != nil {
-		return
-	}
-	return jsrt.Await(pr)
+	return load()
 }

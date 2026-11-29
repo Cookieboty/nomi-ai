@@ -26,7 +26,6 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/projects"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/usage"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 type McpServerSpec struct {
@@ -225,11 +224,7 @@ func defaultManagedSource(cliID string, deps Deps) string {
 		return "local"
 	}
 	if builtin.WithAccounts(cliID) && deps.Accounts != nil {
-		hasOfficial := false
-		jsrt.Run(func() {
-			hasOfficial = deps.Accounts.HasSignedInAccount(cliID)
-		})
-		if hasOfficial {
+		if deps.Accounts.HasSignedInAccount(cliID) {
 			return "official"
 		}
 	}
@@ -275,15 +270,11 @@ func applyManagedSource(cliID, convID, defaultDir string, pref mainchat.RuntimeC
 			idCopy := pref.AccountID
 			accPtr = &idCopy
 		}
-		var resolvedID string
+		resolvedID, callErr := deps.Accounts.Resolve(cliID, accPtr)
 		var launch accounts.OfficialLaunch
-		var callErr error
-		jsrt.Run(func() {
-			resolvedID, callErr = deps.Accounts.Resolve(cliID, accPtr)
-			if callErr == nil {
-				launch, callErr = deps.Accounts.OfficialLaunch(cliID, accPtr)
-			}
-		})
+		if callErr == nil {
+			launch, callErr = deps.Accounts.OfficialLaunch(cliID, accPtr)
+		}
 		if callErr != nil {
 			return resolvedSourceConfig{}, callErr
 		}

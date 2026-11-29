@@ -5,15 +5,13 @@ import (
 	"errors"
 	"os/exec"
 	"time"
-
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
-// KeychainAdapter: system keychain access (get / set always reject).
+// KeychainAdapter: system keychain access (get / set always return errors).
 type KeychainAdapter interface {
-	Get(service, account string) *jsrt.Promise[*string]
-	Set(service, account, value string) *jsrt.Promise[struct{}]
-	Remove(service, account string) *jsrt.Promise[struct{}]
+	Get(service, account string) (*string, error)
+	Set(service, account, value string) error
+	Remove(service, account string) error
 }
 
 func deadOp(op string) error {
@@ -25,21 +23,17 @@ type macKeychainT struct{}
 // MacKeychain = macKeychain.
 var MacKeychain KeychainAdapter = macKeychainT{}
 
-func (macKeychainT) Get(string, string) *jsrt.Promise[*string] {
-	return jsrt.Rejected[*string](deadOp("get"))
+func (macKeychainT) Get(string, string) (*string, error) {
+	return nil, deadOp("get")
 }
 
-func (macKeychainT) Set(string, string, string) *jsrt.Promise[struct{}] {
-	return jsrt.Rejected[struct{}](deadOp("set"))
+func (macKeychainT) Set(string, string, string) error {
+	return deadOp("set")
 }
 
-func (macKeychainT) Remove(service, account string) *jsrt.Promise[struct{}] {
-	p := jsrt.NewPromise[struct{}]()
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		_ = exec.CommandContext(ctx, "/usr/bin/security", "delete-generic-password", "-s", service, "-a", account).Run()
-		p.Resolve(struct{}{})
-	}()
-	return p
+func (macKeychainT) Remove(service, account string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = exec.CommandContext(ctx, "/usr/bin/security", "delete-generic-password", "-s", service, "-a", account).Run()
+	return nil
 }

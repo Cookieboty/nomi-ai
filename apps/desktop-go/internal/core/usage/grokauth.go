@@ -2,15 +2,15 @@ package usage
 
 import (
 	"crypto/rand"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/nodefs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/nodefs"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/nodeproc"
 )
 
@@ -127,7 +127,7 @@ func grokStrTrim(v any) string {
 	return ""
 }
 
-// ReadGrokAuthStatus = readGrokAuthStatus（"" , false = null）。须在 jsrt 线程内 Await。
+// ReadGrokAuthStatus = readGrokAuthStatus（"" , false = null）。
 func ReadGrokAuthStatus(d GrokAuthReaderDeps) (string, bool) {
 	probe := readGrokProbe(d, false)
 	if !probe.OK {
@@ -159,7 +159,7 @@ func readGrokProbe(d GrokAuthReaderDeps, withIdentity bool) GrokAccountProbe {
 	}
 	dir, err := NodeMkdtemp(filepath.Join(root, "nomi-grok-auth-"))
 	if err != nil {
-		panic(err) // mkdtempSync 抛错 = async 函数 reject
+		panic(err)
 	}
 	envFn := d.Env
 	if envFn == nil {
@@ -181,11 +181,208 @@ func readGrokProbe(d GrokAuthReaderDeps, withIdentity bool) GrokAccountProbe {
 	}
 	childEnv := env.Clone()
 	childEnv.Set("NO_COLOR", "1")
+
+	resCh := make(chan *GrokAccountProbe, 1)
+	var mu sync.Mutex
+	settled := false
+	bytesCount := 0
+	buf := ""
+	gotInit := false
+	initStr := ""
+	gotInfo := false
+	gotBilling := false
+	var authInfo, billing *util.Obj
+	var timer, billingTimer *time.Timer
 	var child *nodeproc.Child
+
+	finish := func(v *GrokAccountProbe) {
+		mu.Lock()
+		if settled {
+			mu.Unlock()
+			return
+		}
+		settled = true
+		t1, t2 := timer, billingTimer
+		timer, billingTimer = nil, nil
+		mu.Unlock()
+		if t1 != nil {
+			t1.Stop()
+		}
+		if t2 != nil {
+			t2.Stop()
+		}
+		resCh <- v
+	}
+	finishPartialOrNil := func() {
+		mu.Lock()
+		if settled {
+			mu.Unlock()
+			return
+		}
+		settled = true
+		t1, t2 := timer, billingTimer
+		timer, billingTimer = nil, nil
+		var res *GrokAccountProbe
+		if gotInit && initStr != "" {
+			res = &GrokAccountProbe{Init: initStr, AuthInfo: authInfo, Billing: billing, OK: true}
+		}
+		mu.Unlock()
+		if t1 != nil {
+			t1.Stop()
+		}
+		if t2 != nil {
+			t2.Stop()
+		}
+		resCh <- res
+	}
+	send := func(ch *nodeproc.Child, m *util.Obj) bool {
+		if ch == nil || ch.Stdin == nil {
+			return false
+		}
+		return ch.Stdin.Write(util.Stringify(m) + "\n")
+	}
+	setupCalled := false
+	setup := func(ch *nodeproc.Child) {
+		ch.OnError(func(error) { finishPartialOrNil() })
+		ch.OnClose(func(*int, string) { finishPartialOrNil() })
+		ch.OnStdout(func(s string) {
+			mu.Lock()
+			if settled {
+				mu.Unlock()
+				return
+			}
+			bytesCount += len(s)
+			if bytesCount > StdoutLimit {
+				mu.Unlock()
+				finishPartialOrNil()
+				return
+			}
+			buf += s
+			var lines []string
+			for {
+				i := strings.IndexByte(buf, '\n')
+				if i < 0 {
+					break
+				}
+				lines = append(lines, buf[:i])
+				buf = buf[i+1:]
+			}
+			mu.Unlock()
+
+			for _, line := range lines {
+				parsed, err := util.ParseString(line)
+				if err != nil {
+					continue
+				}
+				o, ok := parsed.(*util.Obj)
+				if !ok || o == nil {
+					continue
+				}
+				id, hasID := o.Get("id").(float64)
+				if !hasID {
+					continue
+				}
+				switch id {
+				case 1:
+					mu.Lock()
+					if settled || gotInit {
+						mu.Unlock()
+						continue
+					}
+					if !util.Truthy(o.Get("result")) {
+						mu.Unlock()
+						finish(nil)
+						return
+					}
+					gotInit = true
+					initStr = util.Stringify(o.Get("result"))
+					curInit := initStr
+					mu.Unlock()
+					if !withIdentity || ParseGrokAuthStatus(curInit) != AuthSubscription {
+						finish(&GrokAccountProbe{Init: curInit, OK: true})
+						return
+					}
+					send(ch, util.NewObj("jsonrpc", "2.0", "id", float64(2), "method", "_x.ai/auth/info", "params", util.NewObj()))
+					send(ch, util.NewObj("jsonrpc", "2.0", "id", float64(3), "method", "_x.ai/billing", "params", util.NewObj()))
+				case 2:
+					var ai *util.Obj
+					if r, ok := o.Get("result").(*util.Obj); ok && r != nil {
+						ai = r
+					}
+					mu.Lock()
+					if settled || gotInfo {
+						mu.Unlock()
+						continue
+					}
+					gotInfo = true
+					if ai != nil {
+						authInfo = ai
+					}
+					hasTier := grokStrTrim(authInfo.Get("subscriptionTier")) != "" || grokStrTrim(authInfo.Get("subscription_tier")) != ""
+					doneNow := hasTier || gotBilling
+					var snap *GrokAccountProbe
+					if doneNow {
+						snap = &GrokAccountProbe{Init: initStr, AuthInfo: authInfo, Billing: billing, OK: true}
+					}
+					mu.Unlock()
+					if doneNow {
+						finish(snap)
+						return
+					}
+					bt := time.AfterFunc(1200*time.Millisecond, func() {
+						mu.Lock()
+						if settled {
+							mu.Unlock()
+							return
+						}
+						res := &GrokAccountProbe{Init: initStr, AuthInfo: authInfo, Billing: billing, OK: true}
+						mu.Unlock()
+						finish(res)
+					})
+					mu.Lock()
+					if settled {
+						mu.Unlock()
+						bt.Stop()
+					} else {
+						billingTimer = bt
+						mu.Unlock()
+					}
+				case 3:
+					var bl *util.Obj
+					if r, ok := o.Get("result").(*util.Obj); ok && r != nil {
+						bl = r
+					}
+					mu.Lock()
+					if settled || gotBilling {
+						mu.Unlock()
+						continue
+					}
+					gotBilling = true
+					if bl != nil {
+						billing = bl
+					}
+					doneNow := gotInfo
+					var snap *GrokAccountProbe
+					if doneNow {
+						snap = &GrokAccountProbe{Init: initStr, AuthInfo: authInfo, Billing: billing, OK: true}
+					}
+					mu.Unlock()
+					if doneNow {
+						finish(snap)
+						return
+					}
+				}
+			}
+		})
+	}
 	func() {
 		defer func() { _ = recover() }()
 		child = spawn(launch.File, launch.Args, nodeproc.Options{
-			Cwd: dir, Env: EnvSlice(childEnv), IgnoreStderr: true, Verbatim: launch.Via == ViaCmdShim,
+			Cwd: dir, Env: EnvSlice(childEnv), IgnoreStderr: true, Verbatim: launch.Via == ViaCmdShim, RawCallbacks: true,
+			Setup: func(ch *nodeproc.Child) {
+				setupCalled = true
+				setup(ch)
+			},
 		})
 	}()
 	if child == nil {
@@ -196,127 +393,30 @@ func readGrokProbe(d GrokAuthReaderDeps, withIdentity bool) GrokAccountProbe {
 		KillTree(child, 200)
 		_ = nodefs.RmForce(dir)
 	}()
-	p := jsrt.NewPromise[*GrokAccountProbe]()
-	settled := false
-	bytes := 0
-	buf := ""
-	gotInit := false
-	initStr := ""
-	gotInfo := false
-	gotBilling := false
-	var authInfo, billing *util.Obj
-	var timer, billingTimer *jsrt.Timer
-	finish := func(v *GrokAccountProbe) {
-		if settled {
-			return
-		}
-		settled = true
-		jsrt.ClearTimeout(timer)
-		jsrt.ClearTimeout(billingTimer)
-		p.Resolve(v)
-	}
-	finishPartialOrNil := func() {
-		if gotInit && initStr != "" {
-			finish(&GrokAccountProbe{Init: initStr, AuthInfo: authInfo, Billing: billing, OK: true})
-			return
-		}
-		finish(nil)
+	if !setupCalled {
+		setup(child)
 	}
 	to := d.TimeoutMs
 	if to == 0 {
 		to = GrokAuthTimeoutMs
 	}
-	timer = jsrt.SetTimeout(time.Duration(to)*time.Millisecond, finishPartialOrNil)
-	child.OnError(func(error) { finishPartialOrNil() })
-	child.OnClose(func(*int, string) { finishPartialOrNil() })
-	send := func(m *util.Obj) bool {
-		if child.Stdin == nil {
-			return false
-		}
-		return child.Stdin.Write(util.Stringify(m) + "\n")
+	t := time.AfterFunc(time.Duration(to)*time.Millisecond, finishPartialOrNil)
+	mu.Lock()
+	if settled {
+		mu.Unlock()
+		t.Stop()
+	} else {
+		timer = t
+		mu.Unlock()
 	}
-	child.OnStdout(func(s string) {
-		bytes += len(s)
-		if bytes > StdoutLimit {
-			finishPartialOrNil()
-			return
-		}
-		buf += s
-		for {
-			i := strings.IndexByte(buf, '\n')
-			if i < 0 {
-				break
-			}
-			line := buf[:i]
-			buf = buf[i+1:]
-			parsed, err := util.ParseString(line)
-			if err != nil {
-				continue
-			}
-			o, ok := parsed.(*util.Obj)
-			if !ok || o == nil {
-				continue
-			}
-			id, hasID := o.Get("id").(float64)
-			if !hasID {
-				continue
-			}
-			switch id {
-			case 1:
-				if gotInit {
-					continue
-				}
-				if !util.Truthy(o.Get("result")) {
-					finish(nil)
-					return
-				}
-				gotInit = true
-				initStr = util.Stringify(o.Get("result"))
-				if !withIdentity || ParseGrokAuthStatus(initStr) != AuthSubscription {
-					finish(&GrokAccountProbe{Init: initStr, OK: true})
-					return
-				}
-				send(util.NewObj("jsonrpc", "2.0", "id", float64(2), "method", "_x.ai/auth/info", "params", util.NewObj()))
-				send(util.NewObj("jsonrpc", "2.0", "id", float64(3), "method", "_x.ai/billing", "params", util.NewObj()))
-			case 2:
-				if gotInfo {
-					continue
-				}
-				gotInfo = true
-				if r, ok := o.Get("result").(*util.Obj); ok && r != nil {
-					authInfo = r
-				}
-				hasTier := grokStrTrim(authInfo.Get("subscriptionTier")) != "" || grokStrTrim(authInfo.Get("subscription_tier")) != ""
-				if hasTier || gotBilling {
-					finish(&GrokAccountProbe{Init: initStr, AuthInfo: authInfo, Billing: billing, OK: true})
-					return
-				}
-				billingTimer = jsrt.SetTimeout(1200*time.Millisecond, func() {
-					finish(&GrokAccountProbe{Init: initStr, AuthInfo: authInfo, Billing: billing, OK: true})
-				})
-			case 3:
-				if gotBilling {
-					continue
-				}
-				gotBilling = true
-				if r, ok := o.Get("result").(*util.Obj); ok && r != nil {
-					billing = r
-				}
-				if gotInfo {
-					finish(&GrokAccountProbe{Init: initStr, AuthInfo: authInfo, Billing: billing, OK: true})
-					return
-				}
-			}
-		}
-	})
 	req := util.NewObj("jsonrpc", "2.0", "id", float64(1), "method", "initialize", "params",
 		util.NewObj("protocolVersion", float64(1),
 			"clientInfo", util.NewObj("name", "nomi_usage", "title", "Nomi", "version", "1.0.0"),
 			"clientCapabilities", util.NewObj()))
-	if !send(req) && child.Stdin == nil {
+	if !send(child, req) && child.Stdin == nil {
 		finish(nil)
 	}
-	r, _ := jsrt.Await(p)
+	r := <-resCh
 	if r == nil {
 		return GrokAccountProbe{}
 	}

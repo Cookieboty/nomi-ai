@@ -1,7 +1,7 @@
 package agents
 
-// fsscan.go：会话文件扫描（ScanCache）。在
-// GIL 外顺序执行（Service 把整轮扫描放到后台 goroutine），结果按深度优先目录项顺序拼接、
+// fsscan.go：会话文件扫描（ScanCache）。由 Tick 串行驱动
+// （Service 内部保证同一时刻仅一轮扫描），结果按深度优先目录项顺序拼接、
 // 再按 mtime 稳定倒序。
 
 import (

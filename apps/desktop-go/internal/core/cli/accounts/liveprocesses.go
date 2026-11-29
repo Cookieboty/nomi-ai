@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/usage"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // LiveCheck = LiveCheck（State busy / idle / unknown）。
@@ -23,7 +23,7 @@ type LiveCheck struct {
 	Pids  []float64
 }
 
-// LiveDeps = LiveDeps（OpenFiles 持 jsrt 锁调用；nil 结果 = null）。
+// LiveDeps = LiveDeps（nil 结果 = null）。
 // Procs：本机进程表（nil 函数 / nil 结果 = 读不到，按原来的判断）。用来去掉 Nomi 自己的子进程
 // （登录、额度读取、标签里的 CLI），以及会话文件残留、pid 已被别的程序复用的情况。
 type LiveDeps struct {
@@ -127,36 +127,30 @@ func jsnum(f float64) string { return jsStr(f) }
 var wsSplit = regexp.MustCompile(`\s+`)
 
 func lsofPids(dir string) ([]float64, error) {
-	p := jsrt.NewPromise[[]float64]()
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), lsofTimeoutMs*time.Millisecond)
-		defer cancel()
-		cmd := exec.CommandContext(ctx, "lsof", "-n", "-P", "-t", "+d", dir)
-		out, err := cmd.Output()
-		if len(out) > 64*1024 {
-			out = out[:64*1024]
+	ctx, cancel := context.WithTimeout(context.Background(), lsofTimeoutMs*time.Millisecond)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "lsof", "-n", "-P", "-t", "+d", dir)
+	out, err := cmd.Output()
+	if len(out) > 64*1024 {
+		out = out[:64*1024]
+	}
+	var pids []float64
+	for _, x := range wsSplit.Split(string(out), -1) {
+		if x == "" {
+			continue
 		}
-		var pids []float64
-		for _, x := range wsSplit.Split(string(out), -1) {
-			if x == "" {
-				continue
-			}
-			n, perr := strconv.ParseFloat(x, 64)
-			if perr == nil && n == math.Trunc(n) && n > 0 {
-				pids = append(pids, n)
-			}
+		n, perr := strconv.ParseFloat(x, 64)
+		if perr == nil && n == math.Trunc(n) && n > 0 {
+			pids = append(pids, n)
 		}
-		if pids == nil {
-			pids = []float64{}
-		}
-		if err != nil && (errors.Is(err, exec.ErrNotFound) || ctx.Err() != nil) {
-			p.Resolve(nil)
-			return
-		}
-		p.Resolve(pids)
-	}()
-	r, _ := jsrt.Await(p)
-	return r, nil
+	}
+	if pids == nil {
+		pids = []float64{}
+	}
+	if err != nil && (errors.Is(err, exec.ErrNotFound) || ctx.Err() != nil) {
+		return nil, nil
+	}
+	return pids, nil
 }
 
 var pidJSONRe = regexp.MustCompile(`^(\d+)\.json$`)
@@ -198,7 +192,7 @@ func claudeSessionPids(dir string, alive func(float64) bool) []float64 {
 
 func privateDir(_, dir string) string { return dir }
 
-// LiveProcesses = liveProcesses（持 jsrt 锁调用）。
+// LiveProcesses = liveProcesses。
 func LiveProcesses(kind, dir string, d LiveDeps) LiveCheck {
 	alive := d.Alive
 	if alive == nil {
@@ -229,10 +223,12 @@ func LiveProcesses(kind, dir string, d LiveDeps) LiveCheck {
 	func() {
 		defer func() {
 			if r := recover(); r != nil {
-				if _, ok := r.(jsrt.JSThrow); !ok {
+				switch r.(type) {
+				case util.JSError, *util.JSError:
+					open = nil
+				default:
 					panic(r)
 				}
-				open = nil
 			}
 		}()
 		o, err := of(target)

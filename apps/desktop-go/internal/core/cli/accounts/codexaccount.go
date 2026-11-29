@@ -7,13 +7,13 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/cli"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/usage"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/nodeproc"
 )
 
@@ -69,7 +69,7 @@ func MapCodexAccount(result any) *CodexAccountInfo {
 
 var cmdBatRe = regexp.MustCompile(`(?i)\.(cmd|bat)$`)
 
-// ReadCodexAccount = readCodexAccount（持 jsrt 锁调用；nil = null）。
+// ReadCodexAccount = readCodexAccount（nil = null）。
 func ReadCodexAccount(env *util.Obj, extraArgs []string, withAccountID bool, d CodexAccountDeps) (info *CodexAccountInfo) {
 	var bin string
 	if d.ResolveBin != nil {
@@ -123,19 +123,29 @@ func ReadCodexAccount(env *util.Obj, extraArgs []string, withAccountID bool, d C
 	if spawn == nil {
 		spawn = nodeproc.Spawn
 	}
-	child = spawn(file, args, nodeproc.Options{Cwd: cwd, Env: usage.EnvSlice(env), Verbatim: file != bin, IgnoreStderr: true})
 	timeout := d.TimeoutMs
 	if timeout == 0 {
 		timeout = codexAccountTimeoutMs
 	}
-	rpc := newMiniRpc(child, timeout)
+	var rpc *miniRpc
+	var attachOnce sync.Once
+	attach := func(c *nodeproc.Child) {
+		attachOnce.Do(func() {
+			rpc = newMiniRpc(c, timeout)
+		})
+	}
+	child = spawn(file, args, nodeproc.Options{
+		Cwd: cwd, Env: usage.EnvSlice(env), Verbatim: file != bin, IgnoreStderr: true, RawCallbacks: true,
+		Setup: attach,
+	})
+	attach(child)
 	defer rpc.close()
 	params := util.NewObj("clientInfo", util.NewObj("name", "nomi_accounts", "title", "Nomi", "version", "1.0.0"))
-	if _, err := jsrt.Await(rpc.request("initialize", params)); err != nil {
+	if _, err := rpc.request("initialize", params); err != nil {
 		return nil
 	}
 	rpc.notify("initialized")
-	res, err := jsrt.Await(rpc.request("account/read", util.NewObj()))
+	res, err := rpc.request("account/read", util.NewObj())
 	if err != nil {
 		return nil
 	}
@@ -144,7 +154,7 @@ func ReadCodexAccount(env *util.Obj, extraArgs []string, withAccountID bool, d C
 		return nil
 	}
 	if withAccountID && info.LoggedIn && !info.APIKey {
-		limits, err := jsrt.Await(rpc.request("account/rateLimits/read", undef))
+		limits, err := rpc.request("account/rateLimits/read", undef)
 		if err != nil {
 			limits = nil
 		}
@@ -155,10 +165,16 @@ func ReadCodexAccount(env *util.Obj, extraArgs []string, withAccountID bool, d C
 	return info
 }
 
-type rpcWaiter struct{ p *jsrt.Promise[any] }
+type rpcResp struct {
+	val any
+	err error
+}
+
+type rpcWaiter struct{ ch chan rpcResp }
 
 // miniRpc = MiniRpc（按行 JSON-RPC，只认带 id 的响应）。
 type miniRpc struct {
+	mu      sync.Mutex
 	child   *nodeproc.Child
 	seq     int
 	buf     string
@@ -166,41 +182,40 @@ type miniRpc struct {
 	dead    error
 	pending map[int]rpcWaiter
 	order   []int
-	timer   *jsrt.Timer
+	timer   *time.Timer
 	carry   []byte
 }
 
 func newMiniRpc(child *nodeproc.Child, timeoutMs int) *miniRpc {
 	r := &miniRpc{child: child, pending: map[int]rpcWaiter{}}
-	r.timer = jsrt.SetTimeout(time.Duration(timeoutMs)*time.Millisecond, func() { r.fail(errors.New("timeout")) })
-	once := map[string]bool{}
-	child.OnError(func(error) {
-		if !once["error"] {
-			once["error"] = true
-			r.fail(errors.New("spawn"))
-		}
-	})
-	child.OnClose(func(*int, string) {
-		if !once["close"] {
-			once["close"] = true
-			r.fail(errors.New("closed"))
-		}
-	})
+	r.timer = time.AfterFunc(time.Duration(timeoutMs)*time.Millisecond, func() { r.fail(errors.New("timeout")) })
+	child.OnError(func(error) { r.fail(errors.New("spawn")) })
+	child.OnClose(func(*int, string) { r.fail(errors.New("closed")) })
 	child.OnStdoutBytes(func(b []byte) {
+		r.mu.Lock()
+		if r.dead != nil {
+			r.mu.Unlock()
+			return
+		}
 		s := r.decode(b)
 		r.total += len16(s)
 		r.buf += s
 		if r.total > usage.StdoutLimit {
+			r.mu.Unlock()
 			r.fail(errors.New("output-limit"))
 			return
 		}
+		var lines []string
 		for {
 			i := strings.IndexByte(r.buf, '\n')
 			if i < 0 {
 				break
 			}
-			line := r.buf[:i]
+			lines = append(lines, r.buf[:i])
 			r.buf = r.buf[i+1:]
+		}
+		r.mu.Unlock()
+		for _, line := range lines {
 			r.onLine(line)
 		}
 	})
@@ -264,23 +279,30 @@ func validPrefix(b []byte) bool {
 	return true
 }
 
-func (r *miniRpc) request(method string, params any) *jsrt.Promise[any] {
+func (r *miniRpc) request(method string, params any) (any, error) {
+	r.mu.Lock()
 	if r.dead != nil {
-		return jsrt.Rejected[any](r.dead)
+		err := r.dead
+		r.mu.Unlock()
+		return nil, err
 	}
 	r.seq++
 	id := r.seq
-	p := jsrt.NewPromise[any]()
-	r.pending[id] = rpcWaiter{p}
+	ch := make(chan rpcResp, 1)
+	r.pending[id] = rpcWaiter{ch: ch}
 	r.order = append(r.order, id)
 	m := util.NewObj("id", float64(id), "method", method)
 	if !isUndef(params) {
 		m.Set("params", params)
 	}
-	if r.child.Stdin != nil {
-		r.child.Stdin.Write(util.Stringify(m) + "\n")
+	stdin := r.child.Stdin
+	payload := util.Stringify(m) + "\n"
+	r.mu.Unlock()
+	if stdin != nil {
+		stdin.Write(payload)
 	}
-	return p
+	res := <-ch
+	return res.val, res.err
 }
 
 func (r *miniRpc) notify(method string) {
@@ -290,10 +312,7 @@ func (r *miniRpc) notify(method string) {
 }
 
 func (r *miniRpc) close() {
-	jsrt.ClearTimeout(r.timer)
-	if r.dead == nil {
-		r.dead = errors.New("closed")
-	}
+	r.fail(errors.New("closed"))
 }
 
 func (r *miniRpc) onLine(line string) {
@@ -310,33 +329,46 @@ func (r *miniRpc) onLine(line string) {
 		return
 	}
 	id := int(idf)
+	r.mu.Lock()
 	w, ok := r.pending[id]
+	if ok {
+		delete(r.pending, id)
+	}
+	r.mu.Unlock()
 	if !ok {
 		return
 	}
-	delete(r.pending, id)
 	if truthy(orElse(m.Get("error"), undef)) && m.Has("error") {
-		w.p.Reject(errors.New("rpc"))
+		w.ch <- rpcResp{err: errors.New("rpc")}
 	} else {
 		res, ok := m.Lookup("result")
 		if !ok {
 			res = undef
 		}
-		w.p.Resolve(res)
+		w.ch <- rpcResp{val: res}
 	}
 }
 
 func (r *miniRpc) fail(e error) {
+	r.mu.Lock()
 	if r.dead != nil {
+		r.mu.Unlock()
 		return
 	}
 	r.dead = e
-	jsrt.ClearTimeout(r.timer)
+	if r.timer != nil {
+		r.timer.Stop()
+	}
+	waiters := make([]rpcWaiter, 0, len(r.order))
 	for _, id := range r.order {
 		if w, ok := r.pending[id]; ok {
-			w.p.Reject(e)
+			waiters = append(waiters, w)
 		}
 	}
 	r.pending = map[int]rpcWaiter{}
 	r.order = nil
+	r.mu.Unlock()
+	for _, w := range waiters {
+		w.ch <- rpcResp{err: e}
+	}
 }

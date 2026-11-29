@@ -149,10 +149,13 @@ func (l *GatewayRequestLog) Prune() int {
 }
 
 func (l *GatewayRequestLog) Dispose() {
-	if l.stop != nil {
-		close(l.stop)
-	}
+	l.mu.Lock()
+	stop := l.stop
 	l.stop = nil
+	l.mu.Unlock()
+	if stop != nil {
+		close(stop)
+	}
 }
 
 // ReadLegacyGatewayTrace：旧版「调试模式」开关（observe.json 的 trace === true）

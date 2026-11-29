@@ -11,9 +11,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/nodefs"
 )
 
@@ -63,7 +63,7 @@ func ClaudeUsageEnv(base *util.Obj) *util.Obj {
 type ClaudeFetcherDeps struct {
 	Invocation CliInvocation
 	ResolveBin func() (string, bool)
-	Run        func(cmd string, args []string, o RunOptions) *jsrt.Promise[RunResult]
+	Run        func(cmd string, args []string, o RunOptions) (RunResult, error)
 	Env        func() *util.Obj
 	TmpRoot    string
 	Now        func() float64
@@ -74,12 +74,17 @@ type ClaudeFetcherDeps struct {
 // ClaudeUsageFetcher = class ClaudeUsageFetcher。
 type ClaudeUsageFetcher struct {
 	d           ClaudeFetcherDeps
+	mu          sync.Mutex
 	unsupported bool
 }
 
 func NewClaudeUsageFetcher(d ClaudeFetcherDeps) *ClaudeUsageFetcher { return &ClaudeUsageFetcher{d: d} }
 
-func (f *ClaudeUsageFetcher) IsUnsupported() bool { return f.unsupported }
+func (f *ClaudeUsageFetcher) IsUnsupported() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.unsupported
+}
 
 // resolveBinSafe = (resolveBin ?? default)().catch(() => null)。
 func resolveBinSafe(fn, def func() (string, bool)) string {
@@ -97,14 +102,14 @@ func resolveBinSafe(fn, def func() (string, bool)) string {
 	return bin
 }
 
-// Fetch = async fetch(plan?)（plan "" = undefined）。须在 jsrt 线程内调用。
-func (f *ClaudeUsageFetcher) Fetch(plan string) *jsrt.Promise[FetchOutcome] {
-	return jsrt.Async(func() (FetchOutcome, error) { return f.fetch(plan), nil })
+// Fetch = fetch(plan?)（plan "" = undefined）。
+func (f *ClaudeUsageFetcher) Fetch(plan string) (FetchOutcome, error) {
+	return f.fetch(plan)
 }
 
-func (f *ClaudeUsageFetcher) fetch(plan string) (out FetchOutcome) {
-	if f.unsupported {
-		return FetchOutcome{Kind: "transient", Reason: "unsupported"}
+func (f *ClaudeUsageFetcher) fetch(plan string) (out FetchOutcome, retErr error) {
+	if f.IsUnsupported() {
+		return FetchOutcome{Kind: "transient", Reason: "unsupported"}, nil
 	}
 	bin := resolveBinSafe(f.d.ResolveBin, DefaultClaudeBin)
 	args := append([]string(nil), ClaudeUsageArgs...)
@@ -112,11 +117,11 @@ func (f *ClaudeUsageFetcher) fetch(plan string) (out FetchOutcome) {
 		var err error
 		bin, args, err = f.d.Invocation("claude", bin, args)
 		if err != nil {
-			return FetchOutcome{Kind: "transient", Reason: "spawn-failed"}
+			return FetchOutcome{Kind: "transient", Reason: "spawn-failed"}, nil
 		}
 	}
 	if bin == "" {
-		return FetchOutcome{Kind: "transient", Reason: "not-installed"}
+		return FetchOutcome{Kind: "transient", Reason: "not-installed"}, nil
 	}
 	root := f.d.TmpRoot
 	if root == "" {
@@ -124,7 +129,7 @@ func (f *ClaudeUsageFetcher) fetch(plan string) (out FetchOutcome) {
 	}
 	dir, err := NodeMkdtemp(filepath.Join(root, "nomi-claude-usage-"))
 	if err != nil {
-		panic(jsrt.JSThrow{Name: "Error", Message: nodefs.Message(err, "mkdtemp", filepath.Join(root, "nomi-claude-usage-XXXXXX"))})
+		return FetchOutcome{}, util.JSError{Name: "Error", Message: nodefs.Message(err, "mkdtemp", filepath.Join(root, "nomi-claude-usage-XXXXXX"))}
 	}
 	var now float64
 	if f.d.Now != nil {
@@ -136,6 +141,7 @@ func (f *ClaudeUsageFetcher) fetch(plan string) (out FetchOutcome) {
 	defer func() {
 		if r := recover(); r != nil {
 			out = FetchOutcome{Kind: "transient", Reason: "spawn-failed"}
+			retErr = nil
 		}
 	}()
 	run := f.d.Run
@@ -150,33 +156,35 @@ func (f *ClaudeUsageFetcher) fetch(plan string) (out FetchOutcome) {
 	if to == 0 {
 		to = ClaudeUsageTimeoutMs
 	}
-	r, err := jsrt.Await(run(bin, args, RunOptions{Cwd: dir, Env: envFn(), TimeoutMs: to, MaxBytes: StdoutLimit, Platform: f.d.Platform}))
+	r, err := run(bin, args, RunOptions{Cwd: dir, Env: envFn(), TimeoutMs: to, MaxBytes: StdoutLimit, Platform: f.d.Platform})
 	if err != nil {
 		var pf *ProcessFailure
 		if errors.As(err, &pf) {
 			switch pf.Kind {
 			case "timeout", "output-limit", "not-installed":
-				return FetchOutcome{Kind: "transient", Reason: string(pf.Kind)}
+				return FetchOutcome{Kind: "transient", Reason: string(pf.Kind)}, nil
 			}
 		}
-		return FetchOutcome{Kind: "transient", Reason: "spawn-failed"}
+		return FetchOutcome{Kind: "transient", Reason: "spawn-failed"}, nil
 	}
 	if ParseClaudeUsageResultFn == nil {
-		panic(jsrt.JSThrow{Name: "TypeError", Message: "parseClaudeUsageResult is not wired"})
+		panic(util.JSError{Name: "TypeError", Message: "parseClaudeUsageResult is not wired"})
 	}
 	p := ParseClaudeUsageResultFn(r.Stdout, now)
 	if p.Unsupported {
+		f.mu.Lock()
 		f.unsupported = true
-		return FetchOutcome{Kind: "transient", Reason: "unsupported"}
+		f.mu.Unlock()
+		return FetchOutcome{Kind: "transient", Reason: "unsupported"}, nil
 	}
 	if p.Denied {
-		return FetchOutcome{Kind: "auth", Reason: "denied"}
+		return FetchOutcome{Kind: "auth", Reason: "denied"}, nil
 	}
 	if r.Code == nil || *r.Code != 0 || p.IsError {
-		return FetchOutcome{Kind: "transient", Reason: "bad-output"}
+		return FetchOutcome{Kind: "transient", Reason: "bad-output"}, nil
 	}
 	if len(p.Windows) == 0 {
-		return FetchOutcome{Kind: "transient", Reason: "no-limits"}
+		return FetchOutcome{Kind: "transient", Reason: "no-limits"}, nil
 	}
-	return FetchOutcome{Kind: "ok", Reading: &QuotaReading{Windows: p.Windows, UpdatedAt: now, Origin: "usage-cmd", Plan: plan}}
+	return FetchOutcome{Kind: "ok", Reading: &QuotaReading{Windows: p.Windows, UpdatedAt: now, Origin: "usage-cmd", Plan: plan}}, nil
 }

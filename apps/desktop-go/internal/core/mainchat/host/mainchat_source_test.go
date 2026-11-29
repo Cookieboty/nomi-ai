@@ -21,7 +21,6 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/mainchat/codexrt"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/mainchat/dshrt"
 	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 func setupFakeCLIBinaries(t *testing.T) (dir string, marker string) {
@@ -113,19 +112,11 @@ func newTestAccountsForSource(t *testing.T, home string) *accounts.AccountServic
 
 func createOfficialAccount(t *testing.T, acc *accounts.AccountService, kind, label string) string {
 	t.Helper()
-	var accID string
-	var createErr error
-	jsrt.Run(func() {
-		obj, err := acc.Create(kind, label)
-		if err != nil {
-			createErr = err
-			return
-		}
-		accID, _ = obj.Get("id").(string)
-	})
+	obj, createErr := acc.Create(kind, label)
 	if createErr != nil {
 		t.Fatalf("Create(%s): %v", kind, createErr)
 	}
+	accID, _ := obj.Get("id").(string)
 	if accID == "" {
 		t.Fatalf("Create(%s) returned empty id", kind)
 	}

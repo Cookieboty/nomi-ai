@@ -1,11 +1,10 @@
 package agents
 
-// service.go：AgentProgressService。单线程语义：所有导出方法必须持
-// jsrt GIL 调用（= JS 主线程）；tick 的目录扫描 / 读文件放到后台 goroutine 并 Await（相当于
-// fs.promises + await），期间事件循环照常运转。
+// service.go：AgentProgressService。使用纯 Go 并发原语（mu sync.Mutex 保护内存状态，
+// scanMu 串行化扫描缓存）；所有外部回调（Tabs / TaskCost / UsageOf / Events / Notify / IsQuiet）
+// 与文件 I/O 均在释放 mu 之后执行，防止 AB-BA 死锁。
 
 import (
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/builtin"
 	"math"
 	"os"
 	"path/filepath"
@@ -14,12 +13,13 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/builtin"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/deps"
 	tr "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/i18n"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 const (
@@ -132,7 +132,7 @@ type Deps struct {
 	LockedInodes func() map[float64]bool
 	IsQuiet      func() bool
 	UsageOf      func(source, session string) *util.Obj
-	TaskCost     func(q CostQuery) *jsrt.Promise[string]
+	TaskCost     func(q CostQuery) string
 }
 
 // Harness：attachHarness 的 h。Tabs 返回 WatchedTab（原样的标签对象）。
@@ -214,15 +214,22 @@ type inspectedHit struct {
 
 // Service：agent 进度服务。
 type Service struct {
-	d           Deps
+	d            Deps
+	mu           sync.Mutex
+	scanMu       sync.Mutex
+	settingsMu   sync.Mutex
+	ownedWriteMu sync.Mutex
+
 	settings    Settings
 	trackedKeys []string
 	tracked     map[string]*trackedT
 	trackedSig  string
-	timer       *jsrt.Timer
+	pollStop    chan struct{}
+	pollDone    chan struct{}
 	// 攒着待合并的 agent 提醒（notify）
 	pendingNotices []Notice
-	noticeTimer    *jsrt.Timer
+	noticeTimer    *time.Timer
+	noticeGen      uint64
 	// lastRemindAt：上次提醒的时间（State 里给界面看）
 	lastRemindAt      float64
 	home              string
@@ -235,12 +242,13 @@ type Service struct {
 	procsAt           float64
 	procRefreshing    bool
 	dshHome, grokHome string
-	dshLocks          map[float64]bool
 	inspected         map[string]inspectedHit
 	scan              *ScanCache
 	lastFullRestatAt  float64
-	ticking           *jsrt.Promise[struct{}]
-	tickAgain         *bool
+	tickRunning       bool
+	tickAgain         bool
+	tickAgainRefresh  bool
+	tickWaiters       []chan error
 	tabs              func() []*util.Obj
 	// owned：Nomi 标签用过的 CLI 会话（owned.go）
 	owned map[string]float64
@@ -297,7 +305,11 @@ func New(d Deps) *Service {
 	return s
 }
 
-func (s *Service) Settings() Settings { return s.settings }
+func (s *Service) Settings() Settings {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.settings.clone()
+}
 
 func (s *Service) load() {
 	b, err := os.ReadFile(s.settingsPath)
@@ -310,17 +322,19 @@ func (s *Service) load() {
 	s.settings = SanitizeAgentWatch(nil, DefaultAgentWatch())
 }
 
-func (s *Service) save() error {
-	return os.WriteFile(s.settingsPath, []byte(util.StringifyIndent(s.settings.Obj(), "  ")), 0o666)
-}
-
 func (s *Service) safeTabs() (out []*util.Obj) {
+	s.mu.Lock()
+	fn := s.tabs
+	s.mu.Unlock()
+	if fn == nil {
+		return nil
+	}
 	defer func() {
 		if recover() != nil {
 			out = nil
 		}
 	}()
-	return s.tabs()
+	return fn()
 }
 
 func tstr(t *util.Obj, k string) string {
@@ -340,15 +354,19 @@ func (s *Service) State() *util.Obj {
 		mtime  any
 	}
 	rows := []row{}
+	s.mu.Lock()
 	for _, k := range s.trackedKeys {
 		t := s.tracked[k]
-		if s.ownedBy(t.id) {
+		if s.ownedByLocked(t.id) {
 			continue
 		}
 		v := t.view(true)
 		v.Set("source", "file")
 		rows = append(rows, row{v, t.status, t.mtime})
 	}
+	settingsObj := s.settings.Obj()
+	lastRemindAt := s.lastRemindAt
+	s.mu.Unlock()
 	for _, t := range tabs {
 		v := TabView(t)
 		rows = append(rows, row{v, v.Get("status").(string), v.Get("mtime")})
@@ -371,7 +389,7 @@ func (s *Service) State() *util.Obj {
 	for _, k := range s.DetectKinds() {
 		det = append(det, k)
 	}
-	return util.NewObj("settings", s.settings.Obj(), "sessions", sessions, "detected", det, "lastRemindAt", s.lastRemindAt)
+	return util.NewObj("settings", settingsObj, "sessions", sessions, "detected", det, "lastRemindAt", lastRemindAt)
 }
 
 func (s *Service) withUsage(v *util.Obj, tabs []*util.Obj) (out *util.Obj) {
@@ -413,6 +431,10 @@ func (s *Service) withUsage(v *util.Obj, tabs []*util.Obj) (out *util.Obj) {
 
 // SetSettings：合并并保存设置 patch。
 func (s *Service) SetSettings(patch any) (*util.Obj, error) {
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
+
+	s.mu.Lock()
 	m := s.settings.Obj()
 	tools := s.settings.toolsObj()
 	if p, ok := patch.(*util.Obj); ok && p != nil {
@@ -427,11 +449,17 @@ func (s *Service) SetSettings(patch any) (*util.Obj, error) {
 	}
 	m.Set("tools", tools)
 	s.settings = SanitizeAgentWatch(m, DefaultAgentWatch())
-	if err := s.save(); err != nil {
+	settingsObj := s.settings.Obj()
+	data := []byte(util.StringifyIndent(settingsObj, "  "))
+	enabled := s.settings.Enabled
+	path := s.settingsPath
+	s.mu.Unlock()
+
+	if err := os.WriteFile(path, data, 0o666); err != nil {
 		return nil, err
 	}
 	kick := false
-	if s.settings.Enabled {
+	if enabled {
 		kick = s.startTimers()
 	} else {
 		s.Stop()
@@ -440,7 +468,7 @@ func (s *Service) SetSettings(patch any) (*util.Obj, error) {
 	if kick {
 		s.firstTick()
 	}
-	return s.settings.Obj(), nil
+	return settingsObj, nil
 }
 
 // DetectKinds：本机装了哪些 agent。
@@ -530,19 +558,19 @@ func fromSession(si SessionInfo) cinfo {
 		cwd: sp(si.Cwd), lastAt: si.LastAt, setupOnly: si.SetupOnly}
 }
 
-func (s *Service) inspectCached(kind, fp string, mtime float64) candidate {
+func (s *Service) inspectCached(kind, fp string, mtime float64, dshLocks map[float64]bool) candidate {
 	if kind == "dsh" {
-		return s.inspect(kind, fp, mtime)
+		return s.inspect(kind, fp, mtime, dshLocks)
 	}
 	if hit, ok := s.inspected[fp]; ok && hit.mtime == mtime && hit.cand.kind == kind {
 		return hit.cand
 	}
-	c := s.inspect(kind, fp, mtime)
+	c := s.inspect(kind, fp, mtime, dshLocks)
 	s.inspected[fp] = inspectedHit{mtime, c}
 	return c
 }
 
-func (s *Service) inspect(kind, fp string, mtime float64) candidate {
+func (s *Service) inspect(kind, fp string, mtime float64, dshLocks map[float64]bool) candidate {
 	var info cinfo
 	switch kind {
 	case "claude":
@@ -573,9 +601,9 @@ func (s *Service) inspect(kind, fp string, mtime float64) candidate {
 		id := jsBase(dir)
 		meta := ReadParsed(s.scan, filepath.Join(s.dshHome, "storages", "session_projcache", "sessions", id+".json"), 256*1024, ParseDshProjcache)
 		var lockHeld *bool
-		if s.dshLocks != nil {
+		if dshLocks != nil {
 			if st := s.scan.stat(filepath.Join(dir, "session.lock")); st != nil {
-				h := s.dshLocks[inoOf(st)]
+				h := dshLocks[inoOf(st)]
 				lockHeld = &h
 			}
 		}
@@ -758,82 +786,113 @@ func (s *Service) matchAlive(cands []candidate, procs []AgentProc, procSess map[
 const IdleProcsMs = 30_000
 
 func (s *Service) refreshProcs() {
-	if s.procsAt != 0 && len(s.procs) == 0 && s.now()-s.procsAt < IdleProcsMs {
+	now := s.now()
+	s.mu.Lock()
+	if s.procsAt != 0 && len(s.procs) == 0 && now-s.procsAt < IdleProcsMs {
+		s.mu.Unlock()
 		return
 	}
 	if s.d.Processes != nil {
-		s.procs = s.d.Processes()
-		s.procSess = ClaudePidSessions(s.home, s.procs)
-		s.procsAt = s.now()
+		procFn := s.d.Processes
+		home := s.home
+		s.mu.Unlock()
+		procs := procFn()
+		ps := ClaudePidSessions(home, procs)
+		at := s.now()
+		s.mu.Lock()
+		s.procs = procs
+		s.procSess = ps
+		s.procsAt = at
+		s.mu.Unlock()
 		return
 	}
 	if s.procRefreshing {
+		s.mu.Unlock()
 		return
 	}
 	s.procRefreshing = true
 	plat := s.d.Platform
+	home := s.home
+	s.mu.Unlock()
+
 	go func() {
 		p := ListAgentProcesses(plat)
-		ps := ClaudePidSessions(s.home, p)
-		jsrt.Run(func() {
-			first := s.procsAt == 0
-			s.procs = p
-			s.procSess = ps
-			s.procsAt = s.now()
-			if first {
-				s.catchTick(s.Tick(false))
-			}
-			s.procRefreshing = false
-		})
+		ps := ClaudePidSessions(home, p)
+		at := s.now()
+		s.mu.Lock()
+		first := s.procsAt == 0
+		s.procs = p
+		s.procSess = ps
+		s.procsAt = at
+		s.procRefreshing = false
+		s.mu.Unlock()
+		if first {
+			s.runTickAsync(false)
+		}
 	}()
 }
 
-func (s *Service) catchTick(p *jsrt.Promise[struct{}]) {
+func (s *Service) runTickAsync(refresh bool) {
 	go func() {
-		if _, err := jsrt.Block(p); err != nil {
-			jsrt.Run(func() {
-				if s.d.Logger != nil {
-					s.d.Logger.Warn("agent-progress tick", err.Error())
-				}
-			})
+		if err := s.Tick(refresh); err != nil {
+			if s.d.Logger != nil {
+				s.d.Logger.Warn("agent-progress tick", err.Error())
+			}
 		}
 	}()
 }
 
-// Tick：扫描一轮（refresh 强制重读）。
-func (s *Service) Tick(refresh bool) *jsrt.Promise[struct{}] {
+// Tick：扫描一轮（refresh 强制重读）；并发调用时合并为一轮后续重扫并等待完成。
+func (s *Service) Tick(refresh bool) error {
+	s.mu.Lock()
 	if !s.settings.Enabled {
-		return jsrt.Resolved(struct{}{})
+		s.mu.Unlock()
+		return nil
 	}
-	if s.ticking != nil {
-		r := refresh || (s.tickAgain != nil && *s.tickAgain)
-		s.tickAgain = &r
-		return s.ticking
+	if s.tickRunning {
+		s.tickAgain = true
+		s.tickAgainRefresh = s.tickAgainRefresh || refresh
+		ch := make(chan error, 1)
+		s.tickWaiters = append(s.tickWaiters, ch)
+		s.mu.Unlock()
+		return <-ch
 	}
-	p := jsrt.NewPromise[struct{}]()
-	s.ticking = p
-	jsrt.Async(func() (struct{}, error) {
-		defer func() {
-			s.ticking = nil
-			s.tickAgain = nil
-		}()
-		r := refresh
-		for {
-			if err := s.tickOnce(r); err != nil {
-				p.Reject(err)
-				return struct{}{}, nil
-			}
-			again := s.tickAgain
-			s.tickAgain = nil
-			if again == nil || !s.settings.Enabled {
-				break
-			}
-			r = *again
+	s.tickRunning = true
+	ch := make(chan error, 1)
+	s.tickWaiters = []chan error{ch}
+	s.mu.Unlock()
+
+	r := refresh
+	var finalErr error
+	for {
+		if err := s.tickOnce(r); err != nil {
+			finalErr = err
+			break
 		}
-		p.Resolve(struct{}{})
-		return struct{}{}, nil
-	})
-	return p
+		s.mu.Lock()
+		again := s.tickAgain && s.settings.Enabled
+		nextRefresh := s.tickAgainRefresh
+		s.tickAgain = false
+		s.tickAgainRefresh = false
+		s.mu.Unlock()
+		if !again {
+			break
+		}
+		r = nextRefresh
+	}
+
+	s.mu.Lock()
+	waiters := s.tickWaiters
+	s.tickWaiters = nil
+	s.tickRunning = false
+	s.tickAgain = false
+	s.tickAgainRefresh = false
+	s.mu.Unlock()
+
+	for _, w := range waiters {
+		w <- finalErr
+	}
+	return <-ch
 }
 
 type scanResult struct {
@@ -842,65 +901,53 @@ type scanResult struct {
 }
 
 func (s *Service) tickOnce(refresh bool) (err error) {
+	s.mu.Lock()
 	if !s.settings.Enabled {
+		s.mu.Unlock()
 		return nil
 	}
+	tools := make(map[AgentKind]bool, len(s.settings.Tools))
+	for k, v := range s.settings.Tools {
+		tools[k] = v
+	}
+	stallMs := s.settings.StallMs
+	summaryEnabled := s.settings.SummaryEnabled
+	cooldownMs := s.settings.CooldownMs
+	s.mu.Unlock()
+
 	if refresh {
 		s.refreshProcs()
 	}
 	now := s.now()
 	var lockSet map[float64]bool
-	defaultLocks := false
-	if s.settings.Tools["dsh"] {
+	if tools["dsh"] {
 		if s.d.LockedInodes != nil {
 			lockSet = s.d.LockedInodes()
 		} else {
-			defaultLocks = true
+			lockSet = ReadLockedInodes(s.d.Platform)
 		}
 	}
-	tools := map[AgentKind]bool{}
-	for k, v := range s.settings.Tools {
-		tools[k] = v
-	}
+
+	s.scanMu.Lock()
 	snow := s.now()
 	full := snow-s.lastFullRestatAt >= fullRestatMs || snow < s.lastFullRestatAt
-	plat := s.d.Platform
-	job := jsrt.NewPromise[scanResult]()
-	go func() {
-		defer func() {
-			if r := recover(); r != nil {
-				job.Reject(jsrt.JSThrow{Name: "Error", Message: util.JSString(r)})
-			}
-		}()
-		if defaultLocks {
-			lockSet = ReadLockedInodes(plat)
+	scanned := s.scanFiles(tools, ScanOpts{Now: snow, HotMs: aliveLookbackMs, Full: full})
+	files := []kfile{}
+	for _, f := range scanned {
+		if now-f.mtime < aliveLookbackMs {
+			files = append(files, f)
 		}
-		scanned := s.scanFiles(tools, ScanOpts{Now: snow, HotMs: aliveLookbackMs, Full: full})
-		s.dshLocks = lockSet
-		files := []kfile{}
-		for _, f := range scanned {
-			if now-f.mtime < aliveLookbackMs {
-				files = append(files, f)
-			}
-		}
-		cands := make([]candidate, 0, len(files))
-		for _, f := range files {
-			// 只有 CLI 自己建会话时的上下文、用户还没说过话的会话文件不算（Nomi 预热 / 探测时留下的）
-			if c := s.inspectCached(f.kind, f.path, f.mtime); !c.info.setupOnly {
-				cands = append(cands, c)
-			}
-		}
-		job.Resolve(scanResult{files, dedupe(cands)})
-	}()
-	res, err := jsrt.Await(job)
-	if err != nil {
-		return err
 	}
+	cands := make([]candidate, 0, len(files))
+	for _, f := range files {
+		// 只有 CLI 自己建会话时的上下文、用户还没说过话的会话文件不算（Nomi 预热 / 探测时留下的）
+		if c := s.inspectCached(f.kind, f.path, f.mtime, lockSet); !c.info.setupOnly {
+			cands = append(cands, c)
+		}
+	}
+	res := scanResult{files, dedupe(cands)}
 	if full {
 		s.lastFullRestatAt = snow
-	}
-	if !s.settings.Enabled {
-		return nil
 	}
 	if len(s.inspected) > len(res.files) {
 		live := map[string]bool{}
@@ -913,12 +960,33 @@ func (s *Service) tickOnce(refresh bool) (err error) {
 			}
 		}
 	}
-	var procs []AgentProc
-	if s.procsAt != 0 {
-		procs = s.procs
+	s.scanMu.Unlock()
+
+	s.mu.Lock()
+	if !s.settings.Enabled {
+		s.mu.Unlock()
+		return nil
 	}
-	alive := s.matchAlive(res.cands, procs, s.procSess)
+	var procs []AgentProc
+	var procSess map[float64]string
+	if s.procsAt != 0 {
+		procs = slices.Clone(s.procs)
+		procSess = make(map[float64]string, len(s.procSess))
+		for k, v := range s.procSess {
+			procSess[k] = v
+		}
+	}
+	s.mu.Unlock()
+
+	alive := s.matchAlive(res.cands, procs, procSess)
+
+	s.mu.Lock()
+	if !s.settings.Enabled {
+		s.mu.Unlock()
+		return nil
+	}
 	seen := map[string]bool{}
+	var actions []remindAction
 	for _, c := range res.cands {
 		isAlive := alive[c.key]
 		lastAt := c.mtime
@@ -928,12 +996,12 @@ func (s *Service) tickOnce(refresh bool) (err error) {
 			lastAt = math.Max(c.mtime, 0)
 		}
 		age := now - c.mtime
-		status := DecideStatus(StatusInput{Phase: c.info.phase, Alive: isAlive, AgeMs: age, StallMs: s.settings.StallMs})
+		status := DecideStatus(StatusInput{Phase: c.info.phase, Alive: isAlive, AgeMs: age, StallMs: stallMs})
 		visible := (isAlive != nil && *isAlive) || now-lastAt < EndedVisibleMs
 		if !visible {
 			continue
 		}
-		if isAlive == nil && status == "idle" && age > s.settings.StallMs {
+		if isAlive == nil && status == "idle" && age > stallMs {
 			continue
 		}
 		seen[c.key] = true
@@ -966,8 +1034,10 @@ func (s *Service) tickOnce(refresh bool) (err error) {
 			}
 		}
 		// Nomi 标签自己的会话：结束时标签那边（OnEndpointFinished）已经提醒过，这里不再提醒一次
-		if !s.ownedBy(c.key) {
-			s.maybeRemind(prev, next)
+		if !s.ownedByLocked(c.key) {
+			if act := s.prepareRemindLocked(prev, next, summaryEnabled, cooldownMs); act != nil {
+				actions = append(actions, *act)
+			}
 		}
 		if next.status != "running" {
 			delete(s.runStart, c.key)
@@ -988,11 +1058,20 @@ func (s *Service) tickOnce(refresh bool) (err error) {
 		arr[i] = s.tracked[k].view(false)
 	}
 	sig := util.Stringify(arr)
-	if sig == s.trackedSig {
-		return nil
+	changed := sig != s.trackedSig
+	if changed {
+		s.trackedSig = sig
 	}
-	s.trackedSig = sig
-	s.broadcast()
+	s.mu.Unlock()
+
+	for _, act := range actions {
+		s.sayWithCost(act.text, act.notice, act.query, summaryEnabled)
+		deps.AvatarGesture(s.d.Events, act.gesture)
+		s.info("agent-progress remind", util.NewObj("kind", act.kind, "status", act.status))
+	}
+	if changed {
+		s.broadcast()
+	}
 	return nil
 }
 
@@ -1005,42 +1084,64 @@ func (s *Service) setTracked(t *trackedT) {
 
 func nowGap(from, to float64) float64 { return math.Max(0, to-from) }
 
+type remindAction struct {
+	text    string
+	notice  Notice
+	query   *CostQuery
+	gesture string
+	kind    string
+	status  string
+}
+
 // maybeRemind：外部终端里的会话做完 / 出错 / 这一轮做完在等你时提醒一次。
 // 进行中、好像卡住这类中途状态不提醒（不播报进度，只在结束时说一次）
 func (s *Service) maybeRemind(prev, next *trackedT) {
-	if next.status == "idle" || next.status == "running" || next.status == "stalled" {
+	s.mu.Lock()
+	summaryEnabled := s.settings.SummaryEnabled
+	cooldownMs := s.settings.CooldownMs
+	act := s.prepareRemindLocked(prev, next, summaryEnabled, cooldownMs)
+	s.mu.Unlock()
+	if act == nil {
 		return
+	}
+	s.sayWithCost(act.text, act.notice, act.query, summaryEnabled)
+	deps.AvatarGesture(s.d.Events, act.gesture)
+	s.info("agent-progress remind", util.NewObj("kind", act.kind, "status", act.status))
+}
+
+func (s *Service) prepareRemindLocked(prev, next *trackedT, summaryEnabled bool, cooldownMs float64) *remindAction {
+	if next.status == "idle" || next.status == "running" || next.status == "stalled" {
+		return nil
 	}
 	if prev == nil {
-		return
+		return nil
 	}
 	if next.status == "waiting" && prev.status != "running" {
-		return
+		return nil
 	}
 	// 完成 / 出错只在刚才还在干活时提醒：空闲的会话文件被 CLI 碰一下（退出、回收）不算又完成了一次
 	if (next.status == "completed" || next.status == "failed") && prev.status == "idle" {
-		return
+		return nil
 	}
 	if prev.status == next.status {
-		return
+		return nil
 	}
-	if next.lastRemindStatus == next.status && nowGap(next.lastRemindAt, s.now()) < s.settings.CooldownMs {
-		return
+	if next.lastRemindStatus == next.status && nowGap(next.lastRemindAt, s.now()) < cooldownMs {
+		return nil
 	}
 	who := next.label
 	if next.project != nil && *next.project != "" {
 		who = next.label + "（" + *next.project + "）"
 	}
 	finished := next.status == "completed" || next.status == "failed"
-	voice := s.settings.SummaryEnabled
 	var text string
-	if voice && finished {
+	if summaryEnabled && finished {
 		text = finishSummary(next.label, next.title, next.status == "completed", next.summary)
 	} else {
 		text = remind(next.status, who, next.summary)
 	}
 	if text == "" {
-		return
+		return nil
 	}
 	// 这一轮做完在等你回复 = 一件事做完了（完成类），不是要你处理的请求
 	st := "done"
@@ -1053,17 +1154,22 @@ func (s *Service) maybeRemind(prev, next *trackedT) {
 			q = &CostQuery{Source: next.kind, Session: next.id[len(next.kind)+1:], Since: since}
 		}
 	}
-	s.sayWithCost(text, Notice{Endpoint: next.kind, Status: st, Title: who, Body: next.title, Bubble: agentBubbleOpts(next.status, voice)}, q)
 	g := "thumbsUp"
 	if next.status == "failed" {
 		g = "apologize"
 	}
-	deps.AvatarGesture(s.d.Events, g)
 	next.lastRemindStatus = next.status
 	next.lastRemindAt = s.now()
 	s.lastRemindAt = next.lastRemindAt
 	s.setTracked(next)
-	s.info("agent-progress remind", util.NewObj("kind", next.kind, "status", next.status))
+	return &remindAction{
+		text:    text,
+		notice:  Notice{Endpoint: next.kind, Status: st, Title: who, Body: next.title, Bubble: agentBubbleOpts(next.status, summaryEnabled)},
+		query:   q,
+		gesture: g,
+		kind:    next.kind,
+		status:  next.status,
+	}
 }
 
 func (s *Service) info(m string, d any) {
@@ -1074,12 +1180,15 @@ func (s *Service) info(m string, d any) {
 
 // AttachHarness：接上编排器 h（标签端点的进度来自它）。
 func (s *Service) AttachHarness(h Harness) {
+	s.mu.Lock()
 	s.tabs = h.Tabs
+	s.mu.Unlock()
 	h.OnTabs(func() {
 		now := s.now()
 		tabs := s.safeTabs()
 		// 标签一换会话 id 就记下（不等下一次读状态：出错重开的会话 id 可能只存在一小会儿）
 		s.rememberOwned(tabs)
+		s.mu.Lock()
 		for _, t := range tabs {
 			st := t.Get("status")
 			if st == "running" || st == "queued" {
@@ -1089,6 +1198,7 @@ func (s *Service) AttachHarness(h Harness) {
 				}
 			}
 		}
+		s.mu.Unlock()
 		s.broadcast()
 	})
 	h.OnFinished(s.OnEndpointFinished)
@@ -1106,12 +1216,19 @@ func squash(s string) string { return util.JSTrim(reWS.ReplaceAllString(s, " "))
 
 // OnPermissionNeeded：端点在等权限确认。
 func (s *Service) OnPermissionNeeded(e EndpointPermissionNeeded) {
+	s.mu.Lock()
 	if !s.settings.Enabled {
+		s.mu.Unlock()
 		return
 	}
 	if e.Backend != "nomi" && !s.settings.Tools[e.Backend] {
+		s.mu.Unlock()
 		return
 	}
+	summaryEnabled := s.settings.SummaryEnabled
+	s.lastRemindAt = s.now()
+	s.mu.Unlock()
+
 	who := epLabel(e.Backend) + "（" + e.Title + "）"
 	br := util.UTF16Slice0(squash(e.Summary), 80)
 	b2 := br
@@ -1124,13 +1241,12 @@ func (s *Service) OnPermissionNeeded(e EndpointPermissionNeeded) {
 		body = tr.T("electron.common.tool-permission-required")
 	}
 	v := "cue"
-	if s.settings.SummaryEnabled {
+	if summaryEnabled {
 		v = "full"
 	}
 	s.notify(Notice{Kind: "agent", Endpoint: e.Backend, Status: "attention", Title: who, Body: body,
 		Text: util.UTF16Slice0(text, 140), Bubble: util.NewObj("voice", v), Session: e.TabID})
 	deps.AvatarGesture(s.d.Events, "think")
-	s.lastRemindAt = s.now()
 	s.info("agent-progress permission needed", util.NewObj("backend", e.Backend, "background", e.Background))
 	s.broadcast()
 }
@@ -1145,19 +1261,31 @@ func (s *Service) notify(n Notice) {
 		s.d.Notify(n)
 		return
 	}
+	s.mu.Lock()
 	s.pendingNotices = append(s.pendingNotices, n)
 	if s.noticeTimer == nil {
-		s.noticeTimer = jsrt.SetTimeout(noticeMergeMs*time.Millisecond, s.flushNotices)
+		s.noticeGen++
+		gen := s.noticeGen
+		s.noticeTimer = time.AfterFunc(noticeMergeMs*time.Millisecond, func() {
+			s.flushNoticesForGen(gen)
+		})
 	}
+	s.mu.Unlock()
 }
 
 // noticeMergeMs：多久之内的 agent 提醒合成一条
 const noticeMergeMs = 1500
 
-func (s *Service) flushNotices() {
+func (s *Service) flushNoticesForGen(gen uint64) {
+	s.mu.Lock()
+	if s.noticeTimer == nil || s.noticeGen != gen {
+		s.mu.Unlock()
+		return
+	}
 	s.noticeTimer = nil
 	list := s.pendingNotices
 	s.pendingNotices = nil
+	s.mu.Unlock()
 	if len(list) == 0 || s.d.Notify == nil {
 		return
 	}
@@ -1226,12 +1354,20 @@ func MergeNotices(list []Notice) Notice {
 
 // OnEndpointFinished：端点一轮结束。
 func (s *Service) OnEndpointFinished(e EndpointFinished) {
-	if !e.Background || !s.settings.Enabled {
+	if !e.Background {
 		return
 	}
-	if e.Backend != "nomi" && !s.settings.Tools[e.Backend] {
+	s.mu.Lock()
+	if !s.settings.Enabled || (e.Backend != "nomi" && !s.settings.Tools[e.Backend]) {
+		s.mu.Unlock()
 		return
 	}
+	voice := s.settings.SummaryEnabled
+	since, hasSince := s.runStart["tab:"+e.TabID]
+	delete(s.runStart, "tab:"+e.TabID)
+	s.lastRemindAt = s.now()
+	s.mu.Unlock()
+
 	lb := epLabel(e.Backend)
 	who := lb + "（" + e.Title + "）"
 	src := e.Error
@@ -1239,7 +1375,6 @@ func (s *Service) OnEndpointFinished(e EndpointFinished) {
 		src = e.Text
 	}
 	br := util.UTF16Slice0(squash(src), 60)
-	voice := s.settings.SummaryEnabled
 	var text string
 	switch {
 	case voice:
@@ -1249,8 +1384,6 @@ func (s *Service) OnEndpointFinished(e EndpointFinished) {
 	default:
 		text = remind("failed", who, br)
 	}
-	since, hasSince := s.runStart["tab:"+e.TabID]
-	delete(s.runStart, "tab:"+e.TabID)
 	var tab *util.Obj
 	for _, t := range s.safeTabs() {
 		if t.Get("id") == e.TabID {
@@ -1278,46 +1411,42 @@ func (s *Service) OnEndpointFinished(e EndpointFinished) {
 			q = &CostQuery{Source: e.Backend, Session: util.JSString(tab.Get("cliSessionId")), Since: since}
 		}
 	}
-	s.sayWithCost(text, Notice{Endpoint: e.Backend, Status: st, Title: who, Body: body, Bubble: agentBubbleOpts(bs, voice), Session: e.TabID}, q)
+	s.sayWithCost(text, Notice{Endpoint: e.Backend, Status: st, Title: who, Body: body, Bubble: agentBubbleOpts(bs, voice), Session: e.TabID}, q, voice)
 	g := "thumbsUp"
 	if !e.Ok {
 		g = "apologize"
 	}
 	deps.AvatarGesture(s.d.Events, g)
-	s.lastRemindAt = s.now()
 	s.info("agent-progress endpoint finished", util.NewObj("backend", e.Backend, "ok", e.Ok))
 	s.broadcast()
 }
 
-func (s *Service) sayWithCost(text string, n Notice, q *CostQuery) {
+func (s *Service) sayWithCost(text string, n Notice, q *CostQuery, summaryEnabled bool) {
 	send := func(cost string) {
 		n.Kind = "agent"
 		n.Text = WithCost(text, cost)
 		s.notify(n)
 	}
-	if q == nil || !s.settings.SummaryEnabled || s.d.TaskCost == nil {
+	if q == nil || !summaryEnabled || s.d.TaskCost == nil {
 		send("")
 		return
 	}
-	done := false
-	once := func(cost string) {
-		if done {
-			return
-		}
-		done = true
-		send(cost)
-	}
-	timer := jsrt.SetTimeout(costWaitMs*time.Millisecond, func() { once("") })
-	p := s.d.TaskCost(*q)
+	taskCost := s.d.TaskCost
+	query := *q
 	go func() {
-		c, err := jsrt.Block(p)
-		jsrt.Run(func() {
-			if err != nil {
-				c = ""
-			}
-			once(c)
-			jsrt.ClearTimeout(timer)
-		})
+		ch := make(chan string, 1)
+		go func() {
+			ch <- taskCost(query)
+		}()
+		timer := time.NewTimer(costWaitMs * time.Millisecond)
+		defer timer.Stop()
+		var cost string
+		select {
+		case cost = <-ch:
+		case <-timer.C:
+			cost = ""
+		}
+		send(cost)
 	}()
 }
 
@@ -1329,42 +1458,80 @@ func (s *Service) broadcast() {
 
 // startTimers = start() 去掉首轮 tick；返回是否新开（调用方随后 firstTick）。
 func (s *Service) startTimers() bool {
-	if s.timer != nil {
+	s.mu.Lock()
+	if !s.settings.Enabled || s.pollStop != nil {
+		s.mu.Unlock()
 		return false
 	}
-	s.timer = jsrt.SetInterval(time.Duration(s.pollMs)*time.Millisecond, func() {
-		if s.ticking != nil {
-			return
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	s.pollStop = stop
+	s.pollDone = done
+	interval := time.Duration(s.pollMs) * time.Millisecond
+	if interval <= 0 {
+		interval = 8_000 * time.Millisecond
+	}
+	s.mu.Unlock()
+
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				s.mu.Lock()
+				running := s.tickRunning
+				s.mu.Unlock()
+				if running {
+					continue
+				}
+				s.runTickAsync(true)
+			}
 		}
-		s.catchTick(s.Tick(true))
-	})
+	}()
 	return true
 }
 
-func (s *Service) firstTick() { s.catchTick(s.Tick(true)) }
+func (s *Service) firstTick() { s.runTickAsync(true) }
 
 // Start：先跑首轮 tick，再注册定时器。
 func (s *Service) Start() {
-	if s.timer != nil {
-		return
+	if s.startTimers() {
+		s.firstTick()
 	}
-	s.firstTick()
-	s.startTimers()
 }
 
-// Stop：停掉定时器。
+// Stop：停掉定时器并刷出待合并通知。
 func (s *Service) Stop() {
-	jsrt.ClearTimeout(s.timer)
-	s.timer = nil
+	s.mu.Lock()
+	stop := s.pollStop
+	done := s.pollDone
+	s.pollStop = nil
+	s.pollDone = nil
 	if s.noticeTimer != nil {
-		jsrt.ClearTimeout(s.noticeTimer)
-		s.flushNotices()
+		s.noticeTimer.Stop()
+		s.noticeTimer = nil
+		s.noticeGen++
+	}
+	list := s.pendingNotices
+	s.pendingNotices = nil
+	s.mu.Unlock()
+
+	if stop != nil {
+		close(stop)
+		<-done
+	}
+	if len(list) > 0 && s.d.Notify != nil {
+		s.d.Notify(MergeNotices(list))
 	}
 }
 
-// ScanNow：立即扫描（持 GIL 调用；内部 Await）。
+// ScanNow：立即扫描。
 func (s *Service) ScanNow() (*util.Obj, error) {
-	if _, err := jsrt.Await(s.Tick(true)); err != nil {
+	if err := s.Tick(true); err != nil {
 		return nil, err
 	}
 	return s.State(), nil
@@ -1478,9 +1645,11 @@ func num(v any) float64 {
 	return n
 }
 
-// ProcSessions：最近一次进程扫描里登记了会话的进程（pid → 会话键，与 State 里会话的 id 一致；须持 GIL 调用）。
+// ProcSessions：最近一次进程扫描里登记了会话的进程（pid → 会话键，与 State 里会话的 id 一致）。
 // Agent 看板据此把进程树精确对到会话上，对不上的不按目录猜。
 func (s *Service) ProcSessions() map[float64]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	out := make(map[float64]string, len(s.procSess))
 	for k, v := range s.procSess {
 		out[k] = v
@@ -1488,9 +1657,11 @@ func (s *Service) ProcSessions() map[float64]string {
 	return out
 }
 
-// ProcCwds：最近一次进程扫描里各 agent 进程的工作目录（pid → 目录；须持 GIL 调用，与 State 一样）。
+// ProcCwds：最近一次进程扫描里各 agent 进程的工作目录（pid → 目录）。
 // Agent 看板据此把外部的进程树对到会话上。
 func (s *Service) ProcCwds() map[float64]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	out := make(map[float64]string, len(s.procs))
 	for _, p := range s.procs {
 		if p.Cwd != "" {

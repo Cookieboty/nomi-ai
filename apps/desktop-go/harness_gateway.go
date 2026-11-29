@@ -10,7 +10,6 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/gwstore"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/config"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 type harnessGateway struct{ g *gwstore.Service }
@@ -91,19 +90,17 @@ func thinkingOf(v any) *ports.GatewayThinking {
 func (h harnessGateway) ReleaseAgent(kind, tabID string) { h.g.ReleaseAgent(kind, tabID) }
 
 // launchForTab：{env, generation, modelInConfig: Boolean(l.modelInConfig)} 或 null
-func (h harnessGateway) LaunchForTab(kind, tabID, model string, effort *string, longContext *bool) *jsrt.Promise[*ports.GatewayTabLaunch] {
-	return jsrt.Async(func() (*ports.GatewayTabLaunch, error) {
-		e := ""
-		if effort != nil {
-			e = *effort
-		}
-		l, err := h.g.CliLaunchForTab(kind, tabID, model, e, longContext)
-		if err != nil || l == nil {
-			return nil, err
-		}
-		mic := l.ModelInConfig != nil && *l.ModelInConfig
-		return &ports.GatewayTabLaunch{Env: l.Env, Generation: float64(l.Generation), ModelInConfig: &mic}, nil
-	})
+func (h harnessGateway) LaunchForTab(kind, tabID, model string, effort *string, longContext *bool) (*ports.GatewayTabLaunch, error) {
+	e := ""
+	if effort != nil {
+		e = *effort
+	}
+	l, err := h.g.CliLaunchForTab(kind, tabID, model, e, longContext)
+	if err != nil || l == nil {
+		return nil, err
+	}
+	mic := l.ModelInConfig != nil && *l.ModelInConfig
+	return &ports.GatewayTabLaunch{Env: l.Env, Generation: float64(l.Generation), ModelInConfig: &mic}, nil
 }
 
 func (h harnessGateway) ReleaseTab(kind, tabID string, generation *float64) {
@@ -115,20 +112,18 @@ func (h harnessGateway) ReleaseTab(kind, tabID string, generation *float64) {
 }
 
 // updateTab：models = EffectiveClientModels(kind, model)；effort 为空时清掉绑定上的档位
-func (h harnessGateway) UpdateTab(kind, tabID, model string, effort *string) *jsrt.Promise[bool] {
-	return jsrt.Async(func() (bool, error) {
-		mo := h.g.EffectiveClientModels(kind, model)
-		var cm config.ClientModels
-		if err := json.Unmarshal([]byte(util.Stringify(mo)), &cm); err != nil {
-			return false, err
-		}
-		in := gwstore.TabUpdateInput{Client: kind, TabID: tabID, Models: &cm}
-		if effort != nil && *effort != "" {
-			in.Effort = *effort
-		} else {
-			// 没有档位（模型不支持 / 回到默认）：清掉旧绑定上的档位，不让上一档残留
-			in.ClearEffort = true
-		}
-		return h.g.Tabs().Update(in)
-	})
+func (h harnessGateway) UpdateTab(kind, tabID, model string, effort *string) (bool, error) {
+	mo := h.g.EffectiveClientModels(kind, model)
+	var cm config.ClientModels
+	if err := json.Unmarshal([]byte(util.Stringify(mo)), &cm); err != nil {
+		return false, err
+	}
+	in := gwstore.TabUpdateInput{Client: kind, TabID: tabID, Models: &cm}
+	if effort != nil && *effort != "" {
+		in.Effort = *effort
+	} else {
+		// 没有档位（模型不支持 / 回到默认）：清掉旧绑定上的档位，不让上一档残留
+		in.ClearEffort = true
+	}
+	return h.g.Tabs().Update(in)
 }

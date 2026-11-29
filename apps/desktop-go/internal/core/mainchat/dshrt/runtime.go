@@ -14,14 +14,14 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk"
 	cr "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/conversationruntime"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/nodeproc"
 	"github.com/google/uuid"
 )
 
-// Mutable adapter state is accessed only under jsrt's lock. Product callbacks
+// Mutable adapter state is accessed under r.mu / w.mu. Product callbacks
 // execute on the ordered consumer, NEVER under that lock or a factory lock.
 type Runtime struct {
+	mu            sync.Mutex
 	config        Config
 	identity      cr.NativeIdentity
 	env           cr.CompatibilityKey
@@ -34,6 +34,7 @@ type Runtime struct {
 }
 
 type worker struct {
+	mu        sync.Mutex
 	child     *nodeproc.Child
 	closed    chan struct{}
 	closeOnce sync.Once
@@ -155,13 +156,11 @@ func (r *Runtime) Capabilities() cr.Capabilities {
 }
 
 func (r *Runtime) Recover(ctx context.Context, q cr.RecoveryRequest) cr.RecoveryResult {
-	var old *worker
-	var closed bool
-	jsrt.Run(func() {
-		r.token = q.Token
-		closed = r.closed
-		old = r.worker
-	})
+	r.mu.Lock()
+	r.token = q.Token
+	closed := r.closed
+	old := r.worker
+	r.mu.Unlock()
 	if closed || ctx.Err() != nil {
 		return cr.RecoveryResult{Kind: cr.RecoveryError, Detail: builtin.FullName(r.config.BackendID) + " owner closed before preparation"}
 	}
@@ -288,150 +287,188 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 		return stText, stThink, thActive, true
 	}
 
-	jsrt.Run(func() {
-		if r.closed || ctx.Err() != nil || r.token != q.Token {
-			return
-		}
-		r.titleMu.Lock()
-		r.lastNativeSID = ""
-		r.titleMu.Unlock()
-		w = &worker{closed: make(chan struct{})}
-		r.worker = w
-		splitter := &clisdk.LineSplitter{}
-		parse := dsh.NewParser()
-		w.child = nodeproc.Spawn(cfg.Executable, args, nodeproc.Options{Cwd: cfg.Cwd, Env: env, Detached: true})
-		handleLine := func(line string) {
-			if strings.TrimSpace(line) == "" || w.failure != "" {
-				return
-			}
-			for _, ev := range parse(line) {
-				typ := util.Str(ev.Get("type"))
-				switch typ {
-				case "text", "text-delta":
-					prevLen := len(text)
-					text = clisdk.AppendText(text, ev)
-					if len(text) > 2<<20 {
-						w.fail("native assistant output exceeds limit")
-						return
-					}
-					if len(text) > prevLen {
-						pushStream(text[prevLen:], "", false)
-					}
-				case "thinking":
-					if th := util.Str(ev.Get("text")); th != "" {
-						pushStream("", th, true)
-					}
-				case "context":
-					streamMu.Lock()
-					if f, ok := asNonNegFloat(ev.Get("tokens")); ok {
-						v := int64(f)
-						ctxTokens = &v
-					}
-					if f, ok := asPosFloat(ev.Get("window")); ok {
-						v := int64(f)
-						ctxWindow = &v
-					}
-					if f, ok := asNonNegFloat(ev.Get("costUsd")); ok {
-						v := f
-						costUsd = &v
-					}
-					if m := util.Str(ev.Get("model")); m != "" && m != "cli-default" {
-						turnModel = m
-					}
-					streamMu.Unlock()
-				case "tool":
-					clearThinking()
-					id := util.Str(ev.Get("detail"))
-					name := util.Str(ev.Get("name"))
-					status := util.Str(ev.Get("status"))
-					if id == "" {
-						id = name
-					}
-					if id != "" && name != "" {
-						select {
-						case events <- cr.Event{
-							Token:           q.Token,
-							NativeSessionID: q.NativeSessionID,
-							Kind:            cr.EventTrace,
-							Trace: &cr.TraceEntry{
-								ID:      id,
-								Kind:    "tool",
-								Tool:    name,
-								Summary: name,
-								Detail:  util.Str(ev.Get("input")),
-								Output:  util.Str(ev.Get("output")),
-								Status:  status,
-								At:      time.Now().UnixMilli(),
-							},
-						}:
-						default:
-							w.fail("native event queue exceeds limit")
-							return
-						}
-					}
-				case "session-info":
-					if title := util.Str(ev.Get("title")); title != "" {
-						r.emitTitle(title)
-					}
-				case "done":
-					clearThinking()
-					if sid := strings.TrimSpace(util.Str(ev.Get("sessionId"))); sid != "" {
-						r.titleMu.Lock()
-						r.lastNativeSID = sid
-						r.titleMu.Unlock()
-					}
-					if dsh.Exec.Completes(ev) {
-						completed = true
-					}
-					if text == "" {
-						text = util.Str(ev.Get("text"))
-					}
-					streamMu.Lock()
-					if u := util.AsObj(ev.Get("usage")); u != nil {
-						turnUsage = buildTurnUsage(u, ctxTokens, ctxWindow, costUsd, 0)
-						if m := util.Str(u.Get("model")); m != "" && m != "cli-default" {
-							turnModel = m
-						}
-					}
-					if m := util.Str(ev.Get("model")); m != "" && m != "cli-default" {
-						turnModel = m
-					}
-					streamMu.Unlock()
-				case "error", "permission", "agent":
-					w.fail("native error or unsupported capability: " + util.Str(ev.Get("message")))
-					return
-				}
-			}
-		}
-		w.child.OnStdout(func(chunk string) {
-			for _, line := range splitter.Push(chunk) {
-				handleLine(line)
-			}
-		})
-		w.child.OnStderr(func(chunk string) {
-			w.stderr = appendCappedStderr(w.stderr, chunk, 8192)
-		})
-		w.child.OnError(func(err error) {
-			procErr = err
-		})
-		w.child.OnClose(func(code *int, _ string) {
-			exitCode = code
-			if rest := splitter.Take(); strings.TrimSpace(rest) != "" {
-				handleLine(rest)
-			}
-			w.closeOnce.Do(func() { close(w.closed) })
-			select {
-			case doneCh <- procErr:
-			default:
-			}
-		})
-		w.child.Stdin.End()
-	})
-	if w == nil {
+	r.mu.Lock()
+	if r.closed || ctx.Err() != nil || r.token != q.Token {
+		r.mu.Unlock()
 		return cr.SubmitResult{Kind: cr.SubmitNotSent, Detail: "headless runtime not ready"}
 	}
+	w = &worker{closed: make(chan struct{})}
+	r.worker = w
+	r.mu.Unlock()
+
+	r.titleMu.Lock()
+	r.lastNativeSID = ""
+	r.titleMu.Unlock()
+
+	splitter := &clisdk.LineSplitter{}
+	parse := dsh.NewParser()
+	handleLine := func(line string) {
+		w.mu.Lock()
+		failed := w.failure != ""
+		w.mu.Unlock()
+		if strings.TrimSpace(line) == "" || failed {
+			return
+		}
+		for _, ev := range parse(line) {
+			typ := util.Str(ev.Get("type"))
+			switch typ {
+			case "text", "text-delta":
+				w.mu.Lock()
+				prevLen := len(text)
+				text = clisdk.AppendText(text, ev)
+				newLen := len(text)
+				var delta string
+				if newLen > prevLen && newLen <= 2<<20 {
+					delta = text[prevLen:]
+				}
+				w.mu.Unlock()
+				if newLen > 2<<20 {
+					w.fail("native assistant output exceeds limit")
+					return
+				}
+				if delta != "" {
+					pushStream(delta, "", false)
+				}
+			case "thinking":
+				if th := util.Str(ev.Get("text")); th != "" {
+					pushStream("", th, true)
+				}
+			case "context":
+				streamMu.Lock()
+				if f, ok := asNonNegFloat(ev.Get("tokens")); ok {
+					v := int64(f)
+					ctxTokens = &v
+				}
+				if f, ok := asPosFloat(ev.Get("window")); ok {
+					v := int64(f)
+					ctxWindow = &v
+				}
+				if f, ok := asNonNegFloat(ev.Get("costUsd")); ok {
+					v := f
+					costUsd = &v
+				}
+				if m := util.Str(ev.Get("model")); m != "" && m != "cli-default" {
+					turnModel = m
+				}
+				streamMu.Unlock()
+			case "tool":
+				clearThinking()
+				id := util.Str(ev.Get("detail"))
+				name := util.Str(ev.Get("name"))
+				status := util.Str(ev.Get("status"))
+				if id == "" {
+					id = name
+				}
+				if id != "" && name != "" {
+					select {
+					case events <- cr.Event{
+						Token:           q.Token,
+						NativeSessionID: q.NativeSessionID,
+						Kind:            cr.EventTrace,
+						Trace: &cr.TraceEntry{
+							ID:      id,
+							Kind:    "tool",
+							Tool:    name,
+							Summary: name,
+							Detail:  util.Str(ev.Get("input")),
+							Output:  util.Str(ev.Get("output")),
+							Status:  status,
+							At:      time.Now().UnixMilli(),
+						},
+					}:
+					default:
+						w.fail("native event queue exceeds limit")
+						return
+					}
+				}
+			case "session-info":
+				if title := util.Str(ev.Get("title")); title != "" {
+					r.emitTitle(title)
+				}
+			case "done":
+				clearThinking()
+				if sid := strings.TrimSpace(util.Str(ev.Get("sessionId"))); sid != "" {
+					r.titleMu.Lock()
+					r.lastNativeSID = sid
+					r.titleMu.Unlock()
+				}
+				comp := dsh.Exec.Completes(ev)
+				w.mu.Lock()
+				if comp {
+					completed = true
+				}
+				if text == "" {
+					text = util.Str(ev.Get("text"))
+				}
+				w.mu.Unlock()
+				streamMu.Lock()
+				if u := util.AsObj(ev.Get("usage")); u != nil {
+					turnUsage = buildTurnUsage(u, ctxTokens, ctxWindow, costUsd, 0)
+					if m := util.Str(u.Get("model")); m != "" && m != "cli-default" {
+						turnModel = m
+					}
+				}
+				if m := util.Str(ev.Get("model")); m != "" && m != "cli-default" {
+					turnModel = m
+				}
+				streamMu.Unlock()
+			case "error", "permission", "agent":
+				w.fail("native error or unsupported capability: " + util.Str(ev.Get("message")))
+				return
+			}
+		}
+	}
+	child := nodeproc.Spawn(cfg.Executable, args, nodeproc.Options{
+		Cwd:          cfg.Cwd,
+		Env:          env,
+		Detached:     true,
+		RawCallbacks: true,
+		Setup: func(c *nodeproc.Child) {
+			w.mu.Lock()
+			w.child = c
+			w.mu.Unlock()
+			c.OnStdout(func(chunk string) {
+				for _, line := range splitter.Push(chunk) {
+					handleLine(line)
+				}
+			})
+			c.OnStderr(func(chunk string) {
+				w.mu.Lock()
+				w.stderr = appendCappedStderr(w.stderr, chunk, 8192)
+				w.mu.Unlock()
+			})
+			c.OnError(func(err error) {
+				w.mu.Lock()
+				procErr = err
+				w.mu.Unlock()
+			})
+			c.OnClose(func(code *int, _ string) {
+				w.mu.Lock()
+				exitCode = code
+				w.mu.Unlock()
+				if rest := splitter.Take(); strings.TrimSpace(rest) != "" {
+					handleLine(rest)
+				}
+				w.mu.Lock()
+				ep := procErr
+				w.mu.Unlock()
+				w.closeOnce.Do(func() { close(w.closed) })
+				select {
+				case doneCh <- ep:
+				default:
+				}
+			})
+		},
+	})
+	child.Stdin.End()
+	r.mu.Lock()
+	abortNow := r.closed || ctx.Err() != nil || r.token != q.Token
+	r.mu.Unlock()
+	if abortNow {
+		w.kill()
+	}
 	unwatch := context.AfterFunc(ctx, func() {
-		jsrt.Run(func() { w.kill() })
+		w.kill()
 	})
 	go func() {
 		defer unwatch()
@@ -439,7 +476,7 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 			select {
 			case e := <-events:
 				if accept(e) != nil {
-					jsrt.Run(func() { w.fail("product rejected native event") })
+					w.fail("product rejected native event")
 					return
 				}
 			case <-streamWake:
@@ -452,7 +489,7 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 						Thinking:        stThink,
 						ThinkingActive:  thActive,
 					}) != nil {
-						jsrt.Run(func() { w.fail("product rejected native stream event") })
+						w.fail("product rejected native stream event")
 						return
 					}
 				}
@@ -461,7 +498,7 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 					select {
 					case e := <-events:
 						if accept(e) != nil {
-							jsrt.Run(func() { w.fail("product rejected native event") })
+							w.fail("product rejected native event")
 							return
 						}
 					default:
@@ -473,41 +510,41 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 				var finalText, modelName, failure, stderr string
 				var finalUsage *cr.TurnUsage
 				durationMs := time.Since(startedAt).Milliseconds()
-				jsrt.Run(func() {
-					good = err == nil && w.failure == "" && ctx.Err() == nil && exitCode != nil && *exitCode == 0 && (completed || text != "")
-					finalText = text
-					failure = w.failure
-					stderr = w.stderr
-					if good {
-						streamMu.Lock()
-						modelName = turnModel
-						if modelName == "" && cfg.Model != "" && cfg.Model != "cli-default" {
-							modelName = cfg.Model
-						}
-						finalUsage = turnUsage
-						if finalUsage == nil {
-							finalUsage = buildTurnUsage(nil, ctxTokens, ctxWindow, costUsd, durationMs)
-						} else {
-							if finalUsage.ContextTokens == nil && ctxTokens != nil {
-								v := *ctxTokens
-								finalUsage.ContextTokens = &v
-							}
-							if finalUsage.ContextWindow == nil && ctxWindow != nil {
-								v := *ctxWindow
-								finalUsage.ContextWindow = &v
-							}
-							if finalUsage.CostUsd == nil && costUsd != nil {
-								v := *costUsd
-								finalUsage.CostUsd = &v
-							}
-							if finalUsage.DurationMs == nil && durationMs > 0 {
-								v := durationMs
-								finalUsage.DurationMs = &v
-							}
-						}
-						streamMu.Unlock()
+				w.mu.Lock()
+				good = err == nil && w.failure == "" && ctx.Err() == nil && exitCode != nil && *exitCode == 0 && (completed || text != "")
+				finalText = text
+				failure = w.failure
+				stderr = w.stderr
+				w.mu.Unlock()
+				if good {
+					streamMu.Lock()
+					modelName = turnModel
+					if modelName == "" && cfg.Model != "" && cfg.Model != "cli-default" {
+						modelName = cfg.Model
 					}
-				})
+					finalUsage = turnUsage
+					if finalUsage == nil {
+						finalUsage = buildTurnUsage(nil, ctxTokens, ctxWindow, costUsd, durationMs)
+					} else {
+						if finalUsage.ContextTokens == nil && ctxTokens != nil {
+							v := *ctxTokens
+							finalUsage.ContextTokens = &v
+						}
+						if finalUsage.ContextWindow == nil && ctxWindow != nil {
+							v := *ctxWindow
+							finalUsage.ContextWindow = &v
+						}
+						if finalUsage.CostUsd == nil && costUsd != nil {
+							v := *costUsd
+							finalUsage.CostUsd = &v
+						}
+						if finalUsage.DurationMs == nil && durationMs > 0 {
+							v := durationMs
+							finalUsage.DurationMs = &v
+						}
+					}
+					streamMu.Unlock()
+				}
 				if good {
 					d := cr.Event{
 						Token:           q.Token,
@@ -623,9 +660,10 @@ func buildTurnUsage(raw any, ctxTok, ctxWin *int64, costUsd *float64, durationMs
 }
 
 func (r *Runtime) Cancel(ctx context.Context, token cr.AttemptToken) cr.CancelResult {
-	var w *worker
-	var owns bool
-	jsrt.Run(func() { w = r.worker; owns = r.token == token })
+	r.mu.Lock()
+	w := r.worker
+	owns := r.token == token
+	r.mu.Unlock()
 	if !owns || w == nil {
 		return cr.CancelResult{Kind: cr.CancelUnknown, Detail: "no owned native process stop evidence"}
 	}
@@ -646,23 +684,30 @@ func (r *Runtime) close() {
 	r.titleMu.Lock()
 	r.onTitle = nil
 	r.titleMu.Unlock()
-	var w *worker
-	jsrt.Run(func() { r.closed = true; w = r.worker })
+	r.mu.Lock()
+	r.closed = true
+	w := r.worker
+	r.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	_ = stop(ctx, w)
 }
 
 func (w *worker) kill() {
-	if w.child != nil && w.child.ExitCode() == nil {
-		killGroup(w.child.Pid)
+	w.mu.Lock()
+	child := w.child
+	w.mu.Unlock()
+	if child != nil && child.ExitCode() == nil {
+		killGroup(child.Pid)
 	}
 }
 
 func (w *worker) fail(detail string) {
+	w.mu.Lock()
 	if w.failure == "" {
 		w.failure = detail
 	}
+	w.mu.Unlock()
 	w.kill()
 }
 
@@ -670,20 +715,21 @@ func stop(ctx context.Context, w *worker) bool {
 	if w == nil {
 		return true
 	}
+	w.mu.Lock()
+	child := w.child
+	stopped := w.stopped
+	w.mu.Unlock()
 	var pid int
-	var exited, stopped bool
-	jsrt.Run(func() {
-		if w.child != nil {
-			pid = w.child.Pid
-		}
-		stopped = w.stopped
-		if !stopped {
-			w.kill()
-		}
-	})
+	if child != nil {
+		pid = child.Pid
+	}
+	if !stopped {
+		w.kill()
+	}
 	if pid <= 0 {
 		return true
 	}
+	var exited bool
 	select {
 	case <-w.closed:
 		exited = true
@@ -712,7 +758,9 @@ func stop(ctx context.Context, w *worker) bool {
 			}
 		}
 		if exited && groupGone(pid) {
-			jsrt.Run(func() { w.stopped = true })
+			w.mu.Lock()
+			w.stopped = true
+			w.mu.Unlock()
 			return true
 		}
 	}

@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/nodeproc"
 )
 
@@ -48,7 +47,7 @@ type Killable interface {
 // KillTree：先 SIGTERM，宽限后 SIGKILL。
 func KillTree(child Killable, graceMs int) {
 	func() { defer func() { _ = recover() }(); child.Kill("SIGTERM") }()
-	jsrt.SetTimeout(time.Duration(graceMs)*time.Millisecond, func() {
+	time.AfterFunc(time.Duration(graceMs)*time.Millisecond, func() {
 		defer func() { _ = recover() }()
 		if child.ExitCode() == nil && child.SignalCode() == "" {
 			child.Kill("SIGKILL")
@@ -226,26 +225,26 @@ func ResolveCliLaunch(command string, args []string, env *util.Obj, platform str
 }
 
 // RunLimited = runLimited。
-func RunLimited(command string, args []string, o RunOptions) *jsrt.Promise[RunResult] {
-	p := jsrt.NewPromise[RunResult]()
+func RunLimited(command string, args []string, o RunOptions) (RunResult, error) {
 	platform := o.Platform
 	if platform == "" {
 		platform = Platform()
 	}
 	launch := ResolveCliLaunch(command, args, o.Env, platform, UnwrapCmdDeps{})
 	if launch == nil {
-		p.Reject(&ProcessFailure{"failed"})
-		return p
+		return RunResult{}, &ProcessFailure{"failed"}
 	}
-	child := nodeproc.Spawn(launch.File, launch.Args, nodeproc.Options{
-		Cwd: o.Cwd, Env: EnvSlice(o.Env), Verbatim: launch.Via == ViaCmdShim,
-		IgnoreStdin: true, IgnoreStderr: true,
-	})
+	type resultMsg struct {
+		res RunResult
+		err error
+	}
+	ch := make(chan resultMsg, 1)
 	var mu sync.Mutex
 	settled := false
-	bytes := 0
+	bytesCount := 0
 	var chunks strings.Builder
-	var timer *jsrt.Timer
+	var timer *time.Timer
+	var child *nodeproc.Child
 	finish := func(err *ProcessFailure, code *int) {
 		mu.Lock()
 		if settled {
@@ -253,31 +252,67 @@ func RunLimited(command string, args []string, o RunOptions) *jsrt.Promise[RunRe
 			return
 		}
 		settled = true
+		t := timer
+		timer = nil
+		c := child
+		var stdout string
+		if err == nil {
+			stdout = chunks.String()
+		}
 		mu.Unlock()
-		jsrt.ClearTimeout(timer)
+		if t != nil {
+			t.Stop()
+		}
 		if err != nil {
-			KillTree(child, 800)
-			p.Reject(err)
+			if c != nil {
+				KillTree(c, 800)
+			}
+			ch <- resultMsg{err: err}
 		} else {
-			p.Resolve(RunResult{Stdout: chunks.String(), Code: code})
+			ch <- resultMsg{res: RunResult{Stdout: stdout, Code: code}}
 		}
 	}
-	timer = jsrt.SetTimeout(time.Duration(o.TimeoutMs)*time.Millisecond, func() { finish(&ProcessFailure{"timeout"}, nil) })
-	child.OnError(func(e error) {
-		k := ProcessFailureKind("failed")
-		if se, ok := e.(*nodeproc.SpawnError); ok && se.Code == "ENOENT" {
-			k = "not-installed"
-		}
-		finish(&ProcessFailure{k}, nil)
+	nodeproc.Spawn(launch.File, launch.Args, nodeproc.Options{
+		Cwd: o.Cwd, Env: EnvSlice(o.Env), Verbatim: launch.Via == ViaCmdShim,
+		IgnoreStdin: true, IgnoreStderr: true, RawCallbacks: true,
+		Setup: func(c *nodeproc.Child) {
+			mu.Lock()
+			child = c
+			mu.Unlock()
+			c.OnError(func(e error) {
+				k := ProcessFailureKind("failed")
+				if se, ok := e.(*nodeproc.SpawnError); ok && se.Code == "ENOENT" {
+					k = "not-installed"
+				}
+				finish(&ProcessFailure{k}, nil)
+			})
+			c.OnClose(func(code *int, _ string) { finish(nil, code) })
+			c.OnStdoutBytes(func(b []byte) {
+				mu.Lock()
+				if settled {
+					mu.Unlock()
+					return
+				}
+				bytesCount += len(b)
+				if bytesCount > o.MaxBytes {
+					mu.Unlock()
+					finish(&ProcessFailure{"output-limit"}, nil)
+					return
+				}
+				chunks.Write(b)
+				mu.Unlock()
+			})
+			t := time.AfterFunc(time.Duration(o.TimeoutMs)*time.Millisecond, func() { finish(&ProcessFailure{"timeout"}, nil) })
+			mu.Lock()
+			if settled {
+				mu.Unlock()
+				t.Stop()
+			} else {
+				timer = t
+				mu.Unlock()
+			}
+		},
 	})
-	child.OnClose(func(code *int, _ string) { finish(nil, code) })
-	child.OnStdoutBytes(func(c []byte) {
-		bytes += len(c)
-		if bytes > o.MaxBytes {
-			finish(&ProcessFailure{"output-limit"}, nil)
-		} else {
-			chunks.Write(c)
-		}
-	})
-	return p
+	res := <-ch
+	return res.res, res.err
 }

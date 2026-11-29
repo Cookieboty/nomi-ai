@@ -42,8 +42,8 @@ func (s *UsageService) RecordGateway(e *util.Obj) *UsageRecord {
 	}
 	ts := num(e.Get("startedAt"))
 	dur := num(e.Get("ms"))
-	s.seq++
-	key := "nomi:gw:" + util.FormatNumber(ts) + ":" + provider + ":" + strconv.Itoa(s.seq)
+	n := s.seq.Add(1)
+	key := "nomi:gw:" + util.FormatNumber(ts) + ":" + provider + ":" + strconv.FormatInt(n, 10)
 	return s.Record(UsageInput{Ts: ts, Dur: &dur, Source: "nomi", Via: "chat", Provider: provider, Model: model,
 		PromptTokens: uncached + cacheRead + cacheWrite, OutputTokens: num(u.Get("outputTokens")),
 		CacheRead: &cacheRead, CacheWrite: &cacheWrite, Key: &key})

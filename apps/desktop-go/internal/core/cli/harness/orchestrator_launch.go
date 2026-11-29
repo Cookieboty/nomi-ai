@@ -136,7 +136,7 @@ func (o *Orchestrator) bindTabLaunch(tab *util.Obj, launch *tabLaunch) *jsrt.Pro
 		}
 		model := *m
 		effort := o.effectiveOverrides(tab).bindEffort
-		r, err := jsrt.Await(o.gatewayTabs().LaunchForTab(str(tab, "backend"), str(tab, "id"), model, effort, o.longContextOf(tab, model)))
+		r, err := o.gatewayTabs().LaunchForTab(str(tab, "backend"), str(tab, "id"), model, effort, o.longContextOf(tab, model))
 		if err != nil {
 			return nil, err
 		}
@@ -189,7 +189,7 @@ func (o *Orchestrator) syncTabBinding(tab *util.Obj) *jsrt.Promise[struct{}] {
 		// 先记下要登记的值（连着改两次档位时，第二次比较的是第一次要写的值），没写成再退回
 		prevModel, prevEffort := bound.model, bound.effort
 		bound.model, bound.effort = *ov.model, derefStr(ov.bindEffort)
-		ok, err := jsrt.Await(o.gatewayTabs().UpdateTab(str(tab, "backend"), str(tab, "id"), *ov.model, ov.bindEffort))
+		ok, err := o.gatewayTabs().UpdateTab(str(tab, "backend"), str(tab, "id"), *ov.model, ov.bindEffort)
 		if err != nil || !ok {
 			if bound.model == *ov.model && bound.effort == derefStr(ov.bindEffort) {
 				bound.model, bound.effort = prevModel, prevEffort

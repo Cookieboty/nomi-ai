@@ -202,7 +202,15 @@ func TestManagedCodexFirstUseCapabilitiesIPC(t *testing.T) {
 		t.Fatal("providerless Codex adopt rejected", adopt)
 	}
 	st := c2.call("conversations.runtimeState", `{"id":"ready"}`)
-	if st.T != "res" || st.Output.(map[string]any)["backend"] != "codex" {
-		t.Fatal("Codex adoption not bound on the same ingress", st)
+	if st.T != "res" {
+		t.Fatal("Codex adoption state query failed", st)
+	}
+	rawState, err := json.Marshal(st.Output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stateMap map[string]any
+	if err := json.Unmarshal(rawState, &stateMap); err != nil || stateMap["backend"] != "codex" {
+		t.Fatal("Codex adoption not bound on the same ingress", string(rawState), err)
 	}
 }

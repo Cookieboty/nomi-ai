@@ -21,8 +21,8 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/desktop"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/gwstore"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/tasks"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 type historyLog struct{}
@@ -187,36 +187,34 @@ func wireCoding(router *contract.Router, userData string, plugins *cli.CliPlugin
 		updates = nil
 	}
 	hasOfficialAcc := func(k string) bool {
-		return acc != nil && jsrt.Call(func() bool { return acc.HasSignedInAccount(k) })
+		return acc != nil && acc.HasSignedInAccount(k)
 	}
 	defaultOfficialAcc := func(k string) string {
 		if acc == nil {
 			return ""
 		}
-		return jsrt.Call(func() string {
-			list, err := acc.List(k)
-			if err != nil {
-				return ""
+		list, err := acc.List(k)
+		if err != nil {
+			return ""
+		}
+		firstLoggedIn := ""
+		for _, raw := range list {
+			o, _ := raw.(*util.Obj)
+			if o == nil || !util.Truthy(o.Get("loggedIn")) {
+				continue
 			}
-			firstLoggedIn := ""
-			for _, raw := range list {
-				o, _ := raw.(*util.Obj)
-				if o == nil || !util.Truthy(o.Get("loggedIn")) {
-					continue
-				}
-				id := util.Str(o.Get("id"))
-				if id == "" {
-					continue
-				}
-				if util.Truthy(o.Get("active")) {
-					return id
-				}
-				if firstLoggedIn == "" {
-					firstLoggedIn = id
-				}
+			id := util.Str(o.Get("id"))
+			if id == "" {
+				continue
 			}
-			return firstLoggedIn
-		})
+			if util.Truthy(o.Get("active")) {
+				return id
+			}
+			if firstLoggedIn == "" {
+				firstLoggedIn = id
+			}
+		}
+		return firstLoggedIn
 	}
 	officialModels := func(k, src string) []string {
 		if o == nil {

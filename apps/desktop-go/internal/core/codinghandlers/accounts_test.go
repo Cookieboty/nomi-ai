@@ -8,7 +8,6 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/cli/accounts"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 type fakeAccounts struct {
@@ -20,33 +19,31 @@ func (f *fakeAccounts) List(kind string) ([]any, error) {
 	f.listKind = kind
 	return []any{map[string]any{"id": "a1", "kind": "claude"}}, nil
 }
-func (f *fakeAccounts) RefreshAll(string) *jsrt.Promise[[]any] {
-	return jsrt.Async(func() ([]any, error) { return []any{}, nil })
+func (f *fakeAccounts) RefreshAll(string) ([]any, error) {
+	return []any{}, nil
 }
 func (f *fakeAccounts) SetDefault(_, id string) (*util.Obj, error) {
 	return nil, &accounts.AccountError{Code: "not-found", Message: "no " + id}
 }
 func (f *fakeAccounts) Rename(string, any) (*util.Obj, error) { return nil, nil }
-func (f *fakeAccounts) Remove(id string, force bool) *jsrt.Promise[struct{}] {
+func (f *fakeAccounts) Remove(id string, force bool) error {
 	return f.RemoveWith(id, accounts.RemoveOpts{Force: force})
 }
-func (f *fakeAccounts) RemoveWith(id string, o accounts.RemoveOpts) *jsrt.Promise[struct{}] {
+func (f *fakeAccounts) RemoveWith(id string, o accounts.RemoveOpts) error {
 	f.removed = append(f.removed, o)
-	return jsrt.Async(func() (struct{}, error) {
-		if id == "ext" && !o.StopExternal {
-			return struct{}{}, &accounts.AccountError{Code: "external-busy", Message: "2 outside", Pids: []float64{26348, 26351}}
-		}
-		if id == "ext" {
-			return struct{}{}, nil
-		}
-		return struct{}{}, &accounts.AccountError{Code: "in-use", Message: "busy"}
-	})
+	if id == "ext" && !o.StopExternal {
+		return &accounts.AccountError{Code: "external-busy", Message: "2 outside", Pids: []float64{26348, 26351}}
+	}
+	if id == "ext" {
+		return nil
+	}
+	return &accounts.AccountError{Code: "in-use", Message: "busy"}
 }
 
 type fakeLogin struct{ cancelled *[]string }
 
-func (fakeLogin) Start(string, *string) *jsrt.Promise[*util.Obj] {
-	return jsrt.Async(func() (*util.Obj, error) { return nil, nil })
+func (fakeLogin) Start(string, *string) (*util.Obj, error) {
+	return nil, nil
 }
 func (fakeLogin) Input(string, any) bool { return true }
 func (l fakeLogin) Cancel(id string) bool {

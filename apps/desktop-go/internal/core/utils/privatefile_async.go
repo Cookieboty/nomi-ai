@@ -8,7 +8,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
+	util "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/nodefs"
 )
 
@@ -16,14 +16,13 @@ import (
 var (
 	writeMu     sync.Mutex
 	writeQueues = map[string]chan struct{}{}
-	writeIdle   = sync.NewCond(&writeMu)
 	tmpSeq      int
 )
 
 // WritePrivateFileAtomicAsync = writePrivateFileAtomicAsync：各次写入用各自的临时文件
-// `${file}.${pid}.${seq}.tmp`，失败时删掉临时文件再拒绝（message 为 Node 风格 fs 错误）。
-func WritePrivateFileAtomicAsync(file string, data []byte) *jsrt.Promise[struct{}] {
-	p := jsrt.NewPromise[struct{}]()
+// `${file}.${pid}.${seq}.tmp`，失败时删掉临时文件并返回错误到 channel（message 为 Node 风格 fs 错误）。
+func WritePrivateFileAtomicAsync(file string, data []byte) <-chan error {
+	ch := make(chan error, 1)
 	writeMu.Lock()
 	prev := writeQueues[file]
 	tail := make(chan struct{})
@@ -38,47 +37,29 @@ func WritePrivateFileAtomicAsync(file string, data []byte) *jsrt.Promise[struct{
 		tmp := fmt.Sprintf("%s.%d.%d.tmp", file, os.Getpid(), tmpSeq)
 		writeMu.Unlock()
 		err := writeAtomicNow(file, tmp, data)
-		if err != nil {
-			p.Reject(err)
-		} else {
-			p.Resolve(struct{}{})
-		}
+		ch <- err
+		close(ch)
 		writeMu.Lock()
 		close(tail)
 		if writeQueues[file] == tail {
 			delete(writeQueues, file)
 		}
-		writeIdle.Broadcast()
 		writeMu.Unlock()
 	}()
-	return p
+	return ch
 }
 
 func writeAtomicNow(file, tmp string, data []byte) error {
 	if err := os.WriteFile(tmp, data, 0o600); err != nil {
 		_ = os.Remove(tmp)
-		return jsrt.JSThrow{Name: "Error", Message: nodefs.Message(err, "open", tmp)}
+		return util.JSError{Name: "Error", Message: nodefs.Message(err, "open", tmp)}
 	}
 	if err := renameRetry(tmp, file); err != nil {
 		_ = os.Remove(tmp)
-		return jsrt.JSThrow{Name: "Error", Message: nodefs.Message(err, "rename", tmp, file)}
+		return util.JSError{Name: "Error", Message: nodefs.Message(err, "rename", tmp, file)}
 	}
 	_ = os.Chmod(file, 0o600)
 	return nil
-}
-
-// WhenPrivateWritesIdle = whenPrivateWritesIdle（不管成败，等全部排队写入结束）。
-func WhenPrivateWritesIdle() *jsrt.Promise[struct{}] {
-	p := jsrt.NewPromise[struct{}]()
-	go func() {
-		writeMu.Lock()
-		for len(writeQueues) > 0 {
-			writeIdle.Wait()
-		}
-		writeMu.Unlock()
-		p.Resolve(struct{}{})
-	}()
-	return p
 }
 
 // renameRetry = renameWithRetry：Windows 上 EPERM/EACCES/EBUSY 退避重试（约 2 秒预算）。
@@ -101,10 +82,10 @@ func renameRetry(from, to string) error {
 func WritePrivateFileAtomicNode(file string, data []byte) error {
 	tmp := file + ".tmp"
 	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return jsrt.JSThrow{Name: "Error", Message: nodefs.Message(err, "open", tmp)}
+		return util.JSError{Name: "Error", Message: nodefs.Message(err, "open", tmp)}
 	}
 	if err := renameRetry(tmp, file); err != nil {
-		return jsrt.JSThrow{Name: "Error", Message: nodefs.Message(err, "rename", tmp, file)}
+		return util.JSError{Name: "Error", Message: nodefs.Message(err, "rename", tmp, file)}
 	}
 	_ = os.Chmod(file, 0o600)
 	return nil

@@ -19,10 +19,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sync"
 	"time"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/nodefs"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/nodeproc"
 )
@@ -166,12 +166,12 @@ func NewCodexRateLimitReader(d CodexRPCDeps) *CodexRateLimitReader {
 	return &CodexRateLimitReader{d: d}
 }
 
-// Fetch = async fetch()。须在 jsrt 线程内调用。
-func (c *CodexRateLimitReader) Fetch() *jsrt.Promise[FetchOutcome] {
-	return jsrt.Async(func() (FetchOutcome, error) { return c.fetch(), nil })
+// Fetch = fetch()。
+func (c *CodexRateLimitReader) Fetch() (FetchOutcome, error) {
+	return c.fetch()
 }
 
-func (c *CodexRateLimitReader) fetch() (out FetchOutcome) {
+func (c *CodexRateLimitReader) fetch() (out FetchOutcome, retErr error) {
 	bin := resolveBinSafe(c.d.ResolveBin, DefaultCodexBin)
 	var args []string
 	if c.d.ExtraArgs != nil {
@@ -182,11 +182,11 @@ func (c *CodexRateLimitReader) fetch() (out FetchOutcome) {
 		var err error
 		bin, args, err = c.d.Invocation("codex", bin, args)
 		if err != nil {
-			return FetchOutcome{Kind: "transient", Reason: "spawn-failed"}
+			return FetchOutcome{Kind: "transient", Reason: "spawn-failed"}, nil
 		}
 	}
 	if bin == "" {
-		return FetchOutcome{Kind: "transient", Reason: "not-installed"}
+		return FetchOutcome{Kind: "transient", Reason: "not-installed"}, nil
 	}
 	root := c.d.TmpRoot
 	if root == "" {
@@ -194,7 +194,7 @@ func (c *CodexRateLimitReader) fetch() (out FetchOutcome) {
 	}
 	dir, err := NodeMkdtemp(filepath.Join(root, "nomi-codex-usage-"))
 	if err != nil {
-		panic(jsrt.JSThrow{Name: "Error", Message: nodefs.Message(err, "mkdtemp", filepath.Join(root, "nomi-codex-usage-XXXXXX"))})
+		return FetchOutcome{}, util.JSError{Name: "Error", Message: nodefs.Message(err, "mkdtemp", filepath.Join(root, "nomi-codex-usage-XXXXXX"))}
 	}
 	var child *nodeproc.Child
 	defer func() {
@@ -208,9 +208,11 @@ func (c *CodexRateLimitReader) fetch() (out FetchOutcome) {
 		if r := recover(); r != nil {
 			if e, ok := r.(*codexRPCError); ok {
 				out = codexOutcome(e)
+				retErr = nil
 				return
 			}
 			out = FetchOutcome{Kind: "transient", Reason: "spawn-failed"}
+			retErr = nil
 		}
 	}()
 	var env *util.Obj
@@ -230,7 +232,7 @@ func (c *CodexRateLimitReader) fetch() (out FetchOutcome) {
 	if platform == "win32" && cmdBatRe.MatchString(bin) {
 		f, a, ok := WindowsShimLaunch(bin, args, env)
 		if !ok {
-			return FetchOutcome{Kind: "transient", Reason: "spawn-failed"}
+			return FetchOutcome{Kind: "transient", Reason: "spawn-failed"}, nil
 		}
 		file, args = f, a
 	}
@@ -238,6 +240,8 @@ func (c *CodexRateLimitReader) fetch() (out FetchOutcome) {
 	if sp == nil {
 		sp = nodeproc.Spawn
 	}
+	setup, runSession := c.newSession()
+	setupCalled := false
 	spawnPanicked := false
 	func() {
 		defer func() {
@@ -246,17 +250,26 @@ func (c *CodexRateLimitReader) fetch() (out FetchOutcome) {
 				child = nil
 			}
 		}()
-		child = sp(file, args, nodeproc.Options{Cwd: dir, Env: EnvSlice(env), IgnoreStderr: true, Verbatim: file != bin})
+		child = sp(file, args, nodeproc.Options{
+			Cwd: dir, Env: EnvSlice(env), IgnoreStderr: true, Verbatim: file != bin, RawCallbacks: true,
+			Setup: func(ch *nodeproc.Child) {
+				setupCalled = true
+				setup(ch)
+			},
+		})
 	}()
 	if spawnPanicked || child == nil {
-		return FetchOutcome{Kind: "transient", Reason: "spawn-failed"}
+		return FetchOutcome{Kind: "transient", Reason: "spawn-failed"}, nil
 	}
-	result, err := jsrt.Await(c.session(child))
+	if !setupCalled {
+		setup(child)
+	}
+	result, err := runSession(child)
 	if err != nil {
 		if e, ok := err.(*codexRPCError); ok {
-			return codexOutcome(e)
+			return codexOutcome(e), nil
 		}
-		return FetchOutcome{Kind: "transient", Reason: "spawn-failed"}
+		return FetchOutcome{Kind: "transient", Reason: "spawn-failed"}, nil
 	}
 	var now float64
 	if c.d.Now != nil {
@@ -266,9 +279,9 @@ func (c *CodexRateLimitReader) fetch() (out FetchOutcome) {
 	}
 	reading, identity, ok := MapCodexRateLimits(result, now, c.d.Salt())
 	if !ok {
-		return FetchOutcome{Kind: "transient", Reason: "no-limits"}
+		return FetchOutcome{Kind: "transient", Reason: "no-limits"}, nil
 	}
-	return FetchOutcome{Kind: "ok", Reading: reading, Identity: identity}
+	return FetchOutcome{Kind: "ok", Reading: reading, Identity: identity}, nil
 }
 
 func codexOutcome(e *codexRPCError) FetchOutcome {
@@ -299,68 +312,105 @@ type codexPending struct {
 	reject  func(*codexRPCError)
 }
 
-// session：握手 + 读额度；返回 account/rateLimits/read 的 result（原始）。
-func (c *CodexRateLimitReader) session(child *nodeproc.Child) *jsrt.Promise[any] {
-	p := jsrt.NewPromise[any]()
+// newSession：构造握手 + 读额度会话（setup 在 Spawn 前挂回调，runSession 发请求并阻塞等结果）。
+func (c *CodexRateLimitReader) newSession() (func(*nodeproc.Child), func(*nodeproc.Child) (any, error)) {
+	type sessionRes struct {
+		val any
+		err error
+	}
+	resCh := make(chan sessionRes, 1)
+	var mu sync.Mutex
 	pending := map[float64]codexPending{}
 	var pendingOrder []float64
 	buf := ""
 	total := 0
 	done := false
-	var timer *jsrt.Timer
+	var timer *time.Timer
 	fail := func(e *codexRPCError) {
+		mu.Lock()
 		if done {
+			mu.Unlock()
 			return
 		}
 		done = true
-		jsrt.ClearTimeout(timer)
+		t := timer
+		timer = nil
+		var rejects []func(*codexRPCError)
 		for _, id := range pendingOrder {
 			if pp, ok := pending[id]; ok {
-				pp.reject(e)
+				rejects = append(rejects, pp.reject)
 			}
 		}
-		p.Reject(e)
+		pending = map[float64]codexPending{}
+		pendingOrder = nil
+		mu.Unlock()
+		if t != nil {
+			t.Stop()
+		}
+		for _, rj := range rejects {
+			rj(e)
+		}
+		resCh <- sessionRes{err: e}
 	}
-	to := c.d.TimeoutMs
-	if to == 0 {
-		to = CodexRPCTimeoutMs
+	resolveResult := func(r any) {
+		mu.Lock()
+		if done {
+			mu.Unlock()
+			return
+		}
+		done = true
+		t := timer
+		timer = nil
+		mu.Unlock()
+		if t != nil {
+			t.Stop()
+		}
+		resCh <- sessionRes{val: r}
 	}
-	timer = jsrt.SetTimeout(time.Duration(to)*time.Millisecond, func() { fail(&codexRPCError{kind: "timeout"}) })
-	send := func(o *util.Obj) {
+	send := func(child *nodeproc.Child, o *util.Obj) {
 		if child.Stdin != nil {
 			child.Stdin.Write(util.Stringify(o) + "\n")
 		}
 	}
-	request := func(id float64, method string, params any, onOK func(any), onErr func(*codexRPCError)) {
+	request := func(child *nodeproc.Child, id float64, method string, params any, onOK func(any), onErr func(*codexRPCError)) {
+		mu.Lock()
+		if done {
+			mu.Unlock()
+			return
+		}
 		pending[id] = codexPending{resolve: onOK, reject: onErr}
 		pendingOrder = append(pendingOrder, id)
+		mu.Unlock()
 		o := util.NewObj("id", id, "method", method)
 		if params != nil {
 			o.Set("params", params)
 		}
-		send(o)
+		send(child, o)
 	}
-	onLine := func(line string) {
+	onLine := func(line string) func() {
 		if util.JSTrim(line) == "" {
-			return
+			return nil
 		}
 		v, err := util.ParseString(line)
 		if err != nil {
-			return
+			return nil
 		}
 		m := recObj(v)
 		if m == nil {
-			return
+			return nil
 		}
 		id, ok := m.Get("id").(float64)
 		if !ok {
-			return
+			return nil
 		}
+		mu.Lock()
 		pp, ok := pending[id]
 		if !ok {
-			return
+			mu.Unlock()
+			return nil
 		}
 		delete(pending, id)
+		mu.Unlock()
 		if e := recObj(m.Get("error")); e != nil {
 			var code *float64
 			if n, ok := numFinite(e.Get("code")); ok {
@@ -370,59 +420,83 @@ func (c *CodexRateLimitReader) session(child *nodeproc.Child) *jsrt.Promise[any]
 			if s, ok := e.Get("message").(string); ok {
 				msg = util.UTF16Slice0(s, 300)
 			}
-			pp.reject(&codexRPCError{kind: "rpc", code: code, rpcMessage: msg})
-		} else {
-			pp.resolve(m.Get("result"))
+			rpcErr := &codexRPCError{kind: "rpc", code: code, rpcMessage: msg}
+			return func() { pp.reject(rpcErr) }
 		}
+		res := m.Get("result")
+		return func() { pp.resolve(res) }
 	}
-	child.OnError(func(e error) {
-		var code *float64
-		if se, ok := e.(*nodeproc.SpawnError); ok && se.Code == "ENOENT" {
-			code = f64p(-2)
-		}
-		fail(&codexRPCError{kind: "spawn", code: code})
-	})
-	child.OnClose(func(*int, string) { fail(&codexRPCError{kind: "closed"}) })
-	child.OnStdout(func(s string) {
-		total += util.UTF16Len(s)
-		buf += s
-		if total > StdoutLimit || util.UTF16Len(buf) > StdoutLimit {
-			fail(&codexRPCError{kind: "output-limit"})
-			return
-		}
-		for {
-			i := indexByteStr(buf, '\n')
-			if i < 0 {
-				break
+	setup := func(child *nodeproc.Child) {
+		child.OnError(func(e error) {
+			var code *float64
+			if se, ok := e.(*nodeproc.SpawnError); ok && se.Code == "ENOENT" {
+				code = f64p(-2)
 			}
-			line := buf[:i]
-			buf = buf[i+1:]
-			onLine(line)
-		}
-	})
-	// (async () => { await request(1); send(initialized); const r = await request(2); … })().catch(fail)
-	// await 的续体是微任务：同一块里 id:1 之后的行先处理完，再发 initialized / id:2。
-	asyncFail := func(e *codexRPCError) { jsrt.QueueMicrotask(func() { fail(e) }) }
-	version := c.d.ClientVersion
-	if version == "" {
-		version = "1.0.0"
+			fail(&codexRPCError{kind: "spawn", code: code})
+		})
+		child.OnClose(func(*int, string) { fail(&codexRPCError{kind: "closed"}) })
+		child.OnStdout(func(s string) {
+			mu.Lock()
+			if done {
+				mu.Unlock()
+				return
+			}
+			total += util.UTF16Len(s)
+			buf += s
+			if total > StdoutLimit || util.UTF16Len(buf) > StdoutLimit {
+				mu.Unlock()
+				fail(&codexRPCError{kind: "output-limit"})
+				return
+			}
+			var lines []string
+			for {
+				i := indexByteStr(buf, '\n')
+				if i < 0 {
+					break
+				}
+				lines = append(lines, buf[:i])
+				buf = buf[i+1:]
+			}
+			mu.Unlock()
+			// 同一块内所有完整行先解析并消费 pending，再执行续体（保持原微任务顺序，且不持锁调用外部写）
+			var actions []func()
+			for _, line := range lines {
+				if act := onLine(line); act != nil {
+					actions = append(actions, act)
+				}
+			}
+			for _, act := range actions {
+				act()
+			}
+		})
 	}
-	request(1, "initialize", util.NewObj("clientInfo", util.NewObj("name", "nomi_usage", "title", "Nomi", "version", version)),
-		func(any) {
-			jsrt.QueueMicrotask(func() {
-				send(util.NewObj("method", "initialized"))
-				request(2, "account/rateLimits/read", nil, func(r any) {
-					jsrt.QueueMicrotask(func() {
-						if !done {
-							done = true
-							jsrt.ClearTimeout(timer)
-							p.Resolve(r)
-						}
-					})
-				}, asyncFail)
-			})
-		}, asyncFail)
-	return p
+	runSession := func(child *nodeproc.Child) (any, error) {
+		to := c.d.TimeoutMs
+		if to == 0 {
+			to = CodexRPCTimeoutMs
+		}
+		t := time.AfterFunc(time.Duration(to)*time.Millisecond, func() { fail(&codexRPCError{kind: "timeout"}) })
+		mu.Lock()
+		if done {
+			mu.Unlock()
+			t.Stop()
+		} else {
+			timer = t
+			mu.Unlock()
+		}
+		version := c.d.ClientVersion
+		if version == "" {
+			version = "1.0.0"
+		}
+		request(child, 1, "initialize", util.NewObj("clientInfo", util.NewObj("name", "nomi_usage", "title", "Nomi", "version", version)),
+			func(any) {
+				send(child, util.NewObj("method", "initialized"))
+				request(child, 2, "account/rateLimits/read", nil, resolveResult, fail)
+			}, fail)
+		r := <-resCh
+		return r.val, r.err
+	}
+	return setup, runSession
 }
 
 func indexByteStr(s string, b byte) int {

@@ -1,11 +1,10 @@
 package usage
 
 // UsageService。
-// 线程模型：除标注外，所有方法须在 jsrt 线程（持 GIL）内调用；CostOf / Enabled / LongContextPrice /
-// SessionUsage / RouteBegin 可在任意 goroutine 调用（设置走 smu 快照）。
+// 线程模型：全方法均为原生并发安全（不再依赖 jsrt GIL）；内存状态使用细粒度互斥锁/读写锁/原子操作保护，
+// 且严禁持锁调用外部回调、HTTP 请求、文件持久化或等待子进程。
 
 import (
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/builtin"
 	"math"
 	"os"
 	"path/filepath"
@@ -16,9 +15,9 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/builtin"
 	tr "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/i18n"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 // UsageSettings = interface UsageSettings
@@ -394,34 +393,49 @@ type heatCacheT struct {
 	days                     []HeatDay
 }
 
+type inflightCall[T any] struct {
+	done chan struct{}
+	val  T
+	err  error
+}
+
 type UsageService struct {
 	d              ServiceDeps
 	priceAlias     atomic.Pointer[PriceAlias]
 	Ledger         *UsageLedger
 	smu            sync.RWMutex
+	settingsOpMu   sync.Mutex
 	settings       UsageSettings
 	pricesGen      int
 	settingsPath   string
 	scanner        *UsageLogScanner
 	logRoots       *usageLogRoots
-	scanTimer      *jsrt.Timer
-	pruneTimer     *jsrt.Timer
-	broadcast      *jsrt.Timer
+	timerMu        sync.Mutex
+	stopped        bool
+	scanInitTimer  *time.Timer
+	scanStop       chan struct{}
+	pruneStop      chan struct{}
+	budgetStop     chan struct{}
+	quotaAutoStop  chan struct{}
+	checkTimer     *time.Timer
+	broadcast      *time.Timer
+	scanMu         sync.Mutex
 	lastScanAt     float64
 	scanning       bool
 	rmu            sync.Mutex
 	routeInflight  map[string]float64
-	seq            int
+	seq            atomic.Int64
+	lmu            sync.Mutex
 	listeners      []*func(*UsageRecord)
 	alertsPath     string
+	tmu            sync.Mutex
 	alertState     budgetAlertState
-	budgetTimer    *jsrt.Timer
-	quotaAutoTimer *jsrt.Timer
-	lastQuotaView  float64
-	quotaAutoAt    map[string]float64
-	checkTimer     *jsrt.Timer
 	tasks          map[string]*taskState
 	taskOrder      []string
+	qmu            sync.Mutex
+	quotaSaveMu    sync.Mutex
+	lastQuotaView  float64
+	quotaAutoAt    map[string]float64
 	quotaPath      string
 	codexQuota     *codexStore
 	quotaFloor     float64
@@ -436,10 +450,11 @@ type UsageService struct {
 	grokFetcher    *GrokBillingFetcher
 	grokCache      *IdentityQuotaCache
 	quotaEpoch     int
-	refreshing     *jsrt.Promise[QuotaRefreshReport]
-	toolRefreshing map[string]*jsrt.Promise[QuotaRefreshReport]
-	toolCore       map[string]*jsrt.Promise[*ToolRefresh]
-	scanShared     *jsrt.Promise[struct{}]
+	dedupeMu       sync.Mutex
+	refreshing     *inflightCall[QuotaRefreshReport]
+	toolRefreshing map[string]*inflightCall[QuotaRefreshReport]
+	toolCore       map[string]*inflightCall[*ToolRefresh]
+	scanShared     *inflightCall[struct{}]
 	QuotaSources   *QuotaRegistry
 	auth           *AuthModeDetector
 	savedAuthIDs   []string
@@ -449,10 +464,10 @@ type UsageService struct {
 	heatCache      *heatCacheT
 }
 
-// NewUsageService = new UsageService(d)；持锁调用。
+// NewUsageService = new UsageService(d)。
 func NewUsageService(d ServiceDeps) *UsageService {
 	s := &UsageService{d: d, routeInflight: map[string]float64{}, quotaAutoAt: map[string]float64{}, tasks: map[string]*taskState{},
-		toolRefreshing: map[string]*jsrt.Promise[QuotaRefreshReport]{}, toolCore: map[string]*jsrt.Promise[*ToolRefresh]{},
+		toolRefreshing: map[string]*inflightCall[QuotaRefreshReport]{}, toolCore: map[string]*inflightCall[*ToolRefresh]{},
 		QuotaSources: NewQuotaRegistry(), savedAuth: map[string]AuthInfo{}}
 	s.settings = DefaultUsageSettings()
 	_ = os.MkdirAll(d.Root, 0o777)
@@ -521,7 +536,10 @@ func NewUsageService(d ServiceDeps) *UsageService {
 		HasSubscriptionData: func(id string) bool {
 			switch id {
 			case "codex":
-				return s.codexQuota != nil && s.codexQuota.planTruthy()
+				s.qmu.Lock()
+				c := s.codexQuota
+				s.qmu.Unlock()
+				return c != nil && c.planTruthy()
 			case "claude":
 				return ReadStatuslineSnapshot(d.Root) != nil
 			case "grok":
@@ -533,8 +551,11 @@ func NewUsageService(d ServiceDeps) *UsageService {
 	s.auth.RestoreKnown(s.savedAuthIDs, s.savedAuth)
 	s.auth.SetOnKnownChange(s.saveQuota)
 	s.QuotaSources.Register(QuotaSource{ID: "codex", Label: "Codex", Read: func(float64) *QuotaReading {
+		st := s.snapshot()
+		s.qmu.Lock()
 		c := s.codexQuota
-		if !(s.settings.Enabled && c != nil && (c.Origin == "app-server" || s.settings.ReadToolLogs)) {
+		s.qmu.Unlock()
+		if !(st.Enabled && c != nil && (c.Origin == "app-server" || st.ReadToolLogs)) {
 			return nil
 		}
 		r := &QuotaReading{Windows: c.Windows, UpdatedAt: c.Ts, Origin: c.Origin}
@@ -547,7 +568,7 @@ func NewUsageService(d ServiceDeps) *UsageService {
 		return r
 	}})
 	s.QuotaSources.Register(QuotaSource{ID: "claude", Label: "Claude Code", Read: func(float64) *QuotaReading {
-		if !s.settings.Enabled {
+		if !s.snapshot().Enabled {
 			return nil
 		}
 		var snapR *QuotaReading
@@ -569,31 +590,29 @@ func NewUsageService(d ServiceDeps) *UsageService {
 		return cmd
 	}})
 	s.QuotaSources.Register(QuotaSource{ID: "grok", Label: "Grok", Read: func(float64) *QuotaReading {
-		if !s.settings.Enabled {
+		if !s.snapshot().Enabled {
 			return nil
 		}
 		return s.grokCache.Get()
 	}})
 	s.Ledger = NewUsageLedger(LedgerDeps{Root: d.Root, Logger: d.Logger, Now: d.Now,
-		OnPersistChange:  func(bool) { jsrt.Go(s.changed) },
+		OnPersistChange:  func(bool) { s.changed() },
 		SyncLoadMaxBytes: d.LedgerSyncLoadMaxBytes,
 		PriceOf:          s.priceOf,
-		OnChanged:        func() { jsrt.Go(s.changed) },
+		OnChanged:        func() { s.changed() },
 		OnLoaded: func() {
-			jsrt.Go(func() {
-				s.changed()
-				s.scheduleCheck()
-			})
+			s.changed()
+			s.scheduleCheck()
 		}})
 	s.scanner = NewUsageLogScanner(ScannerDeps{Ledger: s.Ledger, Home: d.Home, DshHome: d.DshHome, Env: d.Env,
 		Now: d.Now, Logger: d.Logger, ZstdDecode: d.ZstdDecode, ClaudeConfigDirs: s.logRoots.claudeDirs,
 		Retention: func() Retention { return s.snapshot().Retention },
 		ClearedAt: func() float64 { return s.snapshot().ClearedAt },
 		RouteBusy: func(src string) bool { s.rmu.Lock(); defer s.rmu.Unlock(); return s.routeInflight[src] > 0 },
-		OnNew:     func(r *UsageRecord) { jsrt.Run(func() { s.afterRecord(r) }) },
-		OnQuota:   func(q *CodexRateLimits) { jsrt.Run(func() { s.setCodexQuota(q) }) },
+		OnNew:     func(r *UsageRecord) { s.afterRecord(r) },
+		OnQuota:   func(q *CodexRateLimits) { s.setCodexQuota(q) },
 	})
-	s.Ledger.Prune(s.settings.Retention)
+	s.Ledger.Prune(s.snapshot().Retention)
 	return s
 }
 
@@ -662,7 +681,7 @@ func (s *UsageService) load() {
 }
 
 func (s *UsageService) save() error {
-	return WritePrivateFile(s.settingsPath, util.StringifyIndent(s.settings.ToObj(), "  "))
+	return WritePrivateFile(s.settingsPath, util.StringifyIndent(s.snapshot().ToObj(), "  "))
 }
 
 func (s *UsageService) loadAlerts() {
@@ -791,9 +810,13 @@ func (s *UsageService) ForgetAccountQuota(kind string) {
 	switch kind {
 	case "claude":
 		s.dropClaudeQuota()
+		s.qmu.Lock()
 		s.claudeFp = ""
+		s.qmu.Unlock()
 	case "codex":
+		s.qmu.Lock()
 		s.codexFp = ""
+		s.qmu.Unlock()
 		s.codexCache.Clear()
 		s.dropCodexQuota(s.now())
 	case "grok":
@@ -905,6 +928,9 @@ func (s *UsageService) savedReading(v any) (*QuotaReading, bool) {
 }
 
 func (s *UsageService) saveQuota() {
+	s.quotaSaveMu.Lock()
+	defer s.quotaSaveMu.Unlock()
+
 	var known *util.Obj
 	if s.auth != nil {
 		known = s.auth.KnownSnapshot()
@@ -914,29 +940,39 @@ func (s *UsageService) saveQuota() {
 			known.Set(id, s.savedAuth[id].ToObj())
 		}
 	}
+	claudeSn := s.claudeCache.Snapshot()
+	grokSn := s.grokCache.Snapshot()
+
+	s.qmu.Lock()
+	codexQuota := s.codexQuota
+	codexFp := s.codexFp
+	claudeFp := s.claudeFp
+	quotaFloor := s.quotaFloor
+	s.qmu.Unlock()
+
 	o := util.NewObj()
-	if s.codexQuota != nil {
-		o.Set("codex", s.codexQuota.toObj())
+	if codexQuota != nil {
+		o.Set("codex", codexQuota.toObj())
 	}
-	if s.codexFp != "" {
-		o.Set("codexFp", s.codexFp)
+	if codexFp != "" {
+		o.Set("codexFp", codexFp)
 	}
-	if s.claudeFp != "" {
-		o.Set("claudeFp", s.claudeFp)
+	if claudeFp != "" {
+		o.Set("claudeFp", claudeFp)
 	}
-	if s.quotaFloor != 0 {
-		o.Set("floor", s.quotaFloor)
+	if quotaFloor != 0 {
+		o.Set("floor", quotaFloor)
 	}
-	if sn := s.claudeCache.Snapshot(); sn != nil {
-		o.Set("claude", sn.Value.ToObj())
+	if claudeSn != nil {
+		o.Set("claude", claudeSn.Value.ToObj())
 	}
 	if known != nil && len(known.Keys()) > 0 {
 		o.Set("auth", known)
 	}
-	if sn := s.grokCache.Snapshot(); sn != nil {
-		o.Set("grok", sn.Value.ToObj())
-		if truthy(sn.Identity) {
-			o.Set("grokFp", *sn.Identity)
+	if grokSn != nil {
+		o.Set("grok", grokSn.Value.ToObj())
+		if truthy(grokSn.Identity) {
+			o.Set("grokFp", *grokSn.Identity)
 		}
 	}
 	if err := WritePrivateFile(s.quotaPath, util.Stringify(o)); err != nil {
@@ -953,20 +989,26 @@ func (s *UsageService) setCodexQuota(q *CodexRateLimits) {
 }
 
 func (s *UsageService) storeCodexQuota(q *codexStore) {
+	s.qmu.Lock()
 	if q.Ts < s.quotaFloor {
+		s.qmu.Unlock()
 		return
 	}
 	if s.codexQuota != nil && q.Ts < s.codexQuota.Ts {
+		s.qmu.Unlock()
 		return
 	}
 	s.codexQuota = q
+	s.qmu.Unlock()
 	s.saveQuota()
 	s.changed()
 }
 
 func (s *UsageService) dropCodexQuota(floor float64) {
+	s.qmu.Lock()
 	s.codexQuota = nil
 	s.quotaFloor = math.Max(s.quotaFloor, floor)
+	s.qmu.Unlock()
 	s.saveQuota()
 }
 
@@ -979,11 +1021,18 @@ func (s *UsageService) observeClaudeIdentity(fp *string) {
 	if !truthy(fp) {
 		return
 	}
-	if s.claudeFp != "" && s.claudeFp != *fp {
+	s.qmu.Lock()
+	prevFp := s.claudeFp
+	changedFp := prevFp != *fp
+	needDrop := prevFp != "" && changedFp
+	if changedFp {
+		s.claudeFp = *fp
+	}
+	s.qmu.Unlock()
+	if needDrop {
 		s.dropClaudeQuota()
 	}
-	if s.claudeFp != *fp {
-		s.claudeFp = *fp
+	if changedFp {
 		s.saveQuota()
 	}
 	s.claudeCache.ObserveIdentity(fp)
@@ -996,63 +1045,71 @@ func (s *UsageService) Quota() []QuotaEntry {
 }
 
 // QuotaView = quotaView()
-func (s *UsageService) QuotaView() *jsrt.Promise[[]QuotaEntry] {
-	return jsrt.Async(func() ([]QuotaEntry, error) { return s.quotaEntries(), nil })
+func (s *UsageService) QuotaView() ([]QuotaEntry, error) {
+	return s.quotaEntries(), nil
 }
 
 // QuotaViewed = quotaViewed()
-func (s *UsageService) QuotaViewed() *jsrt.Promise[[]QuotaEntry] {
+func (s *UsageService) QuotaViewed() ([]QuotaEntry, error) {
+	s.qmu.Lock()
 	s.lastQuotaView = s.now()
+	s.qmu.Unlock()
 	return s.QuotaView()
 }
 
 func (s *UsageService) whenReady() {
-	jsrt.Leave()
 	s.Ledger.WhenReady()
-	jsrt.Enter()
 }
 
 // AutoRefreshQuota = autoRefreshQuota()
-func (s *UsageService) AutoRefreshQuota() *jsrt.Promise[struct{}] {
-	return jsrt.Async(func() (struct{}, error) {
-		if !(s.settings.Enabled && s.settings.ActiveQuotaRefresh) {
-			return struct{}{}, nil
-		}
-		s.whenReady()
-		now := s.now()
-		if now-s.lastQuotaView > quotaViewWindowMs {
-			return struct{}{}, nil
-		}
-		due := []string{}
-		for _, tool := range QuotaToolIDs {
-			at, ok := s.quotaAutoAt[tool]
-			if ok && now-at < QuotaAutoMs {
-				continue
-			}
-			last, ok := s.Ledger.LastTs(tool)
-			if !ok || now-last > quotaAutoActiveMs {
-				continue
-			}
-			if s.auth.DetectPassive(tool).Mode == "subscription" {
-				due = append(due, tool)
-			}
-		}
-		if len(due) == 0 {
-			return struct{}{}, nil
-		}
-		for _, t := range due {
-			s.quotaAutoAt[t] = now
-		}
-		ps := make([]*jsrt.Promise[*ToolRefresh], len(due))
-		for i, t := range due {
-			ps[i] = s.runToolRefresh(t)
-		}
-		for _, p := range ps {
-			_, _ = jsrt.Await(p)
-		}
-		s.changed()
+func (s *UsageService) AutoRefreshQuota() (struct{}, error) {
+	st := s.snapshot()
+	if !(st.Enabled && st.ActiveQuotaRefresh) {
 		return struct{}{}, nil
-	})
+	}
+	s.whenReady()
+	now := s.now()
+	s.qmu.Lock()
+	lastView := s.lastQuotaView
+	s.qmu.Unlock()
+	if now-lastView > quotaViewWindowMs {
+		return struct{}{}, nil
+	}
+	due := []string{}
+	for _, tool := range QuotaToolIDs {
+		s.qmu.Lock()
+		at, ok := s.quotaAutoAt[tool]
+		s.qmu.Unlock()
+		if ok && now-at < QuotaAutoMs {
+			continue
+		}
+		last, ok := s.Ledger.LastTs(tool)
+		if !ok || now-last > quotaAutoActiveMs {
+			continue
+		}
+		if s.auth.DetectPassive(tool).Mode == "subscription" {
+			due = append(due, tool)
+		}
+	}
+	if len(due) == 0 {
+		return struct{}{}, nil
+	}
+	s.qmu.Lock()
+	for _, t := range due {
+		s.quotaAutoAt[t] = now
+	}
+	s.qmu.Unlock()
+	var wg sync.WaitGroup
+	for _, t := range due {
+		wg.Add(1)
+		go func(tool string) {
+			defer wg.Done()
+			_, _ = s.runToolRefresh(tool)
+		}(t)
+	}
+	wg.Wait()
+	s.changed()
+	return struct{}{}, nil
 }
 
 func (s *UsageService) quotaEntries() []QuotaEntry {
@@ -1061,7 +1118,10 @@ func (s *UsageService) quotaEntries() []QuotaEntry {
 		info := s.auth.DetectPassive(id)
 		modes[id] = info.Mode
 		if id == "claude" && info.SignedOut {
-			if s.claudeFp != "" || s.claudeCache.Get() != nil || ReadStatuslineSnapshot(s.d.Root) != nil {
+			s.qmu.Lock()
+			hasFp := s.claudeFp != ""
+			s.qmu.Unlock()
+			if hasFp || s.claudeCache.Get() != nil || ReadStatuslineSnapshot(s.d.Root) != nil {
 				s.applySignedOut("claude")
 			}
 			continue
@@ -1077,31 +1137,35 @@ func (s *UsageService) quotaEntries() []QuotaEntry {
 	return ApplyAuthModes(s.Quota(), modes, det)
 }
 
-// dedupe：m[k] 在 p 落定后（下一个微任务）删除
-func dedupe[T any](get func() *jsrt.Promise[T], set func(*jsrt.Promise[T]), run func() (T, error)) *jsrt.Promise[T] {
+func runSingleflight[T any](mu *sync.Mutex, get func() *inflightCall[T], set func(*inflightCall[T]), fn func() (T, error)) (T, error) {
+	mu.Lock()
 	if hit := get(); hit != nil {
-		return hit
+		mu.Unlock()
+		<-hit.done
+		return hit.val, hit.err
 	}
-	var p *jsrt.Promise[T]
-	p = jsrt.Async(func() (T, error) {
-		defer jsrt.QueueMicrotask(func() {
-			if get() == p {
-				set(nil)
-			}
-		})
-		return run()
-	})
-	if !p.Settled() {
-		set(p)
-	}
-	return p
+	call := &inflightCall[T]{done: make(chan struct{})}
+	set(call)
+	mu.Unlock()
+
+	defer func() {
+		mu.Lock()
+		if get() == call {
+			set(nil)
+		}
+		mu.Unlock()
+		close(call.done)
+	}()
+
+	call.val, call.err = fn()
+	return call.val, call.err
 }
 
 // RefreshQuota = refreshQuota(tool?)；tool "" = 全部
-func (s *UsageService) RefreshQuota(tool string) *jsrt.Promise[QuotaRefreshReport] {
+func (s *UsageService) RefreshQuota(tool string) (QuotaRefreshReport, error) {
 	if tool != "" {
-		return dedupe(func() *jsrt.Promise[QuotaRefreshReport] { return s.toolRefreshing[tool] },
-			func(p *jsrt.Promise[QuotaRefreshReport]) {
+		return runSingleflight(&s.dedupeMu, func() *inflightCall[QuotaRefreshReport] { return s.toolRefreshing[tool] },
+			func(p *inflightCall[QuotaRefreshReport]) {
 				if p == nil {
 					delete(s.toolRefreshing, tool)
 				} else {
@@ -1109,17 +1173,17 @@ func (s *UsageService) RefreshQuota(tool string) *jsrt.Promise[QuotaRefreshRepor
 				}
 			}, func() (QuotaRefreshReport, error) { return s.doRefreshTool(tool) })
 	}
-	return dedupe(func() *jsrt.Promise[QuotaRefreshReport] { return s.refreshing },
-		func(p *jsrt.Promise[QuotaRefreshReport]) { s.refreshing = p }, s.doRefreshQuota)
+	return runSingleflight(&s.dedupeMu, func() *inflightCall[QuotaRefreshReport] { return s.refreshing },
+		func(p *inflightCall[QuotaRefreshReport]) { s.refreshing = p }, s.doRefreshQuota)
 }
 
 func (s *UsageService) doRefreshTool(tool string) (QuotaRefreshReport, error) {
-	res, err := jsrt.Await(s.runToolRefresh(tool))
+	res, err := s.runToolRefresh(tool)
 	if err != nil {
 		return QuotaRefreshReport{}, err
 	}
 	s.changed()
-	entries, err := jsrt.Await(s.QuotaView())
+	entries, err := s.QuotaView()
 	if err != nil {
 		return QuotaRefreshReport{}, err
 	}
@@ -1161,17 +1225,21 @@ func (s *UsageService) mapRefresh(r RefreshResult, cache *IdentityQuotaCache) *T
 }
 
 func (s *UsageService) doRefreshQuota() (QuotaRefreshReport, error) {
-	ps := make([]*jsrt.Promise[*ToolRefresh], len(QuotaToolIDs))
+	results := make([]*ToolRefresh, len(QuotaToolIDs))
+	errs := make([]error, len(QuotaToolIDs))
+	var wg sync.WaitGroup
 	for i, id := range QuotaToolIDs {
-		ps[i] = s.runToolRefresh(id)
+		wg.Add(1)
+		go func(idx int, tool string) {
+			defer wg.Done()
+			results[idx], errs[idx] = s.runToolRefresh(tool)
+		}(i, id)
 	}
-	results := make([]*ToolRefresh, len(ps))
-	for i, p := range ps {
-		r, err := jsrt.Await(p)
+	wg.Wait()
+	for _, err := range errs {
 		if err != nil {
 			return QuotaRefreshReport{}, err
 		}
-		results[i] = r
 	}
 	tools := []toolResult{}
 	for i, id := range QuotaToolIDs {
@@ -1180,16 +1248,16 @@ func (s *UsageService) doRefreshQuota() (QuotaRefreshReport, error) {
 		}
 	}
 	s.changed()
-	entries, err := jsrt.Await(s.QuotaView())
+	entries, err := s.QuotaView()
 	if err != nil {
 		return QuotaRefreshReport{}, err
 	}
 	return QuotaRefreshReport{Entries: entries, Tools: tools}, nil
 }
 
-func (s *UsageService) runToolRefresh(tool string) *jsrt.Promise[*ToolRefresh] {
-	return dedupe(func() *jsrt.Promise[*ToolRefresh] { return s.toolCore[tool] },
-		func(p *jsrt.Promise[*ToolRefresh]) {
+func (s *UsageService) runToolRefresh(tool string) (*ToolRefresh, error) {
+	return runSingleflight(&s.dedupeMu, func() *inflightCall[*ToolRefresh] { return s.toolCore[tool] },
+		func(p *inflightCall[*ToolRefresh]) {
 			if p == nil {
 				delete(s.toolCore, tool)
 			} else {
@@ -1199,8 +1267,9 @@ func (s *UsageService) runToolRefresh(tool string) *jsrt.Promise[*ToolRefresh] {
 }
 
 func (s *UsageService) coreToolRefresh(tool string) *ToolRefresh {
-	_, _ = jsrt.Await(s.scanForRefresh())
-	active := s.settings.Enabled && s.settings.ActiveQuotaRefresh
+	_, _ = s.scanForRefresh()
+	st := s.snapshot()
+	active := st.Enabled && st.ActiveQuotaRefresh
 	if active {
 		s.auth.Invalidate(tool)
 	}
@@ -1213,24 +1282,30 @@ func (s *UsageService) coreToolRefresh(tool string) *ToolRefresh {
 	return s.refreshGrok(active)
 }
 
-func (s *UsageService) scanForRefresh() *jsrt.Promise[struct{}] {
-	if !(s.settings.Enabled && s.settings.ReadToolLogs) {
-		return jsrt.Resolved(struct{}{})
+func (s *UsageService) scanForRefresh() (struct{}, error) {
+	st := s.snapshot()
+	if !(st.Enabled && st.ReadToolLogs) {
+		return struct{}{}, nil
 	}
-	return dedupe(func() *jsrt.Promise[struct{}] { return s.scanShared },
-		func(p *jsrt.Promise[struct{}]) { s.scanShared = p },
-		func() (struct{}, error) { _, _ = jsrt.Await(s.Scan()); return struct{}{}, nil })
+	return runSingleflight(&s.dedupeMu, func() *inflightCall[struct{}] { return s.scanShared },
+		func(p *inflightCall[struct{}]) { s.scanShared = p },
+		func() (struct{}, error) { _, _ = s.Scan(); return struct{}{}, nil })
 }
 
 func (s *UsageService) applySignedOut(tool string) *ToolRefresh {
 	if tool == "claude" {
 		s.dropClaudeQuota()
-		if s.claudeFp != "" {
-			s.claudeFp = ""
+		s.qmu.Lock()
+		hadFp := s.claudeFp != ""
+		s.claudeFp = ""
+		s.qmu.Unlock()
+		if hadFp {
 			s.saveQuota()
 		}
 	} else {
+		s.qmu.Lock()
 		s.codexFp = ""
+		s.qmu.Unlock()
 		s.codexCache.Clear()
 		s.dropCodexQuota(s.now())
 	}
@@ -1253,7 +1328,7 @@ func (s *UsageService) inactiveRefresh(tool, mode string) *ToolRefresh {
 }
 
 func (s *UsageService) detectFull(id string) *AuthInfo {
-	v, err := jsrt.Await(s.auth.DetectFull(id))
+	v, err := s.auth.DetectFull(id)
 	if err != nil {
 		return nil
 	}
@@ -1277,13 +1352,18 @@ func (s *UsageService) refreshClaude(active bool) *ToolRefresh {
 		if s.fresh(ReadStatuslineSnapshot(s.d.Root)) || s.fresh(s.claudeCache.Get()) {
 			return &ToolRefresh{State: "fresh-local"}
 		}
+		s.qmu.Lock()
 		epoch := s.quotaEpoch
+		s.qmu.Unlock()
 		plan := "" // fetch(plan) 只看真值：nil / "" 同为无
 		if cl.Plan != nil {
 			plan = *cl.Plan
 		}
-		r, _ := jsrt.Await(s.claudeCache.Refresh(cl.FP, func() *jsrt.Promise[FetchOutcome] { return s.claudeFetcher.Fetch(plan) }))
-		if r.State == "auth" && epoch == s.quotaEpoch {
+		r, _ := s.claudeCache.Refresh(cl.FP, func() (FetchOutcome, error) { return s.claudeFetcher.Fetch(plan) })
+		s.qmu.Lock()
+		curEpoch := s.quotaEpoch
+		s.qmu.Unlock()
+		if r.State == "auth" && epoch == curEpoch {
 			s.dropClaudeQuota()
 		}
 		return s.mapRefresh(r, s.claudeCache)
@@ -1302,33 +1382,51 @@ func (s *UsageService) refreshCodex(active bool) *ToolRefresh {
 		return s.applySignedOut("codex")
 	}
 	if cx != nil && cx.Mode == "subscription" {
-		if c := s.codexQuota; c != nil && s.fresh(&QuotaReading{Windows: c.Windows, UpdatedAt: c.Ts}) {
+		s.qmu.Lock()
+		c := s.codexQuota
+		epoch := s.quotaEpoch
+		s.qmu.Unlock()
+		if c != nil && s.fresh(&QuotaReading{Windows: c.Windows, UpdatedAt: c.Ts}) {
 			return &ToolRefresh{State: "fresh-local"}
 		}
-		epoch := s.quotaEpoch
-		r, _ := jsrt.Await(s.codexCache.Refresh(nil, s.codexReader.Fetch))
-		if r.State == "superseded" || epoch != s.quotaEpoch {
+		r, _ := s.codexCache.Refresh(nil, s.codexReader.Fetch)
+		s.qmu.Lock()
+		curEpoch := s.quotaEpoch
+		s.qmu.Unlock()
+		if r.State == "superseded" || epoch != curEpoch {
 			return s.mapRefresh(RefreshResult{State: "superseded"}, s.codexCache)
 		}
 		if r.State == "auth" {
+			s.qmu.Lock()
 			s.codexFp = ""
+			s.qmu.Unlock()
 			s.codexCache.Clear()
 			s.dropCodexQuota(s.now())
 		} else if r.State == "ok" {
 			fp := s.codexCache.CurrentIdentity()
 			v := s.codexCache.Get()
-			if s.codexFp != "" && truthy(fp) && s.codexFp != *fp {
+			s.qmu.Lock()
+			needDrop := s.codexFp != "" && truthy(fp) && s.codexFp != *fp
+			if needDrop {
+				s.codexFp = ""
+			}
+			s.qmu.Unlock()
+			if needDrop {
 				f := s.now()
 				if v != nil {
 					f = v.UpdatedAt
 				}
 				s.dropCodexQuota(f)
 			}
+			s.qmu.Lock()
 			if truthy(fp) {
 				s.codexFp = *fp
 			}
 			if v != nil {
 				s.codexQuota = nil
+			}
+			s.qmu.Unlock()
+			if v != nil {
 				cs := &codexStore{Ts: v.UpdatedAt, Windows: v.Windows, Origin: "app-server"}
 				if v.PlanKind != PlanString || v.Plan != "" {
 					cs.HasPlan, cs.Plan, cs.PlanKind = true, v.Plan, v.PlanKind
@@ -1352,7 +1450,7 @@ func (s *UsageService) refreshGrok(active bool) *ToolRefresh {
 		if s.fresh(s.grokCache.Get()) {
 			return &ToolRefresh{State: "fresh-local"}
 		}
-		r, _ := jsrt.Await(s.grokCache.Refresh(strOrNil(s.currentGrokFp()), s.grokFetcher.Fetch))
+		r, _ := s.grokCache.Refresh(strOrNil(s.currentGrokFp()), s.grokFetcher.Fetch)
 		return s.mapRefresh(r, s.grokCache)
 	} else if gx != nil {
 		return &ToolRefresh{State: "skipped", Reason: "not-subscription"}
@@ -1388,8 +1486,8 @@ func (s *UsageService) SetQuotaHook(enabled bool) (HookStatus, error) {
 	return st, nil
 }
 
-func (s *UsageService) saveAlerts() {
-	if err := WritePrivateFile(s.alertsPath, util.Stringify(s.alertState.toObj())); err != nil {
+func (s *UsageService) writeAlertsPayload(payload string) {
+	if err := WritePrivateFile(s.alertsPath, payload); err != nil {
 		s.d.Logger.Warn("usage alert state save failed", err.Error())
 	}
 }
@@ -1405,7 +1503,8 @@ func (s *UsageService) SetSettings(patch *util.Obj) (UsageSettings, error) {
 	if patch == nil {
 		patch = util.NewObj()
 	}
-	prev := s.settings
+	s.settingsOpMu.Lock()
+	prev := s.snapshot()
 	merged := prev.ToObj()
 	for _, k := range patch.Keys() {
 		merged.Set(k, patch.Get(k))
@@ -1428,29 +1527,37 @@ func (s *UsageService) SetSettings(patch *util.Obj) (UsageSettings, error) {
 		next.TaskAlert = conv("taskAlert", prev.TaskAlert, next.TaskAlert)
 	}
 	s.setSettingsLocked(next, true)
-	if s.settings.DailyBudget != prev.DailyBudget {
+
+	s.tmu.Lock()
+	if next.DailyBudget != prev.DailyBudget {
 		s.alertState.DayLevel = 0
 	}
-	if s.settings.MonthlyBudget != prev.MonthlyBudget {
+	if next.MonthlyBudget != prev.MonthlyBudget {
 		s.alertState.MonthLevel = 0
 	}
-	if s.settings.TaskAlert != prev.TaskAlert {
+	if next.TaskAlert != prev.TaskAlert {
 		s.tasks = map[string]*taskState{}
 		s.taskOrder = nil
 	}
-	s.saveAlerts()
-	if err := s.save(); err != nil {
-		return s.settings, err
+	alertsPayload := util.Stringify(s.alertState.toObj())
+	s.tmu.Unlock()
+
+	s.writeAlertsPayload(alertsPayload)
+	if err := WritePrivateFile(s.settingsPath, util.StringifyIndent(next.ToObj(), "  ")); err != nil {
+		s.settingsOpMu.Unlock()
+		return next, err
 	}
-	if s.settings.Retention != prev.Retention {
-		s.Ledger.Prune(s.settings.Retention)
+	s.settingsOpMu.Unlock()
+
+	if next.Retention != prev.Retention {
+		s.Ledger.Prune(next.Retention)
 	}
-	if !s.settings.Enabled {
+	if !next.Enabled {
 		s.stopTimers()
 		s.stopBudgetTimer()
 	} else {
 		s.startBudgetTimer()
-		if s.settings.ReadToolLogs {
+		if next.ReadToolLogs {
 			s.Start()
 		} else {
 			s.stopTimers()
@@ -1458,14 +1565,14 @@ func (s *UsageService) SetSettings(patch *util.Obj) (UsageSettings, error) {
 	}
 	s.scheduleCheck()
 	s.changed()
-	return s.settings, nil
+	return next, nil
 }
 
 func jsTruthyNum(f float64) bool { return f != 0 && !math.IsNaN(f) }
 
 // Record = record(i)
 func (s *UsageService) Record(i UsageInput) *UsageRecord {
-	if !s.settings.Enabled {
+	if !s.snapshot().Enabled {
 		return nil
 	}
 	or0 := func(p *float64) float64 {
@@ -1481,8 +1588,8 @@ func (s *UsageService) Record(i UsageInput) *UsageRecord {
 	if i.Key != nil {
 		rec.Key = *i.Key
 	} else {
-		s.seq++
-		rec.Key = i.Source + ":" + i.Via + ":" + util.FormatNumber(i.Ts) + ":" + strconv.Itoa(s.seq)
+		n := s.seq.Add(1)
+		rec.Key = i.Source + ":" + i.Via + ":" + util.FormatNumber(i.Ts) + ":" + strconv.FormatInt(n, 10)
 	}
 	if i.Dur != nil && jsTruthyNum(*i.Dur) {
 		v := *i.Dur
@@ -1600,8 +1707,12 @@ func (s *UsageService) RouteEnd(source string, r RouteEndInput) {
 // OnRecord = onRecord(fn)
 func (s *UsageService) OnRecord(fn func(*UsageRecord)) func() {
 	p := &fn
+	s.lmu.Lock()
 	s.listeners = append(s.listeners, p)
+	s.lmu.Unlock()
 	return func() {
+		s.lmu.Lock()
+		defer s.lmu.Unlock()
 		for i, l := range s.listeners {
 			if l == p {
 				s.listeners = append(s.listeners[:i:i], s.listeners[i+1:]...)
@@ -1612,7 +1723,10 @@ func (s *UsageService) OnRecord(fn func(*UsageRecord)) func() {
 }
 
 func (s *UsageService) afterRecord(rec *UsageRecord) {
-	for _, fn := range append([]*func(*UsageRecord){}, s.listeners...) {
+	s.lmu.Lock()
+	fns := append([]*func(*UsageRecord){}, s.listeners...)
+	s.lmu.Unlock()
+	for _, fn := range fns {
 		func() {
 			defer func() {
 				if e := recover(); e != nil {
@@ -1627,67 +1741,129 @@ func (s *UsageService) afterRecord(rec *UsageRecord) {
 	s.changed()
 }
 
+func startTicker(d time.Duration, fn func()) chan struct{} {
+	stop := make(chan struct{})
+	tk := time.NewTicker(d)
+	go func() {
+		defer tk.Stop()
+		for {
+			select {
+			case <-tk.C:
+				fn()
+			case <-stop:
+				return
+			}
+		}
+	}()
+	return stop
+}
+
+func stopTicker(ch *chan struct{}) {
+	if *ch != nil {
+		close(*ch)
+		*ch = nil
+	}
+}
+
 // Start = start()
 func (s *UsageService) Start() {
-	if !s.settings.Enabled {
+	st := s.snapshot()
+	if !st.Enabled {
 		return
 	}
 	s.startBudgetTimer()
 	s.startQuotaAutoTimer()
-	if s.scanTimer != nil || !s.settings.ReadToolLogs {
+	if !st.ReadToolLogs {
 		return
 	}
 	ms := s.scanMs()
 	if ms <= 0 {
 		return
 	}
-	jsrt.SetTimeout(5*time.Second, func() { s.Scan() })
-	s.scanTimer = jsrt.SetInterval(time.Duration(ms)*time.Millisecond, func() { s.Scan() })
-	if s.pruneTimer == nil {
-		s.pruneTimer = jsrt.SetInterval(6*time.Hour, func() { s.Ledger.Prune(s.settings.Retention) })
+	s.timerMu.Lock()
+	defer s.timerMu.Unlock()
+	if s.stopped || s.scanStop != nil {
+		return
+	}
+	s.scanInitTimer = time.AfterFunc(5*time.Second, func() {
+		s.timerMu.Lock()
+		stopped := s.stopped
+		s.timerMu.Unlock()
+		if !stopped {
+			_, _ = s.Scan()
+		}
+	})
+	s.scanStop = startTicker(time.Duration(ms)*time.Millisecond, func() { _, _ = s.Scan() })
+	if s.pruneStop == nil {
+		s.pruneStop = startTicker(6*time.Hour, func() { s.Ledger.Prune(s.snapshot().Retention) })
 	}
 }
 
 func (s *UsageService) startBudgetTimer() {
-	if s.budgetTimer != nil || s.scanMs() <= 0 {
+	if s.scanMs() <= 0 {
 		return
 	}
-	s.budgetTimer = jsrt.SetInterval(budgetCheckMs*time.Millisecond, s.CheckBudgets)
+	s.timerMu.Lock()
+	defer s.timerMu.Unlock()
+	if s.stopped || s.budgetStop != nil {
+		return
+	}
+	s.budgetStop = startTicker(budgetCheckMs*time.Millisecond, s.CheckBudgets)
 }
 
 func (s *UsageService) startQuotaAutoTimer() {
-	if s.quotaAutoTimer != nil || s.scanMs() <= 0 {
+	if s.scanMs() <= 0 {
 		return
 	}
-	s.quotaAutoTimer = jsrt.SetInterval(quotaAutoCheckMs*time.Millisecond, func() { s.AutoRefreshQuota() })
+	s.timerMu.Lock()
+	defer s.timerMu.Unlock()
+	if s.stopped || s.quotaAutoStop != nil {
+		return
+	}
+	s.quotaAutoStop = startTicker(quotaAutoCheckMs*time.Millisecond, func() { _, _ = s.AutoRefreshQuota() })
 }
 
 func (s *UsageService) stopBudgetTimer() {
-	jsrt.ClearTimeout(s.budgetTimer)
-	s.budgetTimer = nil
+	s.timerMu.Lock()
+	stopTicker(&s.budgetStop)
+	s.timerMu.Unlock()
 }
 
 func (s *UsageService) stopTimers() {
-	jsrt.ClearTimeout(s.scanTimer)
-	s.scanTimer = nil
+	s.timerMu.Lock()
+	if s.scanInitTimer != nil {
+		s.scanInitTimer.Stop()
+		s.scanInitTimer = nil
+	}
+	stopTicker(&s.scanStop)
+	s.timerMu.Unlock()
 }
 
 // Stop = stop()
 func (s *UsageService) Stop() {
-	s.stopTimers()
-	s.stopBudgetTimer()
-	jsrt.ClearTimeout(s.quotaAutoTimer)
-	s.quotaAutoTimer = nil
-	jsrt.ClearTimeout(s.checkTimer)
-	s.checkTimer = nil
-	jsrt.ClearTimeout(s.pruneTimer)
-	s.pruneTimer = nil
-	jsrt.ClearTimeout(s.broadcast)
-	s.broadcast = nil
+	s.timerMu.Lock()
+	s.stopped = true
+	if s.scanInitTimer != nil {
+		s.scanInitTimer.Stop()
+		s.scanInitTimer = nil
+	}
+	stopTicker(&s.scanStop)
+	stopTicker(&s.budgetStop)
+	stopTicker(&s.quotaAutoStop)
+	stopTicker(&s.pruneStop)
+	if s.checkTimer != nil {
+		s.checkTimer.Stop()
+		s.checkTimer = nil
+	}
+	if s.broadcast != nil {
+		s.broadcast.Stop()
+		s.broadcast = nil
+	}
+	s.timerMu.Unlock()
 	s.Ledger.Close()
 }
 
-// ObserveClaudeConfigDir is called under the runtime lock after CLI initialization.
+// ObserveClaudeConfigDir is called after CLI initialization.
 // Keep old roots too: changing launchers must not erase previously collected local usage.
 func (s *UsageService) ObserveClaudeConfigDir(dir string) {
 	added, err := s.logRoots.addClaude(dir)
@@ -1695,7 +1871,7 @@ func (s *UsageService) ObserveClaudeConfigDir(dir string) {
 		s.d.Logger.Warn("usage log root save failed", err.Error())
 	}
 	if added {
-		s.Scan()
+		_, _ = s.Scan()
 	}
 }
 
@@ -1708,55 +1884,78 @@ func (s *UsageService) ClaudeConfigDirs() []string {
 }
 
 // Scan = scan()
-func (s *UsageService) Scan() *jsrt.Promise[ScanResult] {
-	return jsrt.Async(func() (res ScanResult, err error) {
-		if !s.settings.Enabled || !s.settings.ReadToolLogs || s.scanning {
-			return ScanResult{}, nil
-		}
-		s.scanning = true
-		defer func() { s.scanning = false }()
-		defer func() {
-			if e := recover(); e != nil {
-				t, ok := e.(jsrt.JSThrow)
-				if !ok {
-					panic(e)
-				}
-				s.d.Logger.Warn("usage scan failed", t.Name+": "+t.Message)
-				res, err = ScanResult{}, nil
+func (s *UsageService) Scan() (res ScanResult, err error) {
+	st := s.snapshot()
+	if !st.Enabled || !st.ReadToolLogs {
+		return ScanResult{}, nil
+	}
+	s.scanMu.Lock()
+	if s.scanning {
+		s.scanMu.Unlock()
+		return ScanResult{}, nil
+	}
+	s.scanning = true
+	s.scanMu.Unlock()
+	defer func() {
+		s.scanMu.Lock()
+		s.scanning = false
+		s.scanMu.Unlock()
+	}()
+	defer func() {
+		if e := recover(); e != nil {
+			t, ok := e.(util.JSError)
+			if !ok {
+				panic(e)
 			}
-		}()
-		s.whenReady()
-		before := s.Ledger.Size()
-		jsrt.Leave()
-		r := s.scanner.Scan()
-		jsrt.Enter()
-		s.lastScanAt = s.now()
-		if r.Added != 0 || s.Ledger.Size() != before {
-			s.changed()
+			s.d.Logger.Warn("usage scan failed", t.Name+": "+t.Message)
+			res, err = ScanResult{}, nil
 		}
-		return r, nil
-	})
+	}()
+	s.whenReady()
+	before := s.Ledger.Size()
+	r := s.scanner.Scan()
+	s.scanMu.Lock()
+	s.lastScanAt = s.now()
+	s.scanMu.Unlock()
+	if r.Added != 0 || s.Ledger.Size() != before {
+		s.changed()
+	}
+	return r, nil
 }
 
 func (s *UsageService) scheduleCheck() {
-	if s.checkTimer != nil || s.scanMs() <= 0 {
+	if s.scanMs() <= 0 {
 		return
 	}
-	s.checkTimer = jsrt.SetTimeout(3*time.Second, func() {
+	s.timerMu.Lock()
+	if s.stopped || s.checkTimer != nil {
+		s.timerMu.Unlock()
+		return
+	}
+	var t *time.Timer
+	t = time.AfterFunc(3*time.Second, func() {
+		s.timerMu.Lock()
+		if s.checkTimer != t || s.stopped {
+			s.timerMu.Unlock()
+			return
+		}
 		s.checkTimer = nil
+		s.timerMu.Unlock()
 		s.CheckBudgets()
 	})
+	s.checkTimer = t
+	s.timerMu.Unlock()
 }
 
-func (s *UsageService) rate() float64 {
-	if s.settings.Currency == "CNY" {
-		return s.settings.CnyPerUsd
+func rateOf(st UsageSettings) float64 {
+	if st.Currency == "CNY" {
+		return st.CnyPerUsd
 	}
 	return 1
 }
 
-func (s *UsageService) money(usd float64) string {
-	return FormatMoney(usd, s.settings.Currency, s.settings.CnyPerUsd)
+func moneyOf(st UsageSettings, usd float64) string {
+	return FormatMoney(usd, st.Currency, st.CnyPerUsd)
 }
 
 func (s *UsageService) alert(a UsageAlert) bool { return s.d.Alert != nil && s.d.Alert(a) }
@@ -1770,7 +1969,7 @@ func pad2(n int) string {
 
 // CheckBudgets = checkBudgets()
 func (s *UsageService) CheckBudgets() {
-	st := s.settings
+	st := s.snapshot()
 	if !st.Enabled || (!(st.DailyBudget > 0) && !(st.MonthlyBudget > 0)) {
 		return
 	}
@@ -1781,12 +1980,16 @@ func (s *UsageService) CheckBudgets() {
 	d := time.UnixMilli(int64(now)).Local()
 	dayKey := DateKey(now)
 	monthKey := strconv.Itoa(d.Year()) + "-" + pad2(int(d.Month()))
+	s.tmu.Lock()
 	if s.alertState.Day != dayKey {
 		s.alertState.Day, s.alertState.DayLevel = dayKey, 0
 	}
 	if s.alertState.Month != monthKey {
 		s.alertState.Month, s.alertState.MonthLevel = monthKey, 0
 	}
+	curDayLevel := s.alertState.DayLevel
+	curMonthLevel := s.alertState.MonthLevel
+	s.tmu.Unlock()
 	todayStart := StartOfDay(now)
 	monthStart := float64(time.Date(d.Year(), d.Month(), 1, 0, 0, 0, 0, time.Local).UnixMilli())
 	priceOf := s.priceOf()
@@ -1803,7 +2006,7 @@ func (s *UsageService) CheckBudgets() {
 		}
 	}
 	day, month := dayAcc.value(), monthAcc.value()
-	k := s.rate()
+	k := rateOf(st)
 	level := func(cost, budget float64) float64 {
 		if !(budget > 0) {
 			return 0
@@ -1830,12 +2033,12 @@ func (s *UsageService) CheckBudgets() {
 		if lv == 100 {
 			key = "electron.common.spending-has-exceeded-the-budget"
 		}
-		return tr.T(key, period, s.money(cost), FormatAmount(budget, st.Currency))
+		return tr.T(key, period, moneyOf(st, cost), FormatAmount(budget, st.Currency))
 	}
-	if dl > s.alertState.DayLevel && dl > 0 {
+	if dl > curDayLevel && dl > 0 {
 		fire = append(fire, fireT{"day", dl, text(tr.T("electron.common.today-s"), day, st.DailyBudget, dl)})
 	}
-	if ml > s.alertState.MonthLevel && ml > 0 {
+	if ml > curMonthLevel && ml > 0 {
 		fire = append(fire, fireT{"month", ml, text(tr.T("electron.common.this-month-s"), month, st.MonthlyBudget, ml)})
 	}
 	if len(fire) == 0 {
@@ -1863,20 +2066,23 @@ func (s *UsageService) CheckBudgets() {
 		return
 	}
 	levels := []any{}
+	s.tmu.Lock()
 	for _, f := range fire {
-		if f.scope == "day" {
+		if f.scope == "day" && f.level > s.alertState.DayLevel {
 			s.alertState.DayLevel = f.level
-		} else {
+		} else if f.scope == "month" && f.level > s.alertState.MonthLevel {
 			s.alertState.MonthLevel = f.level
 		}
 		levels = append(levels, f.scope+":"+util.FormatNumber(f.level))
 	}
-	s.saveAlerts()
+	payload := util.Stringify(s.alertState.toObj())
+	s.tmu.Unlock()
+	s.writeAlertsPayload(payload)
 	s.d.Logger.Info("usage budget alert", util.NewObj("levels", levels))
 }
 
 func (s *UsageService) trackTask(rec *UsageRecord) {
-	st := s.settings
+	st := s.snapshot()
 	if !st.Enabled || !(st.TaskAlert > 0) || rec.Key == "" {
 		return
 	}
@@ -1892,6 +2098,7 @@ func (s *UsageService) trackTask(rec *UsageRecord) {
 	if truthy(rec.Session) {
 		key = rec.Source + ":" + *rec.Session
 	}
+	s.tmu.Lock()
 	t := s.tasks[key]
 	if t == nil || rec.Ts-t.last > taskGapMs {
 		if t == nil {
@@ -1915,15 +2122,20 @@ func (s *UsageService) trackTask(rec *UsageRecord) {
 	}
 	s.taskOrder = keep
 	if t.alerted {
+		s.tmu.Unlock()
 		return
 	}
 	total := 0.0
 	for _, k := range t.partKeys {
 		total += t.parts[k]
 	}
-	if float64(total*s.rate()) < st.TaskAlert {
+	if float64(total*rateOf(st)) < st.TaskAlert {
+		s.tmu.Unlock()
 		return
 	}
+	t.alerted = true
+	s.tmu.Unlock()
+
 	label, ok := sourceLabel[rec.Source]
 	if rec.Source == "nomi" {
 		label, ok = AppName, true
@@ -1935,9 +2147,13 @@ func (s *UsageService) trackTask(rec *UsageRecord) {
 	if truthy(rec.Project) {
 		who = label + "（" + *rec.Project + "）"
 	}
-	if s.alert(UsageAlert{Kind: "task", Title: tr.T("electron.common.a-single-task-is-costing-a-lot"),
-		Text: tr.T("electron.common.this-task-has-already-cost-about-alert-line", who, s.money(total), FormatAmount(st.TaskAlert, st.Currency))}) {
-		t.alerted = true
+	if !s.alert(UsageAlert{Kind: "task", Title: tr.T("electron.common.a-single-task-is-costing-a-lot"),
+		Text: tr.T("electron.common.this-task-has-already-cost-about-alert-line", who, moneyOf(st, total), FormatAmount(st.TaskAlert, st.Currency))}) {
+		s.tmu.Lock()
+		if s.tasks[key] == t {
+			t.alerted = false
+		}
+		s.tmu.Unlock()
 	}
 }
 
@@ -2099,8 +2315,11 @@ func (s *UsageService) State() *util.Obj {
 	}
 	ps := s.Ledger.PersistState()
 	sy := s.PriceSync.State()
-	return util.NewObj("settings", s.settings.ToObj(), "detected", det, "records", float64(s.Ledger.Size()),
-		"lastScanAt", s.lastScanAt,
+	s.scanMu.Lock()
+	lastScanAt := s.lastScanAt
+	s.scanMu.Unlock()
+	return util.NewObj("settings", s.snapshot().ToObj(), "detected", det, "records", float64(s.Ledger.Size()),
+		"lastScanAt", lastScanAt,
 		"persist", util.NewObj("degraded", ps.Degraded, "pendingRecords", float64(ps.PendingRecords), "cursorDirty", ps.CursorDirty),
 		"pricing", util.NewObj("date", PricingTableDate, "builtin", builtin,
 			"sync", util.NewObj("count", sy.Count, "fetchedAt", sy.FetchedAt, "checkedAt", sy.CheckedAt, "tableDate", sy.TableDate)))
@@ -2114,31 +2333,25 @@ func spread(dst, src *util.Obj) *util.Obj {
 }
 
 // SyncPrices = syncPrices()
-func (s *UsageService) SyncPrices() *jsrt.Promise[*util.Obj] {
-	return jsrt.Async(func() (*util.Obj, error) {
-		jsrt.Leave()
-		result := s.PriceSync.Sync()
-		jsrt.Enter()
-		if result.OK {
-			s.changed()
-		}
-		return spread(util.NewObj("result", result.Obj()), s.State()), nil
-	})
+func (s *UsageService) SyncPrices() (*util.Obj, error) {
+	result := s.PriceSync.Sync()
+	if result.OK {
+		s.changed()
+	}
+	return spread(util.NewObj("result", result.Obj()), s.State()), nil
 }
 
 // AutoSync = autoSync()
-func (s *UsageService) AutoSync() *jsrt.Promise[struct{}] {
-	return jsrt.Async(func() (struct{}, error) {
-		if !s.settings.ModelsSyncAuto {
-			return struct{}{}, nil
-		}
-		last := s.PriceSync.State().CheckedAt
-		if jsTruthyNum(last) && s.now()-last < ModelsSyncIntervalMs && !(s.d.NeedsFullModelsData != nil && s.d.NeedsFullModelsData()) {
-			return struct{}{}, nil
-		}
-		_, err := jsrt.Await(s.SyncPrices())
-		return struct{}{}, err
-	})
+func (s *UsageService) AutoSync() (struct{}, error) {
+	if !s.snapshot().ModelsSyncAuto {
+		return struct{}{}, nil
+	}
+	last := s.PriceSync.State().CheckedAt
+	if jsTruthyNum(last) && s.now()-last < ModelsSyncIntervalMs && !(s.d.NeedsFullModelsData != nil && s.d.NeedsFullModelsData()) {
+		return struct{}{}, nil
+	}
+	_, err := s.SyncPrices()
+	return struct{}{}, err
 }
 
 func toAny[T any](xs []T) []any {
@@ -2206,8 +2419,12 @@ func (s *UsageService) EndpointUsage(source string) *util.Obj {
 func (s *UsageService) Heatmap() *util.Obj {
 	now := s.now()
 	today := StartOfDay(now)
+	s.cmu.Lock()
+	defer s.cmu.Unlock()
 	ver := s.Ledger.Version()
+	s.smu.RLock()
 	gen := s.pricesGen
+	s.smu.RUnlock()
 	priceVer := s.PriceSync.Version()
 	if c := s.heatCache; c != nil && c.ver == ver && c.pricesGen == gen && c.priceVer == priceVer && c.today == today {
 		return util.NewObj("days", toAny(c.days), "today", DateKey(now))
@@ -2234,46 +2451,67 @@ func (s *UsageService) Csv(q DetailQuery) string {
 		rows[i] = ToRow(r, s.priceOf(), s.labels())
 	}
 	sort.SliceStable(rows, func(i, j int) bool { return rows[j].Ts-rows[i].Ts < 0 })
-	return ToCsv(rows, s.settings.Currency, s.settings.CnyPerUsd)
+	st := s.snapshot()
+	return ToCsv(rows, st.Currency, st.CnyPerUsd)
 }
 
 // Clear = clear()
 func (s *UsageService) Clear() error {
-	next := s.settings
+	s.settingsOpMu.Lock()
+	next := s.snapshot()
 	next.ClearedAt = s.now()
 	s.setSettingsLocked(next, false)
-	if err := s.save(); err != nil {
+	if err := WritePrivateFile(s.settingsPath, util.StringifyIndent(next.ToObj(), "  ")); err != nil {
+		s.settingsOpMu.Unlock()
 		return err
 	}
+	s.settingsOpMu.Unlock()
 	s.Ledger.Clear()
+	s.qmu.Lock()
 	s.codexQuota = nil
 	s.codexFp = ""
 	s.claudeFp = ""
 	s.quotaFloor = 0
 	s.quotaEpoch++
-	s.toolCore = map[string]*jsrt.Promise[*ToolRefresh]{}
-	s.toolRefreshing = map[string]*jsrt.Promise[QuotaRefreshReport]{}
+	s.qmu.Unlock()
+	s.dedupeMu.Lock()
+	s.toolCore = map[string]*inflightCall[*ToolRefresh]{}
+	s.toolRefreshing = map[string]*inflightCall[QuotaRefreshReport]{}
 	s.refreshing = nil
+	s.dedupeMu.Unlock()
 	s.codexCache.Clear()
 	s.claudeCache.Clear()
 	s.grokCache.Clear()
 	s.auth.ForgetKnown("")
+	s.quotaSaveMu.Lock()
 	_ = os.RemoveAll(s.quotaPath)
 	_ = os.RemoveAll(filepath.Join(s.d.Root, StatuslineSnapshotFile))
+	s.quotaSaveMu.Unlock()
 	s.changed()
 	return nil
 }
 
 func (s *UsageService) changed() {
-	if s.broadcast != nil {
+	s.timerMu.Lock()
+	if s.stopped || s.broadcast != nil {
+		s.timerMu.Unlock()
 		return
 	}
-	s.broadcast = svcSetTimeout(broadcastDebounceMs*time.Millisecond, func() {
+	var t *time.Timer
+	t = time.AfterFunc(broadcastDebounceMs*time.Millisecond, func() {
+		s.timerMu.Lock()
+		if s.broadcast != t || s.stopped {
+			s.timerMu.Unlock()
+			return
+		}
 		s.broadcast = nil
+		s.timerMu.Unlock()
 		if s.d.Publish != nil {
 			s.d.Publish("usage.changed", nil)
 		}
 	})
+	s.broadcast = t
+	s.timerMu.Unlock()
 }
 
 // DetailQueryOf = detailQueryOf(v)
@@ -2312,40 +2550,44 @@ func (s *UsageService) DetailQueryOf(v any) DetailQuery {
 	return q
 }
 
-// Read*：先等账本载入完成（持锁调用）
-func (s *UsageService) ReadState() *jsrt.Promise[*util.Obj] {
-	return jsrt.Async(func() (*util.Obj, error) { s.whenReady(); return s.State(), nil })
+// Read*：先等账本载入完成
+func (s *UsageService) ReadState() (*util.Obj, error) {
+	s.whenReady()
+	return s.State(), nil
 }
 
-func (s *UsageService) ReadQuery(rng any) *jsrt.Promise[*util.Obj] {
-	return jsrt.Async(func() (*util.Obj, error) { s.whenReady(); return s.Query(RangeIDOf(rng)), nil })
+func (s *UsageService) ReadQuery(rng any) (*util.Obj, error) {
+	s.whenReady()
+	return s.Query(RangeIDOf(rng)), nil
 }
 
-func (s *UsageService) ReadHeatmap() *jsrt.Promise[*util.Obj] {
-	return jsrt.Async(func() (*util.Obj, error) { s.whenReady(); return s.Heatmap(), nil })
+func (s *UsageService) ReadHeatmap() (*util.Obj, error) {
+	s.whenReady()
+	return s.Heatmap(), nil
 }
 
-func (s *UsageService) ReadEndpoint(id any) *jsrt.Promise[*util.Obj] {
-	return jsrt.Async(func() (*util.Obj, error) { s.whenReady(); return s.EndpointUsage(EndpointSourceOf(id)), nil })
+func (s *UsageService) ReadEndpoint(id any) (*util.Obj, error) {
+	s.whenReady()
+	return s.EndpointUsage(EndpointSourceOf(id)), nil
 }
 
-func (s *UsageService) ReadDetails(q any) *jsrt.Promise[DetailResult] {
-	return jsrt.Async(func() (DetailResult, error) { s.whenReady(); return s.Details(s.DetailQueryOf(q)), nil })
+func (s *UsageService) ReadDetails(q any) (DetailResult, error) {
+	s.whenReady()
+	return s.Details(s.DetailQueryOf(q)), nil
 }
 
-func (s *UsageService) ReadCsv(q any) *jsrt.Promise[string] {
-	return jsrt.Async(func() (string, error) { s.whenReady(); return s.Csv(s.DetailQueryOf(q)), nil })
+func (s *UsageService) ReadCsv(q any) (string, error) {
+	s.whenReady()
+	return s.Csv(s.DetailQueryOf(q)), nil
 }
 
 // ScanWithState = scanWithState()
-func (s *UsageService) ScanWithState() *jsrt.Promise[*util.Obj] {
-	return jsrt.Async(func() (*util.Obj, error) {
-		r, err := jsrt.Await(s.Scan())
-		if err != nil {
-			return nil, err
-		}
-		return spread(util.NewObj("added", r.Added, "files", r.Files), s.State()), nil
-	})
+func (s *UsageService) ScanWithState() (*util.Obj, error) {
+	r, err := s.Scan()
+	if err != nil {
+		return nil, err
+	}
+	return spread(util.NewObj("added", r.Added, "files", r.Files), s.State()), nil
 }
 
 // ClearWithState = clearWithState()
@@ -2379,6 +2621,3 @@ func EndpointSourceOf(v any) string {
 	}
 	return "nomi"
 }
-
-// svcSetTimeout：usage.changed 去抖用的 setTimeout（测试替换成假时钟队列）
-var svcSetTimeout = jsrt.SetTimeout

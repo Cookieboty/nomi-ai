@@ -8,7 +8,6 @@ package accounts
 import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/builtin"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 // AccountKinds = ACCOUNT_KINDS.
@@ -35,7 +34,7 @@ func nullish(v any) bool { return v == nil || isUndef(v) }
 // truthy = Boolean(v).
 func truthy(v any) bool { return !isUndef(v) && util.Truthy(v) }
 
-func typeErr(msg string) jsrt.JSThrow { return jsrt.JSThrow{Name: "TypeError", Message: msg} }
+func typeErr(msg string) util.JSError { return util.JSError{Name: "TypeError", Message: msg} }
 
 // prop = v[k] (throws on null / undefined like JS).
 func prop(v any, k string) any {
@@ -105,12 +104,15 @@ func jsStr(v any) string {
 // errString = String(e) for a thrown value.
 func errString(err error) string {
 	switch e := err.(type) {
-	case jsrt.JSThrow:
+	case util.JSError:
 		if e.Name == "" {
 			return "Error: " + e.Message
 		}
 		return e.Name + ": " + e.Message
-	case *jsrt.JSThrow:
+	case *util.JSError:
+		if e == nil {
+			return "Error: "
+		}
 		return errString(*e)
 	case *AccountError:
 		return "AccountError: " + e.Message
@@ -118,11 +120,19 @@ func errString(err error) string {
 	return "Error: " + err.Error()
 }
 
-// catchJS turns a JS-style throw (panic(jsrt.JSThrow)) into an error.
+// catchJS turns a JS-style throw (panic(util.JSError)) into an error.
 func catchJS(err *error) {
 	if r := recover(); r != nil {
-		if e, ok := r.(jsrt.JSThrow); ok {
+		if e, ok := r.(util.JSError); ok {
 			*err = e
+			return
+		}
+		if e, ok := r.(*util.JSError); ok {
+			if e != nil {
+				*err = *e
+			} else {
+				*err = util.JSError{Name: "Error"}
+			}
 			return
 		}
 		if e, ok := r.(*AccountError); ok {
@@ -208,4 +218,4 @@ func rec(v any) *util.Obj {
 	return o
 }
 
-func jsThrow(name, msg string) error { return jsrt.JSThrow{Name: name, Message: msg} }
+func jsThrow(name, msg string) error { return util.JSError{Name: name, Message: msg} }

@@ -5,11 +5,9 @@ import (
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract/gen"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 // Register：ai.userQuestion.pending / ai.userQuestion.answer。
-// 答复可能要写回 CLI 子进程，所以在 jsrt 锁里处理。
 func Register(r *contract.Router, b *Broker) {
 	if r == nil || b == nil {
 		return
@@ -39,7 +37,7 @@ func Register(r *contract.Router, b *Broker) {
 			details = *in.Details
 		}
 		res := Result{Action: in.Action, Answers: answers, Details: details}
-		ok := jsrt.Call(func() bool { return b.Answer(in.Id, res) })
+		ok := b.AnswerDispatched(in.Id, res)
 		return gen.AiUserQuestionAnswerOutput{Ok: ok}, nil
 	})
 }

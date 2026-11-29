@@ -385,6 +385,7 @@ func New(d Deps) *Orchestrator {
 	o.writer = utils.NewFileWriter(persistDebounceMs, func(file string, e error) {
 		d.Logger.Warn("harness persist failed", util.NewObj("file", filepath.Base(file), "e", errString(e)))
 	})
+	o.writer.SetDispatch(jsrt.Run)
 	utils.FlushPendingWritesSync(d.Root)
 	_ = os.MkdirAll(o.tabsDir, 0o777)
 	now := nowMs()

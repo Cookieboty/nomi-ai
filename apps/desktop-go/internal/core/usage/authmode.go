@@ -3,18 +3,18 @@ package usage
 // authmode.go：登录方式判定（不读取任何凭据内容；只看官方登录状态命令的结论与配置里「是否配了」）。
 
 import (
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/builtin"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/text/cases"
 	"golang.org/x/text/language"
 
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/builtin"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/nodeproc"
 )
 
@@ -378,7 +378,7 @@ var DefaultCliBin func(kind string) string
 
 var cmdBatExtRe = regexp.MustCompile(`(?i)\.(cmd|bat)$`)
 
-// runStatus = runStatus（"" , false = null）。须持锁调用（阻塞部分让出锁）。
+// runStatus = runStatus（"" , false = null）。
 func runStatus(kind string, base *util.Obj, invocation CliInvocation) (string, bool) {
 	if base == nil && DefaultCliEnv != nil {
 		base = DefaultCliEnv()
@@ -416,17 +416,8 @@ func runStatus(kind string, base *util.Obj, invocation CliInvocation) (string, b
 		}
 		verbatim = true
 	}
-	type res struct {
-		out, errb []byte
-		err       error
-	}
-	p := jsrt.NewPromise[res]()
-	go func() {
-		o, e, err := nodeproc.ExecFile(file, argv, nodeproc.Options{Env: EnvSlice(env), Verbatim: verbatim, IgnoreStdin: true}, 6000*time.Millisecond, 64*1024)
-		p.Resolve(res{o, e, err})
-	}()
-	r, _ := jsrt.Await(p)
-	stdout := nodeproc.DecodeChunk(r.out)
+	outBytes, errBytes, err := nodeproc.ExecFile(file, argv, nodeproc.Options{Env: EnvSlice(env), Verbatim: verbatim, IgnoreStdin: true}, 6000*time.Millisecond, 64*1024)
+	stdout := nodeproc.DecodeChunk(outBytes)
 	if kind == "claude" {
 		// A launcher can write diagnostics to stderr alongside valid auth-status JSON.
 		// Combining the streams makes that JSON unparsable and loses the logged-in identity.
@@ -438,8 +429,8 @@ func runStatus(kind string, base *util.Obj, invocation CliInvocation) (string, b
 			}
 		}
 	}
-	out := stdout + "\n" + nodeproc.DecodeChunk(r.errb)
-	if r.err == nil {
+	out := stdout + "\n" + nodeproc.DecodeChunk(errBytes)
+	if err == nil {
 		return out, true
 	}
 	if util.JSTrim(out) != "" {
@@ -453,18 +444,25 @@ type authHit struct {
 	info AuthInfo
 }
 
-// AuthModeDetector = class AuthModeDetector。所有方法须持 jsrt 锁调用。
+type authInflight struct {
+	done chan struct{}
+	info AuthInfo
+	err  error
+}
+
+// AuthModeDetector = class AuthModeDetector。
 type AuthModeDetector struct {
+	mu            sync.Mutex
 	d             AuthDeps
 	cache         map[string]authHit
-	inflight      map[string]*jsrt.Promise[AuthInfo]
+	inflight      map[string]*authInflight
 	known         map[string]AuthInfo
 	knownOrder    []string
 	onKnownChange func()
 }
 
 func NewAuthModeDetector(d AuthDeps) *AuthModeDetector {
-	return &AuthModeDetector{d: d, cache: map[string]authHit{}, inflight: map[string]*jsrt.Promise[AuthInfo]{}, known: map[string]AuthInfo{}}
+	return &AuthModeDetector{d: d, cache: map[string]authHit{}, inflight: map[string]*authInflight{}, known: map[string]AuthInfo{}}
 }
 
 func (a *AuthModeDetector) envOf(id string) *util.Obj {
@@ -508,56 +506,85 @@ func (a *AuthModeDetector) home() string {
 // isAuthTool：有订阅额度、要分清官方登录 / API Key 的内置 agent
 func isAuthTool(id string) bool { return builtin.WithQuota(id) }
 
-// Detect = detect（须持锁；Await）。
+// Detect = detect。
 func (a *AuthModeDetector) Detect(id string) string {
-	info, _ := jsrt.Await(a.DetectFull(id))
+	info, _ := a.DetectFull(id)
 	return info.Mode
 }
 
 // DetectFull = detectFull。
-func (a *AuthModeDetector) DetectFull(id string) *jsrt.Promise[AuthInfo] {
+func (a *AuthModeDetector) DetectFull(id string) (AuthInfo, error) {
 	if id == "nomi" || id == "dsh" {
-		return jsrt.Resolved(AuthInfo{Mode: AuthAPI})
+		return AuthInfo{Mode: AuthAPI}, nil
 	}
 	if !isAuthTool(id) {
-		return jsrt.Resolved(AuthInfo{Mode: AuthUnknown})
+		return AuthInfo{Mode: AuthUnknown}, nil
 	}
+	a.mu.Lock()
 	if hit, ok := a.cache[id]; ok && a.now()-hit.at < authTTLMs {
-		return jsrt.Resolved(hit.info)
+		a.mu.Unlock()
+		return hit.info, nil
 	}
-	if p, ok := a.inflight[id]; ok {
-		return p
+	if inf, ok := a.inflight[id]; ok {
+		a.mu.Unlock()
+		<-inf.done
+		return inf.info, inf.err
 	}
-	// p = probe(id).then(写缓存 / setKnown).finally(删 inflight)；inflight.set 同步发生，
-	// then 回调在微任务里跑（结算前 detectPassive 看不到缓存），probe 拒绝时 finally 照样删 inflight。
-	probeP := jsrt.Async(func() (AuthInfo, error) { return a.probe(id), nil })
-	p := jsrt.Async(func() (AuthInfo, error) {
-		info, err := jsrt.Await(probeP)
-		if err == nil {
-			a.cache[id] = authHit{a.now(), info}
-			if info.SignedOut {
-				a.setKnown(id, nil)
-			} else if info.FromCli {
-				k := AuthInfo{Mode: info.Mode, FP: info.FP}
-				if info.Plan != nil && *info.Plan != "" {
-					k.Plan = info.Plan
-				}
-				a.setKnown(id, &k)
+	inf := &authInflight{done: make(chan struct{})}
+	a.inflight[id] = inf
+	a.mu.Unlock()
+
+	var info AuthInfo
+	var changed bool
+	var onCh func()
+	defer func() {
+		if r := recover(); r != nil {
+			a.mu.Lock()
+			if a.inflight[id] == inf {
+				delete(a.inflight, id)
 			}
+			a.mu.Unlock()
+			close(inf.done)
+			panic(r)
 		}
+		if changed && onCh != nil {
+			func() { defer func() { _ = recover() }(); onCh() }()
+		}
+		close(inf.done)
+	}()
+
+	info = a.probe(id)
+
+	a.mu.Lock()
+	if a.inflight[id] == inf {
 		delete(a.inflight, id)
-		return info, err
-	})
-	if !p.Settled() {
-		a.inflight[id] = p
 	}
-	return p
+	a.cache[id] = authHit{a.now(), info}
+	if info.SignedOut {
+		changed = a.setKnownLocked(id, nil)
+	} else if info.FromCli {
+		k := AuthInfo{Mode: info.Mode, FP: info.FP}
+		if info.Plan != nil && *info.Plan != "" {
+			k.Plan = info.Plan
+		}
+		changed = a.setKnownLocked(id, &k)
+	}
+	onCh = a.onKnownChange
+	inf.info = info
+	a.mu.Unlock()
+	return info, nil
 }
 
-func (a *AuthModeDetector) SetOnKnownChange(fn func()) { a.onKnownChange = fn }
+func (a *AuthModeDetector) SetOnKnownChange(fn func()) {
+	a.mu.Lock()
+	a.onKnownChange = fn
+	a.mu.Unlock()
+}
 
 // KnownSnapshot = knownSnapshot（Map 插入顺序）。
 func (a *AuthModeDetector) KnownSnapshot() *util.Obj {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	o := util.NewObj()
 	for _, k := range a.knownOrder {
 		o.Set(k, a.known[k].ToObj())
@@ -566,8 +593,17 @@ func (a *AuthModeDetector) KnownSnapshot() *util.Obj {
 }
 
 // KnownIDs / Known：快照的有序视图。
-func (a *AuthModeDetector) KnownIDs() []string               { return append([]string(nil), a.knownOrder...) }
-func (a *AuthModeDetector) Known(id string) (AuthInfo, bool) { v, ok := a.known[id]; return v, ok }
+func (a *AuthModeDetector) KnownIDs() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return append([]string(nil), a.knownOrder...)
+}
+func (a *AuthModeDetector) Known(id string) (AuthInfo, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	v, ok := a.known[id]
+	return v, ok
+}
 
 func (a *AuthModeDetector) knownSet(id string, info AuthInfo) {
 	if _, ok := a.known[id]; !ok {
@@ -588,6 +624,8 @@ func (a *AuthModeDetector) knownDelete(id string) {
 
 // RestoreKnown = restoreKnown（ids 为 Object.entries 顺序）。
 func (a *AuthModeDetector) RestoreKnown(ids []string, saved map[string]AuthInfo) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	for _, id := range ids {
 		a.knownSet(id, saved[id])
 	}
@@ -595,12 +633,21 @@ func (a *AuthModeDetector) RestoreKnown(ids []string, saved map[string]AuthInfo)
 
 // ForgetKnown = forgetKnown（"" = 全部）。
 func (a *AuthModeDetector) ForgetKnown(id string) {
+	a.mu.Lock()
+	changed := false
 	if id != "" {
-		a.setKnown(id, nil)
-		return
+		changed = a.setKnownLocked(id, nil)
+	} else {
+		for _, k := range append([]string(nil), a.knownOrder...) {
+			if a.setKnownLocked(k, nil) {
+				changed = true
+			}
+		}
 	}
-	for _, k := range a.KnownIDs() {
-		a.setKnown(k, nil)
+	onCh := a.onKnownChange
+	a.mu.Unlock()
+	if changed && onCh != nil {
+		func() { defer func() { _ = recover() }(); onCh() }()
 	}
 }
 
@@ -611,25 +658,26 @@ func strpEq(x, y *string) bool {
 	return *x == *y
 }
 
-func (a *AuthModeDetector) setKnown(id string, info *AuthInfo) {
+func (a *AuthModeDetector) setKnownLocked(id string, info *AuthInfo) bool {
 	prev, had := a.known[id]
 	if info != nil {
 		if had && prev.Mode == info.Mode && strpEq(prev.FP, info.FP) && strpEq(prev.Plan, info.Plan) {
-			return
+			return false
 		}
 		a.knownSet(id, *info)
-	} else if had {
+		return true
+	}
+	if had {
 		a.knownDelete(id)
-	} else {
-		return
+		return true
 	}
-	if a.onKnownChange != nil {
-		func() { defer func() { _ = recover() }(); a.onKnownChange() }()
-	}
+	return false
 }
 
 // Invalidate = invalidate（"" = 全部）。
 func (a *AuthModeDetector) Invalidate(id string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	if id != "" {
 		delete(a.cache, id)
 	} else {
@@ -648,18 +696,30 @@ func (a *AuthModeDetector) DetectPassive(id string) AuthInfo {
 	if id == "claude" && !a.prefersCli(id) {
 		home, env := a.home(), a.envOf(id)
 		if p := ClaudeOAuthPresent(home, env); p != nil && !*p && ClaudeAuthFromConfig(home, env) != AuthAPI {
+			a.mu.Lock()
 			delete(a.cache, id)
-			a.setKnown(id, nil)
+			changed := a.setKnownLocked(id, nil)
+			onCh := a.onKnownChange
+			a.mu.Unlock()
+			if changed && onCh != nil {
+				func() { defer func() { _ = recover() }(); onCh() }()
+			}
 			return AuthInfo{Mode: AuthUnknown, SignedOut: true}
 		}
 	}
-	if hit, ok := a.cache[id]; ok {
+	a.mu.Lock()
+	hit, hasHit := a.cache[id]
+	a.mu.Unlock()
+	if hasHit {
 		return hit.info
 	}
 	if pre := a.beforeCli(id); pre != nil {
 		return *pre
 	}
-	if k, ok := a.known[id]; ok {
+	a.mu.Lock()
+	k, hasKnown := a.known[id]
+	a.mu.Unlock()
+	if hasKnown {
 		return k
 	}
 	return a.afterCli(id, false)

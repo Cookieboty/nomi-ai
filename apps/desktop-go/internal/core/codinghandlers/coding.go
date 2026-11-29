@@ -143,6 +143,14 @@ func plainCtxFn[In, Out any](f func(ctx context.Context, in In) (Out, error)) fu
 					v, err = zero, e
 				case jsrt.JSThrow:
 					v, err = zero, errors.New(e.Message)
+				case util.JSError:
+					v, err = zero, errors.New(e.Message)
+				case *util.JSError:
+					if e != nil {
+						v, err = zero, errors.New(e.Message)
+					} else {
+						v, err = zero, errors.New("js error")
+					}
 				default:
 					panic(x)
 				}
@@ -154,7 +162,7 @@ func plainCtxFn[In, Out any](f func(ctx context.Context, in In) (Out, error)) fu
 
 func throwIf(err error) {
 	if err != nil {
-		panic(jsrt.JSThrow{Message: err.Error()})
+		panic(util.JSError{Message: err.Error()})
 	}
 }
 
