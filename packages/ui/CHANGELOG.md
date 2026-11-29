@@ -1,5 +1,14 @@
 # @nomi-ai/ui
 
+## 0.2.9
+
+### Patch Changes
+
+- fa97f49: feat(providers): 新增 RouterOne 第三方供应商预设与官方标识
+- Updated dependencies [24c53e5]
+- Updated dependencies [fa97f49]
+  - @nomi-ai/i18n@0.3.5
+
 ## 0.2.8
 
 ### Patch Changes

@@ -1,5 +1,12 @@
 # @nomi-ai/i18n
 
+## 0.3.5
+
+### Patch Changes
+
+- 24c53e5: fix(sandbox): Linux 沙箱挡下的访问也弹授权请求；项目在数据目录里时给出明确报错
+- fa97f49: feat(providers): 新增 RouterOne 第三方供应商预设与官方标识
+
 ## 0.3.4
 
 ### Patch Changes
