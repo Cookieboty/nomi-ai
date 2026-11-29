@@ -5,7 +5,6 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/askuser"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/cli/harness"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
@@ -19,9 +18,7 @@ func wireAskUser(router *contract.Router) {
 				router.EmitTo("ai.userQuestion", ev, "chat")
 			}
 		},
-		Changed:        notifyAskUserChanged,
-		DispatchAsync:  jsrt.Go,
-		DispatchAnswer: jsrt.Run,
+		Changed: notifyAskUserChanged,
 	})
 	askuser.Register(router, askBroker)
 	igtools.SetAskBroker(askBroker)
@@ -108,7 +105,7 @@ func notifyAskUserChanged() {
 	if f := fleetSvc.Load(); f != nil {
 		f.Changed()
 	}
-	if islandHub != nil {
-		islandHub.schedule()
+	if h := islandHub.Load(); h != nil {
+		h.schedule()
 	}
 }

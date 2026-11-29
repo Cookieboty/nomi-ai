@@ -1,18 +1,17 @@
 package cli
 
 // codex_thread_reader.go：Codex 线程索引的读取（CodexThreadReader + worker）。
-// 整表 SELECT 是同步的，放到 worker 里只为不阻塞主线程事件循环；
-// worker 是一个 goroutine：读库在 jsrt 锁外执行，回复经 jsrt.Run 派发（等价 'message' 事件）。
-// 状态机：懒启动、复用、空闲回收、超时/崩溃失败所有请求、连续崩溃回退主线程读取。
+// 整表 SELECT 是同步的，放到 worker 里执行；纯 Go 原生并发安全，无全局锁。
+// 状态机：懒启动、复用、空闲回收、超时/崩溃失败所有请求、连续崩溃回退进程内读取。
 
 import (
 	"errors"
 	"fmt"
 	"log"
+	"sync"
 	"time"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 // CodexIndexRequest = 主线程 → worker。
@@ -29,8 +28,8 @@ type CodexIndexReply struct {
 	Message string
 }
 
-// CodexIndexWorkerLike = worker_threads.Worker 中用到的部分（测试可注入假 worker）。
-// 回调均在 jsrt 锁内调用；PostMessage 返回 error 等价同步抛错。
+// CodexIndexWorkerLike = worker 中用到的部分（测试可注入假 worker）。
+// PostMessage 返回 error 等价同步抛错。
 type CodexIndexWorkerLike interface {
 	PostMessage(m CodexIndexRequest) error
 	OnMessage(fn func(CodexIndexReply))
@@ -43,7 +42,7 @@ type CodexIndexWorkerLike interface {
 
 // CodexThreadReaderOptions：读取器选项（nil 指针 = undefined）。
 type CodexThreadReaderOptions struct {
-	// Spawn 返回 (nil, nil) 或 error 表示不可用，直接主线程读取；Spawn 本身为 nil = 不用 worker。
+	// Spawn 返回 (nil, nil) 或 error 表示不可用，直接进程内读取；Spawn 本身为 nil = 不用 worker。
 	Spawn      func() (CodexIndexWorkerLike, error)
 	Local      func(file string) ([]*util.Obj, error)
 	TimeoutMs  *int
@@ -54,12 +53,13 @@ type CodexThreadReaderOptions struct {
 }
 
 type crPending struct {
-	p     *jsrt.Promise[[]*util.Obj]
-	timer *jsrt.Timer
+	p     *util.Future[[]*util.Obj]
+	timer *time.Timer
 }
 
-// CodexThreadReader：Codex 线程索引读取器。所有方法持 jsrt 锁调用。
+// CodexThreadReader：Codex 线程索引读取器（并发安全）。
 type CodexThreadReader struct {
+	mu         sync.Mutex
 	opts       CodexThreadReaderOptions
 	w          CodexIndexWorkerLike
 	seq        int
@@ -67,7 +67,7 @@ type CodexThreadReader struct {
 	order      []int // Map 插入序（failAll 按序 reject）
 	crashes    int
 	inProc     bool
-	idle       *jsrt.Timer
+	idle       *time.Timer
 	timeoutMs  int
 	idleMs     int
 	maxCrashes int
@@ -96,58 +96,77 @@ func (r *CodexThreadReader) warn(msg string, args ...any) {
 }
 
 // InProcess = get inProcess。
-func (r *CodexThreadReader) InProcess() bool { return r.inProc }
+func (r *CodexThreadReader) InProcess() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.inProc
+}
 
 // Running = get running。
-func (r *CodexThreadReader) Running() bool { return r.w != nil }
+func (r *CodexThreadReader) Running() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.w != nil
+}
 
-func (r *CodexThreadReader) Read(file string) *jsrt.Promise[[]*util.Obj] {
-	r.cancelIdle()
+func (r *CodexThreadReader) Read(file string) ([]*util.Obj, error) {
+	r.mu.Lock()
+	r.cancelIdleLocked()
 	var w CodexIndexWorkerLike
 	if !r.inProc {
-		w = r.worker()
+		w = r.workerLocked()
 	}
 	if w == nil {
 		r.inProc = true
+		r.mu.Unlock()
 		local := r.opts.Local
 		if local == nil {
 			local = func(f string) ([]*util.Obj, error) { return ReadCodexThreads(f), nil }
 		}
-		rows, err := local(file)
-		if err != nil {
-			return jsrt.Rejected[[]*util.Obj](err)
-		}
-		return jsrt.Resolved(rows)
+		return local(file)
 	}
 	r.seq++
 	id := r.seq
-	p := jsrt.NewPromise[[]*util.Obj]()
-	timer := jsrt.SetTimeout(time.Duration(r.timeoutMs)*time.Millisecond, func() {
+	p := util.NewFuture[[]*util.Obj]()
+	timer := time.AfterFunc(time.Duration(r.timeoutMs)*time.Millisecond, func() {
 		r.crash(w, errors.New("Codex index query timed out"), false)
 	})
 	r.pending[id] = &crPending{p: p, timer: timer}
 	r.order = append(r.order, id)
-	if len(r.pending) == 1 {
+	needRef := len(r.pending) == 1
+	r.mu.Unlock()
+
+	if needRef {
 		w.Ref()
 	}
 	if err := w.PostMessage(CodexIndexRequest{ID: id, File: file}); err != nil {
 		r.settle(id, err, nil)
 	}
-	return p
+	return p.Wait()
 }
 
 // Shutdown = shutdown()：立即结束 worker（进行中的请求失败）。
 func (r *CodexThreadReader) Shutdown() {
-	r.cancelIdle()
+	r.mu.Lock()
+	r.cancelIdleLocked()
 	w := r.w
 	r.w = nil
-	r.failAll(errors.New("Codex index reader closed"))
+	all := r.takeAllPendingLocked()
+	r.mu.Unlock()
+
+	err := errors.New("Codex index reader closed")
+	for _, p := range all {
+		if p.timer != nil {
+			p.timer.Stop()
+		}
+		p.p.Reject(err)
+	}
 	if w != nil {
 		w.Terminate()
 	}
 }
 
-func (r *CodexThreadReader) worker() CodexIndexWorkerLike {
+func (r *CodexThreadReader) workerLocked() CodexIndexWorkerLike {
 	if r.w != nil {
 		return r.w
 	}
@@ -164,10 +183,13 @@ func (r *CodexThreadReader) worker() CodexIndexWorkerLike {
 	}
 	w.Unref()
 	w.OnMessage(func(m CodexIndexReply) {
+		r.mu.Lock()
 		if r.w != w {
+			r.mu.Unlock()
 			return
 		}
 		r.crashes = 0
+		r.mu.Unlock()
 		if m.Ok {
 			r.settle(m.ID, nil, m.Rows)
 		} else {
@@ -181,24 +203,38 @@ func (r *CodexThreadReader) worker() CodexIndexWorkerLike {
 }
 
 func (r *CodexThreadReader) crash(w CodexIndexWorkerLike, e error, count bool) {
+	r.mu.Lock()
 	if r.w != w {
+		r.mu.Unlock()
 		return
 	}
 	r.w = nil
-	r.cancelIdle()
+	r.cancelIdleLocked()
 	if count {
 		r.crashes++
 	}
-	r.warn("Codex 索引 worker 异常", e.Error())
-	r.failAll(e)
-	w.Terminate()
-	if r.crashes >= r.maxCrashes {
-		r.warn(fmt.Sprintf("Codex 索引 worker 连续 %d 次异常，改用主进程内读取", r.crashes))
+	crashes := r.crashes
+	hitMax := crashes >= r.maxCrashes
+	if hitMax {
 		r.inProc = true
+	}
+	all := r.takeAllPendingLocked()
+	r.mu.Unlock()
+
+	r.warn("Codex 索引 worker 异常", e.Error())
+	for _, p := range all {
+		if p.timer != nil {
+			p.timer.Stop()
+		}
+		p.p.Reject(e)
+	}
+	w.Terminate()
+	if hitMax {
+		r.warn(fmt.Sprintf("Codex 索引 worker 连续 %d 次异常，改用主进程内读取", crashes))
 	}
 }
 
-func (r *CodexThreadReader) del(id int) {
+func (r *CodexThreadReader) delLocked(id int) {
 	delete(r.pending, id)
 	for i, x := range r.order {
 		if x == id {
@@ -208,15 +244,39 @@ func (r *CodexThreadReader) del(id int) {
 	}
 }
 
+func (r *CodexThreadReader) takeAllPendingLocked() []*crPending {
+	ids := r.order
+	all := make([]*crPending, 0, len(ids))
+	for _, id := range ids {
+		if p := r.pending[id]; p != nil {
+			all = append(all, p)
+		}
+	}
+	r.pending = map[int]*crPending{}
+	r.order = nil
+	return all
+}
+
 func (r *CodexThreadReader) settle(id int, err error, rows []*util.Obj) {
+	r.mu.Lock()
 	p, ok := r.pending[id]
 	if !ok {
+		r.mu.Unlock()
 		return
 	}
-	r.del(id)
-	jsrt.ClearTimeout(p.timer)
+	r.delLocked(id)
+	var unrefW CodexIndexWorkerLike
 	if len(r.pending) == 0 && r.w != nil {
-		r.w.Unref()
+		unrefW = r.w
+	}
+	r.maybeIdleLocked()
+	r.mu.Unlock()
+
+	if p.timer != nil {
+		p.timer.Stop()
+	}
+	if unrefW != nil {
+		unrefW.Unref()
 	}
 	if err != nil {
 		p.p.Reject(err)
@@ -226,127 +286,164 @@ func (r *CodexThreadReader) settle(id int, err error, rows []*util.Obj) {
 		}
 		p.p.Resolve(rows)
 	}
-	r.maybeIdle()
 }
 
-func (r *CodexThreadReader) failAll(e error) {
-	ids := r.order
-	all := make([]*crPending, 0, len(ids))
-	for _, id := range ids {
-		all = append(all, r.pending[id])
-	}
-	r.pending = map[int]*crPending{}
-	r.order = nil
-	for _, p := range all {
-		jsrt.ClearTimeout(p.timer)
-		p.p.Reject(e)
+func (r *CodexThreadReader) cancelIdleLocked() {
+	if r.idle != nil {
+		r.idle.Stop()
+		r.idle = nil
 	}
 }
 
-func (r *CodexThreadReader) cancelIdle() {
-	jsrt.ClearTimeout(r.idle)
-	r.idle = nil
-}
-
-func (r *CodexThreadReader) maybeIdle() {
+func (r *CodexThreadReader) maybeIdleLocked() {
 	if r.w == nil || len(r.pending) > 0 || r.idle != nil {
 		return
 	}
-	r.idle = jsrt.SetTimeout(time.Duration(r.idleMs)*time.Millisecond, func() {
+	var t *time.Timer
+	t = time.AfterFunc(time.Duration(r.idleMs)*time.Millisecond, func() {
+		r.mu.Lock()
+		if r.idle != t {
+			r.mu.Unlock()
+			return
+		}
 		r.idle = nil
 		if len(r.pending) > 0 {
+			r.mu.Unlock()
 			return
 		}
 		w := r.w
 		r.w = nil
+		r.mu.Unlock()
 		if w != nil {
 			w.Terminate()
 		}
 	})
+	r.idle = t
 }
 
 /* ------------------------- 默认 worker：goroutine ------------------------- */
 
-// goWorker：每个请求在锁外 ReadCodexThreads，回复持锁派发。
+// goWorker：每个请求在独立 goroutine 中调用 ReadCodexThreads 并派发回调。
 // Ref/Unref 无操作（Go 进程存活不受 goroutine 影响）。
 type goWorker struct {
+	mu         sync.Mutex
 	onMsg      func(CodexIndexReply)
 	onErr      func(error)
-	terminated bool // 持锁读写
+	terminated bool
+	quit       chan struct{}
 	reqs       chan CodexIndexRequest
 }
 
 func newGoWorker() *goWorker {
-	w := &goWorker{reqs: make(chan CodexIndexRequest, 64)}
+	w := &goWorker{
+		quit: make(chan struct{}),
+		reqs: make(chan CodexIndexRequest, 64),
+	}
 	go w.loop()
 	return w
 }
 
 func (w *goWorker) loop() {
-	for m := range w.reqs { // 串行处理，同 worker 的单线程消息队列
-		var reply CodexIndexReply
-		var panicErr error
-		func() {
-			defer func() {
-				if p := recover(); p != nil {
-					panicErr = fmt.Errorf("%v", p)
-				}
+	for {
+		select {
+		case <-w.quit:
+			return
+		case m := <-w.reqs:
+			var reply CodexIndexReply
+			var panicErr error
+			func() {
+				defer func() {
+					if p := recover(); p != nil {
+						panicErr = fmt.Errorf("%v", p)
+					}
+				}()
+				reply = CodexIndexReply{ID: m.ID, Ok: true, Rows: ReadCodexThreads(m.File)}
 			}()
-			reply = CodexIndexReply{ID: m.ID, Ok: true, Rows: ReadCodexThreads(m.File)}
-		}()
-		jsrt.Run(func() {
-			if w.terminated {
+			w.mu.Lock()
+			term := w.terminated
+			onMsg, onErr := w.onMsg, w.onErr
+			w.mu.Unlock()
+			if term {
 				return
 			}
 			if panicErr != nil {
-				// worker 内未捕获异常 → 'error' 事件
-				if w.onErr != nil {
-					w.onErr(panicErr)
+				if onErr != nil {
+					onErr(panicErr)
 				}
-				return
+				continue
 			}
-			if w.onMsg != nil {
-				w.onMsg(reply)
+			if onMsg != nil {
+				onMsg(reply)
 			}
-		})
+		}
 	}
 }
 
 func (w *goWorker) PostMessage(m CodexIndexRequest) error {
-	if w.terminated {
+	w.mu.Lock()
+	term := w.terminated
+	w.mu.Unlock()
+	if term {
 		return nil // 已终止 worker 的 postMessage 静默丢弃
 	}
-	w.reqs <- m
+	select {
+	case w.reqs <- m:
+	case <-w.quit:
+	}
 	return nil
 }
-func (w *goWorker) OnMessage(fn func(CodexIndexReply)) { w.onMsg = fn }
-func (w *goWorker) OnError(fn func(error))             { w.onErr = fn }
-func (w *goWorker) OnExit(func(int))                   {}
+
+func (w *goWorker) OnMessage(fn func(CodexIndexReply)) {
+	w.mu.Lock()
+	w.onMsg = fn
+	w.mu.Unlock()
+}
+
+func (w *goWorker) OnError(fn func(error)) {
+	w.mu.Lock()
+	w.onErr = fn
+	w.mu.Unlock()
+}
+
+func (w *goWorker) OnExit(func(int)) {}
+
 func (w *goWorker) Terminate() {
+	w.mu.Lock()
 	if !w.terminated {
 		w.terminated = true
-		close(w.reqs)
+		close(w.quit)
 	}
+	w.mu.Unlock()
 }
+
 func (w *goWorker) Ref()   {}
 func (w *goWorker) Unref() {}
 
-var sharedCodexReader *CodexThreadReader
+var (
+	sharedCodexMu     sync.Mutex
+	sharedCodexReader *CodexThreadReader
+)
 
-// ReadCodexThreadsAsync = readCodexThreadsAsync（共享读取器，持锁调用）。
-func ReadCodexThreadsAsync(file string) *jsrt.Promise[[]*util.Obj] {
+// ReadCodexThreadsAsync = readCodexThreadsAsync（共享读取器，同步并发安全）。
+func ReadCodexThreadsAsync(file string) ([]*util.Obj, error) {
+	sharedCodexMu.Lock()
 	if sharedCodexReader == nil {
 		sharedCodexReader = NewCodexThreadReader(CodexThreadReaderOptions{
 			Spawn: func() (CodexIndexWorkerLike, error) { return newGoWorker(), nil },
 		})
 	}
-	return sharedCodexReader.Read(file)
+	r := sharedCodexReader
+	sharedCodexMu.Unlock()
+	return r.Read(file)
 }
 
 // SetCodexThreadReader = setCodexThreadReader（测试用）。
 func SetCodexThreadReader(r *CodexThreadReader) {
-	if sharedCodexReader != nil {
-		sharedCodexReader.Shutdown()
-	}
+	sharedCodexMu.Lock()
+	prev := sharedCodexReader
 	sharedCodexReader = r
+	sharedCodexMu.Unlock()
+	if prev != nil {
+		prev.Shutdown()
+	}
 }

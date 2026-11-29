@@ -1,7 +1,7 @@
 // cli_update_service.go：CliUpdateService（CLI 版本检测、安装与白名单更新）。
 //
 // 安装 / 更新只执行固定 argv 的白名单命令；Windows 的 npm.cmd 例外地经 shell 执行，参数同样来自白名单。
-// 除 Inspect / 本机探测在普通 goroutine 里跑（不占 GIL）外，其余方法持 jsrt 锁调用；耗时操作返回 Promise。
+// 全部方法为纯 Go 原生并发安全同步实现，无全局锁依赖。
 package cli
 
 import (
@@ -21,7 +21,6 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/i18n"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/usage"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/nodepath"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/nodeproc"
 )
@@ -223,7 +222,7 @@ func CommandLine(argv []string) string {
 	return strings.Join(out, " ")
 }
 
-// CliProbe = CliProbe（"" = null）。持锁调用；阻塞部分应释放锁。
+// CliProbe = CliProbe（"" = null）。
 type CliProbe interface {
 	NodeVersion() string
 	NodeBin() string // PATH 上 node 的路径
@@ -253,14 +252,12 @@ func (defaultCliProbe) NpmPrefix() string {
 	if npm == "" {
 		return ""
 	}
-	return offThread(func() string {
-		out, err := execText(npm, []string{"config", "get", "prefix"}, WithCliPath(nil), 8000, cuIsWin())
-		if err != nil {
-			return ""
-		}
-		lines := regexp.MustCompile(`\r?\n`).Split(util.JSTrim(out), -1)
-		return lines[len(lines)-1]
-	})
+	out, err := execText(npm, []string{"config", "get", "prefix"}, WithCliPath(nil), 8000, cuIsWin())
+	if err != nil {
+		return ""
+	}
+	lines := regexp.MustCompile(`\r?\n`).Split(util.JSTrim(out), -1)
+	return lines[len(lines)-1]
 }
 func (defaultCliProbe) CanWrite(dir string) bool {
 	d := dir
@@ -278,51 +275,99 @@ type CliRunOutput struct {
 }
 
 // CliRunner = CliRunner。
-type CliRunner func(argv []string, onLine func(string), timeoutMs int) *jsrt.Promise[CliRunOutput]
+type CliRunner func(argv []string, onLine func(string), timeoutMs int) CliRunOutput
 
 var lineSplitRe = regexp.MustCompile(`\r?\n`)
 
 // DefaultCliRunner = defaultRunner。
-func DefaultCliRunner(argv []string, onLine func(string), timeoutMs int) *jsrt.Promise[CliRunOutput] {
-	p := jsrt.NewPromise[CliRunOutput]()
+func DefaultCliRunner(argv []string, onLine func(string), timeoutMs int) CliRunOutput {
 	env := usage.EnvSlice(WithCliPath(nil))
-	var child *nodeproc.Child
-	if cuIsWin() && isCmdBat(argv[0]) {
-		f, a, verbatim := execOpts(CommandLine(argv), nil, true)
-		child = nodeproc.Spawn(f, a, nodeproc.Options{Env: env, Verbatim: verbatim, IgnoreStdin: true})
-	} else {
-		child = nodeproc.Spawn(argv[0], argv[1:], nodeproc.Options{Env: env, IgnoreStdin: true})
-	}
+
+	var mu sync.Mutex
 	output, pending := "", ""
+	settled := false
+	var res CliRunOutput
+	doneCh := make(chan struct{})
+	var timer *time.Timer
+
+	finish := func(code *int, extra string) {
+		mu.Lock()
+		if settled {
+			mu.Unlock()
+			return
+		}
+		settled = true
+		rem := pending
+		pending = ""
+		out := output
+		if extra != "" {
+			out = out + "\n" + extra
+		}
+		t := timer
+		timer = nil
+		res = CliRunOutput{Code: code, Output: util.JSTrim(out)}
+		close(doneCh)
+		mu.Unlock()
+		if t != nil {
+			t.Stop()
+		}
+		if util.JSTrim(rem) != "" && onLine != nil {
+			onLine(rem)
+		}
+	}
+
 	feed := func(text string) {
+		mu.Lock()
+		if settled {
+			mu.Unlock()
+			return
+		}
 		output = util.UTF16Tail(output+text, 64*1024)
 		pending += text
 		lines := lineSplitRe.Split(pending, -1)
 		pending = lines[len(lines)-1]
-		for _, l := range lines[:len(lines)-1] {
-			if util.JSTrim(l) != "" {
-				onLine(l)
+		mu.Unlock()
+		if onLine != nil {
+			for _, l := range lines[:len(lines)-1] {
+				if util.JSTrim(l) != "" {
+					onLine(l)
+				}
 			}
 		}
 	}
-	child.OnStdout(feed)
-	child.OnStderr(feed)
-	timer := jsrt.SetTimeout(time.Duration(timeoutMs)*time.Millisecond, func() {
-		output += "\n" + i18n.T("electron.common.timed-out-and-stopped")
-		child.Kill("")
-	})
-	child.OnError(func(e error) {
-		jsrt.ClearTimeout(timer)
-		p.Resolve(CliRunOutput{Code: nil, Output: util.JSTrim(output + "\n" + e.Error())})
-	})
-	child.OnClose(func(code *int, _ string) {
-		jsrt.ClearTimeout(timer)
-		if util.JSTrim(pending) != "" {
-			onLine(pending)
+
+	setup := func(c *nodeproc.Child) {
+		c.OnStdout(feed)
+		c.OnStderr(feed)
+		mu.Lock()
+		if !settled {
+			timer = time.AfterFunc(time.Duration(timeoutMs)*time.Millisecond, func() {
+				mu.Lock()
+				if !settled {
+					output += "\n" + i18n.T("electron.common.timed-out-and-stopped")
+				}
+				mu.Unlock()
+				c.Kill("")
+			})
 		}
-		p.Resolve(CliRunOutput{Code: code, Output: util.JSTrim(output)})
-	})
-	return p
+		mu.Unlock()
+		c.OnError(func(e error) {
+			finish(nil, e.Error())
+		})
+		c.OnClose(func(code *int, _ string) {
+			finish(code, "")
+		})
+	}
+
+	if cuIsWin() && isCmdBat(argv[0]) {
+		f, a, verbatim := execOpts(CommandLine(argv), nil, true)
+		nodeproc.Spawn(f, a, nodeproc.Options{Env: env, Verbatim: verbatim, IgnoreStdin: true, Setup: setup})
+	} else {
+		nodeproc.Spawn(argv[0], argv[1:], nodeproc.Options{Env: env, IgnoreStdin: true, Setup: setup})
+	}
+
+	<-doneCh
+	return res
 }
 
 var inspectKinds = append(slices.Clone(builtin.Ordered), "cursor")
@@ -338,7 +383,6 @@ const (
 )
 
 // 下面三个可在测试里替换（避免真实找二进制 / 问 npm）。
-// resolveInspectBin / readInspectVersion 在 probeLocal 里放到后台执行，钩子不能再调 jsrt.Await。
 var (
 	inspectTimeout     = defaultInspectTimeout
 	fetchNpmLatest     = FetchNpmLatest
@@ -387,14 +431,30 @@ type CliUpdateOptions struct {
 	Events    CliUpdateEvents
 	Emit      func(payload *util.Obj)
 	Platform  string
-	Drain     func(kind string) *jsrt.Promise[int]
+	Drain     func(kind string) int
 	OnUpdated func(kind, version string) // version "" = null
 }
 
 type probedEntry struct {
 	at       float64
-	rows     *jsrt.Promise[[]localProbe]
+	done     chan struct{}
+	rows     []localProbe
+	err      error
 	followed bool
+}
+
+type cuLatestRefresh struct {
+	done chan struct{}
+}
+
+type cuRunState struct {
+	done chan struct{}
+	res  *util.Obj
+	err  error
+}
+
+type cuNpmWait struct {
+	done chan struct{}
 }
 
 // CliUpdateService = CliUpdateService。
@@ -408,19 +468,19 @@ type CliUpdateService struct {
 	d               CliUpdateOptions
 	cache           any // JSON.parse 的结果（不校验形状）
 	probed          *probedEntry
-	latestRefresh   *jsrt.Promise[struct{}]
+	latestRefresh   *cuLatestRefresh
 	lastLocal       []localProbe
 	lastRows        []*util.Obj
-	lastRowsSnap    atomic.Value // []*util.Obj；超时回调不持 GIL 也能读到上次结果
+	lastRowsSnap    atomic.Value // []*util.Obj；超时回调也能读到上次结果
 	inspectTimedOut atomic.Bool
-	mu              sync.Mutex // cache / probed / lastLocal / lastRows / latestRefresh（Inspect 不占 GIL）
+	mu              sync.Mutex
 	cachePath       string
 	preferredPath   string // 用户目录安装成功的 CLI → 可执行文件（重启后仍优先用它，见 PreferCliBin）
 	preferred       map[string]string
 	jobs            map[string]*cliJob
-	inflight        map[string]*jsrt.Promise[*util.Obj]
+	inflight        map[string]*cuRunState
 	inflightOrder   []string
-	npmQueue        map[string]*jsrt.Promise[struct{}]
+	npmQueue        map[string]*cuNpmWait
 	probe           CliProbe
 	runner          CliRunner
 }
@@ -456,7 +516,7 @@ func (s *CliUpdateService) logInspect(warn bool, msg string, d any) {
 func NewCliUpdateService(d CliUpdateOptions) (*CliUpdateService, error) {
 	s := &CliUpdateService{d: d,
 		inspectLimit: inspectTimeout, fetchLatest: fetchNpmLatest,
-		resolveBin: resolveInspectBin, readVersion: readInspectVersion, jobs: map[string]*cliJob{}, inflight: map[string]*jsrt.Promise[*util.Obj]{}, npmQueue: map[string]*jsrt.Promise[struct{}]{}}
+		resolveBin: resolveInspectBin, readVersion: readInspectVersion, jobs: map[string]*cliJob{}, inflight: map[string]*cuRunState{}, npmQueue: map[string]*cuNpmWait{}}
 	s.probe = d.Probe
 	if s.probe == nil {
 		s.probe = DefaultCliProbe
@@ -476,25 +536,30 @@ func NewCliUpdateService(d CliUpdateOptions) (*CliUpdateService, error) {
 }
 
 func (s *CliUpdateService) loadPreferred() {
-	s.preferred = map[string]string{}
+	pref := map[string]string{}
 	if b, err := os.ReadFile(s.preferredPath); err == nil {
 		if v, err := util.ParseString(string(b)); err == nil {
 			if o, ok := v.(*util.Obj); ok {
 				for _, k := range o.Keys() {
 					if p, ok := o.Get(k).(string); ok && p != "" && IsUpdatable(k) {
-						s.preferred[k] = p
+						pref[k] = p
 					}
 				}
 			}
 		}
 	}
-	for k, p := range s.preferred {
+	s.mu.Lock()
+	s.preferred = pref
+	s.mu.Unlock()
+	for k, p := range pref {
 		PreferCliBin(k, p)
 	}
 }
 
 func (s *CliUpdateService) setPreferred(kind, bin string) {
+	s.mu.Lock()
 	if s.preferred[kind] == bin {
+		s.mu.Unlock()
 		return
 	}
 	if bin != "" {
@@ -502,14 +567,17 @@ func (s *CliUpdateService) setPreferred(kind, bin string) {
 	} else {
 		delete(s.preferred, kind)
 	}
-	PreferCliBin(kind, bin)
 	o := util.NewObj()
 	for _, k := range builtin.Ordered {
 		if p, ok := s.preferred[k]; ok {
 			o.Set(k, p)
 		}
 	}
-	if err := os.WriteFile(s.preferredPath, []byte(util.StringifyIndent(o, "  ")), 0o666); err != nil {
+	data := []byte(util.StringifyIndent(o, "  "))
+	s.mu.Unlock()
+
+	PreferCliBin(kind, bin)
+	if err := os.WriteFile(s.preferredPath, data, 0o666); err != nil && s.d.Logger != nil {
 		s.d.Logger.Warn("cli-update preferred save failed", err)
 	}
 }
@@ -672,40 +740,47 @@ func nz(s string) any {
 	return s
 }
 
-// refreshLatest：并发调用共用一次。
-func (s *CliUpdateService) refreshLatest() *jsrt.Promise[struct{}] {
+// refreshLatest：并发调用共用一次（单飞同步执行，由调用方按需 go 触发）。
+func (s *CliUpdateService) refreshLatest() {
 	s.mu.Lock()
 	if s.latestRefresh != nil {
-		cur := s.latestRefresh
 		s.mu.Unlock()
 		// TEMP(cli-inspect): 定位用，后续可随时移除
 		s.logInspect(false, "cli-update latest refresh", "reuse in-flight")
-		return cur
+		return
 	}
+	ref := &cuLatestRefresh{done: make(chan struct{})}
+	s.latestRefresh = ref
 	s.mu.Unlock()
+
 	// TEMP(cli-inspect): 定位用，后续可随时移除
 	s.logInspect(false, "cli-update latest refresh start", nil)
-	p := jsrt.Async(func() (struct{}, error) {
-		vals := make([]*jsrt.Promise[string], len(latestKinds))
+	started := time.Now()
+
+	err := func() error {
+		got := make([]string, len(latestKinds))
+		var wg sync.WaitGroup
 		for i, k := range latestKinds {
 			pkg := NpmPkg[k]
-			pr := jsrt.NewPromise[string]()
 			if pkg == "" {
-				pr.Resolve("")
-			} else {
-				go func() { pr.Resolve(s.fetchLatest(pkg, 0)) }()
+				continue
 			}
-			vals[i] = pr
+			i, pkg := i, pkg
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				got[i] = s.fetchLatest(pkg, 0)
+			}()
 		}
-		got := make([]string, len(vals))
-		for i, pr := range vals {
-			got[i], _ = jsrt.Await(pr)
-		}
+		wg.Wait()
+
 		old, err := s.cacheLatest()
 		if err != nil {
-			// old.claude 在 latest 为 null/undefined 时抛错（JS: Cannot read properties）
-			if l, _, _ := jsGet(s.cache, "latest"); l == nil {
-				return struct{}{}, err
+			s.mu.Lock()
+			l, _, _ := jsGet(s.cache, "latest")
+			s.mu.Unlock()
+			if l == nil {
+				return err
 			}
 			old = util.NewObj()
 		}
@@ -724,52 +799,44 @@ func (s *CliUpdateService) refreshLatest() *jsrt.Promise[struct{}] {
 		s.cache = util.NewObj("checkedAt", cuNow(), "latest", latest)
 		_ = s.saveLocked() // cache 写失败不影响探测结果
 		s.mu.Unlock()
-		return struct{}{}, nil
-	})
-	started := time.Now()
-	out := jsrt.Async(func() (struct{}, error) {
-		_, err := jsrt.Await(p)
-		if err != nil {
-			// TEMP(cli-inspect): 定位用，后续可随时移除
-			s.logInspect(true, "cli-update latest check failed", err)
-		}
+		return nil
+	}()
+	if err != nil {
 		// TEMP(cli-inspect): 定位用，后续可随时移除
-		s.logInspect(false, "cli-update latest refresh", time.Since(started).Round(time.Millisecond).String())
-		s.mu.Lock()
-		s.latestRefresh = nil
-		local := s.lastLocal
-		s.mu.Unlock()
-		// 首次 inspect 已把本地结果交出去；latest 写进缓存后再推一次，界面补上「最新版本」。
-		if local != nil {
-			if rows, berr := s.rowsFromLocal(local); berr == nil {
-				// TEMP(cli-inspect): 定位用，后续可随时移除
-				s.logInspect(false, "cli-update inspect event", "kind=inspect phase=updated")
-				s.emitInspectUpdated(rows)
-			} else {
-				// TEMP(cli-inspect): 定位用，后续可随时移除
-				s.logInspect(true, "cli-update inspect event skipped", berr)
-			}
-		}
-		return struct{}{}, nil
-	})
-	if !out.Settled() {
-		s.mu.Lock()
-		s.latestRefresh = out
-		s.mu.Unlock()
+		s.logInspect(true, "cli-update latest check failed", err)
 	}
-	return out
+	// TEMP(cli-inspect): 定位用，后续可随时移除
+	s.logInspect(false, "cli-update latest refresh", time.Since(started).Round(time.Millisecond).String())
+
+	s.mu.Lock()
+	if s.latestRefresh == ref {
+		s.latestRefresh = nil
+	}
+	local := s.lastLocal
+	s.mu.Unlock()
+	close(ref.done)
+
+	// 首次 inspect 已把本地结果交出去；latest 写进缓存后再推一次，界面补上「最新版本」。
+	if local != nil {
+		if rows, berr := s.rowsFromLocal(local); berr == nil {
+			// TEMP(cli-inspect): 定位用，后续可随时移除
+			s.logInspect(false, "cli-update inspect event", "kind=inspect phase=updated")
+			s.emitInspectUpdated(rows)
+		} else {
+			// TEMP(cli-inspect): 定位用，后续可随时移除
+			s.logInspect(true, "cli-update inspect event skipped", berr)
+		}
+	}
 }
 
 // probeLocal：每个 CLI 起一个进程（并发）。
-// 整段探测不占 GIL：等 login shell PATH、找二进制、--version 都在普通 goroutine 里跑，
-// 这样启动阶段即使有人占着 jsrt 锁，inspect 也能在超时前返回。
-func (s *CliUpdateService) probeLocal() *jsrt.Promise[[]localProbe] {
-	p := jsrt.NewPromise[[]localProbe]()
+func (s *CliUpdateService) probeLocal() *probedEntry {
+	entry := &probedEntry{at: cuNow(), done: make(chan struct{})}
 	go func() {
 		// TEMP(cli-inspect): 定位用，后续可随时移除
 		s.logInspect(false, "cli-update probe path-wait start", nil)
 		pathWaitStarted := time.Now()
-		WaitForShellPathOffThread(0)
+		WaitForShellPath(0)
 		// TEMP(cli-inspect): 定位用，后续可随时移除
 		s.logInspect(false, "cli-update probe path-wait done", time.Since(pathWaitStarted).Round(time.Millisecond).String())
 		out := make([]localProbe, len(inspectKinds))
@@ -815,9 +882,10 @@ func (s *CliUpdateService) probeLocal() *jsrt.Promise[[]localProbe] {
 			}()
 		}
 		wg.Wait()
-		p.Resolve(out)
+		entry.rows = out
+		close(entry.done)
 	}()
-	return p
+	return entry
 }
 
 var jsScriptRe = regexp.MustCompile(`\.(mjs|js)$`)
@@ -913,7 +981,6 @@ func (s *CliUpdateService) followProbe(entry *probedEntry) {
 	if entry == nil {
 		return
 	}
-	// 两次 inspect 可能同时跑在普通 goroutine 里，followed 也要在锁里改
 	s.mu.Lock()
 	if entry.followed {
 		s.mu.Unlock()
@@ -922,17 +989,18 @@ func (s *CliUpdateService) followProbe(entry *probedEntry) {
 	entry.followed = true
 	s.mu.Unlock()
 	go func() {
-		local, err := jsrt.Block(entry.rows)
-		if err != nil {
+		<-entry.done
+		if entry.err != nil {
 			s.mu.Lock()
 			if s.probed == entry {
 				s.probed = nil
 			}
 			s.mu.Unlock()
 			// TEMP(cli-inspect): 定位用，后续可随时移除
-			s.logInspect(true, "cli-update inspect follow failed", err)
+			s.logInspect(true, "cli-update inspect follow failed", entry.err)
 			return
 		}
+		local := entry.rows
 		s.mu.Lock()
 		s.lastLocal = local
 		s.mu.Unlock()
@@ -947,9 +1015,7 @@ func (s *CliUpdateService) followProbe(entry *probedEntry) {
 			ok, miss := localInstalled(local)
 			// TEMP(cli-inspect): 定位用，后续可随时移除
 			s.logInspect(false, "cli-update inspect late result", fmt.Sprintf("rows=%d installed=%d missing=%d", len(local), ok, miss))
-			// 推事件要读 jobs、走事件总线，这些都按持 GIL 访问：回到 jsrt 线程再发。
-			// 只是晚到的补推，等锁不影响 inspect 本身按时返回
-			jsrt.Go(func() { s.emitInspectUpdated(rows) })
+			s.emitInspectUpdated(rows)
 		}
 	}()
 }
@@ -964,46 +1030,44 @@ func (s *CliUpdateService) inspectFallback() []*util.Obj {
 // Inspect = inspect(refresh)：先返回本机探测（已安装 / 未安装、路径、版本）；
 // 缓存里已有 latest 就带上。缓存是冷的或调用方要求刷新时，在后台问 npm，完成后发
 // cliUpdate.event {kind:inspect, phase:updated}。整次调用有总超时，避免 UI 一直「检测中」。
-func (s *CliUpdateService) Inspect(refresh bool) *jsrt.Promise[[]*util.Obj] {
-	// 探测在普通 goroutine 里跑，返回的 Promise 也不再经 Await 回等 GIL。
-	// 这样「inspect start 已打出、但 inspectInner 拿不到锁」的 20s 空超时不会再发生；
-	// IPC 用 jsrt.Block 等结果即可，不必占着 jsrt 锁。
+func (s *CliUpdateService) Inspect(refresh bool) ([]*util.Obj, error) {
 	// TEMP(cli-inspect): 定位用，后续可随时移除
 	s.logInspect(false, "cli-update inspect start", fmt.Sprintf("refreshLatest=%v", refresh))
 	s.inspectTimedOut.Store(false)
-	outcome := jsrt.NewPromise[[]*util.Obj]()
-	var done sync.Once
-	// 用 Go timer，不依赖 jsrt 事件循环：先武装再开工。
-	timer := time.AfterFunc(s.inspectLimit, func() {
-		done.Do(func() {
-			s.inspectTimedOut.Store(true)
-			fallback := "empty"
-			n := 0
-			if v, ok := s.lastRowsSnap.Load().([]*util.Obj); ok && len(v) > 0 {
-				fallback = "lastRows"
-				n = len(v)
-			}
-			// TEMP(cli-inspect): 定位用，后续可随时移除
-			s.logInspect(true, "cli-update inspect timed out", fmt.Sprintf("timeout=%s fallback=%s rows=%d", s.inspectLimit, fallback, n))
-			outcome.Resolve(s.inspectFallback())
-		})
-	})
+
+	type inspectOutcome struct {
+		rows []*util.Obj
+		err  error
+	}
+	ch := make(chan inspectOutcome, 1)
+	timer := time.NewTimer(s.inspectLimit)
+	defer timer.Stop()
+
 	go func() {
 		rows, err := s.inspectInner(refresh)
-		if !timer.Stop() {
-			return
-		}
-		done.Do(func() {
-			if err != nil {
-				// TEMP(cli-inspect): 定位用，后续可随时移除
-				s.logInspect(true, "cli-update inspect failed", err)
-				outcome.Resolve(emptyInspectRows())
-				return
-			}
-			outcome.Resolve(rows)
-		})
+		ch <- inspectOutcome{rows: rows, err: err}
 	}()
-	return outcome
+
+	select {
+	case out := <-ch:
+		if out.err != nil {
+			// TEMP(cli-inspect): 定位用，后续可随时移除
+			s.logInspect(true, "cli-update inspect failed", out.err)
+			return emptyInspectRows(), nil
+		}
+		return out.rows, nil
+	case <-timer.C:
+		s.inspectTimedOut.Store(true)
+		fallback := "empty"
+		n := 0
+		if v, ok := s.lastRowsSnap.Load().([]*util.Obj); ok && len(v) > 0 {
+			fallback = "lastRows"
+			n = len(v)
+		}
+		// TEMP(cli-inspect): 定位用，后续可随时移除
+		s.logInspect(true, "cli-update inspect timed out", fmt.Sprintf("timeout=%s fallback=%s rows=%d", s.inspectLimit, fallback, n))
+		return s.inspectFallback(), nil
+	}
 }
 
 func (s *CliUpdateService) inspectInner(refresh bool) ([]*util.Obj, error) {
@@ -1035,13 +1099,11 @@ func (s *CliUpdateService) inspectInner(refresh bool) ([]*util.Obj, error) {
 	s.mu.Unlock()
 	// TEMP(cli-inspect): 定位用，后续可随时移除
 	s.logInspect(false, "cli-update inspect plan", fmt.Sprintf("refreshLatest=%v cache=%s willRefresh=%v willProbe=%v", refresh, cacheState, willRefresh, willProbe))
-	// 冷缓存、过期或用户点「检查更新」：后台刷新 latest，不堵住本次返回。
-	// refreshLatest 仍要进 jsrt（写 cache）；探测本身不再等这把锁。
 	if willRefresh {
-		jsrt.Go(func() { s.refreshLatest() })
+		go s.refreshLatest()
 	}
 	if willProbe {
-		entry := &probedEntry{at: cuNow(), rows: s.probeLocal()}
+		entry := s.probeLocal()
 		s.mu.Lock()
 		probed = entry
 		s.probed = entry
@@ -1049,15 +1111,16 @@ func (s *CliUpdateService) inspectInner(refresh bool) ([]*util.Obj, error) {
 	}
 	s.followProbe(probed)
 	probeStarted := time.Now()
-	local, err := jsrt.Block(probed.rows)
-	if err != nil {
+	<-probed.done
+	if probed.err != nil {
 		s.mu.Lock()
 		if s.probed == probed {
 			s.probed = nil
 		}
 		s.mu.Unlock()
-		return nil, err
+		return nil, probed.err
 	}
+	local := probed.rows
 	probeMs := time.Since(probeStarted)
 	s.mu.Lock()
 	s.lastLocal = local
@@ -1262,11 +1325,11 @@ func (s *CliUpdateService) plan(kind, scope string) cuPlanned {
 }
 
 // PreviewUpdate = previewUpdate(kind, scope)。
-func (s *CliUpdateService) PreviewUpdate(kind, scope string) *jsrt.Promise[*util.Obj] {
+func (s *CliUpdateService) PreviewUpdate(kind, scope string) (*util.Obj, error) {
 	if scope == "" {
 		scope = "global"
 	}
-	return jsrt.Async(func() (*util.Obj, error) { return s.plan(kind, scope).plan, nil })
+	return s.plan(kind, scope).plan, nil
 }
 
 func (j *cliJob) snapshot() *util.Obj {
@@ -1281,6 +1344,8 @@ func (j *cliJob) snapshot() *util.Obj {
 
 // Job = job(kind)（nil = null）。
 func (s *CliUpdateService) Job(kind string) *util.Obj {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	j := s.jobs[kind]
 	if j == nil {
 		return nil
@@ -1290,6 +1355,8 @@ func (s *CliUpdateService) Job(kind string) *util.Obj {
 
 // DismissJob = dismissJob(kind)。
 func (s *CliUpdateService) DismissJob(kind string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	j := s.jobs[kind]
 	if j == nil || j.status == "running" {
 		return false
@@ -1305,9 +1372,9 @@ func cuResult(ok bool, log, version string) *util.Obj {
 func (s *CliUpdateService) finishJob(kind string, r *util.Obj) {
 	s.mu.Lock()
 	s.probed = nil
-	s.mu.Unlock()
 	j := s.jobs[kind]
 	if j == nil || j.status != "running" {
+		s.mu.Unlock()
 		return
 	}
 	ok, _ := r.Get("ok").(bool)
@@ -1319,75 +1386,91 @@ func (s *CliUpdateService) finishJob(kind string, r *util.Obj) {
 	j.result = r
 	j.finishedAt = cuNow()
 	j.finished = true
+	var version string
 	if ok && s.d.OnUpdated != nil {
-		v, _ := r.Get("version").(string)
+		version, _ = r.Get("version").(string)
+	}
+	s.mu.Unlock()
+	if ok && s.d.OnUpdated != nil {
 		func() {
 			defer func() {
 				if e := recover(); e != nil && s.d.Logger != nil {
 					s.d.Logger.Warn("cli onUpdated hook failed", util.NewObj("kind", kind, "error", fmt.Sprint(e)))
 				}
 			}()
-			s.d.OnUpdated(kind, v)
+			s.d.OnUpdated(kind, version)
 		}()
 	}
 }
 
 // Run = run(kind, scope)：同一端点重复调用复用当前任务。
-func (s *CliUpdateService) Run(kind, scope string) *jsrt.Promise[*util.Obj] {
+func (s *CliUpdateService) Run(kind, scope string) (*util.Obj, error) {
 	if scope == "" {
 		scope = "global"
 	}
+	s.mu.Lock()
 	if cur := s.inflight[kind]; cur != nil {
-		return cur
+		s.mu.Unlock()
+		<-cur.done
+		return cur.res, cur.err
 	}
+	cur := &cuRunState{done: make(chan struct{})}
+	s.inflight[kind] = cur
+	s.inflightOrder = append(s.inflightOrder, kind)
 	s.jobs[kind] = &cliJob{kind: kind, mode: "update", scope: scope, status: "running", argv: []string{}, lines: []string{}, startedAt: cuNow()}
-	inner := jsrt.Async(func() (*util.Obj, error) { return s.runJob(kind, scope), nil })
-	p := jsrt.Async(func() (*util.Obj, error) {
-		r, _ := jsrt.Await(inner)
-		s.finishJob(kind, r)
+	s.mu.Unlock()
+
+	r := s.runJob(kind, scope)
+	s.finishJob(kind, r)
+
+	s.mu.Lock()
+	if s.inflight[kind] == cur {
 		delete(s.inflight, kind)
-		for i, k := range s.inflightOrder {
-			if k == kind {
-				s.inflightOrder = append(s.inflightOrder[:i:i], s.inflightOrder[i+1:]...)
-				break
-			}
-		}
-		return r, nil
-	})
-	if !p.Settled() {
-		s.inflight[kind] = p
-		s.inflightOrder = append(s.inflightOrder, kind)
 	}
-	return p
+	for i, k := range s.inflightOrder {
+		if k == kind {
+			s.inflightOrder = append(s.inflightOrder[:i:i], s.inflightOrder[i+1:]...)
+			break
+		}
+	}
+	cur.res = r
+	s.mu.Unlock()
+	close(cur.done)
+	return r, nil
 }
 
 // RunUpdate = runUpdate（兼容旧名）。
-func (s *CliUpdateService) RunUpdate(kind, scope string) *jsrt.Promise[*util.Obj] {
+func (s *CliUpdateService) RunUpdate(kind, scope string) (*util.Obj, error) {
 	return s.Run(kind, scope)
 }
 
 // BusyKinds = busyKinds()。
-func (s *CliUpdateService) BusyKinds() []string { return append([]string{}, s.inflightOrder...) }
+func (s *CliUpdateService) BusyKinds() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string{}, s.inflightOrder...)
+}
 
-func (s *CliUpdateService) inNpmQueue(scope string, onWait func(), fn func() (CliRunOutput, error)) (CliRunOutput, error) {
+func (s *CliUpdateService) inNpmQueue(scope string, onWait func(), fn func() CliRunOutput) CliRunOutput {
+	s.mu.Lock()
 	prev := s.npmQueue[scope]
-	mine := jsrt.NewPromise[struct{}]()
-	tail := jsrt.Async(func() (struct{}, error) {
-		if prev != nil {
-			_, _ = jsrt.Await(prev)
-		}
-		return jsrt.Await(mine)
-	})
-	s.npmQueue[scope] = tail
+	mine := &cuNpmWait{done: make(chan struct{})}
+	s.npmQueue[scope] = mine
+	s.mu.Unlock()
+
 	if prev != nil {
-		onWait()
-		_, _ = jsrt.Await(prev)
+		if onWait != nil {
+			onWait()
+		}
+		<-prev.done
 	}
 	defer func() {
-		mine.Resolve(struct{}{})
-		if s.npmQueue[scope] == tail {
+		s.mu.Lock()
+		if s.npmQueue[scope] == mine {
 			delete(s.npmQueue, scope)
 		}
+		s.mu.Unlock()
+		close(mine.done)
 	}()
 	return fn()
 }
@@ -1409,20 +1492,19 @@ func (s *CliUpdateService) runJob(kind, scope string) *util.Obj {
 	}
 	platform := s.effectivePlatform()
 	if platform == "win32" && s.d.Drain != nil {
-		busy, err := jsrt.Await(s.d.Drain(kind))
-		if err != nil {
-			busy = 0
-		}
+		busy := s.d.Drain(kind)
 		if busy > 0 {
 			return cuResult(false, i18n.T("electron.common.session-s-are-still-using-this-cli-windows", busy), "")
 		}
 	}
 	mode := planned.mode
+	s.mu.Lock()
 	if j := s.jobs[kind]; j != nil {
 		j.mode = mode
 		j.argv = planned.argv
 		j.command = planned.command
 	}
+	s.mu.Unlock()
 	s.broadcast(util.NewObj("kind", kind, "mode", mode, "phase", "start", "argv", cuStrs(planned.argv)))
 	logLine := func(l string) { s.broadcast(util.NewObj("kind", kind, "mode", mode, "phase", "log", "line", l)) }
 	var logs []string
@@ -1456,19 +1538,12 @@ func (s *CliUpdateService) runJob(kind, scope string) *util.Obj {
 		logs = append(logs, line)
 		logLine(line)
 		argv := recipe.Argv
-		exec := func() (CliRunOutput, error) { return jsrt.Await(s.runner(argv, logLine, 10*60_000)) }
+		exec := func() CliRunOutput { return s.runner(argv, logLine, 10*60_000) }
 		var res CliRunOutput
-		var err error
 		if recipe.Via == "npm" {
-			res, err = s.inNpmQueue(scope, func() { logLine(i18n.T("electron.common.waiting-for-another-npm-install-to-finish")) }, exec)
+			res = s.inNpmQueue(scope, func() { logLine(i18n.T("electron.common.waiting-for-another-npm-install-to-finish")) }, exec)
 		} else {
-			res, err = exec()
-		}
-		if err != nil {
-			msg := err.Error()
-			s.finishJob(kind, cuResult(false, msg, ""))
-			s.broadcast(util.NewObj("kind", kind, "mode", mode, "phase", "error", "message", msg))
-			return cuResult(false, msg, "")
+			res = exec()
 		}
 		if res.Output != "" {
 			logs = append(logs, res.Output)
@@ -1594,6 +1669,7 @@ func (s *CliUpdateService) runJob(kind, scope string) *util.Obj {
 
 func (s *CliUpdateService) broadcast(payload *util.Obj) {
 	kind, _ := payload.Get("kind").(string)
+	s.mu.Lock()
 	if j := s.jobs[kind]; j != nil && j.status == "running" && payload.Get("phase") == "log" {
 		if l, ok := payload.Get("line").(string); ok {
 			j.lines = append(j.lines, l)
@@ -1602,6 +1678,7 @@ func (s *CliUpdateService) broadcast(payload *util.Obj) {
 			}
 		}
 	}
+	s.mu.Unlock()
 	if s.d.Emit != nil {
 		s.d.Emit(payload)
 	}

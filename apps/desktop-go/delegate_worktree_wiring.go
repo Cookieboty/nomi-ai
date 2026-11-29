@@ -18,7 +18,6 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/mainchat"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/tasks"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 var (
@@ -48,7 +47,7 @@ func externalGitRepoBusy(realRoot, excludeConvID, excludeTabID, excludeTaskID st
 		realRoot = r
 	}
 	if o := harnessOrch; o != nil {
-		tabs, _ := jsrt.Call(o.ListTabs).Get("tabs").([]any)
+		tabs, _ := o.ListTabs().Get("tabs").([]any)
 		for _, item := range tabs {
 			x, _ := item.(*util.Obj)
 			if x == nil {
@@ -119,53 +118,51 @@ func externalGitRepoBusy(realRoot, excludeConvID, excludeTabID, excludeTaskID st
 // wireDelegateClaims：编排器就绪后接上插话与工具事件
 func wireDelegateClaims(o *harness.Orchestrator) {
 	delegateClaims.SetSteer(func(tabID, text string) bool {
-		p, err := gilErr(func() *jsrt.Promise[bool] { return o.SteerTab(tabID, text) })
+		f, err := catchErr(func() *util.Future[bool] { return o.SteerTab(tabID, text) })
 		if err != nil {
 			return false
 		}
-		ok, _ := jsrt.Block(p)
-		return ok
+		ok, err := f.Wait()
+		return err == nil && ok
 	})
-	jsrt.Run(func() {
-		o.Events().OnOff("event", func(v any) {
-			x, _ := v.(*util.Obj)
-			if x == nil {
-				return
+	o.Events().OnOff("event", func(v any) {
+		x, _ := v.(*util.Obj)
+		if x == nil {
+			return
+		}
+		ev, _ := x.Get("event").(*util.Obj)
+		if ev == nil || ev.Get("type") != "tool" || ev.Get("status") == "error" {
+			return
+		}
+		tabID := util.Str(x.Get("tabId"))
+		paths := delegate.EditedPaths(util.Str(ev.Get("name")), util.Str(ev.Get("input")))
+		if len(paths) == 0 {
+			return
+		}
+		// 记下这个标签什么时候改了哪些文件：委派收尾 / 子任务里接着对话的轮次据此把改动带回来源对话
+		delegateEdits.Note(tabID, paths, float64(time.Now().UnixMilli()))
+		// 编排器的回调可能持锁：转到别的 goroutine（Touch 可能插话，插话要进编排器）
+		go func() {
+			if delegateClaims.Active(tabID) {
+				delegateClaims.Touch(tabID, paths)
 			}
-			ev, _ := x.Get("event").(*util.Obj)
-			if ev == nil || ev.Get("type") != "tool" || ev.Get("status") == "error" {
-				return
-			}
-			tabID := util.Str(x.Get("tabId"))
-			paths := delegate.EditedPaths(util.Str(ev.Get("name")), util.Str(ev.Get("input")))
-			if len(paths) == 0 {
-				return
-			}
-			// 记下这个标签什么时候改了哪些文件：委派收尾 / 子任务里接着对话的轮次据此把改动带回来源对话
-			delegateEdits.Note(tabID, paths, float64(time.Now().UnixMilli()))
-			// 编排器的回调持锁：转到别的 goroutine（Touch 可能插话，插话要进编排器）
-			go func() {
-				if delegateClaims.Active(tabID) {
-					delegateClaims.Touch(tabID, paths)
-				}
-			}()
-		})
-		o.Events().OnOff("tabs", func(v any) {
-			x, _ := v.(*util.Obj)
-			if x == nil {
-				return
-			}
-			tabs, _ := x.Get("tabs").([]any)
-			ids := make([]string, 0, len(tabs))
-			for _, t := range tabs {
-				if obj, ok := t.(*util.Obj); ok {
-					if id := util.Str(obj.Get("id")); id != "" {
-						ids = append(ids, id)
-					}
+		}()
+	})
+	o.Events().OnOff("tabs", func(v any) {
+		x, _ := v.(*util.Obj)
+		if x == nil {
+			return
+		}
+		tabs, _ := x.Get("tabs").([]any)
+		ids := make([]string, 0, len(tabs))
+		for _, t := range tabs {
+			if obj, ok := t.(*util.Obj); ok {
+				if id := util.Str(obj.Get("id")); id != "" {
+					ids = append(ids, id)
 				}
 			}
-			delegateEdits.Retain(ids)
-		})
+		}
+		delegateEdits.Retain(ids)
 	})
 }
 
@@ -175,8 +172,8 @@ func sweepDelegateWorktrees(o *harness.Orchestrator, ts *tasks.Service) {
 	roots := []string{}
 	keep := map[string]bool{}
 	if o != nil {
-		roots = append(roots, jsrt.Call(o.RecentCwds)...)
-		tabs, _ := jsrt.Call(o.ListTabs).Get("tabs").([]any)
+		roots = append(roots, o.RecentCwds()...)
+		tabs, _ := o.ListTabs().Get("tabs").([]any)
 		for _, t := range tabs {
 			if x, ok := t.(*util.Obj); ok {
 				if cwd := util.Str(x.Get("cwd")); cwd != "" {
@@ -230,7 +227,7 @@ func closeStaleDelegatedTabs(o *harness.Orchestrator) {
 		return
 	}
 	now := float64(time.Now().UnixMilli())
-	tabs, _ := jsrt.Call(o.ListTabs).Get("tabs").([]any)
+	tabs, _ := o.ListTabs().Get("tabs").([]any)
 	for _, t := range tabs {
 		x, _ := t.(*util.Obj)
 		// 出错 / 被停下的委派标签和正常完成的一样留一周（用户还要在里面接着说），不再 15 分钟就关
@@ -242,7 +239,7 @@ func closeStaleDelegatedTabs(o *harness.Orchestrator) {
 			continue
 		}
 		id := util.Str(x.Get("id"))
-		if _, err := gilErr(func() *util.Obj { return o.CloseTab(id) }); err != nil {
+		if _, err := catchErr(func() *util.Obj { return o.CloseTab(id) }); err != nil {
 			log.Printf("[delegate] close stale tab %s: %v", id, err)
 		}
 	}

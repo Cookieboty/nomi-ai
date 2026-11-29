@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 // #197：GitCommit 把 nil 与 util.Undefined 都当未传，只提交已暂存的；空数组仍 invalid。
@@ -36,9 +35,7 @@ func TestGitCommitNullishPaths(t *testing.T) {
 	_ = os.MkdirAll(A, 0o755)
 	git("init", "-q", "-b", "main")
 	commit := func(paths any) *util.Obj {
-		var r *util.Obj
-		jsrt.Run(func() { r = GitCommit(A, "m", paths) })
-		return r
+		return GitCommit(A, "m", paths)
 	}
 	for i, p := range []any{nil, util.Undefined} {
 		f := filepath.Join(A, "f.txt")

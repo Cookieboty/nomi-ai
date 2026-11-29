@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/nodeproc"
 )
 
@@ -35,11 +34,7 @@ fs.writeFileSync(process.argv[2],String(c.pid));setInterval(()=>{},1000);`
 	if err := os.WriteFile(script, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// nodeproc.Child 的方法须在 jsrt 线程内调用（单线程语义）
-	var child *nodeproc.Child
-	jsrt.Run(func() {
-		child = nodeproc.Spawn(node, []string{script, pidFile}, nodeproc.Options{IgnoreStdin: true, IgnoreStderr: true})
-	})
+	child := nodeproc.Spawn(node, []string{script, pidFile}, nodeproc.Options{IgnoreStdin: true, IgnoreStderr: true})
 	if child.Pid == 0 {
 		t.Fatal("spawn failed")
 	}
@@ -58,7 +53,7 @@ fs.writeFileSync(process.argv[2],String(c.pid));setInterval(()=>{},1000);`
 	if !pidAlive(t, node, gpid) {
 		t.Fatal("grandchild not running before kill")
 	}
-	jsrt.Run(func() { KillProcessTree(NodeChild{child}) })
+	KillProcessTree(NodeChild{child})
 	deadline = time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		if !pidAlive(t, node, gpid) && !pidAlive(t, node, child.Pid) {

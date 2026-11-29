@@ -4,44 +4,60 @@ package harness
 // （stopAgent / tabContext / answerPermission / answerApprovePlan）。
 
 import (
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk/drivers"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/cli"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/i18n"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/usage"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 // StopAgent = stopAgent：单独停止一个后台子代理（Claude stop_task）；其它 CLI 返回 false。
 func (o *Orchestrator) StopAgent(tabID, agentID string) bool {
+	o.mu.Lock()
+	var codexDrv *drivers.AppServerDriver
+	if cl := o.live.codex[tabID]; cl != nil {
+		codexDrv = cl.driver
+	}
+	var claudeLive *claudeLiveSession
+	if l := o.live.claude[tabID]; l != nil {
+		if m := o.bgAgents[tabID]; m != nil {
+			if _, ok := m.m[agentID]; ok {
+				claudeLive = l
+			}
+		}
+	}
+	o.mu.Unlock()
 	// Codex 子线程（包括用户直接对它说话后它接着跑的那一轮）：打断它自己的这一轮
-	if cl := o.live.codex[tabID]; cl != nil && cl.driver.ChildRunning(agentID) {
-		cl.driver.InterruptThread(agentID)
+	if codexDrv != nil && codexDrv.ChildRunning(agentID) {
+		codexDrv.InterruptThread(agentID)
 		return true
 	}
-	live := o.live.claude[tabID]
-	m := o.bgAgents[tabID]
-	if live == nil || m == nil {
+	if claudeLive == nil {
 		return false
 	}
-	if _, ok := m.m[agentID]; !ok {
-		return false
-	}
-	return o.writeClaudeControl(live, util.NewObj("subtype", "stop_task", "task_id", agentID))
+	return o.writeClaudeControl(claudeLive, util.NewObj("subtype", "stop_task", "task_id", agentID))
 }
 
 // TabContext：Claude 标签以 CLI 会话记录为准；没有时 null（读盘时让出事件循环）。
-func (o *Orchestrator) TabContext(tabID string) *jsrt.Promise[*util.Obj] {
-	tab := o.tab(tabID)
-	if tab == nil || str(tab, "backend") != "claude" {
-		return jsrt.Resolved[*util.Obj](nil)
+func (o *Orchestrator) TabContext(tabID string) *util.Future[*util.Obj] {
+	o.mu.Lock()
+	tab := o.tabLocked(tabID)
+	var cwd, s, home string
+	ok := false
+	if tab != nil && str(tab, "backend") == "claude" {
+		if sid := strP(tab, "cliSessionId"); sid != nil && *sid != "" {
+			cwd, s, home = str(tab, "cwd"), *sid, o.home
+			ok = true
+		}
 	}
-	sid := strP(tab, "cliSessionId")
-	if sid == nil || *sid == "" {
-		return jsrt.Resolved[*util.Obj](nil)
+	o.mu.Unlock()
+	if !ok {
+		return util.ResolvedFuture[*util.Obj](nil)
 	}
-	dir := usage.ClaudeConfigDir(o.home, usage.ProcessEnv())
-	cwd, s := str(tab, "cwd"), *sid
-	return ioAsync(func() *util.Obj { return cli.ClaudeTranscriptContext(dir, cwd, s) })
+	dir := usage.ClaudeConfigDir(home, usage.ProcessEnv())
+	return util.AsyncFuture(func() (*util.Obj, error) {
+		return cli.ClaudeTranscriptContext(dir, cwd, s), nil
+	})
 }
 
 // AnswerPermission = answerPermission：带 approvePlan（三选一）时按计划处理，否则允许 / 拒绝（可带 ACP optionId）。

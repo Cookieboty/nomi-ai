@@ -2,7 +2,7 @@
 // 按子进程 env 的 PATH 查找可执行文件（Windows：cwd 优先、.com/.exe、不跑 .cmd）、
 // 'error'（spawn <file> ENOENT）后 'close'(-errno, null)、被信号杀死 close(null, 'SIGTERM')、
 // stdout/stderr 按块回调（每块独立 UTF-8 解码，同 Buffer.toString('utf8')），
-// 回调都在 jsrt 锁内执行（= JS 主线程）。
+// 全部事件均在各自 goroutine 中以原生并发安全方式派发（无全局 GIL）。
 package nodeproc
 
 import (
@@ -14,7 +14,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
+	util "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/procbox"
 )
 
@@ -28,10 +28,10 @@ type Options struct {
 	Detached bool
 	// Stdio "ignore" 的流（0/1/2）
 	IgnoreStdin, IgnoreStdout, IgnoreStderr bool
-	// RawCallbacks 为 true 时，不进入 jsrt 全局锁，直接以原生并发安全方式派发子进程回调。
+	// RawCallbacks 保留兼容性：现已默认全部以原生并发安全方式派发，无 jsrt 全局锁。
 	RawCallbacks bool
 	// Setup 可选钩子：在启动 stdout/stderr 读取与 wait goroutine（或 spawn 失败事件）前同步调用，
-	// 供 RawCallbacks 模式下零竞态地注册 OnStdout/OnStderr/OnError/OnClose 回调。
+	// 用于零竞态地注册 OnStdout/OnStderr/OnError/OnClose 回调。
 	Setup func(*Child)
 }
 
@@ -99,18 +99,17 @@ func (s *Stdin) End() {
 	s.mu.Unlock()
 }
 
-// Child = ChildProcess。支持原生并发（RawCallbacks）及过渡期 jsrt 两种回调调度模式。
+// Child = ChildProcess。全部回调均以原生并发安全方式派发。
 type Child struct {
-	mu           sync.Mutex
-	rawCallbacks bool
-	Pid          int
-	exitCode     *int
-	signalCode   string
-	killed       bool
-	termSignal   string // Windows：libuv 记下发出的信号，退出时报 (null, signal)
-	Stdin        *Stdin
-	cmd          *exec.Cmd
-	box          *procbox.Box
+	mu         sync.Mutex
+	Pid        int
+	exitCode   *int
+	signalCode string
+	killed     bool
+	termSignal string // Windows：libuv 记下发出的信号，退出时报 (null, signal)
+	Stdin      *Stdin
+	cmd        *exec.Cmd
+	box        *procbox.Box
 
 	errFired   bool
 	errVal     error
@@ -163,10 +162,10 @@ func (c *Child) OnStderr(f func(string)) {
 
 func (c *Child) OnClose(f func(code *int, signal string)) {
 	c.mu.Lock()
-	if c.closeFired && c.rawCallbacks {
+	if c.closeFired {
 		code, sig := c.exitCode, c.signalCode
 		c.mu.Unlock()
-		go f(code, sig)
+		go util.Dispatch(func() { f(code, sig) })
 		return
 	}
 	c.onClose = append(c.onClose, f)
@@ -175,10 +174,10 @@ func (c *Child) OnClose(f func(code *int, signal string)) {
 
 func (c *Child) OnExit(f func(code *int, signal string)) {
 	c.mu.Lock()
-	if c.exitFired && c.rawCallbacks {
+	if c.exitFired {
 		code, sig := c.exitCode, c.signalCode
 		c.mu.Unlock()
-		go f(code, sig)
+		go util.Dispatch(func() { f(code, sig) })
 		return
 	}
 	c.onExit = append(c.onExit, f)
@@ -187,14 +186,30 @@ func (c *Child) OnExit(f func(code *int, signal string)) {
 
 func (c *Child) OnError(f func(error)) {
 	c.mu.Lock()
-	if c.errFired && c.rawCallbacks && c.errVal != nil {
+	if c.errFired && c.errVal != nil {
 		err := c.errVal
 		c.mu.Unlock()
-		go f(err)
+		go util.Dispatch(func() { f(err) })
 		return
 	}
 	c.onError = append(c.onError, f)
 	c.mu.Unlock()
+}
+
+func dispatchOne[A any](fns []func(A), arg A) {
+	for _, f := range fns {
+		if !util.Dispatch(func() { f(arg) }) {
+			return
+		}
+	}
+}
+
+func dispatchExit(fns []func(*int, string), code *int, sig string) {
+	for _, f := range fns {
+		if !util.Dispatch(func() { f(code, sig) }) {
+			return
+		}
+	}
 }
 
 func cloneFns[T any](mu *sync.Mutex, src *[]T) []T {
@@ -208,9 +223,9 @@ func cloneFns[T any](mu *sync.Mutex, src *[]T) []T {
 	return out
 }
 
-// Spawn 启动子进程；RawCallbacks=false 时事件在 jsrt 宏任务中派发，为 true 时在 goroutine 中直接派发。
+// Spawn 启动子进程；所有 stdio 与生命周期回调均以原生 goroutine 并发安全派发（无全局锁）。
 func Spawn(file string, args []string, o Options) *Child {
-	c := &Child{rawCallbacks: o.RawCallbacks}
+	c := &Child{}
 	env := o.Env
 	if env == nil {
 		env = os.Environ()
@@ -232,43 +247,17 @@ func Spawn(file string, args []string, o Options) *Child {
 			c.errVal = e
 			c.errFired = true
 			c.mu.Unlock()
-			onErr := cloneFns(&c.mu, &c.onError)
-			if o.RawCallbacks {
-				for _, f := range onErr {
-					f(e)
-				}
-			} else {
-				jsrt.Dispatch(func() {
-					for _, f := range onErr {
-						f(e)
-					}
-				})
-			}
+			dispatchOne(cloneFns(&c.mu, &c.onError), error(e))
 			c.Stdin.End()
 			c.mu.Lock()
 			c.closeFired = true
 			c.mu.Unlock()
-			onCl := cloneFns(&c.mu, &c.onClose)
-			if o.RawCallbacks {
-				for _, f := range onCl {
-					f(&v, "")
-				}
-			} else {
-				jsrt.Dispatch(func() {
-					for _, f := range onCl {
-						f(&v, "")
-					}
-				})
-			}
+			dispatchExit(cloneFns(&c.mu, &c.onClose), &v, "")
 		}
 		if o.Setup != nil {
 			o.Setup(c)
 		}
-		if o.RawCallbacks {
-			go runFail()
-		} else {
-			jsrt.Go(runFail)
-		}
+		go runFail()
 		return c
 	}
 	if lerr != nil {
@@ -360,28 +349,9 @@ func Spawn(file string, args []string, o Options) *Child {
 			if n > 0 {
 				rawc := append([]byte(nil), buf[:n]...)
 				chunk := DecodeChunk(rawc)
-				if o.RawCallbacks {
-					for _, f := range cbs() {
-						f(chunk)
-					}
-					if raw != nil {
-						for _, f := range raw() {
-							f(rawc)
-						}
-					}
-				} else {
-					jsrt.Run(func() {
-						jsrt.Dispatch(func() {
-							for _, f := range cbs() {
-								f(chunk)
-							}
-							if raw != nil {
-								for _, f := range raw() {
-									f(rawc)
-								}
-							}
-						})
-					})
+				dispatchOne(cbs(), chunk)
+				if raw != nil {
+					dispatchOne(raw(), rawc)
 				}
 			}
 			if err != nil {
@@ -400,44 +370,18 @@ func Spawn(file string, args []string, o Options) *Child {
 	go func() {
 		wg.Wait()
 		werr := waitCmd(c.box, cmd)
-		finish := func() {
-			c.mu.Lock()
-			ts := c.termSignal
-			code, sig := exitStatus(cmd, werr, ts)
-			c.exitCode = code
-			c.signalCode = sig
-			c.exitFired = true
-			c.closeFired = true
-			releaseCmdBox(c.box, cmd)
-			c.mu.Unlock()
-			c.Stdin.End()
-			onEx := cloneFns(&c.mu, &c.onExit)
-			onCl := cloneFns(&c.mu, &c.onClose)
-			if o.RawCallbacks {
-				for _, f := range onEx {
-					f(code, sig)
-				}
-				for _, f := range onCl {
-					f(code, sig)
-				}
-			} else {
-				jsrt.Dispatch(func() {
-					for _, f := range onEx {
-						f(code, sig)
-					}
-				})
-				jsrt.Dispatch(func() {
-					for _, f := range onCl {
-						f(code, sig)
-					}
-				})
-			}
-		}
-		if o.RawCallbacks {
-			finish()
-		} else {
-			jsrt.Run(finish)
-		}
+		c.mu.Lock()
+		ts := c.termSignal
+		code, sig := exitStatus(cmd, werr, ts)
+		c.exitCode = code
+		c.signalCode = sig
+		c.exitFired = true
+		c.closeFired = true
+		releaseCmdBox(c.box, cmd)
+		c.mu.Unlock()
+		c.Stdin.End()
+		dispatchExit(cloneFns(&c.mu, &c.onExit), code, sig)
+		dispatchExit(cloneFns(&c.mu, &c.onClose), code, sig)
 	}()
 	return c
 }

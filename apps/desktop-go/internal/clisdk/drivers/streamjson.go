@@ -4,11 +4,11 @@ import (
 	"errors"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 const ControlTimeoutMs = 10_000
@@ -32,8 +32,9 @@ type StreamJsonDriverOptions struct {
 }
 
 type controlWaiter struct {
-	p     *jsrt.Promise[*util.Obj]
-	timer *jsrt.Timer
+	p        *util.Future[*util.Obj]
+	timer    *time.Timer
+	timerGen uint64
 }
 
 type streamTurn struct {
@@ -42,13 +43,14 @@ type streamTurn struct {
 	sessionID *string
 	lastError *string
 	settled   bool
-	p         *jsrt.Promise[TurnResult]
+	p         *util.Future[TurnResult]
 }
 
-// StreamJsonDriver：stream-json 会话驱动。构造需持 jsrt 锁。
+// StreamJsonDriver：stream-json 会话驱动（并发安全，无全局锁）。
 type StreamJsonDriver struct {
 	o        StreamJsonDriverOptions
 	hub      *clisdk.EventHub
+	mu       sync.Mutex
 	controls map[string]*controlWaiter
 	asks     map[string]bool
 	lines    clisdk.LineSplitter
@@ -76,42 +78,73 @@ func NewStreamJsonDriver(o StreamJsonDriverOptions) *StreamJsonDriver {
 
 func (d *StreamJsonDriver) Events() *clisdk.Iter            { return d.hub.Iterate() }
 func (d *StreamJsonDriver) On(fn func(SessionEvent)) func() { return d.hub.On(fn) }
-func (d *StreamJsonDriver) SessionID() *string              { return d.sid }
-func (d *StreamJsonDriver) Closed() bool                    { return d.exited }
-func (d *StreamJsonDriver) InTurn() bool                    { return d.turn != nil }
+func (d *StreamJsonDriver) SessionID() *string {
+	d.mu.Lock()
+	sid := d.sid
+	d.mu.Unlock()
+	return sid
+}
+func (d *StreamJsonDriver) Closed() bool {
+	d.mu.Lock()
+	exited := d.exited
+	d.mu.Unlock()
+	return exited
+}
+func (d *StreamJsonDriver) InTurn() bool {
+	d.mu.Lock()
+	in := d.turn != nil
+	d.mu.Unlock()
+	return in
+}
 
 func (d *StreamJsonDriver) id() string { return pick(d.o.NewID)() }
 
 func (d *StreamJsonDriver) onExit(code *int, err error) {
+	d.mu.Lock()
 	if d.exited {
+		d.mu.Unlock()
 		return
 	}
 	d.exited = true
-	if err != nil {
-		d.failControls(err)
-	} else {
-		d.failControls(errors.New(strOr(d.o.Messages.Exited, "process exited")))
-	}
+	waiters := d.takeControlsLocked()
 	d.asks = map[string]bool{}
 	turn := d.turn
 	d.turn = nil
+	var turnText string
+	var turnLastError *string
+	var turnID string
+	var turnSID *string
+	shouldSettleTurn := false
 	if turn != nil && !turn.settled {
 		turn.settled = true
+		shouldSettleTurn = true
+		turnText = turn.text
+		turnLastError = turn.lastError
+		turnID = turn.id
+		turnSID = turn.sessionID
+		if turnSID == nil {
+			turnSID = d.sid
+		}
+	}
+	d.mu.Unlock()
+
+	if err != nil {
+		rejectControlWaiters(waiters, err)
+	} else {
+		rejectControlWaiters(waiters, errors.New(strOr(d.o.Messages.Exited, "process exited")))
+	}
+	if shouldSettleTurn {
 		codeNZ := code != nil && *code != 0
 		if err != nil {
 			turn.p.Reject(err)
-		} else if codeNZ && turn.text == "" {
-			turn.p.Reject(errors.New(strOr(turn.lastError, "exit code "+util.FormatNumber(float64(*code)))))
+		} else if codeNZ && turnText == "" {
+			turn.p.Reject(errors.New(strOr(turnLastError, "exit code "+util.FormatNumber(float64(*code)))))
 		} else {
 			stop := "end_turn"
 			if codeNZ {
 				stop = "exited"
 			}
-			sid := turn.sessionID
-			if sid == nil {
-				sid = d.sid
-			}
-			turn.p.Resolve(O("turnId", turn.id, "stopReason", stop, "text", turn.text, "sessionId", nullable(sid)))
+			turn.p.Resolve(O("turnId", turnID, "stopReason", stop, "text", turnText, "sessionId", nullable(turnSID)))
 		}
 	}
 	var c any
@@ -132,8 +165,13 @@ func (d *StreamJsonDriver) onLine(line string, final bool) {
 	if d.o.OnLine != nil && d.o.OnLine(line, final) {
 		return
 	}
-	turn := d.turn
 	for _, ev := range d.o.ParseLine(line) {
+		var permEv SessionEvent
+		var harnessEv SessionEvent
+		var resolveFn func()
+
+		d.mu.Lock()
+		turn := d.turn
 		if ev.Get("type") == "permission" {
 			id := util.Str(ev.Get("id"))
 			d.asks[id] = true
@@ -146,7 +184,7 @@ func (d *StreamJsonDriver) onLine(line string, final bool) {
 			if turn != nil {
 				e.Set("turnId", turn.id)
 			}
-			d.hub.Emit(e)
+			permEv = e
 		}
 		if turn != nil {
 			turn.text = clisdk.AppendText(turn.text, ev)
@@ -162,10 +200,11 @@ func (d *StreamJsonDriver) onLine(line string, final bool) {
 		if turn != nil {
 			he.Set("turnId", turn.id)
 		}
-		d.hub.Emit(he)
+		harnessEv = he
 		if ev.Get("type") == "done" {
 			if s, ok := ev.Get("sessionId").(string); ok && s != "" {
-				d.sid = &s
+				sc := s
+				d.sid = &sc
 			}
 			if turn != nil && !turn.settled {
 				turn.settled = true
@@ -184,8 +223,18 @@ func (d *StreamJsonDriver) onLine(line string, final bool) {
 				if util.Truthy(ev.Get("usage")) {
 					r.Set("usage", ev.Get("usage"))
 				}
-				turn.p.Resolve(r)
+				resolvedTurn := turn
+				resolveFn = func() { resolvedTurn.p.Resolve(r) }
 			}
+		}
+		d.mu.Unlock()
+
+		if permEv != nil {
+			d.hub.Emit(permEv)
+		}
+		d.hub.Emit(harnessEv)
+		if resolveFn != nil {
+			resolveFn()
 		}
 	}
 }
@@ -210,12 +259,20 @@ func (d *StreamJsonDriver) onControlResponse(line string) bool {
 			d.o.OnControlResponse(response)
 		}
 	}
+	d.mu.Lock()
 	w := d.controls[requestID]
+	if w != nil {
+		delete(d.controls, requestID)
+		w.timerGen++
+		if w.timer != nil {
+			w.timer.Stop()
+			w.timer = nil
+		}
+	}
+	d.mu.Unlock()
 	if w == nil {
 		return true
 	}
-	delete(d.controls, requestID)
-	jsrt.ClearTimeout(w.timer)
 	if r.Get("subtype") == "success" {
 		resp, _ := r.Get("response").(*util.Obj)
 		if resp == nil {
@@ -231,7 +288,10 @@ func (d *StreamJsonDriver) onControlResponse(line string) bool {
 }
 
 func (d *StreamJsonDriver) write(obj any) (ok bool) {
-	if d.exited || !d.o.Child.Stdin().Writable() {
+	d.mu.Lock()
+	exited := d.exited
+	d.mu.Unlock()
+	if exited || !d.o.Child.Stdin().Writable() {
 		return false
 	}
 	defer func() {
@@ -244,23 +304,46 @@ func (d *StreamJsonDriver) write(obj any) (ok bool) {
 }
 
 // Control：发 control_request，等对应的应答。
-func (d *StreamJsonDriver) Control(request *util.Obj) *jsrt.Promise[*util.Obj] {
+func (d *StreamJsonDriver) Control(request *util.Obj) *util.Future[*util.Obj] {
 	requestID := d.id()
-	p := jsrt.NewPromise[*util.Obj]()
+	p := util.NewFuture[*util.Obj]()
+	w := &controlWaiter{p: p}
+
+	d.mu.Lock()
+	d.controls[requestID] = w
+	d.mu.Unlock()
+
+	if !d.write(O("type", "control_request", "request_id", requestID, "request", request)) {
+		d.mu.Lock()
+		if d.controls[requestID] == w {
+			delete(d.controls, requestID)
+		}
+		d.mu.Unlock()
+		p.Reject(errors.New(strOr(d.o.Messages.NotWritable, "stdin not writable")))
+		return p
+	}
+
 	ms := d.o.ControlTimeoutMs
 	if ms == 0 {
 		ms = ControlTimeoutMs
 	}
-	timer := jsrt.SetTimeout(time.Duration(ms)*time.Millisecond, func() {
-		delete(d.controls, requestID)
-		p.Reject(errors.New(strOr(d.o.Messages.Timeout, "control request timed out")))
-	})
-	d.controls[requestID] = &controlWaiter{p: p, timer: timer}
-	if !d.write(O("type", "control_request", "request_id", requestID, "request", request)) {
-		jsrt.ClearTimeout(timer)
-		delete(d.controls, requestID)
-		p.Reject(errors.New(strOr(d.o.Messages.NotWritable, "stdin not writable")))
+	d.mu.Lock()
+	if d.controls[requestID] == w && !d.exited {
+		w.timerGen++
+		gen := w.timerGen
+		w.timer = time.AfterFunc(time.Duration(ms)*time.Millisecond, func() {
+			d.mu.Lock()
+			if d.controls[requestID] != w || w.timerGen != gen {
+				d.mu.Unlock()
+				return
+			}
+			delete(d.controls, requestID)
+			w.timer = nil
+			d.mu.Unlock()
+			p.Reject(errors.New(strOr(d.o.Messages.Timeout, "control request timed out")))
+		})
 	}
+	d.mu.Unlock()
 	return p
 }
 
@@ -268,16 +351,41 @@ func (d *StreamJsonDriver) NotifyControl(request *util.Obj) bool {
 	return d.write(O("type", "control_request", "request_id", d.id(), "request", request))
 }
 
-func (d *StreamJsonDriver) failControls(e error) {
+func (d *StreamJsonDriver) takeControlsLocked() []*controlWaiter {
+	if len(d.controls) == 0 {
+		return nil
+	}
+	out := make([]*controlWaiter, 0, len(d.controls))
 	for _, w := range d.controls {
-		jsrt.ClearTimeout(w.timer)
-		w.p.Reject(e)
+		w.timerGen++
+		if w.timer != nil {
+			w.timer.Stop()
+			w.timer = nil
+		}
+		out = append(out, w)
 	}
 	d.controls = map[string]*controlWaiter{}
+	return out
 }
 
-func (d *StreamJsonDriver) Start(clisdk.StartOptions) *jsrt.Promise[StartResult] {
-	return jsrt.Resolved(O("sessionId", nullable(d.sid), "capabilities", O("images", true)))
+func rejectControlWaiters(waiters []*controlWaiter, e error) {
+	for _, w := range waiters {
+		w.p.Reject(e)
+	}
+}
+
+func (d *StreamJsonDriver) failControls(e error) {
+	d.mu.Lock()
+	waiters := d.takeControlsLocked()
+	d.mu.Unlock()
+	rejectControlWaiters(waiters, e)
+}
+
+func (d *StreamJsonDriver) Start(clisdk.StartOptions) *util.Future[StartResult] {
+	d.mu.Lock()
+	sid := d.sid
+	d.mu.Unlock()
+	return util.ResolvedFuture(O("sessionId", nullable(sid), "capabilities", O("images", true)))
 }
 
 // WriteUser：写一条用户消息（uuid 为空串 = 默认）。
@@ -288,56 +396,71 @@ func (d *StreamJsonDriver) WriteUser(content any, uuid string) bool {
 	return d.write(O("type", "user", "uuid", uuid, "message", O("role", "user", "content", content)))
 }
 
-func (d *StreamJsonDriver) Send(input TurnInput) *jsrt.Promise[TurnResult] {
+func (d *StreamJsonDriver) Send(input TurnInput) *util.Future[TurnResult] {
+	p := util.NewFuture[TurnResult]()
+	d.mu.Lock()
 	if d.turn != nil {
-		return jsrt.Rejected[TurnResult](errors.New("previous turn still running"))
+		d.mu.Unlock()
+		return util.RejectedFuture[TurnResult](errors.New("previous turn still running"))
 	}
-	p := jsrt.NewPromise[TurnResult]()
 	turn := &streamTurn{id: d.id(), sessionID: d.sid, p: p}
 	d.turn = turn
+	d.mu.Unlock()
+
 	var content any = input.Text
 	if input.Blocks != nil {
 		content = input.Blocks
 	}
 	if !d.WriteUser(content, turn.id) {
-		d.turn = nil
+		d.mu.Lock()
+		if d.turn == turn {
+			d.turn = nil
+			turn.settled = true
+		}
+		d.mu.Unlock()
 		p.Reject(errors.New("stdin not writable"))
 	}
 	return p
 }
 
-func (d *StreamJsonDriver) Interrupt() *jsrt.Promise[struct{}] {
+func (d *StreamJsonDriver) Interrupt() *util.Future[struct{}] {
 	c := d.Control(O("subtype", "interrupt"))
-	return jsrt.Async(func() (struct{}, error) { _, err := jsrt.Await(c); return struct{}{}, err })
+	return util.AsyncFuture(func() (struct{}, error) { _, err := c.Wait(); return struct{}{}, err })
 }
 
 // Steer：一轮进行中再写一条用户消息，Claude Code 把它放进自己的队列，
 // 在下一个工具结果处并进这一轮（实测 2.1.318 只出一个 result）。
-func (d *StreamJsonDriver) Steer(text string) *jsrt.Promise[bool] {
-	if d.turn == nil || d.turn.settled {
-		return jsrt.Resolved(false)
+func (d *StreamJsonDriver) Steer(text string) *util.Future[bool] {
+	d.mu.Lock()
+	inTurn := d.turn != nil && !d.turn.settled
+	d.mu.Unlock()
+	if !inTurn {
+		return util.ResolvedFuture(false)
 	}
-	return jsrt.Resolved(d.WriteUser(text, ""))
+	return util.ResolvedFuture(d.WriteUser(text, ""))
 }
 
-func (d *StreamJsonDriver) SetPermissionMode(mode string) *jsrt.Promise[string] {
+func (d *StreamJsonDriver) SetPermissionMode(mode string) *util.Future[string] {
 	c := d.Control(O("subtype", "set_permission_mode", "mode", mode))
-	return jsrt.Async(func() (string, error) { _, err := jsrt.Await(c); return "applied", err })
+	return util.AsyncFuture(func() (string, error) { _, err := c.Wait(); return "applied", err })
 }
 
-func (d *StreamJsonDriver) SetModel(model *string, _ *string) *jsrt.Promise[string] {
+func (d *StreamJsonDriver) SetModel(model *string, _ *string) *util.Future[string] {
 	c := d.Control(O("subtype", "set_model", "model", strOr(model, "default")))
-	return jsrt.Async(func() (string, error) { _, err := jsrt.Await(c); return "applied", err })
+	return util.AsyncFuture(func() (string, error) { _, err := c.Wait(); return "applied", err })
 }
 
 var rejectOrDeny = regexp.MustCompile(`^reject|^deny`)
 
 // RespondPermission：回复权限请求（answer：{optionId} / {decision, updatedInput?}）。
 func (d *StreamJsonDriver) RespondPermission(id string, answer *util.Obj) bool {
-	if !d.asks[id] && !d.o.Child.Stdin().Writable() {
+	d.mu.Lock()
+	asked := d.asks[id]
+	delete(d.asks, id)
+	d.mu.Unlock()
+	if !asked && !d.o.Child.Stdin().Writable() {
 		return false
 	}
-	delete(d.asks, id)
 	var allow bool
 	if answer.Has("optionId") {
 		allow = !rejectOrDeny.MatchString(util.JSString(answer.Get("optionId")))
@@ -356,8 +479,8 @@ func (d *StreamJsonDriver) RespondPermission(id string, answer *util.Obj) bool {
 	return d.write(O("type", "control_response", "response", O("subtype", "success", "request_id", id, "response", response)))
 }
 
-func (d *StreamJsonDriver) Close() *jsrt.Promise[struct{}] {
+func (d *StreamJsonDriver) Close() *util.Future[struct{}] {
 	d.failControls(errors.New(strOr(d.o.Messages.Exited, "process exited")))
 	clisdk.EndChild(d.o.Child, d.o.Kill)
-	return jsrt.Resolved(struct{}{})
+	return util.ResolvedFuture(struct{}{})
 }

@@ -11,13 +11,13 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk"
 	cr "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/conversationruntime"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 	"github.com/google/uuid"
 )
 
-// Mutable adapter state is accessed only under jsrt's lock. Product callbacks
+// Mutable adapter state is accessed under r.mu / w.mu. Product callbacks
 // execute on the ordered consumer, NEVER under that lock or a factory lock.
 type Runtime struct {
+	mu      sync.Mutex
 	config  Config
 	worker  *worker
 	token   cr.AttemptToken
@@ -204,14 +204,17 @@ func (r *Runtime) emitTitle(raw string) {
 }
 
 // NativeSessionMeta reports the active Claude session id and isolated CLAUDE_CONFIG_DIR
-// outside runtime/jsrt locks.
+// outside runtime/worker locks.
 func (r *Runtime) NativeSessionMeta() (sessionID, configDir string) {
-	jsrt.Run(func() {
-		if r.worker != nil {
-			sessionID = r.worker.sid
-		}
-		configDir = r.config.ConfigDir
-	})
+	r.mu.Lock()
+	w := r.worker
+	configDir = r.config.ConfigDir
+	r.mu.Unlock()
+	if w != nil {
+		w.mu.Lock()
+		sessionID = w.sid
+		w.mu.Unlock()
+	}
 	return sessionID, configDir
 }
 
@@ -248,19 +251,28 @@ func (r *Runtime) Capabilities() cr.Capabilities {
 	}
 }
 func (r *Runtime) Recover(ctx context.Context, q cr.RecoveryRequest) cr.RecoveryResult {
-	var w *worker
-	var warm, closed bool
-	jsrt.Run(func() {
-		r.token = q.Token
-		w = r.worker
-		closed = r.closed
-		warm = w != nil && w.completed && w.failure == "" && !w.driver.Closed() && q.Previous.ID != "" && w.sid == q.Previous.NativeSessionID
-	})
+	r.mu.Lock()
+	r.token = q.Token
+	w := r.worker
+	closed := r.closed
+	r.mu.Unlock()
 	if closed || ctx.Err() != nil {
 		return cr.RecoveryResult{Kind: cr.RecoveryError, Detail: "Claude owner closed before preparation"}
 	}
+	var warm bool
+	var warmSID string
+	if w != nil {
+		w.mu.Lock()
+		completed := w.completed
+		failure := w.failure
+		drv := w.driver
+		sid := w.sid
+		w.mu.Unlock()
+		warm = completed && failure == "" && drv != nil && !drv.Closed() && q.Previous.ID != "" && sid == q.Previous.NativeSessionID
+		warmSID = sid
+	}
 	if warm {
-		return cr.RecoveryResult{Kind: cr.RecoveryResumed, NativeSessionID: w.sid, Detail: "same confirmed native process and immutable binding"}
+		return cr.RecoveryResult{Kind: cr.RecoveryResumed, NativeSessionID: warmSID, Detail: "same confirmed native process and immutable binding"}
 	}
 	if w != nil && !stop(ctx, w) {
 		return cr.RecoveryResult{Kind: cr.RecoveryUnknown, Detail: "old native process termination unconfirmed"}
@@ -276,12 +288,16 @@ func (r *Runtime) Recover(ctx context.Context, q cr.RecoveryRequest) cr.Recovery
 		// feed a delta or the current request to such an unproven cold resume.
 		stopped := stop(ctx, w)
 		var missing bool
-		jsrt.Run(func() {
-			if w != nil {
-				code := w.child.ExitCode()
-				missing = code != nil && *code == 1 && strings.TrimSpace(w.stderr) == "No conversation found with session ID: "+old
+		if w != nil {
+			w.mu.Lock()
+			child := w.child
+			stderr := w.stderr
+			w.mu.Unlock()
+			if child != nil {
+				code := child.ExitCode()
+				missing = code != nil && *code == 1 && strings.TrimSpace(stderr) == "No conversation found with session ID: "+old
 			}
-		})
+		}
 		if err == nil || !stopped || !missing {
 			return cr.RecoveryResult{Kind: cr.RecoveryUnknown, Detail: "cold native resumption not proven; NO user input sent; explicit stop/new decision required"}
 		}
@@ -290,12 +306,12 @@ func (r *Runtime) Recover(ctx context.Context, q cr.RecoveryRequest) cr.Recovery
 	}
 	if err != nil {
 		var failure, stderr string
-		jsrt.Run(func() {
-			if w != nil {
-				failure = w.failure
-				stderr = w.stderr
-			}
-		})
+		if w != nil {
+			w.mu.Lock()
+			failure = w.failure
+			stderr = w.stderr
+			w.mu.Unlock()
+		}
 		if stop(ctx, w) {
 			msg := "official CLI startup/initialization failed before user input"
 			if detail := formatFailureDetail(failure, err, stderr, ""); detail != "" {
@@ -312,30 +328,43 @@ func (r *Runtime) Recover(ctx context.Context, q cr.RecoveryRequest) cr.Recovery
 	return cr.RecoveryResult{Kind: kind, NativeSessionID: sid, Detail: "initialized official transport; native identity will be checked before delivery ACK"}
 }
 func (r *Runtime) prepare(ctx context.Context, sid string, resume bool) (*worker, error) {
-	var w *worker
-	var init *jsrt.Promise[*util.Obj]
-	jsrt.Run(func() {
-		if r.closed {
-			return
-		}
-		w = r.spawn(sid, resume)
-		r.worker = w
-		init = w.driver.Control(util.NewObj("subtype", "initialize"))
-	})
-	if w == nil {
+	r.mu.Lock()
+	closed := r.closed
+	r.mu.Unlock()
+	if closed {
 		return nil, errors.New("owner closed")
+	}
+	w := r.spawn(sid, resume)
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		_ = stop(context.Background(), w)
+		return nil, errors.New("owner closed")
+	}
+	r.worker = w
+	r.mu.Unlock()
+	w.mu.Lock()
+	drv := w.driver
+	w.mu.Unlock()
+	if drv == nil {
+		return w, errors.New("driver unavailable")
+	}
+	init := drv.Control(util.NewObj("subtype", "initialize"))
+	if init == nil {
+		return w, errors.New("driver unavailable")
 	}
 	select {
 	case <-init.Done():
-		_, err := init.Result()
+		_, err := init.Wait()
 		if err != nil {
 			return w, err
 		}
 	case <-ctx.Done():
 		return w, ctx.Err()
 	}
-	var failure string
-	jsrt.Run(func() { failure = w.failure })
+	w.mu.Lock()
+	failure := w.failure
+	w.mu.Unlock()
 	if failure != "" {
 		return w, errors.New("native protocol invalid")
 	}
@@ -352,26 +381,48 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 		streamWake:    make(chan struct{}, 1),
 		startedAt:     time.Now(),
 	}
-	var p *jsrt.Promise[clisdk.TurnResult]
-	var w *worker
-	jsrt.Run(func() {
-		w = r.worker
-		if r.closed || ctx.Err() != nil || w == nil || w.failure != "" || w.driver.Closed() || w.active != nil || r.token != q.Token || w.sid != q.NativeSessionID {
-			return
-		}
-		w.active = t
-		w.last = t
-		w.notify = accept
-		w.completed = false
-		p = w.driver.Send(clisdk.TurnInput{Text: q.Plan.Payload})
-		t.uuid = w.lastID
-	})
+	r.mu.Lock()
+	closed := r.closed
+	w := r.worker
+	owns := r.token == q.Token
+	cfgModel := r.config.Model
+	r.mu.Unlock()
+	if closed || ctx.Err() != nil || w == nil || !owns {
+		return cr.SubmitResult{Kind: cr.SubmitNotSent, Detail: "native transport not ready; no user frame queued"}
+	}
+	w.mu.Lock()
+	drv := w.driver
+	failed := w.failure != ""
+	busy := w.active != nil
+	sidMatch := w.sid == q.NativeSessionID
+	w.mu.Unlock()
+	if failed || busy || !sidMatch || drv == nil || drv.Closed() {
+		return cr.SubmitResult{Kind: cr.SubmitNotSent, Detail: "native transport not ready; no user frame queued"}
+	}
+	w.mu.Lock()
+	if w.failure != "" || w.active != nil || w.sid != q.NativeSessionID || w.driver == nil {
+		w.mu.Unlock()
+		return cr.SubmitResult{Kind: cr.SubmitNotSent, Detail: "native transport not ready; no user frame queued"}
+	}
+	w.active = t
+	w.last = t
+	w.notify = accept
+	w.completed = false
+	drv = w.driver
+	w.mu.Unlock()
+
+	p := drv.Send(clisdk.TurnInput{Text: q.Plan.Payload})
 	if p == nil {
+		w.mu.Lock()
+		if w.active == t {
+			w.active = nil
+		}
+		w.mu.Unlock()
 		return cr.SubmitResult{Kind: cr.SubmitNotSent, Detail: "native transport not ready; no user frame queued"}
 	}
 	// Cancellation closes the entire isolated process group, not merely the
 	// driver's interrupt acknowledgement. Stop evidence is checked by Cancel.
-	unwatch := context.AfterFunc(ctx, func() { jsrt.Run(func() { w.kill() }) })
+	unwatch := context.AfterFunc(ctx, func() { w.kill() })
 	go func() {
 		defer close(t.finished)
 		defer unwatch()
@@ -379,7 +430,7 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 			select {
 			case e := <-t.events:
 				if err := accept(e); err != nil {
-					jsrt.Run(func() { w.fail("product rejected native event") })
+					w.fail("product rejected native event")
 					return
 				}
 			case <-t.streamWake:
@@ -389,7 +440,7 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 					se.Thinking = stThink
 					se.ThinkingActive = thActive
 					if accept(se) != nil {
-						jsrt.Run(func() { w.fail("product rejected native stream event") })
+						w.fail("product rejected native stream event")
 						return
 					}
 				}
@@ -399,7 +450,7 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 					select {
 					case e := <-t.events:
 						if accept(e) != nil {
-							jsrt.Run(func() { w.fail("product rejected native event") })
+							w.fail("product rejected native event")
 							return
 						}
 					default:
@@ -407,51 +458,51 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 					}
 				}
 			drained:
-				res, err := p.Result()
+				res, err := p.Wait()
 				var text, modelName, responseModel, failure, stderr, retryErr string
 				var good, acked bool
 				var usage *cr.TurnUsage
 				durationMs := time.Since(t.startedAt).Milliseconds()
-				jsrt.Run(func() {
-					good = err == nil && w.failure == "" && t.success && len(t.approvals) == 0 && len(t.tools) == 0
-					text = t.text
-					acked = t.acked
-					failure = w.failure
-					stderr = w.stderr
-					retryErr = t.lastRetryError
-					if good {
-						modelName = t.model
-						if modelName == "" && r.config.Model != "" && r.config.Model != "cli-default" {
-							modelName = r.config.Model
+				w.mu.Lock()
+				good = err == nil && w.failure == "" && t.success && len(t.approvals) == 0 && len(t.tools) == 0
+				text = t.text
+				acked = t.acked
+				failure = w.failure
+				stderr = w.stderr
+				retryErr = t.lastRetryError
+				if good {
+					modelName = t.model
+					if modelName == "" && cfgModel != "" && cfgModel != "cli-default" {
+						modelName = cfgModel
+					}
+					responseModel = t.responseModel
+					usage = t.usage
+					if usage == nil {
+						var rawUsage any
+						if res != nil {
+							rawUsage = res.Get("usage")
 						}
-						responseModel = t.responseModel
-						usage = t.usage
-						if usage == nil {
-							var rawUsage any
-							if res != nil {
-								rawUsage = res.Get("usage")
-							}
-							usage = buildTurnUsage(rawUsage, t.ctxTokens, t.ctxWindow, t.costUsd, durationMs)
-						} else {
-							if usage.ContextTokens == nil && t.ctxTokens != nil {
-								v := *t.ctxTokens
-								usage.ContextTokens = &v
-							}
-							if usage.ContextWindow == nil && t.ctxWindow != nil {
-								v := *t.ctxWindow
-								usage.ContextWindow = &v
-							}
-							if usage.CostUsd == nil && t.costUsd != nil {
-								v := *t.costUsd
-								usage.CostUsd = &v
-							}
-							if usage.DurationMs == nil && durationMs > 0 {
-								v := durationMs
-								usage.DurationMs = &v
-							}
+						usage = buildTurnUsage(rawUsage, t.ctxTokens, t.ctxWindow, t.costUsd, durationMs)
+					} else {
+						if usage.ContextTokens == nil && t.ctxTokens != nil {
+							v := *t.ctxTokens
+							usage.ContextTokens = &v
+						}
+						if usage.ContextWindow == nil && t.ctxWindow != nil {
+							v := *t.ctxWindow
+							usage.ContextWindow = &v
+						}
+						if usage.CostUsd == nil && t.costUsd != nil {
+							v := *t.costUsd
+							usage.CostUsd = &v
+						}
+						if usage.DurationMs == nil && durationMs > 0 {
+							v := durationMs
+							usage.DurationMs = &v
 						}
 					}
-				})
+				}
+				w.mu.Unlock()
 				if failure == "" {
 					failure = retryErr
 				}
@@ -464,7 +515,7 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 						a := event(t, cr.EventDelivered)
 						a.Delivery = cr.Delivery{PlanID: q.Plan.ID, NativeSessionID: q.NativeSessionID, Kind: cr.DeliveredFull}
 						if accept(a) != nil {
-							jsrt.Run(func() { w.fail("product rejected delivery") })
+							w.fail("product rejected delivery")
 							return
 						}
 					}
@@ -472,7 +523,7 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 						a := event(t, cr.EventText)
 						a.Text = text
 						if accept(a) != nil {
-							jsrt.Run(func() { w.fail("product rejected text") })
+							w.fail("product rejected text")
 							return
 						}
 					}
@@ -481,16 +532,16 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 					// factory ownership still closes the warm process on release.
 					unwatch()
 					var lateFailure, lateStderr string
-					jsrt.Run(func() {
-						if w.failure != "" {
-							good = false
-							lateFailure = w.failure
-							lateStderr = w.stderr
-							return
-						}
+					w.mu.Lock()
+					if w.failure != "" {
+						good = false
+						lateFailure = w.failure
+						lateStderr = w.stderr
+					} else {
 						w.completed = true
 						w.active = nil
-					})
+					}
+					w.mu.Unlock()
 					if !good {
 						e.Detail = formatFailureDetail(lateFailure, err, lateStderr, e.Detail)
 					} else {
@@ -503,11 +554,9 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 					}
 				}
 				accepted := accept(e) == nil
-				jsrt.Run(func() {
-					if !good || !accepted {
-						w.fail("native completion unconfirmed")
-					}
-				})
+				if !good || !accepted {
+					w.fail("native completion unconfirmed")
+				}
 				return
 			}
 		}
@@ -563,9 +612,10 @@ func formatFailureDetail(failure string, err error, stderr string, fallback stri
 	return strings.Join(parts, "; ")
 }
 func (r *Runtime) Cancel(ctx context.Context, token cr.AttemptToken) cr.CancelResult {
-	var w *worker
-	var owns bool
-	jsrt.Run(func() { w = r.worker; owns = r.token == token })
+	r.mu.Lock()
+	w := r.worker
+	owns := r.token == token
+	r.mu.Unlock()
 	if !owns || w == nil {
 		return cr.CancelResult{Kind: cr.CancelUnknown, Detail: "no owned native process stop evidence"}
 	}
@@ -575,34 +625,49 @@ func (r *Runtime) Cancel(ctx context.Context, token cr.AttemptToken) cr.CancelRe
 	return cr.CancelResult{Kind: cr.CancelUnknown, Detail: "native process group termination unconfirmed"}
 }
 func (r *Runtime) Approve(ctx context.Context, a cr.ApprovalDecision) error {
-	err := cr.ErrStaleEvent
-	jsrt.Run(func() {
-		w := r.worker
-		if ctx.Err() != nil || r.closed || w == nil || w.active == nil || w.active.request.Token != a.Token || w.sid != a.NativeSessionID || w.failure != "" {
-			return
-		}
-		t := w.active
-		input, ok := t.approvals[a.ApprovalID]
-		if !ok {
-			return
-		}
-		answer := util.NewObj("decision", "deny")
-		if a.Allow {
-			answer = util.NewObj("decision", "allow", "updatedInput", input)
-		}
-		if w.driver.RespondPermission(a.ApprovalID, answer) {
-			delete(t.approvals, a.ApprovalID)
-			err = nil
-		}
-	})
-	return err
+	r.mu.Lock()
+	closed := r.closed
+	w := r.worker
+	r.mu.Unlock()
+	if ctx.Err() != nil || closed || w == nil {
+		return cr.ErrStaleEvent
+	}
+	w.mu.Lock()
+	if w.active == nil || w.active.request.Token != a.Token || w.sid != a.NativeSessionID || w.failure != "" || w.driver == nil {
+		w.mu.Unlock()
+		return cr.ErrStaleEvent
+	}
+	t := w.active
+	input, ok := t.approvals[a.ApprovalID]
+	if !ok {
+		w.mu.Unlock()
+		return cr.ErrStaleEvent
+	}
+	delete(t.approvals, a.ApprovalID)
+	drv := w.driver
+	w.mu.Unlock()
+	answer := util.NewObj("decision", "deny")
+	if a.Allow {
+		answer = util.NewObj("decision", "allow", "updatedInput", input)
+	}
+	if drv.RespondPermission(a.ApprovalID, answer) {
+		return nil
+	}
+	w.mu.Lock()
+	if w.active == t {
+		t.approvals[a.ApprovalID] = input
+	}
+	w.mu.Unlock()
+	return cr.ErrStaleEvent
 }
 func (r *Runtime) close() {
 	r.titleMu.Lock()
 	r.onTitle = nil
 	r.titleMu.Unlock()
-	var w *worker
-	jsrt.Run(func() { r.closed = true; w = r.worker })
+	r.mu.Lock()
+	r.closed = true
+	w := r.worker
+	r.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	_ = stop(ctx, w)
@@ -611,16 +676,33 @@ func stop(ctx context.Context, w *worker) bool {
 	if w == nil {
 		return true
 	}
-	var pid int
-	var stopped bool
-	jsrt.Run(func() {
-		pid = w.child.Pid
-		stopped = w.stopped
-		if !stopped {
-			w.kill()
-		}
-	})
+	w.mu.Lock()
+	child := w.child
+	stopped := w.stopped
+	w.mu.Unlock()
 	if stopped {
+		return true
+	}
+	w.kill()
+	var pid int
+	if child != nil {
+		pid = child.Pid
+	}
+	if pid <= 0 {
+		return true
+	}
+	closedCh := w.closed
+	exited := false
+	select {
+	case <-closedCh:
+		exited = true
+		closedCh = nil
+	default:
+	}
+	if exited && groupGone(pid) {
+		w.mu.Lock()
+		w.stopped = true
+		w.mu.Unlock()
 		return true
 	}
 	timer := time.NewTimer(2 * time.Second)
@@ -629,26 +711,20 @@ func stop(ctx context.Context, w *worker) bool {
 	defer tick.Stop()
 	for {
 		select {
-		case <-w.closed:
-			if groupGone(pid) {
-				jsrt.Run(func() { w.stopped = true })
-				return true
-			}
+		case <-closedCh:
+			exited = true
+			closedCh = nil
 		case <-ctx.Done():
 			return false
 		case <-timer.C:
 			return false
 		case <-tick.C:
 		}
-		// Avoid spinning on the closed channel while descendants still exist.
-		if !groupGone(pid) {
-			select {
-			case <-ctx.Done():
-				return false
-			case <-timer.C:
-				return false
-			case <-tick.C:
-			}
+		if exited && groupGone(pid) {
+			w.mu.Lock()
+			w.stopped = true
+			w.mu.Unlock()
+			return true
 		}
 	}
 }

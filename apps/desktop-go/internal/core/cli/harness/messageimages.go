@@ -15,12 +15,20 @@ func (o *Orchestrator) normalizeImageEvent(tabID string, event *util.Obj) *util.
 	}
 	switch event.Get("type") {
 	case "text", "text-delta", "done":
-		tab := o.tab(tabID)
-		if tab == nil {
+		o.mu.Lock()
+		tab := o.tabLocked(tabID)
+		var backend string
+		var store *cli.MessageImageStore
+		if tab != nil {
+			backend = str(tab, "backend")
+			store = o.imageStoreForLocked(tabID)
+		}
+		o.mu.Unlock()
+		if store == nil {
 			return event
 		}
 		old := util.Str(event.Get("text"))
-		text := o.imageStoreFor(tabID).Markdown(old, str(tab, "backend"))
+		text := store.Markdown(old, backend)
 		if text != old {
 			event = event.Clone()
 			event.Set("text", text)
@@ -39,13 +47,25 @@ func (o *Orchestrator) receiveUserImages(tabID string, event *util.Obj) {
 	if text != "" && shared.Injected(text) {
 		return
 	}
+	o.mu.Lock()
+	store := o.imageStoreForLocked(tabID)
+	o.mu.Unlock()
+	if store == nil {
+		return
+	}
 	refs, _ := event.Get("images").([]any)
-	images := o.imageStoreFor(tabID).Images(refs, "user")
+	images := store.Images(refs, "user")
 	if len(images) == 0 {
 		return
 	}
-	list := o.TabMessages(tabID)
 	source := util.Str(event.Get("sourceId"))
+	var postPayload *util.Obj
+	o.mu.Lock()
+	if o.tabLocked(tabID) == nil {
+		o.mu.Unlock()
+		return
+	}
+	list := o.tabMessagesLocked(tabID)
 	var existing *util.Obj
 	if source != "" {
 		for i := len(list) - 1; i >= 0; i-- {
@@ -74,8 +94,9 @@ func (o *Orchestrator) receiveUserImages(tabID string, event *util.Obj) {
 		if previous, ok := existing.Get("images").([]any); ok && len(previous) > 0 && existing.Get("cliSourceId") == nil {
 			if source != "" {
 				existing.Set("cliSourceId", source)
-				o.persistMessages(tabID)
+				o.persistMessagesLocked(tabID)
 			}
+			o.mu.Unlock()
 			return
 		}
 		existing.Set("images", images)
@@ -85,23 +106,29 @@ func (o *Orchestrator) receiveUserImages(tabID string, event *util.Obj) {
 		if source != "" {
 			existing.Set("cliSourceId", source)
 		}
-		o.persistMessages(tabID)
-		o.post("harness.tabMessage", util.NewObj("tabId", tabID, "message", existing))
+		o.persistMessagesLocked(tabID)
+		postPayload = util.NewObj("tabId", tabID, "message", existing.Clone())
+		o.mu.Unlock()
+		o.post("harness.tabMessage", postPayload)
 		return
 	}
 	message := util.NewObj("id", newMsgID(), "role", "user", "content", text, "images", images, "timestamp", nowMs())
 	if source != "" {
 		message.Set("cliSourceId", source)
 	}
-	o.appendMessage(tabID, message)
+	postPayload = o.appendMessageLocked(tabID, message)
+	o.mu.Unlock()
+	if postPayload != nil {
+		o.post("harness.tabMessage", postPayload)
+	}
 }
 
-func (o *Orchestrator) imageStoreFor(tabID string) *cli.MessageImageStore {
+func (o *Orchestrator) imageStoreForLocked(tabID string) *cli.MessageImageStore {
 	if o.d.ImageStore == nil {
 		return nil
 	}
 	store := *o.d.ImageStore
-	if tab := o.tab(tabID); tab != nil {
+	if tab := o.tabLocked(tabID); tab != nil {
 		store.Cwd = str(tab, "cwd")
 	}
 	return &store
@@ -118,10 +145,27 @@ func (o *Orchestrator) restoreHistoryImages(tabID string, raw any) {
 	if !ok {
 		return
 	}
+	o.mu.Lock()
+	tab := o.tabLocked(tabID)
+	if tab == nil {
+		o.mu.Unlock()
+		return
+	}
+	backend := str(tab, "backend")
+	store := o.imageStoreForLocked(tabID)
+	o.mu.Unlock()
+
 	history := seedMessages(incoming, nowMs)
-	o.imageStoreFor(tabID).Messages(history, str(o.tab(tabID), "backend"))
+	store.Messages(history, backend)
+
+	var posts []*util.Obj
+	o.mu.Lock()
+	if o.tabLocked(tabID) == nil {
+		o.mu.Unlock()
+		return
+	}
 	changed := false
-	for _, current := range o.TabMessages(tabID) {
+	for _, current := range o.tabMessagesLocked(tabID) {
 		if current == nil || current.Get("role") != "user" {
 			continue
 		}
@@ -162,12 +206,16 @@ func (o *Orchestrator) restoreHistoryImages(tabID string, raw any) {
 				}
 			}
 			current.Set("images", merged)
-			o.post("harness.tabMessage", util.NewObj("tabId", tabID, "message", current))
+			posts = append(posts, util.NewObj("tabId", tabID, "message", current.Clone()))
 			changed = true
 			break
 		}
 	}
 	if changed {
-		o.persistMessages(tabID)
+		o.persistMessagesLocked(tabID)
+	}
+	o.mu.Unlock()
+	for _, p := range posts {
+		o.post("harness.tabMessage", p)
 	}
 }

@@ -2,16 +2,17 @@ package cli
 
 import (
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
-// EventBatcher = EventBatcher<T>（事件为 *util.Obj，含 type / tabId）。方法须在 jsrt 线程内调用。
+// EventBatcher = EventBatcher<T>（事件为 *util.Obj，含 type / tabId）。并发安全，回调在锁外执行。
 type EventBatcher struct {
+	mu         sync.Mutex
 	queue      []*util.Obj
-	timer      *jsrt.Timer
+	timer      *time.Timer
 	sink       func(batch []*util.Obj)
 	intervalMs int
 	// tail / tailText：队尾正在合并的文字事件（自己的副本）与它累积的文字。逐段追加进 Builder，
@@ -29,6 +30,8 @@ func NewEventBatcher(sink func([]*util.Obj), intervalMs int) *EventBatcher {
 }
 
 func (b *EventBatcher) Push(ev *util.Obj) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	var last *util.Obj
 	if n := len(b.queue); n > 0 {
 		last = b.queue[n-1]
@@ -50,17 +53,16 @@ func (b *EventBatcher) Push(ev *util.Obj) {
 			goto timer
 		}
 	}
-	b.settleTail()
+	b.settleTailLocked()
 	b.queue = append(b.queue, ev)
 timer:
 	if b.timer == nil {
-		// unref：jsrt 定时器不阻止退出
-		b.timer = jsrt.SetTimeout(time.Duration(b.intervalMs)*time.Millisecond, b.Flush)
+		b.timer = time.AfterFunc(time.Duration(b.intervalMs)*time.Millisecond, b.Flush)
 	}
 }
 
-// settleTail：把累积的文字写回队尾的合并事件，之后不再往它追加。
-func (b *EventBatcher) settleTail() {
+// settleTailLocked：把累积的文字写回队尾的合并事件，之后不再往它追加（需持 b.mu）。
+func (b *EventBatcher) settleTailLocked() {
 	if b.tail == nil {
 		return
 	}
@@ -71,18 +73,28 @@ func (b *EventBatcher) settleTail() {
 
 // Flush 立刻发出队列里的事件。
 func (b *EventBatcher) Flush() {
+	b.mu.Lock()
 	if b.timer != nil {
-		jsrt.ClearTimeout(b.timer)
+		b.timer.Stop()
 		b.timer = nil
 	}
-	b.settleTail()
+	b.settleTailLocked()
 	if len(b.queue) == 0 {
+		b.mu.Unlock()
 		return
 	}
 	batch := b.queue
 	b.queue = nil
-	b.sink(batch)
+	sink := b.sink
+	b.mu.Unlock()
+	if sink != nil {
+		sink(batch)
+	}
 }
 
-func (b *EventBatcher) Pending() int { return len(b.queue) }
-func (b *EventBatcher) Dispose()     { b.Flush() }
+func (b *EventBatcher) Pending() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return len(b.queue)
+}
+func (b *EventBatcher) Dispose() { b.Flush() }

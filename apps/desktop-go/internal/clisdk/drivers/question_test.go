@@ -1,12 +1,12 @@
 package drivers
 
 import (
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 func replyInit(child *fakeChild, msg *util.Obj) {
@@ -17,35 +17,41 @@ func replyInit(child *fakeChild, msg *util.Obj) {
 
 func waitID(t *testing.T, child *fakeChild, id float64) *util.Obj {
 	t.Helper()
-	for i := 0; i < 50; i++ {
+	for i := 0; i < 200; i++ {
 		for _, m := range child.messages() {
 			if m.Get("id") == id && m.Get("method") == nil {
 				return m
 			}
 		}
-		jsrt.Sleep(time.Millisecond)
+		time.Sleep(time.Millisecond)
 	}
-	t.Fatalf("no response for %v in %s", id, child.written)
+	t.Fatalf("no response for %v in %s", id, child.snapshotWritten())
 	return nil
 }
 
 func TestAppServerUserInputAndElicitation(t *testing.T) {
-	jsrt.Run(func() {
+	{
 		child := newFakeChild()
-		child.onLine = func(msg *util.Obj) { replyInit(child, msg) }
+		child.setOnLine(func(msg *util.Obj) { replyInit(child, msg) })
 		d := NewAppServerDriver(AppServerDriverOptions{Child: child, NewID: func() string { return "1" }})
-		if _, err := jsrt.Await(d.Start(clisdk.StartOptions{Cwd: "/w"})); err != nil {
+		if _, err := d.Start(clisdk.StartOptions{Cwd: "/w"}).Wait(); err != nil {
 			t.Fatal(err)
 		}
+		var mu sync.Mutex
 		var kinds []string
 		d.On(func(e SessionEvent) {
+			if e == nil {
+				return
+			}
 			kind, _ := e.Get("kind").(string)
+			mu.Lock()
 			kinds = append(kinds, kind)
+			mu.Unlock()
 			id, _ := e.Get("id").(string)
 			switch kind {
 			case "question":
 				if e.Get("method") != "item/tool/requestUserInput" {
-					t.Fatalf("method %v", e.Get("method"))
+					t.Errorf("method %v", e.Get("method"))
 				}
 				d.RespondQuestion(id, O("answers", O("confirm_path", O("answers", []any{"Yes"}))), false)
 			case "permission":
@@ -60,20 +66,23 @@ func TestAppServerUserInputAndElicitation(t *testing.T) {
 		if util.Stringify(got.Get("result")) != `{"answers":{"confirm_path":{"answers":["Yes"]}}}` {
 			t.Fatal(util.Stringify(got))
 		}
-		if len(kinds) != 1 || kinds[0] != "question" {
-			t.Fatal(kinds)
+		mu.Lock()
+		gotKinds := append([]string(nil), kinds...)
+		mu.Unlock()
+		if len(gotKinds) != 1 || gotKinds[0] != "question" {
+			t.Fatal(gotKinds)
 		}
-	})
+	}
 
-	jsrt.Run(func() {
+	{
 		child := newFakeChild()
-		child.onLine = func(msg *util.Obj) { replyInit(child, msg) }
+		child.setOnLine(func(msg *util.Obj) { replyInit(child, msg) })
 		d := NewAppServerDriver(AppServerDriverOptions{Child: child, NewID: func() string { return "2" }})
-		if _, err := jsrt.Await(d.Start(clisdk.StartOptions{Cwd: "/w"})); err != nil {
+		if _, err := d.Start(clisdk.StartOptions{Cwd: "/w"}).Wait(); err != nil {
 			t.Fatal(err)
 		}
 		d.On(func(e SessionEvent) {
-			if e.Get("kind") != "question" {
+			if e == nil || e.Get("kind") != "question" {
 				return
 			}
 			id, _ := e.Get("id").(string)
@@ -89,7 +98,7 @@ func TestAppServerUserInputAndElicitation(t *testing.T) {
 		}
 
 		d.On(func(e SessionEvent) {
-			if e.Get("kind") != "permission" {
+			if e == nil || e.Get("kind") != "permission" {
 				return
 			}
 			id, _ := e.Get("id").(string)
@@ -104,23 +113,32 @@ func TestAppServerUserInputAndElicitation(t *testing.T) {
 			t.Fatal(util.Stringify(approved))
 		}
 
+		var sawMu sync.Mutex
 		var saw bool
 		d.On(func(e SessionEvent) {
-			if e.Get("kind") == "question" || e.Get("kind") == "permission" {
+			if e != nil && (e.Get("kind") == "question" || e.Get("kind") == "permission") {
+				sawMu.Lock()
 				saw = true
+				sawMu.Unlock()
 			}
 		})
 		child.send(O("jsonrpc", "2.0", "id", 13.0, "method", "mcpServer/elicitation/request", "params", O(
 			"request", O("mode", "url", "url", "https://example.com/oauth", "message", "Sign in"),
 		)))
 		url := waitID(t, child, 13)
-		if util.Stringify(url.Get("result")) != `{"action":"cancel","content":null}` || saw {
-			t.Fatalf("url result %s saw=%v", util.Stringify(url), saw)
+		sawMu.Lock()
+		sawVal := saw
+		sawMu.Unlock()
+		if util.Stringify(url.Get("result")) != `{"action":"cancel","content":null}` || sawVal {
+			t.Fatalf("url result %s saw=%v", util.Stringify(url), sawVal)
 		}
 
 		d.On(func(e SessionEvent) {
-			if e.Get("kind") != "permission" {
-				t.Fatalf("command approval kind %v", e.Get("kind"))
+			if e == nil || e.Get("kind") != "permission" {
+				if e != nil {
+					t.Errorf("command approval kind %v", e.Get("kind"))
+				}
+				return
 			}
 			id, _ := e.Get("id").(string)
 			d.RespondPermission(id, O("decision", "allow"))
@@ -130,76 +148,83 @@ func TestAppServerUserInputAndElicitation(t *testing.T) {
 		if util.Stringify(cmd.Get("result")) != `{"decision":"accept"}` {
 			t.Fatal(util.Stringify(cmd))
 		}
-	})
+	}
 }
 
 func TestAcpElicitationRoundTrip(t *testing.T) {
-	jsrt.Run(func() {
-		child := newFakeChild()
-		child.onLine = func(msg *util.Obj) {
-			if msg.Get("method") == "initialize" {
-				child.send(O("jsonrpc", "2.0", "id", msg.Get("id"), "result", O(
-					"protocolVersion", 1.0, "agentCapabilities", O("loadSession", true),
-				)))
-			}
-			if msg.Get("method") == "session/new" {
-				child.send(O("jsonrpc", "2.0", "id", msg.Get("id"), "result", O("sessionId", "s1")))
-			}
+	child := newFakeChild()
+	child.setOnLine(func(msg *util.Obj) {
+		if msg.Get("method") == "initialize" {
+			child.send(O("jsonrpc", "2.0", "id", msg.Get("id"), "result", O(
+				"protocolVersion", 1.0, "agentCapabilities", O("loadSession", true),
+			)))
 		}
-		d := NewAcpDriver(AcpDriverOptions{Child: child, NewID: func() string { return "9" }})
-		if _, err := jsrt.Await(d.Start(clisdk.StartOptions{Cwd: "/w"})); err != nil {
-			t.Fatal(err)
-		}
-		init := child.find("initialize")
-		elic := util.AsObj(util.AsObj(init.Get("params")).Get("clientCapabilities")).Get("elicitation")
-		if _, ok := getp(elic, "form").(*util.Obj); !ok {
-			t.Fatalf("caps %s", util.Stringify(init.Get("params")))
-		}
-		d.On(func(e SessionEvent) {
-			if e.Get("kind") != "question" {
-				return
-			}
-			if e.Get("method") != "elicitation/create" {
-				t.Fatalf("method %v", e.Get("method"))
-			}
-			id, _ := e.Get("id").(string)
-			d.RespondQuestion(id, O("action", "accept", "content", O("strategy", "plain")), false)
-		})
-		child.send(O("jsonrpc", "2.0", "id", 21.0, "method", "elicitation/create", "params", O(
-			"sessionId", "s1", "mode", "form", "message", "Pick",
-			"requestedSchema", O("type", "object", "properties", O("strategy", O("type", "string"))),
-		)))
-		got := waitID(t, child, 21)
-		if util.Stringify(got.Get("result")) != `{"action":"accept","content":{"strategy":"plain"}}` {
-			t.Fatal(util.Stringify(got))
-		}
-
-		child.send(O("jsonrpc", "2.0", "id", 22.0, "method", "elicitation/create", "params", O(
-			"mode", "url", "url", "https://example.com", "message", "Sign in",
-		)))
-		denied := waitID(t, child, 22)
-		if denied.Get("error") == nil {
-			t.Fatal(util.Stringify(denied))
-		}
-
-		sawQuestion := false
-		d.On(func(e SessionEvent) {
-			if e.Get("kind") == "question" {
-				sawQuestion = true
-			}
-			if e.Get("kind") == "permission" {
-				id, _ := e.Get("id").(string)
-				d.RespondPermission(id, O("decision", "allow"))
-			}
-		})
-		child.send(O("jsonrpc", "2.0", "id", 23.0, "method", "session/request_permission", "params", O(
-			"sessionId", "s1",
-			"toolCall", O("toolCallId", "t1", "title", "Edit"),
-			"options", []any{O("optionId", "yes", "kind", "allow_once", "name", "Allow")},
-		)))
-		perm := waitID(t, child, 23)
-		if sawQuestion || util.Stringify(perm.Get("result")) != `{"outcome":{"outcome":"selected","optionId":"yes"}}` {
-			t.Fatalf("permission %s question=%v", util.Stringify(perm), sawQuestion)
+		if msg.Get("method") == "session/new" {
+			child.send(O("jsonrpc", "2.0", "id", msg.Get("id"), "result", O("sessionId", "s1")))
 		}
 	})
+	d := NewAcpDriver(AcpDriverOptions{Child: child, NewID: func() string { return "9" }})
+	if _, err := d.Start(clisdk.StartOptions{Cwd: "/w"}).Wait(); err != nil {
+		t.Fatal(err)
+	}
+	init := child.find("initialize")
+	elic := util.AsObj(util.AsObj(init.Get("params")).Get("clientCapabilities")).Get("elicitation")
+	if _, ok := getp(elic, "form").(*util.Obj); !ok {
+		t.Fatalf("caps %s", util.Stringify(init.Get("params")))
+	}
+	d.On(func(e SessionEvent) {
+		if e == nil || e.Get("kind") != "question" {
+			return
+		}
+		if e.Get("method") != "elicitation/create" {
+			t.Errorf("method %v", e.Get("method"))
+		}
+		id, _ := e.Get("id").(string)
+		d.RespondQuestion(id, O("action", "accept", "content", O("strategy", "plain")), false)
+	})
+	child.send(O("jsonrpc", "2.0", "id", 21.0, "method", "elicitation/create", "params", O(
+		"sessionId", "s1", "mode", "form", "message", "Pick",
+		"requestedSchema", O("type", "object", "properties", O("strategy", O("type", "string"))),
+	)))
+	got := waitID(t, child, 21)
+	if util.Stringify(got.Get("result")) != `{"action":"accept","content":{"strategy":"plain"}}` {
+		t.Fatal(util.Stringify(got))
+	}
+
+	child.send(O("jsonrpc", "2.0", "id", 22.0, "method", "elicitation/create", "params", O(
+		"mode", "url", "url", "https://example.com", "message", "Sign in",
+	)))
+	denied := waitID(t, child, 22)
+	if denied.Get("error") == nil {
+		t.Fatal(util.Stringify(denied))
+	}
+
+	var sawMu sync.Mutex
+	sawQuestion := false
+	d.On(func(e SessionEvent) {
+		if e == nil {
+			return
+		}
+		if e.Get("kind") == "question" {
+			sawMu.Lock()
+			sawQuestion = true
+			sawMu.Unlock()
+		}
+		if e.Get("kind") == "permission" {
+			id, _ := e.Get("id").(string)
+			d.RespondPermission(id, O("decision", "allow"))
+		}
+	})
+	child.send(O("jsonrpc", "2.0", "id", 23.0, "method", "session/request_permission", "params", O(
+		"sessionId", "s1",
+		"toolCall", O("toolCallId", "t1", "title", "Edit"),
+		"options", []any{O("optionId", "yes", "kind", "allow_once", "name", "Allow")},
+	)))
+	perm := waitID(t, child, 23)
+	sawMu.Lock()
+	sawQ := sawQuestion
+	sawMu.Unlock()
+	if sawQ || util.Stringify(perm.Get("result")) != `{"outcome":{"outcome":"selected","optionId":"yes"}}` {
+		t.Fatalf("permission %s question=%v", util.Stringify(perm), sawQ)
+	}
 }

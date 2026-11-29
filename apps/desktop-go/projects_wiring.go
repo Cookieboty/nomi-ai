@@ -17,7 +17,6 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/projects"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/tasks"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/utils"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 // wireProjects：建项目存储，注册 project.*，把项目接到 Nomi 的权限 broker 上
@@ -73,7 +72,7 @@ func migrateToProjects(s *projects.Store, userData string, conv *convstore.Store
 		}
 	}
 	if full && o != nil {
-		dirs = append(dirs, jsrt.Call(o.TabCwds)...)
+		dirs = append(dirs, o.TabCwds()...)
 	}
 	if full && rt != nil {
 		dirs = append(dirs, rt.ProjectCwds()...)
@@ -108,7 +107,7 @@ func migrateToProjects(s *projects.Store, userData string, conv *convstore.Store
 		return
 	}
 	if o != nil {
-		jsrt.Run(func() { o.AdoptProjects(byDir) })
+		o.AdoptProjects(byDir)
 	}
 	if rt != nil {
 		n, err := rt.AdoptProjects(byDir)

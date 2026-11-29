@@ -1,7 +1,6 @@
 package claudert
 
 import (
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -34,11 +33,21 @@ func TestFactoryImmutableCompatibilityAndScopedRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.Release("a")
-	jsrt.Run(func() {
-		if !a.Runtime.(*Runtime).closed || !b.Runtime.(*Runtime).closed || other.Runtime.(*Runtime).closed {
-			t.Error("release did not isolate conversation/all old bindings")
-		}
-	})
+	aRt := a.Runtime.(*Runtime)
+	bRt := b.Runtime.(*Runtime)
+	otherRt := other.Runtime.(*Runtime)
+	aRt.mu.Lock()
+	aClosed := aRt.closed
+	aRt.mu.Unlock()
+	bRt.mu.Lock()
+	bClosed := bRt.closed
+	bRt.mu.Unlock()
+	otherRt.mu.Lock()
+	otherClosed := otherRt.closed
+	otherRt.mu.Unlock()
+	if !aClosed || !bClosed || otherClosed {
+		t.Error("release did not isolate conversation/all old bindings")
+	}
 	fresh, err := f.Target("a")
 	if err != nil || fresh.Runtime == b.Runtime {
 		t.Fatal("reacquired closed owner")

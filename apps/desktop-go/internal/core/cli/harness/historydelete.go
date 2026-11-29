@@ -2,12 +2,12 @@ package harness
 
 import (
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/i18n"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 // A timeout only ends a caller's wait. Keep the barrier until every process exits,
@@ -19,20 +19,53 @@ type historyCloseBarrier struct {
 	closing            int
 	done               bool
 	seen               map[clisdk.ChildLike]bool
-	waiters            map[*jsrt.Promise[struct{}]]*jsrt.Timer
+	waiters            map[*util.Future[struct{}]]*time.Timer
 }
 
-func (b *historyCloseBarrier) wait(timeout time.Duration) *jsrt.Promise[struct{}] {
-	p := jsrt.NewPromise[struct{}]()
+func (b *historyCloseBarrier) waitLocked(o *Orchestrator, timeout time.Duration) *util.Future[struct{}] {
 	if b.done {
-		p.Resolve(struct{}{})
-		return p
+		return util.ResolvedFuture(struct{}{})
 	}
-	b.waiters[p] = jsrt.SetTimeout(timeout, func() {
-		delete(b.waiters, p)
-		p.Reject(errors.New(i18n.T("electron.common.timed-out")))
+	f := util.NewFuture[struct{}]()
+	b.waiters[f] = time.AfterFunc(timeout, func() {
+		o.mu.Lock()
+		_, ok := b.waiters[f]
+		if ok {
+			delete(b.waiters, f)
+		}
+		o.mu.Unlock()
+		if ok {
+			f.Reject(errors.New(i18n.T("electron.common.timed-out")))
+		}
 	})
-	return p
+	return f
+}
+
+// collectFinishLocked：须持 o.mu；若满足结束条件则清理 waiters 并返回须在锁外 Resolve 的 Future 列表。
+func (b *historyCloseBarrier) collectFinishLocked(o *Orchestrator, key string) []*util.Future[struct{}] {
+	if b.closing != 0 || b.remaining != 0 || b.done {
+		return nil
+	}
+	b.done = true
+	delete(o.historyClosing, key)
+	if len(b.waiters) == 0 {
+		return nil
+	}
+	resolved := make([]*util.Future[struct{}], 0, len(b.waiters))
+	for f, timer := range b.waiters {
+		if timer != nil {
+			timer.Stop()
+		}
+		resolved = append(resolved, f)
+		delete(b.waiters, f)
+	}
+	return resolved
+}
+
+func resolveBarrierFutures(fs []*util.Future[struct{}]) {
+	for _, f := range fs {
+		f.Resolve(struct{}{})
+	}
 }
 
 // HistoryTabSession resolves the current identity after confirmation. Ordinary
@@ -41,7 +74,9 @@ func (o *Orchestrator) HistoryTabSession(id string) *util.Obj {
 	if id == MainTabID {
 		throw(i18n.T("electron.common.the-main-chat-tab-cannot-be-closed"))
 	}
-	if tab := o.tab(id); tab != nil {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if tab := o.tabLocked(id); tab != nil {
 		return util.NewObj("backend", str(tab, "backend"), "sessionId", str(tab, "cliSessionId"))
 	}
 	for _, b := range o.historyClosing {
@@ -56,9 +91,9 @@ func (o *Orchestrator) HistoryTabSession(id string) *util.Obj {
 	return nil
 }
 
-// beginHistoryClose runs for every close entry point, before listeners or process
-// indexes are torn down. The barrier is owned by actual process exit, not by a caller.
-func (o *Orchestrator) beginHistoryClose(tab *util.Obj) func() {
+// beginHistoryCloseLocked runs inside o.mu before process indexes are torn down.
+// armWatch MUST be called outside o.mu before killing processes; finishClose MUST be called outside o.mu after.
+func (o *Orchestrator) beginHistoryCloseLocked(tab *util.Obj) (armWatch func(), finishClose func()) {
 	id, backend, sid := str(tab, "id"), str(tab, "backend"), str(tab, "cliSessionId")
 	if o.closedHistoryTabs == nil {
 		o.closedHistoryTabs = util.NewObj()
@@ -75,57 +110,96 @@ func (o *Orchestrator) beginHistoryClose(tab *util.Obj) func() {
 	b := o.historyClosing[key]
 	if b == nil {
 		b = &historyCloseBarrier{backend: backend, sessionID: sid, tabs: map[string]bool{},
-			seen: map[clisdk.ChildLike]bool{}, waiters: map[*jsrt.Promise[struct{}]]*jsrt.Timer{}}
+			seen: map[clisdk.ChildLike]bool{}, waiters: map[*util.Future[struct{}]]*time.Timer{}}
 		o.historyClosing[key] = b
 	}
 	b.tabs[id] = true
 	b.closing++
-	finish := func() {
-		if b.closing != 0 || b.remaining != 0 || b.done {
-			return
-		}
-		b.done = true
-		delete(o.historyClosing, key)
-		for p, timer := range b.waiters {
-			jsrt.ClearTimeout(timer)
-			p.Resolve(struct{}{})
-			delete(b.waiters, p)
-		}
-	}
-	children := append([]clisdk.ChildLike{}, o.tabProcs[id]...)
+
+	var candidates []clisdk.ChildLike
+	rawChildren := append([]clisdk.ChildLike{}, o.tabProcs[id]...)
 	if child := o.children.Get(id); child != nil {
-		children = append(children, child)
+		rawChildren = append(rawChildren, child)
 	}
-	for _, child := range children {
+	for _, child := range rawChildren {
 		if gated, ok := child.(*gatedChild); ok {
 			child = gated.ChildLike
 		}
-		if b.seen[child] || child.ExitCode() != nil || signalCode(child) != "" {
+		if b.seen[child] {
 			continue
 		}
 		b.seen[child] = true
 		b.remaining++
-		child.OnClose(func(*int, string) { b.remaining--; finish() })
+		candidates = append(candidates, child)
 	}
-	return func() { b.closing--; finish() }
+
+	decChild := func() {
+		o.mu.Lock()
+		b.remaining--
+		fs := b.collectFinishLocked(o, key)
+		o.mu.Unlock()
+		resolveBarrierFutures(fs)
+	}
+	armWatch = func() {
+		for _, child := range candidates {
+			ch := child
+			var once sync.Once
+			onDone := func() { once.Do(decChild) }
+			if ch.ExitCode() != nil || signalCode(ch) != "" {
+				onDone()
+				continue
+			}
+			ch.OnClose(func(*int, string) { onDone() })
+			if ch.ExitCode() != nil || signalCode(ch) != "" {
+				onDone()
+			}
+		}
+	}
+	finishClose = func() {
+		o.mu.Lock()
+		b.closing--
+		fs := b.collectFinishLocked(o, key)
+		o.mu.Unlock()
+		resolveBarrierFutures(fs)
+	}
+	return armWatch, finishClose
 }
 
 // CloseHistorySession also joins processes already stopping through ordinary close.
-func (o *Orchestrator) CloseHistorySession(backend, sessionID string) *jsrt.Promise[struct{}] {
+func (o *Orchestrator) CloseHistorySession(backend, sessionID string) *util.Future[struct{}] {
 	return o.closeHistorySession(backend, sessionID, 5*time.Second)
 }
 
-func (o *Orchestrator) closeHistorySession(backend, sessionID string, timeout time.Duration) *jsrt.Promise[struct{}] {
+func (o *Orchestrator) closeHistorySession(backend, sessionID string, timeout time.Duration) *util.Future[struct{}] {
+	o.mu.Lock()
+	var targets []string
 	for _, id := range o.tabs.Keys() {
-		tab := o.tab(id)
-		if id != MainTabID && sessionID != "" && str(tab, "backend") == backend && str(tab, "cliSessionId") == sessionID {
+		tab := o.tabLocked(id)
+		if id != MainTabID && sessionID != "" && tab != nil && str(tab, "backend") == backend && str(tab, "cliSessionId") == sessionID {
+			targets = append(targets, id)
+		}
+	}
+	o.mu.Unlock()
+
+	for _, id := range targets {
+		o.mu.Lock()
+		exists := o.tabLocked(id) != nil
+		o.mu.Unlock()
+		if exists {
 			o.CloseTab(id)
 		}
 	}
+
+	o.mu.Lock()
+	var f *util.Future[struct{}]
 	if b := o.historyClosing[backend+":"+sessionID]; b != nil {
-		return b.wait(timeout)
+		f = b.waitLocked(o, timeout)
 	}
-	return jsrt.Resolved(struct{}{})
+	o.mu.Unlock()
+	if f != nil {
+		return f
+	}
+	return util.ResolvedFuture(struct{}{})
 }
 
 func historyCloseKey(backend, sessionID, tabID string) string {
@@ -136,16 +210,26 @@ func historyCloseKey(backend, sessionID, tabID string) string {
 }
 
 // CloseTabAndWait covers new tabs without native history support.
-func (o *Orchestrator) CloseTabAndWait(id string) *jsrt.Promise[struct{}] {
+func (o *Orchestrator) CloseTabAndWait(id string) *util.Future[struct{}] {
 	identity := o.HistoryTabSession(id)
 	if identity == nil {
-		return jsrt.Rejected[struct{}](errors.New(i18n.T("electron.common.session-not-found-it-may-have-been-deleted")))
+		return util.RejectedFuture[struct{}](errors.New(i18n.T("electron.common.session-not-found-it-may-have-been-deleted")))
 	}
-	if o.tab(id) != nil {
+	o.mu.Lock()
+	hasTab := o.tabLocked(id) != nil
+	o.mu.Unlock()
+	if hasTab {
 		o.CloseTab(id)
 	}
-	if b := o.historyClosing[historyCloseKey(str(identity, "backend"), str(identity, "sessionId"), id)]; b != nil {
-		return b.wait(5 * time.Second)
+	key := historyCloseKey(str(identity, "backend"), str(identity, "sessionId"), id)
+	o.mu.Lock()
+	var f *util.Future[struct{}]
+	if b := o.historyClosing[key]; b != nil {
+		f = b.waitLocked(o, 5*time.Second)
 	}
-	return jsrt.Resolved(struct{}{})
+	o.mu.Unlock()
+	if f != nil {
+		return f
+	}
+	return util.ResolvedFuture(struct{}{})
 }

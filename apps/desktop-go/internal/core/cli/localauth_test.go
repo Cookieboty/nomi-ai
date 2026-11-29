@@ -6,11 +6,11 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 func writeMockAgyBinary(t *testing.T) (binPath, stateFile, rpcLogFile string) {
@@ -106,7 +106,7 @@ func waitUntil(t *testing.T, fn func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		if jsrt.Call(fn) {
+		if fn() {
 			return
 		}
 		time.Sleep(15 * time.Millisecond)
@@ -126,10 +126,22 @@ func TestLocalAuthServiceProbeLoginCancelLogoutAndCache(t *testing.T) {
 	t.Setenv("MOCK_AGY_RPC_LOG", rpcLog)
 	_ = os.WriteFile(stateFile, []byte(`{"loggedIn":false,"loginMode":"ok"}`), 0o600)
 
+	var evMu sync.Mutex
 	var events []*util.Obj
 	var changed []string
 	var binOverride string
 	binOverride = binPath
+
+	getEvents := func() []*util.Obj {
+		evMu.Lock()
+		defer evMu.Unlock()
+		return append([]*util.Obj(nil), events...)
+	}
+	getChanged := func() []string {
+		evMu.Lock()
+		defer evMu.Unlock()
+		return append([]string(nil), changed...)
+	}
 
 	svc := NewLocalAuthService(LocalAuthDeps{
 		ResolveBin: func(kind string) string {
@@ -138,27 +150,35 @@ func TestLocalAuthServiceProbeLoginCancelLogoutAndCache(t *testing.T) {
 			}
 			return ""
 		},
-		Emit:      func(e *util.Obj) { events = append(events, e) },
-		OnChanged: func(kind string) { changed = append(changed, kind) },
+		Emit: func(e *util.Obj) {
+			evMu.Lock()
+			events = append(events, e)
+			evMu.Unlock()
+		},
+		OnChanged: func(kind string) {
+			evMu.Lock()
+			changed = append(changed, kind)
+			evMu.Unlock()
+		},
 		TimeoutMs: 5_000,
 		ProbeMs:   5_000,
 	})
-	defer jsrt.Run(svc.Dispose)
+	defer svc.Dispose()
 
 	// 1. Unsupported kind & missing binary
-	unsupported, err := jsrt.Block(jsrt.Call(func() *jsrt.Promise[*util.Obj] { return svc.Status("dsh", true) }))
+	unsupported, err := svc.Status("dsh", true)
 	if err != nil || unsupported.Get("canLogin") != false || unsupported.Get("canLogout") != false {
 		t.Fatalf("unsupported status = %s, err=%v", util.Stringify(unsupported), err)
 	}
 	binOverride = ""
-	missing, err := jsrt.Block(jsrt.Call(func() *jsrt.Promise[*util.Obj] { return svc.Status("antigravity", true) }))
+	missing, err := svc.Status("antigravity", true)
 	if err != nil || missing.Get("canLogin") != false || !util.Truthy(missing.Get("detail")) {
 		t.Fatalf("missing bin status = %s, err=%v", util.Stringify(missing), err)
 	}
 	binOverride = binPath
 
 	// 2. Real ACP probe detects signed-out (-32000 Authentication required) and populates cache
-	st0, err := jsrt.Block(jsrt.Call(func() *jsrt.Promise[*util.Obj] { return svc.Status("antigravity", true) }))
+	st0, err := svc.Status("antigravity", true)
 	if err != nil || st0.Get("loggedIn") != false || st0.Get("canLogin") != true || st0.Get("canLogout") != true {
 		t.Fatalf("signed-out probe = %s, err=%v", util.Stringify(st0), err)
 	}
@@ -167,18 +187,21 @@ func TestLocalAuthServiceProbeLoginCancelLogoutAndCache(t *testing.T) {
 	}
 
 	// 3. StartLogin launches `acp --login`, extracts Google OAuth URL, verifies, emits done & updates cache
+	evMu.Lock()
 	events = nil
 	changed = nil
-	initEv, err := jsrt.Block(jsrt.Call(func() *jsrt.Promise[*util.Obj] { return svc.StartLogin("antigravity") }))
+	evMu.Unlock()
+	initEv, err := svc.StartLogin("antigravity")
 	if err != nil || initEv.Get("state") != "starting" {
 		t.Fatalf("StartLogin initial = %s, err=%v", util.Stringify(initEv), err)
 	}
 	waitUntil(t, func() bool {
-		return len(events) > 0 && events[len(events)-1].Get("state") == "done"
+		evs := getEvents()
+		return len(evs) > 0 && evs[len(evs)-1].Get("state") == "done"
 	})
 	var states []string
 	var sawURL string
-	for _, ev := range events {
+	for _, ev := range getEvents() {
 		states = append(states, util.Str(ev.Get("state")))
 		if u := util.Str(ev.Get("url")); u != "" {
 			sawURL = u
@@ -198,14 +221,16 @@ func TestLocalAuthServiceProbeLoginCancelLogoutAndCache(t *testing.T) {
 	if lv := LaunchersView()["antigravity"]; !lv.HasLocalLogin {
 		t.Fatalf("LaunchersView()[antigravity].HasLocalLogin = false, want true")
 	}
-	if len(changed) == 0 {
+	if len(getChanged()) == 0 {
 		t.Fatal("expected OnChanged after successful login")
 	}
 
 	// 4. Logout sends ACP "logout" (not "auth/logout") and clears cache to false
 	_ = os.WriteFile(rpcLog, nil, 0o600)
+	evMu.Lock()
 	changed = nil
-	lo, err := jsrt.Block(jsrt.Call(func() *jsrt.Promise[*util.Obj] { return svc.Logout("antigravity") }))
+	evMu.Unlock()
+	lo, err := svc.Logout("antigravity")
 	if err != nil || lo.Get("loggedIn") != false {
 		t.Fatalf("Logout = %s, err=%v", util.Stringify(lo), err)
 	}
@@ -223,38 +248,46 @@ func TestLocalAuthServiceProbeLoginCancelLogoutAndCache(t *testing.T) {
 	if DetectLocalLogin("antigravity", "") {
 		t.Fatal("DetectLocalLogin must return false after Logout")
 	}
-	if !slices.Contains(changed, "antigravity") {
-		t.Fatalf("OnChanged after Logout = %v", changed)
+	if !slices.Contains(getChanged(), "antigravity") {
+		t.Fatalf("OnChanged after Logout = %v", getChanged())
 	}
 
 	// 5. 403 error sets hint=network-blocked
+	evMu.Lock()
 	events = nil
+	evMu.Unlock()
 	_ = os.WriteFile(stateFile, []byte(`{"loggedIn":false,"loginMode":"blocked"}`), 0o600)
-	if _, err := jsrt.Block(jsrt.Call(func() *jsrt.Promise[*util.Obj] { return svc.StartLogin("antigravity") })); err != nil {
+	if _, err := svc.StartLogin("antigravity"); err != nil {
 		t.Fatal(err)
 	}
 	waitUntil(t, func() bool {
-		return len(events) > 0 && events[len(events)-1].Get("state") == "error"
+		evs := getEvents()
+		return len(evs) > 0 && evs[len(evs)-1].Get("state") == "error"
 	})
-	if last := events[len(events)-1]; last.Get("hint") != "network-blocked" {
+	evs := getEvents()
+	if last := evs[len(evs)-1]; last.Get("hint") != "network-blocked" {
 		t.Fatalf("expected network-blocked hint on 403, got %s", util.Stringify(last))
 	}
 
 	// 6. CancelLogin aborts hanging session
+	evMu.Lock()
 	events = nil
+	evMu.Unlock()
 	_ = os.WriteFile(stateFile, []byte(`{"loggedIn":false,"loginMode":"hang"}`), 0o600)
-	hangEv, err := jsrt.Block(jsrt.Call(func() *jsrt.Promise[*util.Obj] { return svc.StartLogin("antigravity") }))
+	hangEv, err := svc.StartLogin("antigravity")
 	if err != nil {
 		t.Fatal(err)
 	}
 	hangID := util.Str(hangEv.Get("id"))
 	waitUntil(t, func() bool {
-		return len(events) >= 2 && events[len(events)-1].Get("state") == "waiting"
+		evs := getEvents()
+		return len(evs) >= 2 && evs[len(evs)-1].Get("state") == "waiting"
 	})
-	if ok := jsrt.Call(func() bool { return svc.CancelLogin(hangID) }); !ok {
+	if ok := svc.CancelLogin(hangID); !ok {
 		t.Fatal("CancelLogin returned false")
 	}
-	if last := events[len(events)-1]; last.Get("state") != "cancelled" {
+	evs = getEvents()
+	if last := evs[len(evs)-1]; last.Get("state") != "cancelled" {
 		t.Fatalf("expected cancelled state, got %s", util.Stringify(last))
 	}
 }

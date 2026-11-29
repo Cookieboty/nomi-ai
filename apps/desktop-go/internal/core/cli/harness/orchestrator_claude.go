@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/claude"
@@ -17,7 +18,6 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/cli"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/i18n"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 // terminalTaskStatus = TERMINAL_TASK_STATUS。
@@ -26,7 +26,7 @@ var terminalTaskStatus = map[string]bool{"completed": true, "failed": true, "sto
 // modeChange = ModeChange（done 只在最新一次切换失败时 reject）。
 type modeChange struct {
 	mode string
-	done *jsrt.Promise[struct{}]
+	done *util.Future[struct{}]
 }
 
 // claudeTurnWaiter = ClaudeTurnWaiter（resolve / reject 结算 HarnessSendResult）。
@@ -70,18 +70,18 @@ type claudeLiveSession struct {
 	prewarmed        bool
 }
 
-func (l *claudeLiveSession) addBg(id string) {
+func (l *claudeLiveSession) addBgLocked(id string) {
 	if !l.bgTasks[id] {
 		l.bgTasks[id] = true
 		l.bgOrder = append(l.bgOrder, id)
 	}
 }
-func (l *claudeLiveSession) delBg(id string) {
+func (l *claudeLiveSession) delBgLocked(id string) {
 	delete(l.bgTasks, id)
 	l.bgOrder = delOrder(l.bgOrder, id)
 }
 
-// claudeBackgroundActive = claudeBackgroundActive(live)。
+// claudeBackgroundActive = claudeBackgroundActive(live)（调用方持 o.mu）。
 func claudeBackgroundActive(live *claudeLiveSession) bool {
 	return len(live.bgTasks) > 0 || live.auto != nil
 }
@@ -92,42 +92,42 @@ func claudeBackgroundActive(live *claudeLiveSession) bool {
 // 所有监听器（驱动的与这里的）都经这层登记，off 之后一律不再派发。
 type gatedChild struct {
 	clisdk.ChildLike
-	off bool
+	off atomic.Bool
 }
 
 func gate(c clisdk.ChildLike) *gatedChild { return &gatedChild{ChildLike: c} }
 
 func (g *gatedChild) OnStdout(f func(string)) {
 	g.ChildLike.OnStdout(func(s string) {
-		if !g.off {
+		if !g.off.Load() {
 			f(s)
 		}
 	})
 }
 func (g *gatedChild) OnStderr(f func(string)) {
 	g.ChildLike.OnStderr(func(s string) {
-		if !g.off {
+		if !g.off.Load() {
 			f(s)
 		}
 	})
 }
 func (g *gatedChild) OnClose(f func(*int, string)) {
 	g.ChildLike.OnClose(func(c *int, s string) {
-		if !g.off {
+		if !g.off.Load() {
 			f(c, s)
 		}
 	})
 }
 func (g *gatedChild) OnError(f func(error)) {
 	g.ChildLike.OnError(func(e error) {
-		if !g.off {
+		if !g.off.Load() {
 			f(e)
 		}
 	})
 }
 
 // removeAllListeners = child.stdout/stderr/child.removeAllListeners()。
-func (g *gatedChild) removeAllListeners() { g.off = true }
+func (g *gatedChild) removeAllListeners() { g.off.Store(true) }
 
 // signalCode = child.signalCode（"" = null）。
 func signalCode(c clisdk.ChildLike) string {
@@ -198,83 +198,114 @@ func (o *Orchestrator) graceMs(p *float64, d float64) time.Duration {
 /* ------------------------------------------------------------------ */
 
 // runClaude = runClaude(tab, prompt, signal?, images?, uuid?)；uuid "" = undefined。
-func (o *Orchestrator) runClaude(tab *util.Obj, prompt string, signal *jsrt.AbortSignal, images []cli.NormalizedImage, uuid string) *jsrt.Promise[*util.Obj] {
-	return jsrt.Async(func() (*util.Obj, error) {
+func (o *Orchestrator) runClaude(tab *util.Obj, prompt string, signal *util.AbortSignal, images []cli.NormalizedImage, uuid string) *util.Future[*util.Obj] {
+	return util.AsyncFuture(func() (*util.Obj, error) {
 		id := str(tab, "id")
 		// 刚切过权限模式、后端还没确认：先等结果（#72）
-		if l := o.live.claude[id]; l != nil && l.modeChange != nil {
-			_, _ = jsrt.Await(l.modeChange.done)
+		o.mu.Lock()
+		var mc *modeChange
+		if l := o.live.claude[id]; l != nil {
+			mc = l.modeChange
 		}
-		if _, err := jsrt.Await(o.syncClaudeModel(tab)); err != nil {
+		o.mu.Unlock()
+		if mc != nil {
+			_, _ = mc.done.Wait()
+		}
+		if _, err := o.syncClaudeModel(tab).Wait(); err != nil {
 			return nil, err
 		}
 		// 等待期间点了停止：不再拉起进程、不发送（#75）
 		if signal.Aborted() {
 			return nil, errors.New(i18n.T("electron.common.aborted"))
 		}
-		live, err := jsrt.Await(o.ensureClaudeLiveBound(tab))
+		live, err := o.ensureClaudeLiveBound(tab).Wait()
 		if err != nil {
 			return nil, err
 		}
-		if _, err := jsrt.Await(o.syncTabBinding(tab)); err != nil {
+		if _, err := o.syncTabBinding(tab).Wait(); err != nil {
 			return nil, err
 		}
 		if signal.Aborted() {
 			return nil, errors.New(i18n.T("electron.common.aborted"))
 		}
-		p := jsrt.NewPromise[*util.Obj]()
+		p := util.NewFuture[*util.Obj]()
+		u := uuid
+		if u == "" {
+			u = clisdk.RandomUUID()
+		}
+		o.mu.Lock()
+		if live.turn != nil {
+			o.mu.Unlock()
+			p.Reject(errors.New(i18n.T("electron.common.previous-turn-still-running")))
+			return p.Wait()
+		}
+		var sid any
+		if cur := o.tabLocked(id); cur != nil {
+			sid = cur.Get("cliSessionId")
+		} else {
+			sid = tab.Get("cliSessionId")
+		}
+		turn := &claudeTurnWaiter{resolve: p.Resolve, reject: p.Reject, events: []*util.Obj{}, breaks: []float64{}, sessionID: sid}
+		live.turn = turn
+		live.prewarmed = false
+		live.turnUUID = &u
+		live.turnStarted = false
+		live.lastActivityAt = nowMs()
+		o.children.Set(id, live.child)
+		o.mu.Unlock()
+
+		var writePanic any
 		func() {
-			if live.turn != nil {
-				p.Reject(errors.New(i18n.T("electron.common.previous-turn-still-running")))
-				return
-			}
-			turn := &claudeTurnWaiter{resolve: p.Resolve, reject: p.Reject, events: []*util.Obj{}, breaks: []float64{}, sessionID: tab.Get("cliSessionId")}
-			live.turn = turn
-			live.prewarmed = false
-			u := uuid
-			if u == "" {
-				u = clisdk.RandomUUID()
-			}
-			live.turnUUID = &u
-			live.turnStarted = false
-			live.lastActivityAt = nowMs()
-			o.children.Set(id, live.child)
 			defer func() {
 				if r := recover(); r != nil {
-					live.turn = nil
-					o.children.Delete(id)
-					// 写失败：拆掉进程，下一轮重拉
-					o.teardownClaudeLive(id)
-					if t, ok := r.(jsrt.JSThrow); ok {
-						p.Reject(t)
-						return
-					}
-					panic(r)
+					writePanic = r
 				}
 			}()
 			o.writeClaudeUser(live, prompt, u, images)
 		}()
-		return jsrt.Await(p)
+		if writePanic != nil {
+			o.mu.Lock()
+			if live.turn == turn {
+				live.turn = nil
+			}
+			o.children.Delete(id)
+			o.mu.Unlock()
+			// 写失败：拆掉进程，下一轮重拉
+			o.teardownClaudeLive(id)
+			if je, ok := asJSError(writePanic); ok {
+				p.Reject(je)
+				return p.Wait()
+			}
+			panic(writePanic)
+		}
+		return p.Wait()
 	})
 }
 
 // syncClaudeModel：只差模型时 set_model 原地切换；失败就拆进程。
-func (o *Orchestrator) syncClaudeModel(tab *util.Obj) *jsrt.Promise[struct{}] {
-	return jsrt.Async(func() (struct{}, error) {
+func (o *Orchestrator) syncClaudeModel(tab *util.Obj) *util.Future[struct{}] {
+	return util.AsyncFuture(func() (struct{}, error) {
 		id := str(tab, "id")
+		o.mu.Lock()
 		live := o.live.claude[id]
 		if live == nil || live.turn != nil || live.auto != nil {
+			o.mu.Unlock()
 			return struct{}{}, nil
 		}
+		liveModel := live.modelOverride
+		liveEffort := live.reasoningEffort
+		liveModelSig := live.modelSig
+		o.mu.Unlock()
+
 		ov := o.effectiveOverrides(tab)
-		if eqStrP(live.modelOverride, ov.model) || !eqStrP(live.reasoningEffort, ov.effort) {
+		if eqStrP(liveModel, ov.model) || !eqStrP(liveEffort, ov.effort) {
 			return struct{}{}, nil
 		}
 		var modelSig string
 		ok := func() (ok bool) {
 			defer func() {
 				if r := recover(); r != nil {
-					if _, js := r.(jsrt.JSThrow); !js {
+					if _, js := asJSError(r); !js {
 						panic(r)
 					}
 					ok = false
@@ -283,22 +314,27 @@ func (o *Orchestrator) syncClaudeModel(tab *util.Obj) *jsrt.Promise[struct{}] {
 			modelSig = o.launchFor(tab).modelSig
 			return true
 		}()
-		if !ok || modelSig != live.modelSig {
+		if !ok || modelSig != liveModelSig {
 			return struct{}{}, nil
 		}
 		model := "default"
 		if ov.model != nil {
 			model = *ov.model
 		}
-		_, err := jsrt.Await(o.requestClaudeControl(live, util.NewObj("subtype", "set_model", "model", model)))
+		_, err := o.requestClaudeControl(live, util.NewObj("subtype", "set_model", "model", model)).Wait()
 		if err == nil {
+			o.mu.Lock()
 			if o.live.claude[id] == live {
 				live.modelOverride = ov.model
 			}
+			o.mu.Unlock()
 			return struct{}{}, nil
 		}
 		o.d.Logger.Warn("harness claude set_model failed", util.NewObj("tabId", id, "error", errMsg(err)))
-		if o.live.claude[id] == live && live.turn == nil && !claudeBackgroundActive(live) {
+		o.mu.Lock()
+		shouldTeardown := o.live.claude[id] == live && live.turn == nil && !claudeBackgroundActive(live)
+		o.mu.Unlock()
+		if shouldTeardown {
 			o.teardownClaudeLive(id)
 		}
 		return struct{}{}, nil
@@ -306,40 +342,68 @@ func (o *Orchestrator) syncClaudeModel(tab *util.Obj) *jsrt.Promise[struct{}] {
 }
 
 // ensureClaudeLiveBound：第三方标签先登记绑定再启动；能复用就直接复用。
-func (o *Orchestrator) ensureClaudeLiveBound(tab *util.Obj) *jsrt.Promise[*claudeLiveSession] {
-	return jsrt.Async(func() (*claudeLiveSession, error) {
+func (o *Orchestrator) ensureClaudeLiveBound(tab *util.Obj) *util.Future[*claudeLiveSession] {
+	return util.AsyncFuture(func() (*claudeLiveSession, error) {
 		if !o.needsTabBinding(tab) {
 			return o.ensureClaudeLive(tab, nil), nil
 		}
 		id := str(tab, "id")
 		launch := o.launchFor(tab)
-		if reuse := o.reusableClaude(tab, launch); reuse != nil {
+		o.mu.Lock()
+		reuse := o.reusableClaudeLocked(tab, launch)
+		if reuse != nil {
+			o.mu.Unlock()
 			return reuse, nil
 		}
-		if pending := o.live.claudeStarting[id]; pending != nil {
-			return jsrt.Await(pending)
+		pending := o.live.claudeStarting[id]
+		if pending != nil {
+			o.mu.Unlock()
+			return pending.Wait()
 		}
-		var p *jsrt.Promise[*claudeLiveSession]
-		p = jsrt.Async(func() (*claudeLiveSession, error) {
+		p := util.NewFuture[*claudeLiveSession]()
+		o.live.claudeStarting[id] = p
+		o.mu.Unlock()
+
+		var res *claudeLiveSession
+		var resErr error
+		func() {
 			defer func() {
+				if r := recover(); r != nil {
+					if je, ok := asJSError(r); ok {
+						resErr = je
+					} else {
+						o.mu.Lock()
+						if o.live.claudeStarting[id] == p {
+							delete(o.live.claudeStarting, id)
+						}
+						o.mu.Unlock()
+						p.Reject(errOf(r))
+						panic(r)
+					}
+				}
+				o.mu.Lock()
 				if o.live.claudeStarting[id] == p {
 					delete(o.live.claudeStarting, id)
 				}
+				o.mu.Unlock()
+				p.Settle(res, resErr)
 			}()
-			bound, err := jsrt.Await(o.bindTabLaunch(tab, launch))
+			bound, err := o.bindTabLaunch(tab, launch).Wait()
 			if err != nil {
-				return nil, err
+				resErr = err
+				return
 			}
-			if !o.tabs.Has(id) {
+			o.mu.Lock()
+			has := o.tabs.Has(id)
+			o.mu.Unlock()
+			if !has {
 				o.dropTabBinding(tab)
-				return nil, errors.New(i18n.T("electron.common.tab-was-closed"))
+				resErr = errors.New(i18n.T("electron.common.tab-was-closed"))
+				return
 			}
-			return o.ensureClaudeLive(tab, bound), nil
-		})
-		if !p.Settled() {
-			o.live.claudeStarting[id] = p
-		}
-		return jsrt.Await(p)
+			res = o.ensureClaudeLive(tab, bound)
+		}()
+		return p.Wait()
 	})
 }
 
@@ -359,18 +423,7 @@ func (o *Orchestrator) hasManagedTask(tab *util.Obj) bool {
 	return truthy(d.Get("taskId"))
 }
 
-// claudeLaunchMode：Claude 实际要下发的权限档。
-//
-// 「自动」= Claude 自己判断哪些动作需要确认，就是这个档本身，所以默认**原样下发**。
-// 这个判断由服务端分类器（beta auto-mode-classifier-*）完成，能不能跑取决于对端能力，
-// 跟模型叫什么名字无关 —— 所以这里**不猜**：只有「这个端点 + 模型以前实测跑不通」
-// （见 cli.AutoModeTable，从 Claude 自己发出的 auto_mode_no_server_check 学到）才降档，
-// 并且此时会告诉用户为什么，而不是默默换掉他选的模式。
-//
-// 委派 / 持续任务子 agent（takenOver=false）本身由 Nomi 宿主按风险审核命令（stdio），
-// 若再对 Claude 下发 auto 会绕开宿主审批并在分类器不可用时直接拒命令熔断，因此降为 acceptEdits。
-// 降级目标是 acceptEdits（Claude 自己按规则判断、改文件自动过，其余动作走 Nomi 审批卡），
-// 不是 bypassPermissions。实际下发的档记在 permissionModeCli，回报时不把它当用户改档。
+// claudeLaunchModeLocked（须持 o.mu，或传入不会并发改动的 tab 快照）：Claude 实际要下发的权限档。
 func (o *Orchestrator) claudeLaunchMode(tab *util.Obj, capKey string) string {
 	mode := str(tab, "permissionMode")
 	eff := mode
@@ -408,17 +461,15 @@ func claudeCapKey(launch *tabLaunch, ov overrides) string {
 	return cli.AutoModeKey(endpoint, derefStr(ov.model))
 }
 
-// noteAutoModeBlocked：Claude 说「自动模式在这个会话里校验不了动作」时，把这个
-// 端点 + 模型组合记下来（cli.AutoModeTable），下次启动就不用再白耗一轮；
-// 同时热降级当前仍在跑的 Claude 进程（或在本轮错误结束后回收重拉），并通知用户原因。
-func (o *Orchestrator) noteAutoModeBlocked(tabID string, live *claudeLiveSession, ev *util.Obj) {
+// noteAutoModeBlockedLocked（须持 o.mu）：Claude 说「自动模式在这个会话里校验不了动作」时记下并收集通知。
+func (o *Orchestrator) noteAutoModeBlockedLocked(tabID string, live *claudeLiveSession, ev *util.Obj) (notice *util.Obj, ctrl *util.Obj) {
 	if ev == nil {
-		return
+		return nil, nil
 	}
 	tag := jsStr(ev.Get("tag"))
 	code := jsStr(ev.Get("code"))
 	if tag != "auto_mode_no_server_check" && code != "auto_mode_no_check_in_session" {
-		return
+		return nil, nil
 	}
 	if live != nil && live.capKey != "" && o.autoMode != nil && o.autoMode.Unsupported(live.capKey) == "" {
 		reason := code
@@ -426,25 +477,26 @@ func (o *Orchestrator) noteAutoModeBlocked(tabID string, live *claudeLiveSession
 			reason = tag
 		}
 		o.autoMode.NoteUnsupported(live.capKey, reason)
-		o.emitEvent(tabID, util.NewObj(
+		notice = util.NewObj(
 			"type", "notice", "tag", "auto_mode_unavailable", "text", i18n.T("electron.common.auto-mode-unavailable-here"),
-		))
+		)
 	}
 	if live != nil && live.launchMode == "auto" {
-		if tab := o.tab(tabID); tab != nil && str(tab, "permissionMode") == "auto" {
+		if tab := o.tabLocked(tabID); tab != nil && str(tab, "permissionMode") == "auto" {
 			tab.Set("permissionModeCli", "acceptEdits")
 		}
 		live.launchMode = "acceptEdits"
 		if ev.Get("type") == "error" {
 			live.recycleAfterTurn = true
 		} else if live.child != nil && live.child.Stdin() != nil && live.child.Stdin().Writable() {
-			o.writeClaudeControl(live, util.NewObj("subtype", "set_permission_mode", "mode", cli.ClaudeModeName("acceptEdits")))
+			ctrl = util.NewObj("subtype", "set_permission_mode", "mode", cli.ClaudeModeName("acceptEdits"))
 		}
 	}
+	return notice, ctrl
 }
 
-// reusableClaude：已在运行、且能按这次的注入 / 档位 / 模型复用的 Claude 进程。
-func (o *Orchestrator) reusableClaude(tab *util.Obj, launch *tabLaunch) *claudeLiveSession {
+// reusableClaudeLocked：已在运行、且能按这次的注入 / 档位 / 模型复用的 Claude 进程（须持 o.mu）。
+func (o *Orchestrator) reusableClaudeLocked(tab *util.Obj, launch *tabLaunch) *claudeLiveSession {
 	existing := o.live.claude[str(tab, "id")]
 	ov := o.effectiveOverrides(tab)
 	if existing != nil &&
@@ -467,15 +519,32 @@ func (o *Orchestrator) reusableClaude(tab *util.Obj, launch *tabLaunch) *claudeL
 
 var resumeAtRe = regexp.MustCompile(`(?i)^[0-9a-f-]{8,64}$`)
 
-// ensureClaudeLive(tab, spawnLaunch?)：可能 throw。
+// ensureClaudeLive(tab, spawnLaunch?)：可能 throw。不得持 o.mu 调用。
 func (o *Orchestrator) ensureClaudeLive(tab *util.Obj, spawnLaunch *tabLaunch) *claudeLiveSession {
 	id := str(tab, "id")
-	ov := o.effectiveOverrides(tab)
-	launch := o.launchFor(tab)
-	if reuse := o.reusableClaude(tab, launch); reuse != nil {
+	o.mu.Lock()
+	curTab := o.tabLocked(id)
+	tabSnap := tab.Clone()
+	if curTab != nil {
+		tabSnap = curTab.Clone()
+	}
+	o.mu.Unlock()
+
+	ov := o.effectiveOverrides(tabSnap)
+	launch := o.launchFor(tabSnap)
+
+	o.mu.Lock()
+	if cur := o.tabLocked(id); cur != nil {
+		tabSnap = cur.Clone()
+	}
+	if reuse := o.reusableClaudeLocked(tabSnap, launch); reuse != nil {
+		o.mu.Unlock()
 		return reuse
 	}
-	if o.live.claude[id] != nil {
+	hasExisting := o.live.claude[id] != nil
+	o.mu.Unlock()
+
+	if hasExisting {
 		o.teardownClaudeLive(id)
 	}
 
@@ -485,7 +554,17 @@ func (o *Orchestrator) ensureClaudeLive(tab *util.Obj, spawnLaunch *tabLaunch) *
 	}
 	useNode := IsScript(bin)
 	capKey := claudeCapKey(launch, ov)
-	launchMode := o.claudeLaunchMode(tab, capKey)
+	launchMode := o.claudeLaunchMode(tabSnap, capKey)
+	o.mu.Lock()
+	if cur := o.tabLocked(id); cur != nil {
+		if pmCli, has := tabSnap.Lookup("permissionModeCli"); has {
+			cur.Set("permissionModeCli", pmCli)
+		} else {
+			cur.Delete("permissionModeCli")
+		}
+	}
+	o.mu.Unlock()
+
 	argv := []string{
 		"-p", "--output-format", "stream-json", "--input-format", "stream-json", "--verbose",
 		"--include-partial-messages", "--permission-prompt-tool", "stdio", "--replay-user-messages",
@@ -494,14 +573,14 @@ func (o *Orchestrator) ensureClaudeLive(tab *util.Obj, spawnLaunch *tabLaunch) *
 	argv = append(argv, cli.OverrideArgs("claude", ov.model, ptrAny(ov.effort))...)
 	argv = append(argv, launch.args...)
 	argv = append(argv, o.claudeSandboxArgs()...)
-	argv = append(argv, o.claudeComputerArgs(tab)...)
+	argv = append(argv, o.claudeComputerArgs(tabSnap)...)
 	// 项目的其余文件夹（进程常驻：项目改了由 ProjectChanged 断开，下一轮按新的文件夹重启）
-	for _, d := range o.extraDirs(tab) {
+	for _, d := range o.extraDirs(tabSnap) {
 		argv = append(argv, "--add-dir", d)
 	}
-	if sid, _ := tab.Get("cliSessionId").(string); sid != "" {
+	if sid, _ := tabSnap.Get("cliSessionId").(string); sid != "" {
 		argv = append(argv, "--resume", sid)
-		if back := util.AsObj(tab.Get("claudeResumeAt")); back != nil {
+		if back := util.AsObj(tabSnap.Get("claudeResumeAt")); back != nil {
 			at, _ := back.Get("at").(string)
 			if s, _ := back.Get("sessionId").(string); s == sid && resumeAtRe.MatchString(at) {
 				argv = append(argv, "--resume-session-at", at)
@@ -512,25 +591,36 @@ func (o *Orchestrator) ensureClaudeLive(tab *util.Obj, spawnLaunch *tabLaunch) *
 	if spawnLaunch != nil {
 		sl = spawnLaunch
 	}
-	o.checkCwd(str(tab, "cwd"))
+	tabCwd := str(tabSnap, "cwd")
+	o.checkCwd(tabCwd)
 	cmd, args := bin, append(prefix, argv...)
 	if useNode {
 		cmd, args = nodeExecPath(), append([]string{bin}, args...)
 	}
-	child := gate(o.spawnCLI(tab, cmd, args, str(tab, "cwd"), o.taskEnv(tab, o.childEnv(useNode, sl, nil))))
+	child := gate(o.spawnCLI(tabSnap, cmd, args, tabCwd, o.taskEnv(tabSnap, o.childEnv(useNode, sl, nil))))
 	if spawnLaunch != nil {
-		o.watchTabRelease(tab, child)
+		o.watchTabRelease(tabSnap, child)
 	}
-	onLine := func(string, bool) {}
 	ctl := float64(claudeControlTimeoutMs)
 	if o.d.ClaudeControlTimeoutMs != nil {
 		ctl = *o.d.ClaudeControlTimeoutMs
 	}
+	live := &claudeLiveSession{
+		child: child, parseLine: claude.NewParser(), cwd: tabCwd,
+		permissionMode: str(tabSnap, "permissionMode"), launchMode: launchMode, capKey: capKey, modelOverride: ov.model, reasoningEffort: ov.effort,
+		launchSig: sl.sig, modelSig: sl.modelSig, bgTasks: map[string]bool{}, lastActivityAt: nowMs(),
+	}
+	o.mu.Lock()
+	o.live.setClaude(id, live)
+	delete(o.dormant, id)
+	o.startIdleSweepLocked()
+	o.mu.Unlock()
+
 	driver := drivers.NewStreamJsonDriver(drivers.StreamJsonDriverOptions{
 		Child:     child,
 		ParseLine: func(string) []clisdk.Ev { return nil },
 		OnLine: func(line string, final bool) bool {
-			onLine(line, final)
+			o.onClaudeLine(id, live, line, !final)
 			return true
 		},
 		OnControlResponse: func(response *util.Obj) {
@@ -549,65 +639,82 @@ func (o *Orchestrator) ensureClaudeLive(tab *util.Obj, spawnLaunch *tabLaunch) *
 		},
 		Kill: killTree,
 	})
-	live := &claudeLiveSession{
-		child: child, driver: driver, parseLine: claude.NewParser(), cwd: str(tab, "cwd"),
-		permissionMode: str(tab, "permissionMode"), launchMode: launchMode, capKey: capKey, modelOverride: ov.model, reasoningEffort: ov.effort,
-		launchSig: sl.sig, modelSig: sl.modelSig, bgTasks: map[string]bool{}, lastActivityAt: nowMs(),
-	}
+	o.mu.Lock()
+	live.driver = driver
+	o.mu.Unlock()
 	// 让 CLI 把子代理（Task / Agent）自己说的话和思考也写到 stdout（官方 SDK 的 forwardSubagentText；
 	// 不开时子代理只有工具步骤）。逐条消息转发：CLI 的 token 级 stream_event 只发主代理的，子代理的拿不到增量。
 	// 不认这个字段的旧版本照常忽略；不等应答
 	driver.NotifyControl(util.NewObj("subtype", "initialize", "forwardSubagentText", true))
-	o.live.setClaude(id, live)
-	delete(o.dormant, id)
-	o.startIdleSweep()
 
-	// 进程退出时缓冲区里剩下的半行：照常解析，但不实时推给界面
-	onLine = func(line string, final bool) { o.onClaudeLine(id, live, line, !final) }
 	child.OnStderr(func(c string) {
 		o.d.Logger.Warn("harness claude stderr", clisdk.Slice0(c, 500))
 	})
 	child.OnError(func(e error) {
+		o.mu.Lock()
 		turn := live.turn
 		live.turn = nil
+		var rejectTurn *claudeTurnWaiter
+		if turn != nil && !turn.settled {
+			turn.settled = true
+			rejectTurn = turn
+		}
 		o.children.Delete(id)
-		o.live.delClaude(id)
-		o.clearPermissionTimeouts(id)
-		if turn != nil {
-			turn.reject(e)
+		if o.live.claude[id] == live {
+			o.live.delClaude(id)
+		}
+		var act teardownActions
+		o.collectClearPermissionTimeoutsLocked(id, &act)
+		o.mu.Unlock()
+		act.run(o)
+		if rejectTurn != nil {
+			rejectTurn.reject(e)
 		}
 	})
 	// 驱动先处理 close（解析最后半行、让在途的 control_request 失败），再到这里结算这一轮
 	child.OnClose(func(code *int, signal string) {
+		o.mu.Lock()
 		turn := live.turn
 		live.turn = nil
 		o.children.Delete(id)
-		o.live.delClaude(id)
-		o.clearPermissionTimeouts(id)
+		if o.live.claude[id] == live {
+			o.live.delClaude(id)
+		}
+		var act teardownActions
+		o.collectClearPermissionTimeoutsLocked(id, &act)
 		if turn == nil || turn.settled {
+			o.mu.Unlock()
+			act.run(o)
 			return
 		}
 		turn.settled = true
 		if !o.stopRequested[id] {
 			o.turnExits[id] = true
 		}
-		if signal != "" && turn.text == "" {
+		turnText := turn.text
+		turnLastErr := turn.lastError
+		turnSID := turn.sessionID
+		turnEvents := append([]*util.Obj{}, turn.events...)
+		o.mu.Unlock()
+		act.run(o)
+
+		if signal != "" && turnText == "" {
 			turn.reject(errors.New(i18n.T("electron.common.aborted")))
 			return
 		}
-		if code != nil && *code != 0 && turn.text == "" {
-			if turn.lastError != nil {
-				turn.reject(errors.New(*turn.lastError))
+		if code != nil && *code != 0 && turnText == "" {
+			if turnLastErr != nil {
+				turn.reject(errors.New(*turnLastErr))
 			} else {
 				turn.reject(errors.New(i18n.T("electron.common.exit-code", "claude", float64(*code))))
 			}
 			return
 		}
-		text := turn.text
+		text := turnText
 		if text == "" {
 			text = i18n.T("electron.common.no-text-output")
 		}
-		turn.resolve(util.NewObj("text", text, "sessionId", turn.sessionID, "events", evsAny(turn.events)))
+		turn.resolve(util.NewObj("text", text, "sessionId", turnSID, "events", evsAny(turnEvents)))
 	})
 	return live
 }
@@ -638,7 +745,7 @@ func (o *Orchestrator) writeClaudeControl(live *claudeLiveSession, request *util
 }
 
 // requestClaudeControl：发 control_request 并等 control_response。
-func (o *Orchestrator) requestClaudeControl(live *claudeLiveSession, request *util.Obj) *jsrt.Promise[*util.Obj] {
+func (o *Orchestrator) requestClaudeControl(live *claudeLiveSession, request *util.Obj) *util.Future[*util.Obj] {
 	return live.driver.Control(request)
 }
 
@@ -657,12 +764,28 @@ func claudeReportedConfigDir(response *util.Obj) string {
 }
 
 func (o *Orchestrator) onClaudeLine(tabID string, live *claudeLiveSession, line string, liveEmit bool) {
-	if o.live.claude[tabID] != live || o.tab(tabID) == nil {
+	sbxStatus := o.SandboxStatus()
+	o.mu.Lock()
+	if o.live.claude[tabID] != live || o.tabLocked(tabID) == nil {
+		o.mu.Unlock()
 		return
 	}
 	// 会话 id 在下面 parseLine 的 session / error 事件里记（noteClaudeSession），不在这里再解析一遍 init
 	live.lastActivityAt = nowMs()
-	if o.onClaudeMeta(tabID, live, line) {
+	metaDone, metaFinish, metaCh := o.onClaudeMetaLocked(tabID, live, line, sbxStatus)
+	if metaDone {
+		o.mu.Unlock()
+		if metaFinish != nil {
+			if metaFinish.postPayload != nil {
+				o.post("harness.tabMessage", metaFinish.postPayload)
+			}
+			if metaFinish.finish != nil {
+				metaFinish.finish.run(o)
+			}
+		}
+		if metaCh != nil {
+			o.flushChanged(*metaCh)
+		}
 		return
 	}
 	var userTurn *claudeTurnWaiter
@@ -673,19 +796,43 @@ func (o *Orchestrator) onClaudeLine(tabID string, live *claudeLiveSession, line 
 	if turn == nil {
 		turn = live.auto
 	}
+	rawEvents := live.parseLine(line)
+	permTimeoutMs := o.permissionTimeoutMsLocked(tabID)
+	o.mu.Unlock()
+
+	if metaFinish != nil {
+		if metaFinish.postPayload != nil {
+			o.post("harness.tabMessage", metaFinish.postPayload)
+		}
+		if metaFinish.finish != nil {
+			metaFinish.finish.run(o)
+		}
+	}
+	if metaCh != nil {
+		o.flushChanged(*metaCh)
+	}
+
 	dropAfter := false
-	for _, raw := range live.parseLine(line) {
-		ev := WithPermissionExpiry(clisdk.StampEvent(raw, nowMs()), o.PermissionTimeoutMs(tabID))
+	for _, raw := range rawEvents {
+		ev := WithPermissionExpiry(clisdk.StampEvent(raw, nowMs()), permTimeoutMs)
 		if ev.Get("type") == "user-message" {
 			o.receiveUserImages(tabID, ev)
 			continue
 		}
 		if ev.Get("type") == "session" {
 			if sid, _ := ev.Get("sessionId").(string); sid != "" {
+				o.mu.Lock()
 				if turn != nil {
 					turn.sessionID = sid
 				}
-				o.noteClaudeSession(tabID, live, sid)
+				noteFn, ch := o.noteLiveSessionLocked(tabID, "claude", live.cwd, sid, sbxStatus)
+				o.mu.Unlock()
+				if noteFn != nil {
+					noteFn()
+				}
+				if ch != nil {
+					o.flushChanged(*ch)
+				}
 			}
 			continue
 		}
@@ -697,15 +844,26 @@ func (o *Orchestrator) onClaudeLine(tabID string, live *claudeLiveSession, line 
 		}
 		if ev.Get("type") == "error" {
 			if sid, _ := ev.Get("sessionId").(string); sid != "" {
+				o.mu.Lock()
 				if turn != nil {
 					turn.sessionID = sid
 				}
-				o.noteClaudeSession(tabID, live, sid)
+				noteFn, ch := o.noteLiveSessionLocked(tabID, "claude", live.cwd, sid, sbxStatus)
+				o.mu.Unlock()
+				if noteFn != nil {
+					noteFn()
+				}
+				if ch != nil {
+					o.flushChanged(*ch)
+				}
 			}
 		}
 		ev = o.normalizeImageEvent(tabID, ev)
+
+		o.mu.Lock()
+		var autoStartCh *changedEffect
 		if turn == nil && isTurnContent(ev) {
-			turn = o.startAutoTurn(tabID, live)
+			turn, autoStartCh = o.startAutoTurnLocked(tabID, live, sbxStatus)
 		}
 		if turn != nil {
 			turn.text, turn.breaks, ev = cli.FoldAssistantEvent(turn.text, turn.breaks, ev)
@@ -720,35 +878,63 @@ func (o *Orchestrator) onClaudeLine(tabID string, live *claudeLiveSession, line 
 				turn.sessionID = ev.Get("sessionId")
 			}
 		}
-		if ev.Get("type") == "question" {
-			if o.QuestionHook != nil {
-				o.QuestionHook(tabID, ev)
-				continue
-			}
+		isQuestion := ev.Get("type") == "question"
+		if isQuestion && o.QuestionHook == nil {
 			// 没接问题卡时退回允许 / 拒绝，避免控制请求一直挂着
 			ev.Set("type", "permission")
 			ev.Delete("input")
+			isQuestion = false
 		}
 		if ev.Get("type") == "permission" {
 			ev = MarkApprovePlanIfExit(ev)
 		}
+		var modeCh *changedEffect
 		if ev.Get("type") == "status" && truthy(ev.Get("permissionMode")) {
-			o.applyCliPermissionMode(tabID, jsStr(ev.Get("permissionMode")))
+			modeCh = o.applyCliPermissionModeLocked(tabID, jsStr(ev.Get("permissionMode")), sbxStatus)
 		}
+		var autoNotice, autoCtrl *util.Obj
 		if ev.Get("type") == "notice" || ev.Get("type") == "permission-denied" || ev.Get("code") == "auto_mode_no_check_in_session" {
-			o.noteAutoModeBlocked(tabID, live, ev)
+			autoNotice, autoCtrl = o.noteAutoModeBlockedLocked(tabID, live, ev)
+		}
+		o.mu.Unlock()
+
+		if autoStartCh != nil {
+			o.flushChanged(*autoStartCh)
+		}
+		if modeCh != nil {
+			o.flushChanged(*modeCh)
+		}
+		if autoNotice != nil {
+			o.emitEvent(tabID, autoNotice)
+		}
+		if autoCtrl != nil {
+			o.writeClaudeControl(live, autoCtrl)
+		}
+		if isQuestion {
+			o.QuestionHook(tabID, ev)
+			continue
 		}
 		if liveEmit {
 			o.emitEvent(tabID, ev)
 		}
 		if ev.Get("type") == "permission" {
-			o.armPermissionTimeout(tabID, jsStr(ev.Get("id")))
-			tab := o.tab(tabID)
+			reqID := jsStr(ev.Get("id"))
+			o.mu.Lock()
+			o.armPermissionTimeoutLocked(tabID, reqID)
+			tab := o.tabLocked(tabID)
+			var tabSnap *util.Obj
+			if tab != nil {
+				tabSnap = tab.Clone()
+			}
+			active := o.activeTabID
+			bypass := o.bypassInEffectLocked(tabID)
+			hasTask := o.hasManagedTask(tabSnap)
+			o.mu.Unlock()
 			pev := ev
 			notify := func() {
 				title := any("Claude Code")
-				if tab != nil && tab.Get("title") != nil {
-					title = tab.Get("title")
+				if tabSnap != nil && tabSnap.Get("title") != nil {
+					title = tabSnap.Get("title")
 				}
 				var summary any
 				if pev.Get("kind") == "approve-plan" {
@@ -760,66 +946,93 @@ func (o *Orchestrator) onClaudeLine(tabID string, live *claudeLiveSession, line 
 				}
 				o.events.Emit("permission-needed", util.NewObj(
 					"tabId", tabID, "title", title, "backend", "claude", "summary", summary,
-					"background", o.activeTabID != tabID || !o.appFocused()))
+					"background", active != tabID || !o.appFocused()))
 			}
 			if pev.Get("kind") == "approve-plan" {
 				notify()
-			} else if !o.bypassInEffect(tabID) && o.hasManagedTask(tab) {
-				reqID := jsStr(pev.Get("id"))
-				jsrt.SetTimeout(120*time.Millisecond, func() {
-					if m := o.pendingPerms.Get(tabID); m != nil && m[reqID] != nil {
+			} else if !bypass && hasTask {
+				time.AfterFunc(120*time.Millisecond, func() {
+					o.mu.Lock()
+					m := o.pendingPerms.Get(tabID)
+					has := !o.disposed && m != nil && m[reqID] != nil
+					o.mu.Unlock()
+					if has {
 						notify()
 					}
 				})
 			} else {
-				o.allowIfBypass(tabID, jsStr(pev.Get("id")), notify)
+				o.allowIfBypass(tabID, reqID, notify)
 			}
 		}
+
 		typ := ev.Get("type")
-		if (typ == "done" || typ == "error") && turn != nil && turn == live.auto {
-			var em *string
-			if typ == "error" {
-				em = sp(jsStr(ev.Get("message")))
+		if (typ == "done" || typ == "error") && turn != nil {
+			o.mu.Lock()
+			isAuto := turn == live.auto
+			if isAuto {
+				var em *string
+				if typ == "error" {
+					em = sp(jsStr(ev.Get("message")))
+				}
+				ae := o.finishAutoTurnLocked(tabID, live, em, false, sbxStatus)
+				turn = nil
+				if live.recycleAfterTurn && live.turn == nil {
+					dropAfter = true
+				}
+				o.mu.Unlock()
+				if ae != nil {
+					if ae.postPayload != nil {
+						o.post("harness.tabMessage", ae.postPayload)
+					}
+					if ae.finish != nil {
+						ae.finish.run(o)
+					}
+				}
+				continue
 			}
-			o.finishAutoTurn(tabID, live, em, false)
-			turn = nil
-			if live.recycleAfterTurn && live.turn == nil {
-				dropAfter = true
-			}
-			continue
-		}
-		if typ == "error" && turn != nil && live.turn == turn {
-			live.turn = nil
-			live.turnUUID = nil
-			o.children.Delete(tabID)
-			if !turn.settled {
+			isUserTurn := live.turn == turn
+			if typ == "error" && isUserTurn {
+				live.turn = nil
+				live.turnUUID = nil
+				o.children.Delete(tabID)
+				shouldReject := !turn.settled
 				turn.settled = true
-				turn.reject(errors.New(jsStr(ev.Get("message"))))
+				if live.recycleAfterTurn {
+					dropAfter = true
+				}
+				o.mu.Unlock()
+				if shouldReject {
+					turn.reject(errors.New(jsStr(ev.Get("message"))))
+				}
+				continue
 			}
-			if live.recycleAfterTurn {
-				dropAfter = true
-			}
-			continue
-		}
-		if typ == "done" && turn != nil && live.turn == turn {
-			live.turn = nil
-			live.turnUUID = nil
-			o.children.Delete(tabID)
-			if !turn.settled {
+			if typ == "done" && isUserTurn {
+				live.turn = nil
+				live.turnUUID = nil
+				o.children.Delete(tabID)
+				shouldResolve := !turn.settled
 				turn.settled = true
 				text := turn.text
-				if text == "" {
-					text = i18n.T("electron.common.no-text-output")
+				turnSID := turn.sessionID
+				turnEvents := append([]*util.Obj{}, turn.events...)
+				turnBreaks := append([]float64{}, turn.breaks...)
+				if live.recycleAfterTurn {
+					dropAfter = true
 				}
-				r := util.NewObj("text", text, "sessionId", turn.sessionID, "events", evsAny(turn.events))
-				if len(turn.breaks) > 0 {
-					r.Set("textBreaks", breaksAny(turn.breaks))
+				o.mu.Unlock()
+				if shouldResolve {
+					if text == "" {
+						text = i18n.T("electron.common.no-text-output")
+					}
+					r := util.NewObj("text", text, "sessionId", turnSID, "events", evsAny(turnEvents))
+					if len(turnBreaks) > 0 {
+						r.Set("textBreaks", breaksAny(turnBreaks))
+					}
+					turn.resolve(r)
 				}
-				turn.resolve(r)
+				continue
 			}
-			if live.recycleAfterTurn {
-				dropAfter = true
-			}
+			o.mu.Unlock()
 		}
 	}
 	if dropAfter {
@@ -827,36 +1040,45 @@ func (o *Orchestrator) onClaudeLine(tabID string, live *claudeLiveSession, line 
 	}
 }
 
-// noteClaudeSession：Claude 报了会话 id（启动时的 init、出错的结果）就记下，见 noteLiveSession
-func (o *Orchestrator) noteClaudeSession(tabID string, live *claudeLiveSession, sid string) {
-	o.noteLiveSession(tabID, "claude", live.cwd, sid)
+func (o *Orchestrator) noteLiveSessionLocked(tabID, backend, cwd, sid, sbxStatus string) (func(), *changedEffect) {
+	tab := o.tabLocked(tabID)
+	if tab == nil || sid == "" || str(tab, "backend") != backend || str(tab, "cwd") != cwd {
+		return nil, nil
+	}
+	if tab.Get("cliSessionId") == sid {
+		return nil, nil
+	}
+	noteFn := o.bindCliSessionLocked(tab, sid)
+	eff := o.prepareChangedLocked(sbxStatus)
+	return noteFn, &eff
 }
 
 // noteLiveSession：常驻 CLI 一拿到会话 id 就记到标签上，不等一轮成功结束——
 // 否则第一轮出错（API 报错、限流）后，下一轮（如沙箱授权后重开进程的「请继续」）不带续接参数，成了空的新会话。
 // 和 turnOk 一样只在后端与工作目录没变时记。
 func (o *Orchestrator) noteLiveSession(tabID, backend, cwd, sid string) {
-	tab := o.tab(tabID)
-	if tab == nil || sid == "" || str(tab, "backend") != backend || str(tab, "cwd") != cwd {
-		return
+	sbxStatus := o.SandboxStatus()
+	o.mu.Lock()
+	noteFn, eff := o.noteLiveSessionLocked(tabID, backend, cwd, sid, sbxStatus)
+	o.mu.Unlock()
+	if noteFn != nil {
+		noteFn()
 	}
-	if tab.Get("cliSessionId") == sid {
-		return
+	if eff != nil {
+		o.flushChanged(*eff)
 	}
-	o.bindCliSession(tab, sid)
-	o.changed()
 }
 
-// onClaudeMeta：回显与后台任务（返回 true = 这一行已处理完）。
-func (o *Orchestrator) onClaudeMeta(tabID string, live *claudeLiveSession, line string) bool {
+// onClaudeMetaLocked：回显与后台任务（须持 o.mu；返回 done=true 表示这一行已处理完）。
+func (o *Orchestrator) onClaudeMetaLocked(tabID string, live *claudeLiveSession, line, sbxStatus string) (done bool, autoEnd *autoTurnEffect, ch *changedEffect) {
 	replay := strings.Contains(line, `"isReplay"`)
 	task := strings.Contains(line, `"subtype":"task_`)
 	if !replay && !task {
-		return false
+		return false, nil, nil
 	}
 	v, err := util.ParseString(line)
 	if err != nil {
-		return false
+		return false, nil, nil
 	}
 	j := util.AsObj(v)
 	if j == nil {
@@ -867,11 +1089,11 @@ func (o *Orchestrator) onClaudeMeta(tabID string, live *claudeLiveSession, line 
 		live.replaySeen = true
 		if u, ok := j.Get("uuid").(string); ok && live.turnUUID != nil && u == *live.turnUUID && live.turn != nil {
 			if live.auto != nil {
-				o.finishAutoTurn(tabID, live, nil, false)
+				autoEnd = o.finishAutoTurnLocked(tabID, live, nil, false, sbxStatus)
 			}
 			live.turnStarted = true
 		}
-		return true
+		return true, autoEnd, nil
 	}
 	if task && j.Get("type") == "system" {
 		id, _ := j.Get("task_id").(string)
@@ -890,46 +1112,50 @@ func (o *Orchestrator) onClaudeMeta(tabID string, live *claudeLiveSession, line 
 		before := len(live.bgTasks)
 		sub := j.Get("subtype")
 		if id != "" && sub == "task_started" && j.Get("is_backgrounded") == true {
-			live.addBg(id)
+			live.addBgLocked(id)
 		} else if id != "" && (sub == "task_notification" || (sub == "task_updated" && terminalTaskStatus[status])) {
-			live.delBg(id)
+			live.delBgLocked(id)
 		}
 		if len(live.bgTasks) != before {
-			o.changed()
+			eff := o.prepareChangedLocked(sbxStatus)
+			ch = &eff
 		}
 	}
-	return false
+	return false, autoEnd, ch
 }
 
-// startAutoTurn：没有进行中的用户轮次时 CLI 自己开始输出。
-func (o *Orchestrator) startAutoTurn(tabID string, live *claudeLiveSession) *claudeTurnWaiter {
-	tab := o.tab(tabID)
+// startAutoTurnLocked：没有进行中的用户轮次时 CLI 自己开始输出（须持 o.mu）。
+func (o *Orchestrator) startAutoTurnLocked(tabID string, live *claudeLiveSession, sbxStatus string) (*claudeTurnWaiter, *changedEffect) {
+	tab := o.tabLocked(tabID)
 	var sid any
 	if tab != nil {
 		sid = tab.Get("cliSessionId")
 	}
 	auto := &claudeTurnWaiter{resolve: func(*util.Obj) {}, reject: func(error) {}, events: []*util.Obj{}, breaks: []float64{}, sessionID: sid, startedAt: nowMs()}
 	live.auto = auto
+	var ch *changedEffect
 	if tab != nil && tab.Get("status") != "running" {
 		tab.Set("status", "running")
-		o.changed()
+		eff := o.prepareChangedLocked(sbxStatus)
+		ch = &eff
 	}
-	return auto
+	return auto, ch
 }
 
-// finishAutoTurn(tabId, live, error?, stopped=false)。
-func (o *Orchestrator) finishAutoTurn(tabID string, live *claudeLiveSession, errStr *string, stopped bool) {
+// finishAutoTurnLocked(tabId, live, error?, stopped=false)（须持 o.mu）。
+func (o *Orchestrator) finishAutoTurnLocked(tabID string, live *claudeLiveSession, errStr *string, stopped bool, sbxStatus string) *autoTurnEffect {
 	auto := live.auto
 	if auto == nil {
-		return
+		return nil
 	}
 	live.auto = nil
-	tab := o.tab(tabID)
+	tab := o.tabLocked(tabID)
 	if tab == nil {
-		return
+		return nil
 	}
 	if s, _ := auto.sessionID.(string); s != "" && tab.Get("backend") == "claude" {
-		o.bindCliSession(tab, s)
+		// noteFn 在外部或异步
+		o.bindCliSessionLocked(tab, s)
 	}
 	trace := clisdk.BuildTrace(auto.events)
 	usage := clisdk.MergeUsage(auto.events)
@@ -940,7 +1166,7 @@ func (o *Orchestrator) finishAutoTurn(tabID string, live *claudeLiveSession, err
 	now := nowMs()
 	msg := util.NewObj("id", clisdk.RandomUUID(), "role", "assistant", "content", content, "timestamp", now,
 		"durationMs", nowMs()-auto.startedAt, "origin", "background")
-	withModel(msg, o.turnModelResolver(tab)(auto.events, usage))
+	withModel(msg, o.turnModelResolverLocked(tab)(auto.events, usage))
 	noteResponseModel(msg, tabID, auto.startedAt)
 	if errStr != nil && *errStr != "" {
 		msg.Set("error", true)
@@ -957,24 +1183,26 @@ func (o *Orchestrator) finishAutoTurn(tabID string, live *claudeLiveSession, err
 	if len(auto.breaks) > 0 {
 		msg.Set("textBreaks", breaksAny(auto.breaks))
 	}
+	var postPayload *util.Obj
 	if tabID == MainTabID {
 		tab.Set("updatedAt", msg.Get("timestamp"))
-		o.post("harness.tabMessage", util.NewObj("tabId", tabID, "message", msg))
+		postPayload = util.NewObj("tabId", tabID, "message", msg.Clone())
 	} else {
-		o.appendMessage(tabID, msg)
+		postPayload = o.appendMessageLocked(tabID, msg)
 	}
 	if live.turn == nil && tab.Get("status") == "running" {
 		tab.Set("status", "idle")
 	}
 	if stopped {
-		o.changed()
-	} else {
-		var e *string
-		if errStr != nil && *errStr != "" {
-			e = errStr
-		}
-		o.finish(tab, e == nil, content, e)
+		eff := o.prepareChangedLocked(sbxStatus)
+		return &autoTurnEffect{tabID: tabID, postPayload: postPayload, finish: &finishEffect{changed: eff}}
 	}
+	var e *string
+	if errStr != nil && *errStr != "" {
+		e = errStr
+	}
+	fin := o.prepareFinishLocked(tab, true && e == nil, content, e, sbxStatus)
+	return &autoTurnEffect{tabID: tabID, postPayload: postPayload, finish: fin}
 }
 
 // interruptClaudeTurn：打断进行中的一轮。
@@ -984,19 +1212,26 @@ func (o *Orchestrator) interruptClaudeTurn(id string, live *claudeLiveSession, t
 		o.OnQuestionsCleared(id)
 	}
 	fallback := func() {
-		if o.live.claude[id] == live && live.turn == turn && !turn.settled {
+		o.mu.Lock()
+		need := o.live.claude[id] == live && live.turn == turn && !turn.settled
+		o.mu.Unlock()
+		if need {
 			o.teardownClaudeLive(id)
 		}
 	}
-	jsrt.SetTimeout(o.graceMs(o.d.ClaudeInterruptGraceMs, claudeInterruptGraceMs), fallback)
-	uuid := live.turnUUID
+	grace := time.AfterFunc(o.graceMs(o.d.ClaudeInterruptGraceMs, claudeInterruptGraceMs), fallback)
 	ctl := o.requestClaudeControl(live, util.NewObj("subtype", "interrupt"))
-	jsrt.Async(func() (struct{}, error) {
-		r, err := jsrt.Await(ctl)
+	go func() {
+		r, err := ctl.Wait()
+		grace.Stop()
 		if err != nil {
 			fallback()
-			return struct{}{}, nil
+			return
 		}
+		o.mu.Lock()
+		uuid := live.turnUUID
+		same := o.live.claude[id] == live
+		o.mu.Unlock()
 		queued, _ := r.Get("still_queued").([]any)
 		hit := false
 		if uuid != nil {
@@ -1008,56 +1243,79 @@ func (o *Orchestrator) interruptClaudeTurn(id string, live *claudeLiveSession, t
 		}
 		if hit {
 			fallback()
-		} else if o.live.claude[id] == live {
+		} else if same {
 			o.clearPermissionTimeouts(id)
 		}
-		return struct{}{}, nil
-	})
+	}()
 }
 
 // dropRecycledClaude：供应商已换且这一轮已经结束。
 func (o *Orchestrator) dropRecycledClaude(tabID string, live *claudeLiveSession) {
+	sbxStatus := o.SandboxStatus()
+	o.mu.Lock()
 	if !live.recycleAfterTurn || live.turn != nil {
+		o.mu.Unlock()
 		return
 	}
 	live.recycleAfterTurn = false
 	if o.live.claude[tabID] != live {
+		o.mu.Unlock()
 		return
 	}
-	o.teardownClaudeLive(tabID)
+	var act teardownActions
+	o.collectTeardownClaudeLiveLocked(tabID, &act, sbxStatus)
 	if len(o.live.claude) == 0 {
-		o.stopIdleSweep()
+		o.stopIdleSweepLocked()
 	}
+	o.mu.Unlock()
+	act.run(o)
 }
 
-// teardownClaudeLive：同时拆 ACP / Codex（不 reject 当前 turn 以外的东西）。
-func (o *Orchestrator) teardownClaudeLive(tabID string) {
-	o.thawIfFrozen(tabID)
-	o.teardownAcpLive(tabID)
-	o.teardownCodexLive(tabID)
+// collectTeardownClaudeLiveLocked：同时拆 ACP / Codex（须持 o.mu）。
+func (o *Orchestrator) collectTeardownClaudeLiveLocked(tabID string, act *teardownActions, sbxStatus string) {
+	if f := o.collectThawLocked(tabID); f != nil {
+		act.thaws = append(act.thaws, f)
+	}
+	o.collectTeardownAcpLiveLocked(tabID, act)
+	o.collectTeardownCodexLiveLocked(tabID, act)
 	delete(o.dormant, tabID)
 	live := o.live.claude[tabID]
 	if live == nil {
 		return
 	}
 	if live.auto != nil {
-		o.finishAutoTurn(tabID, live, nil, true)
+		if ae := o.finishAutoTurnLocked(tabID, live, nil, true, sbxStatus); ae != nil {
+			act.autoEnds = append(act.autoEnds, *ae)
+		}
 	}
 	if len(live.bgTasks) > 0 {
 		live.bgTasks = map[string]bool{}
 		live.bgOrder = nil
-		o.changed()
+		act.mergeChanged(o.prepareChangedLocked(sbxStatus))
 	}
-	o.clearBackgroundAgents(tabID)
+	if o.clearBackgroundAgentsLocked(tabID) {
+		act.mergeChanged(o.prepareChangedLocked(sbxStatus))
+	}
 	o.live.delClaude(tabID)
 	o.children.Delete(tabID)
-	o.clearPermissionTimeouts(tabID)
+	o.collectClearPermissionTimeoutsLocked(tabID, act)
 	turn := live.turn
 	live.turn = nil
 	live.child.removeAllListeners()
-	live.driver.Close()
+	if live.driver != nil {
+		act.claudeDrvs = append(act.claudeDrvs, live.driver)
+	}
 	if turn != nil && !turn.settled {
 		turn.settled = true
-		turn.reject(errors.New(i18n.T("electron.common.aborted")))
+		act.claudeRejectTurns = append(act.claudeRejectTurns, turn)
 	}
+}
+
+func (o *Orchestrator) teardownClaudeLive(tabID string) {
+	sbxStatus := o.SandboxStatus()
+	o.mu.Lock()
+	var act teardownActions
+	o.collectTeardownClaudeLiveLocked(tabID, &act, sbxStatus)
+	o.mu.Unlock()
+	act.run(o)
 }

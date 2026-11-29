@@ -12,7 +12,6 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/desktop"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/island"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/shell"
 )
 
@@ -36,10 +35,8 @@ func trackIslandActiveTab(o *harness.Orchestrator) {
 			islandActiveTab.Store(id)
 		}
 	}
-	jsrt.Run(func() {
-		set(o.ListTabs())
-		o.Events().On("tabs", set)
-	})
+	set(o.ListTabs())
+	o.Events().On("tabs", set)
 }
 
 // chatOnScreen：对话窗口可见、没最小化

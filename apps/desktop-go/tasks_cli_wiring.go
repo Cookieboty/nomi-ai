@@ -3,7 +3,6 @@ package main
 // 持续任务的 agent 执行（docs/features/scheduling-calendar.md）：tasks.CliHarness ← HarnessOrchestrator，
 // 注册 cli 执行者（createCliExecutor）。编排器在任务服务启动之后才装好（wireHarness），这里按调用时的
 // harnessOrch 取；还没装好时 Bins 为空 → 准备阶段报「配置变了」。
-// 执行者在自己的 goroutine 上跑，进编排器都拿 GIL；编排器的事件回调本身持锁，转到新 goroutine 再交给执行者（锁不可重入）。
 
 import (
 	"errors"
@@ -12,6 +11,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/cli/delegate"
@@ -19,7 +19,6 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/desktop"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/tasks"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 // b8Tasks：持续任务服务（main 里装好后赋值；复用会话时判断上一个任务是否结束）
@@ -35,7 +34,7 @@ func (h taskCliHarness) Bins() map[string]bool {
 	if o == nil {
 		return out
 	}
-	bins, _ := jsrt.Call(o.State).Get("bins").(*util.Obj)
+	bins, _ := o.State().Get("bins").(*util.Obj)
 	if bins == nil {
 		return out
 	}
@@ -80,7 +79,7 @@ func (h taskCliHarness) CreateTab(c tasks.CliCreateTab) (string, error) {
 	if c.ReasoningEffort != "" {
 		opts.Set("reasoningEffort", c.ReasoningEffort)
 	}
-	tab, err := gilErr(func() *util.Obj { return o.CreateTab(opts) })
+	tab, err := catchErr(func() *util.Obj { return o.CreateTab(opts) })
 	if err != nil {
 		return "", err
 	}
@@ -92,7 +91,7 @@ func (h taskCliHarness) tab(id string) *util.Obj {
 	if o == nil {
 		return nil
 	}
-	tabs, _ := jsrt.Call(o.ListTabs).Get("tabs").([]any)
+	tabs, _ := o.ListTabs().Get("tabs").([]any)
 	for _, t := range tabs {
 		if x, ok := t.(*util.Obj); ok && util.Str(x.Get("id")) == id {
 			return x
@@ -124,11 +123,11 @@ func (h taskCliHarness) SendTab(id, prompt string) (tasks.CliSendResult, error) 
 	if o == nil {
 		return tasks.CliSendResult{}, errors.New("harness not ready")
 	}
-	p, err := gilErr(func() *jsrt.Promise[*util.Obj] { return o.SendTaskTab(id, prompt) })
+	f, err := catchErr(func() *util.Future[*util.Obj] { return o.SendTaskTab(id, prompt) })
 	if err != nil {
 		return tasks.CliSendResult{}, err
 	}
-	r, err := jsrt.Block(p)
+	r, err := f.Wait()
 	if err != nil {
 		return tasks.CliSendResult{}, err
 	}
@@ -144,7 +143,7 @@ func (h taskCliHarness) SendTab(id, prompt string) (tasks.CliSendResult, error) 
 
 func (h taskCliHarness) CancelTab(id string) {
 	if o := h.orch(); o != nil {
-		jsrt.Run(func() { o.CancelTab(id) })
+		o.CancelTab(id)
 	}
 }
 
@@ -153,11 +152,11 @@ func (h taskCliHarness) SteerTab(id, text string) bool {
 	if o == nil {
 		return false
 	}
-	p, err := gilErr(func() *jsrt.Promise[bool] { return o.SteerTab(id, text) })
+	f, err := catchErr(func() *util.Future[bool] { return o.SteerTab(id, text) })
 	if err != nil {
 		return false
 	}
-	ok, err := jsrt.Block(p)
+	ok, err := f.Wait()
 	return err == nil && ok
 }
 
@@ -166,7 +165,7 @@ func (h taskCliHarness) ReplyPermission(tabID, requestID string, allow bool) boo
 	if o == nil {
 		return false
 	}
-	return jsrt.Call(func() bool { return o.ReplyTaskPermission(tabID, requestID, allow) })
+	return o.ReplyTaskPermission(tabID, requestID, allow)
 }
 
 func (h taskCliHarness) SyncTabConfig(id, source, accountID, model, effort string) error {
@@ -174,7 +173,7 @@ func (h taskCliHarness) SyncTabConfig(id, source, accountID, model, effort strin
 	if o == nil {
 		return errors.New("harness not ready")
 	}
-	found, err := gilErr(func() bool {
+	found, err := catchErr(func() bool {
 		findTab := func() *util.Obj {
 			tabs, _ := o.ListTabs().Get("tabs").([]any)
 			for _, t := range tabs {
@@ -248,49 +247,53 @@ func (h taskCliHarness) OnEvent(fn func(tasks.CliTabEvent)) func() {
 	if o == nil {
 		return func() {}
 	}
-	// Keep event order without holding the GIL while invoking task code. Draining
+	// Keep event order across concurrent emitters without holding orchestrator locks. Draining
 	// before returning from off ensures permission-resolved precedes Completed.
+	var mu sync.Mutex
 	tail := make(chan struct{})
 	close(tail)
-	off := jsrt.Call(func() func() {
-		enqueue := func(e tasks.CliTabEvent) {
-			prev, next := tail, make(chan struct{})
-			tail = next
-			go func() { <-prev; defer close(next); fn(e) }()
+	enqueue := func(e tasks.CliTabEvent) {
+		mu.Lock()
+		prev, next := tail, make(chan struct{})
+		tail = next
+		mu.Unlock()
+		go func() { <-prev; defer close(next); fn(e) }()
+	}
+	offEvent := o.Events().OnOff("event", func(v any) {
+		x, _ := v.(*util.Obj)
+		if x == nil {
+			return
 		}
-		offEvent := o.Events().OnOff("event", func(v any) {
-			x, _ := v.(*util.Obj)
-			if x == nil {
-				return
+		ev, _ := x.Get("event").(*util.Obj)
+		if ev == nil {
+			return
+		}
+		enqueue(tasks.CliTabEvent{TabID: util.Str(x.Get("tabId")), Type: util.Str(ev.Get("type")),
+			ID: util.Str(ev.Get("id")), Summary: util.Str(ev.Get("summary")), Kind: util.Str(ev.Get("kind")), Reason: util.Str(ev.Get("reason"))})
+	})
+	offUsage := o.Events().OnOff("task-usage", func(v any) {
+		x, _ := v.(*util.Obj)
+		if x == nil {
+			return
+		}
+		delta := tasks.UsageDelta{}
+		known := false
+		delta.CostKnown = &known
+		if u, _ := x.Get("usage").(*util.Obj); u != nil {
+			delta.InputTokens, delta.OutputTokens = num(u.Get("inputTokens")), num(u.Get("outputTokens"))
+			if cost, ok := u.Get("costUsd").(float64); ok {
+				delta.CostUsd = &cost
+				known = true
 			}
-			ev, _ := x.Get("event").(*util.Obj)
-			if ev == nil {
-				return
-			}
-			enqueue(tasks.CliTabEvent{TabID: util.Str(x.Get("tabId")), Type: util.Str(ev.Get("type")),
-				ID: util.Str(ev.Get("id")), Summary: util.Str(ev.Get("summary")), Kind: util.Str(ev.Get("kind")), Reason: util.Str(ev.Get("reason"))})
-		})
-		offUsage := o.Events().OnOff("task-usage", func(v any) {
-			x, _ := v.(*util.Obj)
-			if x == nil {
-				return
-			}
-			delta := tasks.UsageDelta{}
-			known := false
-			delta.CostKnown = &known
-			if u, _ := x.Get("usage").(*util.Obj); u != nil {
-				delta.InputTokens, delta.OutputTokens = num(u.Get("inputTokens")), num(u.Get("outputTokens"))
-				if cost, ok := u.Get("costUsd").(float64); ok {
-					delta.CostUsd = &cost
-					known = true
-				}
-			}
-			enqueue(tasks.CliTabEvent{TabID: util.Str(x.Get("tabId")), Usage: &delta})
-		})
-		return func() { offEvent(); offUsage() }
+		}
+		enqueue(tasks.CliTabEvent{TabID: util.Str(x.Get("tabId")), Usage: &delta})
 	})
 	return func() {
-		done := jsrt.Call(func() chan struct{} { off(); return tail })
+		offEvent()
+		offUsage()
+		mu.Lock()
+		done := tail
+		mu.Unlock()
 		<-done
 	}
 }
@@ -359,7 +362,7 @@ func taskCliDeps(d *desktop.Service) tasks.CliDeps {
 				return ""
 			}
 			closeStaleDelegatedTabs(o)
-			tabs, _ := jsrt.Call(o.ListTabs).Get("tabs").([]any)
+			tabs, _ := o.ListTabs().Get("tabs").([]any)
 			id := delegate.FindReusableTab(tabs, key, float64(time.Now().UnixMilli()), func(prev string) bool {
 				return taskNotReusable(prev)
 			})
@@ -378,7 +381,7 @@ func taskCliDeps(d *desktop.Service) tasks.CliDeps {
 			if g := tasks.SandboxGrants(t); len(g) > 0 {
 				del.Set("sandboxGrants", anyStrings(g))
 			}
-			if ok, err := gilErr(func() bool { return o.RebindDelegation(id, del) }); err != nil || !ok {
+			if ok, err := catchErr(func() bool { return o.RebindDelegation(id, del) }); err != nil || !ok {
 				return ""
 			}
 			return id
@@ -394,7 +397,7 @@ func taskCliDeps(d *desktop.Service) tasks.CliDeps {
 		},
 		RecoverTab: func(tabID string, dropSession bool) {
 			if o := harnessOrch; o != nil {
-				_, _ = gilErr(func() bool { return o.RecoverDelegatedTab(tabID, dropSession) })
+				_, _ = catchErr(func() bool { return o.RecoverDelegatedTab(tabID, dropSession) })
 			}
 		},
 		GitChanged: delegate.GitChanged,

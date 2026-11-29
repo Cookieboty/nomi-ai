@@ -12,7 +12,6 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/deps"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/desktop"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/island"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
@@ -122,7 +121,7 @@ func wireAgents(router *contract.Router, userData string, d *desktop.Service) fu
 		s.AttachHarness(agents.Harness{
 			Tabs: func() []*util.Obj {
 				out := []*util.Obj{}
-				res := jsrt.Call(o.ListTabs)
+				res := o.ListTabs()
 				if res == nil {
 					return out
 				}
@@ -135,39 +134,33 @@ func wireAgents(router *contract.Router, userData string, d *desktop.Service) fu
 				return out
 			},
 			OnTabs: func(fn func()) {
-				jsrt.Run(func() {
-					ev.On("tabs", func(any) { q.post(fn) })
-				})
+				ev.On("tabs", func(any) { q.post(fn) })
 			},
 			OnFinished: func(fn func(agents.EndpointFinished)) {
-				jsrt.Run(func() {
-					ev.On("tab-finished", func(v any) {
-						e, ok := v.(harness.TabFinished)
-						if !ok {
-							return
-						}
-						f := agents.EndpointFinished{TabID: e.TabID, Title: e.Title, Backend: e.Backend, Ok: e.Ok, Text: e.Text, Background: e.Background}
-						if e.Error != nil {
-							f.Error = *e.Error
-						}
-						q.post(func() { fn(f) })
-					})
+				ev.On("tab-finished", func(v any) {
+					e, ok := v.(harness.TabFinished)
+					if !ok {
+						return
+					}
+					f := agents.EndpointFinished{TabID: e.TabID, Title: e.Title, Backend: e.Backend, Ok: e.Ok, Text: e.Text, Background: e.Background}
+					if e.Error != nil {
+						f.Error = *e.Error
+					}
+					q.post(func() { fn(f) })
 				})
 			},
 			OnPermission: func(fn func(agents.EndpointPermissionNeeded)) {
-				jsrt.Run(func() {
-					ev.On("permission-needed", func(v any) {
-						e := util.AsObj(v)
-						str := func(k string) string { x, _ := e.Get(k).(string); return x }
-						evPerm := agents.EndpointPermissionNeeded{
-							TabID:      str("tabId"),
-							Title:      str("title"),
-							Backend:    str("backend"),
-							Summary:    str("summary"),
-							Background: e.Get("background") == true,
-						}
-						q.post(func() { fn(evPerm) })
-					})
+				ev.On("permission-needed", func(v any) {
+					e := util.AsObj(v)
+					str := func(k string) string { x, _ := e.Get(k).(string); return x }
+					evPerm := agents.EndpointPermissionNeeded{
+						TabID:      str("tabId"),
+						Title:      str("title"),
+						Backend:    str("backend"),
+						Summary:    str("summary"),
+						Background: e.Get("background") == true,
+					}
+					q.post(func() { fn(evPerm) })
 				})
 			},
 		})

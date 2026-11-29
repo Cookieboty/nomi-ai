@@ -14,7 +14,6 @@ import (
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/usage"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/nodeproc"
 )
 
@@ -639,26 +638,31 @@ func ResolveCliBinCached(kind string) string {
 	return cacheBin(kind, ResolveCliBin(kind))
 }
 
-var inflight = map[string]*jsrt.Promise[string]{}
+var inflight = map[string]*util.Future[string]{}
 
-// RefreshCliBin = refreshCliBin（同一后端并发合并）。须在 jsrt 线程内调用。
-func RefreshCliBin(kind string) *jsrt.Promise[string] {
+// RefreshCliBin = refreshCliBin（同一后端并发合并）。
+func RefreshCliBin(kind string) string {
 	detMu.Lock()
-	if p := inflight[kind]; p != nil {
+	if f := inflight[kind]; f != nil {
 		detMu.Unlock()
-		return p
+		v, _ := f.Wait()
+		return v
 	}
-	p := jsrt.NewPromise[string]()
-	inflight[kind] = p
+	f := util.NewFuture[string]()
+	inflight[kind] = f
 	detMu.Unlock()
-	jsrt.Go(func() {
-		v := ResolveCliBinAsync(kind)
+
+	var v string
+	defer func() {
 		detMu.Lock()
-		delete(inflight, kind)
+		if inflight[kind] == f {
+			delete(inflight, kind)
+		}
 		detMu.Unlock()
-		p.Resolve(v)
-	})
-	return p
+		f.Resolve(v)
+	}()
+	v = ResolveCliBinAsync(kind)
+	return v
 }
 
 // ResetCliBinCache = resetCliBinCache。
@@ -668,7 +672,7 @@ func ResetCliBinCache() {
 	binCache = map[string]binHit{}
 	rememberedDirs = nil
 	preferredBins = map[string]string{}
-	inflight = map[string]*jsrt.Promise[string]{}
+	inflight = map[string]*util.Future[string]{}
 	nodeBinCache = nil
 }
 
@@ -797,7 +801,7 @@ func GuessInstallMethod(bin string) string {
 
 var semverOnlyRe = regexp.MustCompile(`(\d+\.\d+\.\d+)`)
 
-// FetchNpmLatest = fetchNpmLatest（"" = null）。阻塞执行；调用方在 jsrt.Async 中使用。
+// FetchNpmLatest = fetchNpmLatest（"" = null）。阻塞执行。
 func FetchNpmLatest(pkg string, timeoutMs int) string {
 	if timeoutMs == 0 {
 		timeoutMs = 12_000
@@ -881,14 +885,7 @@ func DshRuntimeProblem(nodeVersion *string) *DshProblem {
 	return &DshProblem{NodeVersion: nodeVersion, Required: DshMinNodeMajor}
 }
 
-// ---- 异步版本：在 jsrt 线程内调用；阻塞部分释放 GIL（不卡主线程）。
-
-func offThread[T any](fn func() T) T {
-	p := jsrt.NewPromise[T]()
-	go func() { p.Resolve(fn()) }()
-	v, _ := jsrt.Await(p)
-	return v
-}
+// ---- 阻塞/同步等待版本（纯 Go 原生并发安全，无全局锁）。
 
 // ResolveNpmBinAsync = resolveNpmBinAsync。
 func ResolveNpmBinAsync() string {
@@ -913,10 +910,10 @@ func ResolveCliBinAsync(kind string) string {
 }
 
 // ReadVersionAsync = readVersionAsync。
-func ReadVersionAsync(bin string) string { return offThread(func() string { return ReadVersion(bin) }) }
+func ReadVersionAsync(bin string) string { return ReadVersion(bin) }
 
 // ReadPathNodeVersionAsync = readPathNodeVersionAsync。
-func ReadPathNodeVersionAsync() string { return offThread(ReadPathNodeVersion) }
+func ReadPathNodeVersionAsync() string { return ReadPathNodeVersion() }
 
 // DshRuntimeProblemAsync = dshRuntimeProblemAsync。
 func DshRuntimeProblemAsync() *DshProblem {

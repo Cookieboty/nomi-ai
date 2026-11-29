@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sync"
 	"testing"
 	"time"
 
@@ -12,7 +13,6 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk/drivers"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/cli"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 func TestAcpPluginCapabilityWiring(t *testing.T) {
@@ -95,14 +95,17 @@ func TestStandardAcpCliGracefulCloseSession(t *testing.T) {
 		Ports:            nopPorts{},
 		IdleReclaimMs:    &idle,
 	})
-	defer jsrt.Run(o.Dispose)
+	defer o.Dispose()
 
+	var methodsMu sync.Mutex
 	var methods []string
 	pipe := &fakeAcpPipe{}
 	pipe.onLine = func(msg *util.Obj) {
 		id := msg.Get("id")
 		m := jsStr(msg.Get("method"))
+		methodsMu.Lock()
 		methods = append(methods, m)
+		methodsMu.Unlock()
 		switch m {
 		case "initialize":
 			pipe.send(util.NewObj("jsonrpc", "2.0", "id", id, "result", util.NewObj(
@@ -116,41 +119,44 @@ func TestStandardAcpCliGracefulCloseSession(t *testing.T) {
 		}
 	}
 
-	jsrt.Run(func() {
-		drv := drivers.NewAcpDriver(drivers.AcpDriverOptions{Child: pipe, NewID: func() string { return "1" }})
-		if _, err := jsrt.Await(drv.Start(clisdk.StartOptions{Cwd: work})); err != nil {
-			t.Fatalf("drv.Start: %v", err)
-		}
-		tab := o.CreateTab(util.NewObj("backend", "kimi", "activate", false))
-		tid := str(tab, "id")
-		sid := "kimi-s1"
-		o.live.setAcp(tid, &acpLiveSession{backend: "kimi", driver: drv, sessionID: &sid})
-		o.teardownAcpLive(tid)
-	})
+	drv := drivers.NewAcpDriver(drivers.AcpDriverOptions{Child: pipe, NewID: func() string { return "1" }})
+	if _, err := drv.Start(clisdk.StartOptions{Cwd: work}).Wait(); err != nil {
+		t.Fatalf("drv.Start: %v", err)
+	}
+	tab := o.CreateTab(util.NewObj("backend", "kimi", "activate", false))
+	tid := str(tab, "id")
+	sid := "kimi-s1"
+	o.live.setAcp(tid, &acpLiveSession{backend: "kimi", driver: drv, sessionID: &sid})
+	o.teardownAcpLive(tid)
 
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
 		found := false
+		methodsMu.Lock()
 		for _, m := range methods {
 			if m == "session/close" {
 				found = true
 				break
 			}
 		}
+		methodsMu.Unlock()
 		if found {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	foundClose := false
+	methodsMu.Lock()
 	for _, m := range methods {
 		if m == "session/close" {
 			foundClose = true
 			break
 		}
 	}
+	gotMethods := append([]string{}, methods...)
+	methodsMu.Unlock()
 	if !foundClose {
-		t.Fatalf("expected standard ACP CLI (kimi) to send session/close when supported, got methods=%v", methods)
+		t.Fatalf("expected standard ACP CLI (kimi) to send session/close when supported, got methods=%v", gotMethods)
 	}
 }
 
@@ -185,21 +191,25 @@ func TestGrokAcpCapabilityDriverWiring(t *testing.T) {
 		opts := drivers.AcpDriverOptions{Child: pipe, NewID: func() string { return "1" }}
 		cli.ApplyAcpCapability(&opts, backend)
 		drv := drivers.NewAcpDriver(opts)
+		var outMu sync.Mutex
 		var out []string
-		jsrt.Run(func() {
-			if _, err := jsrt.Await(drv.Start(clisdk.StartOptions{Cwd: "/w"})); err != nil {
-				t.Fatalf("drv.Start(%s): %v", backend, err)
-			}
-			drv.On(func(se clisdk.SessionEvent) {
-				if se != nil && se.Get("kind") == "harness" {
-					out = append(out, util.Stringify(se.Get("event")))
-				}
-			})
-			if _, err := jsrt.Await(drv.Send(clisdk.TurnInput{Text: "hi"})); err != nil {
-				t.Fatalf("drv.Send(%s): %v", backend, err)
+		if _, err := drv.Start(clisdk.StartOptions{Cwd: "/w"}).Wait(); err != nil {
+			t.Fatalf("drv.Start(%s): %v", backend, err)
+		}
+		drv.On(func(se clisdk.SessionEvent) {
+			if se != nil && se.Get("kind") == "harness" {
+				outMu.Lock()
+				out = append(out, util.Stringify(se.Get("event")))
+				outMu.Unlock()
 			}
 		})
-		return out
+		if _, err := drv.Send(clisdk.TurnInput{Text: "hi"}).Wait(); err != nil {
+			t.Fatalf("drv.Send(%s): %v", backend, err)
+		}
+		outMu.Lock()
+		res := append([]string{}, out...)
+		outMu.Unlock()
+		return res
 	}
 
 	grokEvents := runCase("grok")

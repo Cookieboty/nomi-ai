@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -17,6 +18,7 @@ import (
 )
 
 type worker struct {
+	mu                            sync.Mutex
 	last                          *turn
 	notify                        func(cr.Event) error
 	onTitle                       func(string)
@@ -26,6 +28,7 @@ type worker struct {
 	permissionMode                string
 	expectedNativeMode            string
 	closed                        chan struct{}
+	closeOnce                     sync.Once
 	active                        *turn
 	confirmed, completed, stopped bool
 }
@@ -134,32 +137,68 @@ func (r *Runtime) spawn(sid string, resume bool) *worker {
 		env = append(env, k+"="+v)
 	}
 	w := &worker{sid: sid, permissionMode: permMode, expectedNativeMode: nativeMode, closed: make(chan struct{}), onTitle: r.emitTitle}
-	w.child = nodeproc.Spawn(cfg.Executable, args, nodeproc.Options{Cwd: cfg.Cwd, Env: env, Detached: true})
-	w.child.OnStderr(func(chunk string) {
-		w.stderr = appendCappedStderr(w.stderr, chunk, 8192)
-	})
-	w.child.OnClose(func(*int, string) { close(w.closed) })
 	parse := claude.NewParser()
-	bounded := &boundedChild{ChildLike: clisdk.ProcChild{Child: w.child}, raw: w.child, fail: w.fail}
-	w.driver = drivers.NewStreamJsonDriver(drivers.StreamJsonDriverOptions{Child: bounded, ParseLine: parse, OnLine: w.line, NewID: func() string { w.lastID = uuid.NewString(); return w.lastID }, Kill: func(clisdk.ChildLike) { killGroup(w.child.Pid) }})
-	w.driver.On(func(ev clisdk.SessionEvent) {
-		if ev.Get("kind") == "harness" {
-			w.parsed(util.AsObj(ev.Get("event")))
-		}
+	nodeproc.Spawn(cfg.Executable, args, nodeproc.Options{
+		Cwd:      cfg.Cwd,
+		Env:      env,
+		Detached: true,
+		Setup: func(c *nodeproc.Child) {
+			w.mu.Lock()
+			w.child = c
+			w.mu.Unlock()
+			c.OnStderr(func(chunk string) {
+				w.mu.Lock()
+				w.stderr = appendCappedStderr(w.stderr, chunk, 8192)
+				w.mu.Unlock()
+			})
+			c.OnClose(func(*int, string) {
+				w.closeOnce.Do(func() { close(w.closed) })
+			})
+			bounded := &boundedChild{ChildLike: clisdk.ProcChild{Child: c}, raw: c, fail: w.fail}
+			drv := drivers.NewStreamJsonDriver(drivers.StreamJsonDriverOptions{
+				Child:     bounded,
+				ParseLine: parse,
+				OnLine:    w.line,
+				NewID: func() string {
+					id := uuid.NewString()
+					w.mu.Lock()
+					w.lastID = id
+					if w.active != nil && w.active.uuid == "" {
+						w.active.uuid = id
+					}
+					w.mu.Unlock()
+					return id
+				},
+				Kill: func(clisdk.ChildLike) { killGroup(c.Pid) },
+			})
+			drv.On(func(ev clisdk.SessionEvent) {
+				if ev != nil && ev.Get("kind") == "harness" {
+					w.parsed(util.AsObj(ev.Get("event")))
+				}
+			})
+			w.mu.Lock()
+			w.driver = drv
+			w.mu.Unlock()
+		},
 	})
 	return w
 }
 func (w *worker) kill() {
+	w.mu.Lock()
+	child := w.child
+	drv := w.driver
+	w.mu.Unlock()
 	// Never signal a known-exited/reaped PID: its process-group number may
 	// have been reused. Remaining descendants are conservatively unconfirmed.
-	if w.child.ExitCode() == nil && (w.driver == nil || !w.driver.Closed()) {
-		killGroup(w.child.Pid)
+	if child != nil && child.ExitCode() == nil && (drv == nil || !drv.Closed()) {
+		killGroup(child.Pid)
 	}
-	if w.driver != nil {
-		w.driver.Close()
+	if drv != nil {
+		drv.Close()
 	}
 }
 func (w *worker) fail(detail string) {
+	w.mu.Lock()
 	if w.failure == "" {
 		w.failure = detail
 		if w.completed && w.active == nil && w.last != nil && w.notify != nil {
@@ -176,24 +215,29 @@ func (w *worker) fail(detail string) {
 		}
 	}
 	w.completed = false
+	w.mu.Unlock()
 	w.kill()
 }
-func (w *worker) queue(e cr.Event) {
+func (w *worker) queueLocked(e cr.Event) string {
+	if w.active == nil {
+		return ""
+	}
 	select {
 	case w.active.events <- e:
+		return ""
 	default:
-		w.fail("native event queue exceeds limit")
+		return "native event queue exceeds limit"
 	}
 }
-func (w *worker) ack() {
+func (w *worker) ackLocked() string {
 	t := w.active
 	if t == nil || t.acked || !w.confirmed || !t.echoed {
-		return
+		return ""
 	}
 	t.acked = true
 	e := event(t, cr.EventDelivered)
 	e.Delivery = cr.Delivery{PlanID: t.request.Plan.ID, NativeSessionID: w.sid, Kind: cr.DeliveredFull}
-	w.queue(e)
+	return w.queueLocked(e)
 }
 func appendCappedStderr(cur, chunk string, limit int) string {
 	const suffix = "\n[truncated]"
@@ -309,12 +353,22 @@ func isAllowedClaudeNativeMode(requested, reported string) bool {
 	return ok1 && ok2 && repRank <= reqRank
 }
 
-func (w *worker) line(line string, _ bool) bool {
+func (w *worker) line(line string, final bool) bool {
+	w.mu.Lock()
+	stopRead, failDetail := w.lineLocked(line, final)
+	w.mu.Unlock()
+	if failDetail != "" {
+		w.fail(failDetail)
+	}
+	return stopRead
+}
+
+func (w *worker) lineLocked(line string, _ bool) (bool, string) {
 	if w.failure != "" {
-		return true
+		return true, ""
 	} // Ignore the rest of an already-buffered stdout chunk after failure.
 	if strings.TrimSpace(line) == "" {
-		return true
+		return true, ""
 	}
 	var j struct {
 		Type, Subtype, UUID string
@@ -330,36 +384,31 @@ func (w *worker) line(line string, _ bool) bool {
 		Error               json.RawMessage   `json:"error"`
 	}
 	if len(line) > 2<<20 || !utf8.ValidString(line) || json.Unmarshal([]byte(line), &j) != nil || j.Type == "" {
-		w.fail("malformed native event")
-		return true
+		return true, "malformed native event"
 	}
 	if j.PermissionMode != "" && !isAllowedClaudeNativeMode(w.expectedNativeMode, j.PermissionMode) {
-		w.fail("native effective permission mode differs from requested " + w.expectedNativeMode + ": " + j.PermissionMode)
-		return true
+		return true, "native effective permission mode differs from requested " + w.expectedNativeMode + ": " + j.PermissionMode
 	}
 	if j.SessionID != "" && j.SessionID != w.sid {
-		w.fail("native session identity changed")
-		return true
+		return true, "native session identity changed"
 	}
 	if j.Parent != nil && j.Parent != "" {
-		w.fail("subagent events unsupported")
-		return true
+		return true, "subagent events unsupported"
 	}
 	if j.Type == "system" && j.Subtype == "init" {
 		if j.SessionID != w.sid {
-			w.fail("native init omitted identity")
-			return true
+			return true, "native init omitted identity"
 		}
 		w.confirmed = true
-		w.ack()
+		if fd := w.ackLocked(); fd != "" {
+			return true, fd
+		}
 	}
 	if j.Type == "system" && (strings.HasPrefix(j.Subtype, "task_") || strings.HasPrefix(j.Subtype, "hook_")) {
-		w.fail("background work/hooks unsupported: " + j.Subtype)
-		return true
+		return true, "background work/hooks unsupported: " + j.Subtype
 	}
 	if j.Type != "control_request" && (j.RequestID != "" || hasNonNullJSON(j.Request)) {
-		w.fail("unsupported native request event: " + j.Type)
-		return true
+		return true, "unsupported native request event: " + j.Type
 	}
 	isActive := isActiveClaudeWorkEvent(j.Type)
 	t := w.active
@@ -370,24 +419,21 @@ func (w *worker) line(line string, _ bool) bool {
 	}
 	if t == nil {
 		if w.completed && isActive {
-			w.fail("unsolicited native work after completion: " + j.Type)
-			return true
+			return true, "unsolicited native work after completion: " + j.Type
 		}
 		if j.Type != "system" && isActive {
-			w.fail("unsolicited native event before turn: " + j.Type)
-			return true
+			return true, "unsolicited native event before turn: " + j.Type
 		}
-		return false
+		return false, ""
 	}
 	if j.Type == "rate_limit_event" {
-		return false
+		return false, ""
 	}
 	if t.terminal {
 		if isActive {
-			w.fail("native event after terminal result: " + j.Type)
-			return true
+			return true, "native event after terminal result: " + j.Type
 		}
-		return false
+		return false, ""
 	}
 	switch j.Type {
 	case "user":
@@ -398,7 +444,9 @@ func (w *worker) line(line string, _ bool) bool {
 		if j.UUID == t.uuid && len(j.Message) > 0 && json.Unmarshal(j.Message, &msg) == nil &&
 			json.Unmarshal(msg.Content, &content) == nil && content == t.request.Plan.Payload {
 			t.echoed = true
-			w.ack()
+			if fd := w.ackLocked(); fd != "" {
+				return true, fd
+			}
 		}
 	case "result":
 		t.terminal = true
@@ -414,14 +462,11 @@ func (w *worker) line(line string, _ bool) bool {
 			} else if j.Subtype != "" && j.Subtype != "success" && !strings.Contains(detail, j.Subtype) {
 				detail = j.Subtype + ": " + detail
 			}
-			w.fail(detail)
-			return true
+			return true, detail
 		case j.SessionID != w.sid:
-			w.fail("native result session identity mismatch")
-			return true
+			return true, "native result session identity mismatch"
 		case len(t.approvals) != 0 || len(t.tools) != 0:
-			w.fail("native terminal result arrived with pending approvals or tools")
-			return true
+			return true, "native terminal result arrived with pending approvals or tools"
 		}
 		w.confirmed = true
 		t.success = true
@@ -434,18 +479,15 @@ func (w *worker) line(line string, _ bool) bool {
 		if len(j.Request) == 0 || json.Unmarshal(j.Request, &req) != nil ||
 			req.Subtype != "can_use_tool" || req.Tool == "" || j.RequestID == "" ||
 			(w.permissionMode == "deny" && !readTool(req.Tool)) {
-			w.fail("unsupported native approval/tool")
-			return true
+			return true, "unsupported native approval/tool"
 		}
 		if _, exists := t.approvals[j.RequestID]; exists {
-			w.fail("duplicate native approval")
-			return true
+			return true, "duplicate native approval"
 		}
 		v, err := util.Parse(req.Input)
 		input, ok := v.(*util.Obj)
 		if err != nil || !ok {
-			w.fail("invalid native approval input")
-			return true
+			return true, "invalid native approval input"
 		}
 		t.approvals[j.RequestID] = input
 		if t.approvalTools != nil {
@@ -454,31 +496,45 @@ func (w *worker) line(line string, _ bool) bool {
 	case "assistant", "stream_event", "system", "error":
 	default:
 		if j.IsError || hasNonNullJSON(j.Error) || hasNonEmptyJSONList(j.Errors) {
-			w.fail(extractClaudeResultError(nil, j.Errors, j.Error, "native error event: "+j.Type))
-			return true
+			return true, extractClaudeResultError(nil, j.Errors, j.Error, "native error event: "+j.Type)
 		}
-		return false
+		return false, ""
 	}
-	return false
+	return false, ""
 }
 func readTool(name string) bool {
 	return name == "Read" || name == "Glob" || name == "Grep" ||
 		name == "mcp__nomi-context__memory_search" || name == "mcp__nomi-context__kb_search"
 }
 func (w *worker) parsed(ev *util.Obj) {
-	if ev == nil || w.failure != "" {
+	if ev == nil {
 		return
+	}
+	w.mu.Lock()
+	title, onTitle, failDetail := w.parsedLocked(ev)
+	w.mu.Unlock()
+	if title != "" && onTitle != nil {
+		onTitle(title)
+	}
+	if failDetail != "" {
+		w.fail(failDetail)
+	}
+}
+
+func (w *worker) parsedLocked(ev *util.Obj) (title string, onTitle func(string), failDetail string) {
+	if ev == nil || w.failure != "" {
+		return "", nil, ""
 	}
 	typ := util.Str(ev.Get("type"))
 	if typ == "session-info" {
-		if title := strings.TrimSpace(util.Str(ev.Get("title"))); title != "" && w.onTitle != nil {
-			w.onTitle(title)
+		if t := strings.TrimSpace(util.Str(ev.Get("title"))); t != "" && w.onTitle != nil {
+			return t, w.onTitle, ""
 		}
-		return
+		return "", nil, ""
 	}
 	t := w.active
 	if t == nil {
-		return
+		return "", nil, ""
 	}
 	switch typ {
 	case "done":
@@ -505,8 +561,7 @@ func (w *worker) parsed(ev *util.Obj) {
 		prevLen := len(t.text)
 		t.text = clisdk.AppendText(t.text, ev)
 		if len(t.text) > 2<<20 {
-			w.fail("native assistant output exceeds limit")
-			return
+			return "", nil, "native assistant output exceeds limit"
 		}
 		if len(t.text) > prevLen {
 			t.pushStream(t.text[prevLen:], "", false)
@@ -535,8 +590,7 @@ func (w *worker) parsed(ev *util.Obj) {
 		id := util.Str(ev.Get("id"))
 		rawInput, ok := t.approvals[id]
 		if !ok {
-			w.fail("permission lacks original native input")
-			return
+			return "", nil, "permission lacks original native input"
 		}
 		toolName := t.approvalTools[id]
 		preview := util.Stringify(rawInput)
@@ -556,7 +610,7 @@ func (w *worker) parsed(ev *util.Obj) {
 			ArgsPreview: preview,
 			Danger:      danger,
 		}
-		w.queue(e)
+		return "", nil, w.queueLocked(e)
 	case "tool":
 		t.clearThinking()
 		id := util.Str(ev.Get("detail"))
@@ -564,8 +618,7 @@ func (w *worker) parsed(ev *util.Obj) {
 		status := util.Str(ev.Get("status"))
 		if status == "start" {
 			if name == "" || id == "" || (w.permissionMode == "deny" && !readTool(name)) {
-				w.fail("unsupported native tool started")
-				return
+				return "", nil, "unsupported native tool started"
 			}
 			t.tools[id] = true
 		} else {
@@ -583,17 +636,18 @@ func (w *worker) parsed(ev *util.Obj) {
 				Status:  status,
 				At:      time.Now().UnixMilli(),
 			}
-			w.queue(te)
+			return "", nil, w.queueLocked(te)
 		}
 	case "error":
 		msg := strings.TrimSpace(util.Str(ev.Get("message")))
 		if msg == "" {
 			msg = "native error event"
 		}
-		w.fail(msg)
+		return "", nil, msg
 	case "question", "agent":
-		w.fail("unsupported interactive/background capability: " + typ)
+		return "", nil, "unsupported interactive/background capability: " + typ
 	}
+	return "", nil, ""
 }
 
 // Bound raw lines BEFORE the shared driver's splitter, and decode UTF-8
@@ -601,6 +655,7 @@ func (w *worker) parsed(ev *util.Obj) {
 // per chunk (legacy Buffer.toString semantics), which is NOT lossless here.
 type boundedChild struct {
 	clisdk.ChildLike
+	mu      sync.Mutex
 	raw     *nodeproc.Child
 	partial int
 	pending []byte
@@ -610,14 +665,20 @@ type boundedChild struct {
 
 func (b *boundedChild) OnStdout(fn func(string)) {
 	b.raw.OnStdoutBytes(func(chunk []byte) {
+		var failDetail string
+		var outStr string
+		b.mu.Lock()
 		if b.failed {
+			b.mu.Unlock()
 			return
 		}
 		for _, c := range chunk {
 			b.partial++
 			if b.partial > 2<<20 {
 				b.failed = true
-				b.fail("native output line exceeds limit")
+				failDetail = "native output line exceeds limit"
+				b.mu.Unlock()
+				b.fail(failDetail)
 				return
 			}
 			if c == '\n' {
@@ -635,18 +696,29 @@ func (b *boundedChild) OnStdout(fn func(string)) {
 			r, n := utf8.DecodeRune(data[end:])
 			if r == utf8.RuneError && n == 1 {
 				b.failed = true
-				b.fail("invalid native UTF-8")
+				failDetail = "invalid native UTF-8"
+				b.mu.Unlock()
+				b.fail(failDetail)
 				return
 			}
 			end += n
 		}
 		if end > 0 {
-			fn(string(data[:end]))
+			outStr = string(data[:end])
+		}
+		b.mu.Unlock()
+		if outStr != "" {
+			fn(outStr)
 		}
 	})
 	b.raw.OnClose(func(*int, string) {
-		if len(b.pending) > 0 && !b.failed {
+		b.mu.Lock()
+		shouldFail := len(b.pending) > 0 && !b.failed
+		if shouldFail {
 			b.failed = true
+		}
+		b.mu.Unlock()
+		if shouldFail {
 			b.fail("truncated native UTF-8 at EOF")
 		}
 	})

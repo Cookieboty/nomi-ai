@@ -25,7 +25,6 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/terminal"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/usage"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/hostports"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/nodeproc"
 )
@@ -71,28 +70,24 @@ func wireHarness(router *contract.Router, userData, home string, hp hostPorts, g
 	docs := hostports.Documents()
 	var o *harness.Orchestrator
 	// agent 插件宿主（CliPluginHost）
-	plugins := jsrt.Call(func() *cli.CliPluginHost {
-		return cli.NewCliPluginHost(cli.CliPluginHostDeps{
-			Root: filepath.Join(userData, "cli-plugins"), Logger: stdLogger{}, Events: hostEvents{router},
-			Version: func(id string) *jsrt.Promise[*string] {
-				return jsrt.Async(func() (*string, error) {
-					bin := cli.ResolveCliBinAsync(id)
-					if bin == "" {
-						return nil, nil
-					}
-					v := cli.ReadVersionAsync(bin)
-					if v == "" {
-						return nil, nil
-					}
-					return &v, nil
-				})
-			},
-			OnVersionChange: func(id, _, _ string) {
-				if builtin.IsBuiltinCliID(id) {
-					o.RestartForUpgrade(id)
-				}
-			},
-		})
+	plugins := cli.NewCliPluginHost(cli.CliPluginHostDeps{
+		Root: filepath.Join(userData, "cli-plugins"), Logger: stdLogger{}, Events: hostEvents{router},
+		Version: func(id string) *string {
+			bin := cli.ResolveCliBinAsync(id)
+			if bin == "" {
+				return nil
+			}
+			v := cli.ReadVersionAsync(bin)
+			if v == "" {
+				return nil
+			}
+			return &v
+		},
+		OnVersionChange: func(id, _, _ string) {
+			if builtin.IsBuiltinCliID(id) && o != nil {
+				o.RestartForUpgrade(id)
+			}
+		},
 	})
 	// AccountService
 	var acc *accounts.AccountService
@@ -101,18 +96,16 @@ func wireHarness(router *contract.Router, userData, home string, hp hostPorts, g
 			Root: filepath.Join(userData, "cli-accounts"), Logger: deps.StdLogger{Prefix: "[cli-accounts]"},
 			Events: hostEvents{router},
 			OnDefaultChanged: func(kind string) {
-				jsrt.Run(func() {
-					if o != nil {
-						o.RecycleDefaultAccount(kind)
-					}
-					usageForgetAccountQuota(kind)
-				})
+				if o != nil {
+					o.RecycleDefaultAccount(kind)
+				}
+				usageForgetAccountQuota(kind)
 			},
 			InUse: func(kind, id string) any {
 				n := 0.0
 				var tabs []any
 				if o != nil {
-					tabs = jsrt.Call(func() []any { return o.OfficialAccountTabs(kind) })
+					tabs = o.OfficialAccountTabs(kind)
 				}
 				for _, a := range tabs {
 					var ap *string
@@ -131,11 +124,11 @@ func wireHarness(router *contract.Router, userData, home string, hp hostPorts, g
 			},
 			OnChanged: func() {
 				acc.BroadcastChanged()
-				jsrt.Go(func() {
+				go func() {
 					if o != nil {
 						o.ReconcileEmptyTabs()
 					}
-				})
+				}()
 			},
 			// 删除账号时认「Nomi 之外的进程」：去掉 Nomi 自己拉起的（登录、额度读取、标签），以及会话文件残留后被复用的 pid
 			Procs: accountProcs,
@@ -177,57 +170,53 @@ func wireHarness(router *contract.Router, userData, home string, hp hostPorts, g
 			return login
 		},
 	})
-	o = jsrt.Call(func() *harness.Orchestrator {
-		return harness.New(harness.Deps{
-			ImageStore: &cli.MessageImageStore{ChatRoot: filepath.Join(userData, "chat"), DirOK: cliImageDirectoryAllowed},
-			Accounts:   accPort,
-			Gateway:    gatewayPort(gw),
-			Quality:    quality.CliSink{S: q},
-			Root:       filepath.Join(userData, "harness"), Logger: stdLogger{}, Home: home,
-			DefaultCwd: filepath.Join(docs, "nomi"), LegacyDefaultCwd: docs,
-			Ports:          harnessPorts{hp},
-			PrewarmClaude:  os.Getenv("NOMI_HARNESS_PREWARM") != "0",
-			GrokAcp:        os.Getenv("NOMI_GROK_ACP") != "0",
-			CodexAppServer: os.Getenv("NOMI_CODEX_APP_SERVER") != "0",
-			CwdCheck:       cwdCheck,
-			EnvAllow:       envAllow,
-			ClaudeConfigDir: func(dir string) {
-				if s := usageRef.Load(); s != nil {
-					s.ObserveClaudeConfigDir(dir)
-				}
-			},
-			Sandbox: sbx,
-			ProjectRoots: func(id string) (string, []string) {
-				r := projs.Roots(id)
-				return r.Primary, r.Extra
-			},
-			InProject:          projs.Contains,
-			ComputerMcp:        computerMcpLaunch,
-			ContextMcp:         contextMcpLaunch,
-			BeforeTurnSnapshot: captureTabCheckpoint,
-			CloseTabCleanup:    cleanupTabCheckpoint,
-			ProjectFor: func(dir string) string {
-				p, _ := projs.FindContaining(dir)
-				return p.ID
-			},
-		})
+	o = harness.New(harness.Deps{
+		ImageStore: &cli.MessageImageStore{ChatRoot: filepath.Join(userData, "chat"), DirOK: cliImageDirectoryAllowed},
+		Accounts:   accPort,
+		Gateway:    gatewayPort(gw),
+		Quality:    quality.CliSink{S: q},
+		Root:       filepath.Join(userData, "harness"), Logger: stdLogger{}, Home: home,
+		DefaultCwd: filepath.Join(docs, "nomi"), LegacyDefaultCwd: docs,
+		Ports:          harnessPorts{hp},
+		PrewarmClaude:  os.Getenv("NOMI_HARNESS_PREWARM") != "0",
+		GrokAcp:        os.Getenv("NOMI_GROK_ACP") != "0",
+		CodexAppServer: os.Getenv("NOMI_CODEX_APP_SERVER") != "0",
+		CwdCheck:       cwdCheck,
+		EnvAllow:       envAllow,
+		ClaudeConfigDir: func(dir string) {
+			if s := usageRef.Load(); s != nil {
+				s.ObserveClaudeConfigDir(dir)
+			}
+		},
+		Sandbox: sbx,
+		ProjectRoots: func(id string) (string, []string) {
+			r := projs.Roots(id)
+			return r.Primary, r.Extra
+		},
+		InProject:          projs.Contains,
+		ComputerMcp:        computerMcpLaunch,
+		ContextMcp:         contextMcpLaunch,
+		BeforeTurnSnapshot: captureTabCheckpoint,
+		CloseTabCleanup:    cleanupTabCheckpoint,
+		ProjectFor: func(dir string) string {
+			p, _ := projs.FindContaining(dir)
+			return p.ID
+		},
 	})
 	harnessOrch = o // coding_wiring.go（cliUpdate / history / delegate）共用同一编排器
 	bindAskUserHarness(o)
 	// 工作目录落在已有项目里、还没归项目的标签（以前打开的历史会话、委派的 worktree 标签等）归进去；
 	// 顺带修掉以前拿沙箱说明当标题、或说过话还叫默认名的标签标题
-	jsrt.Run(func() {
-		o.AdoptUnboundTabs()
-		o.RepairTabTitles()
-	})
-	projs.OnChange(func(id string) { jsrt.Run(func() { o.ProjectChanged(id) }) })
+	o.AdoptUnboundTabs()
+	o.RepairTabTitles()
+	projs.OnChange(func(id string) { o.ProjectChanged(id) })
 	var offGw func()
 	if gw != nil {
-		offGw = gw.OnChange(func() { jsrt.Go(func() { o.ReconcileEmptyTabs() }) })
+		offGw = gw.OnChange(func() { go o.ReconcileEmptyTabs() })
 	}
 	codinghandlers.RegisterHarness(router, func() *harness.Orchestrator { return o })
 	codinghandlers.RegisterOpenTerminal(router, cwdCheck, terminal.OpenAt)
-	jsrt.Go(func() { plugins.Start() })
+	go plugins.Start()
 	return plugins, func() {
 		if offGw != nil {
 			offGw()
@@ -236,9 +225,7 @@ func wireHarness(router *contract.Router, userData, home string, hp hostPorts, g
 		if login != nil {
 			login.Dispose()
 		}
-		jsrt.Run(func() {
-			o.Dispose()
-		})
+		o.Dispose()
 	}
 }
 
@@ -252,17 +239,17 @@ func gatewayPort(gw *gwstore.Service) ports.HarnessGateway {
 
 // wireNomiBroker：给 desktop.broker 接上 agent 设置。Nomi 对话的权限模式跟输入栏
 // （「完全放开」不适用）；工作区只认用户选过的目录（标签目录 / 最近列表 / 默认目录）；「全部自动」
-// 跟 agent 设置。broker 的调用方（PrepareChat、工具执行）都在 GIL 外，进编排器要拿 GIL。
+// 跟 agent 设置。
 func wireNomiBroker(b *desktop.PermissionBroker, o *harness.Orchestrator) {
 	b.PermissionMode = func() desktop.PermMode {
-		m := jsrt.Call(o.MainPermissionMode)
+		m := o.MainPermissionMode()
 		if m == "bypass" {
 			return "acceptEdits"
 		}
 		return m
 	}
 	b.IsKnownWorkspace = func(dir string) bool {
-		_, err := gilErr(func() string { return o.KnownDir(dir) })
+		_, err := catchErr(func() string { return o.KnownDir(dir) })
 		return err == nil
 	}
 	// 对话里的本机图片（CLI 存下的二维码、截图）：在认可的工作区或授权过的文件夹里才读
@@ -281,7 +268,7 @@ func wireNomiBroker(b *desktop.PermissionBroker, o *harness.Orchestrator) {
 	// Nomi 自己的「工作区文件操作免确认」（没单独设过时跟随 agent 的「全部自动」）。
 	// 输入栏切到「自动」时也要同步给工作区提示词与 deskfs，避免模型继续以为需要逐项确认。
 	b.AutoApprove = func() bool {
-		return jsrt.Call(o.NomiAutoApproveEnabled) || jsrt.Call(o.MainPermissionMode) == "auto"
+		return o.NomiAutoApproveEnabled() || o.MainPermissionMode() == "auto"
 	}
 	b.OnWorkspaceRejected = func(dir, reason string) {
 		log.Printf("[desktop] WARN Nomi workspace rejected; tools fall back to granted folders dir=%s reason=%s", dir, reason)
@@ -321,7 +308,7 @@ func watchSandboxPolicy(b *desktop.PermissionBroker, o *harness.Orchestrator) {
 		last = next
 		mu.Unlock()
 		if changed {
-			jsrt.Go(func() { o.SandboxPolicyChanged() })
+			go o.SandboxPolicyChanged()
 		}
 	})
 }

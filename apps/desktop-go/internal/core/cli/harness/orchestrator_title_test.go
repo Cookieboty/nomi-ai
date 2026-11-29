@@ -9,7 +9,6 @@ import (
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/cli/ports"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 func titleTestOrch(t *testing.T) *Orchestrator {
@@ -35,26 +34,27 @@ func titleTestOrch(t *testing.T) *Orchestrator {
 
 func awaitSend(t *testing.T, o *Orchestrator, id, prompt string) {
 	t.Helper()
-	p := jsrt.Call(func() *jsrt.Promise[*util.Obj] {
-		return o.SendTab(id, prompt, nil, false)
-	})
-	if _, err := jsrt.Block(p); err != nil {
+	if _, err := o.SendTab(id, prompt, nil, false).Wait(); err != nil {
 		t.Fatalf("SendTab: %v", err)
 	}
 }
 
+func tabStr(o *Orchestrator, id, key string) string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return str(o.tabLocked(id), key)
+}
+
 func tabTitle(o *Orchestrator, id string) string {
-	return str(o.tab(id), "title")
+	return tabStr(o, id, "title")
 }
 
 func utf16Len(s string) int { return len(utf16.Encode([]rune(s))) }
 
 func TestHeuristicTitleOnFirstSend(t *testing.T) {
 	o := titleTestOrch(t)
-	defer jsrt.Run(o.Dispose)
-	tab := jsrt.Call(func() *util.Obj {
-		return o.CreateTab(util.NewObj("backend", "codex"))
-	})
+	defer o.Dispose()
+	tab := o.CreateTab(util.NewObj("backend", "codex"))
 	id := str(tab, "id")
 	if tabTitle(o, id) != "Codex" {
 		t.Fatalf("title=%q want Codex", tabTitle(o, id))
@@ -71,12 +71,10 @@ func TestHeuristicTitleOnFirstSend(t *testing.T) {
 
 func TestHeuristicTitleSkipsManualRename(t *testing.T) {
 	o := titleTestOrch(t)
-	defer jsrt.Run(o.Dispose)
-	tab := jsrt.Call(func() *util.Obj {
-		return o.CreateTab(util.NewObj("backend", "codex"))
-	})
+	defer o.Dispose()
+	tab := o.CreateTab(util.NewObj("backend", "codex"))
 	id := str(tab, "id")
-	jsrt.Run(func() { o.RenameTab(id, "我的 Codex") })
+	o.RenameTab(id, "我的 Codex")
 	awaitSend(t, o, id, "这段不该改标题")
 	if got := tabTitle(o, id); got != "我的 Codex" {
 		t.Fatalf("title=%q want 我的 Codex", got)
@@ -85,29 +83,25 @@ func TestHeuristicTitleSkipsManualRename(t *testing.T) {
 
 func TestApplyAutoTitlePendingGate(t *testing.T) {
 	o := titleTestOrch(t)
-	defer jsrt.Run(o.Dispose)
+	defer o.Dispose()
 
-	tab := jsrt.Call(func() *util.Obj {
-		return o.CreateTab(util.NewObj("backend", "claude"))
-	})
+	tab := o.CreateTab(util.NewObj("backend", "claude"))
 	id := str(tab, "id")
 	awaitSend(t, o, id, "帮我写一个解析器")
 
-	applied := jsrt.Call(func() *util.Obj { return o.ApplyAutoTitle(id, "写解析器") })
+	applied := o.ApplyAutoTitle(id, "写解析器")
 	if applied == nil || str(applied, "title") != "写解析器" {
 		t.Fatalf("ApplyAutoTitle first=%v", applied)
 	}
-	if second := jsrt.Call(func() *util.Obj { return o.ApplyAutoTitle(id, "第二次") }); second != nil {
+	if second := o.ApplyAutoTitle(id, "第二次"); second != nil {
 		t.Fatalf("second ApplyAutoTitle=%v want nil", second)
 	}
 
-	tab2 := jsrt.Call(func() *util.Obj {
-		return o.CreateTab(util.NewObj("backend", "codex"))
-	})
+	tab2 := o.CreateTab(util.NewObj("backend", "codex"))
 	id2 := str(tab2, "id")
 	awaitSend(t, o, id2, "另一段")
-	jsrt.Run(func() { o.RenameTab(id2, "手动名") })
-	if smart := jsrt.Call(func() *util.Obj { return o.ApplyAutoTitle(id2, "智能名") }); smart != nil {
+	o.RenameTab(id2, "手动名")
+	if smart := o.ApplyAutoTitle(id2, "智能名"); smart != nil {
 		t.Fatalf("after rename ApplyAutoTitle=%v want nil", smart)
 	}
 	if got := tabTitle(o, id2); got != "手动名" {
@@ -117,18 +111,14 @@ func TestApplyAutoTitlePendingGate(t *testing.T) {
 
 func TestHeuristicTitleOnNumberedDefaultTab(t *testing.T) {
 	o := titleTestOrch(t)
-	defer jsrt.Run(o.Dispose)
+	defer o.Dispose()
 
-	first := jsrt.Call(func() *util.Obj {
-		return o.CreateTab(util.NewObj("backend", "codex"))
-	})
+	first := o.CreateTab(util.NewObj("backend", "codex"))
 	if tabTitle(o, str(first, "id")) != "Codex" {
 		t.Fatalf("first title=%q want Codex", tabTitle(o, str(first, "id")))
 	}
 
-	second := jsrt.Call(func() *util.Obj {
-		return o.CreateTab(util.NewObj("backend", "codex"))
-	})
+	second := o.CreateTab(util.NewObj("backend", "codex"))
 	id2 := str(second, "id")
 	if got := tabTitle(o, id2); got != "Codex 2" {
 		t.Fatalf("second title=%q want Codex 2", got)
@@ -143,11 +133,11 @@ func TestHeuristicTitleOnNumberedDefaultTab(t *testing.T) {
 		t.Fatalf("title len=%d > 60 (%q)", utf16Len(got), got)
 	}
 
-	applied := jsrt.Call(func() *util.Obj { return o.ApplyAutoTitle(id2, "第二个 Codex 智能标题") })
+	applied := o.ApplyAutoTitle(id2, "第二个 Codex 智能标题")
 	if applied == nil || str(applied, "title") != "第二个 Codex 智能标题" {
 		t.Fatalf("ApplyAutoTitle on numbered default=%v", applied)
 	}
-	if secondApply := jsrt.Call(func() *util.Obj { return o.ApplyAutoTitle(id2, "再一次") }); secondApply != nil {
+	if secondApply := o.ApplyAutoTitle(id2, "再一次"); secondApply != nil {
 		t.Fatalf("second ApplyAutoTitle=%v want nil", secondApply)
 	}
 }
@@ -155,28 +145,26 @@ func TestHeuristicTitleOnNumberedDefaultTab(t *testing.T) {
 // CLI 自己生成的会话标题替换首条发送时的截取标题；之后智能标题不再覆盖
 func TestCliSessionTitleReplacesHeuristic(t *testing.T) {
 	o := titleTestOrch(t)
-	defer jsrt.Run(o.Dispose)
-	tab := jsrt.Call(func() *util.Obj {
-		return o.CreateTab(util.NewObj("backend", "claude"))
-	})
+	defer o.Dispose()
+	tab := o.CreateTab(util.NewObj("backend", "claude"))
 	id := str(tab, "id")
 	awaitSend(t, o, id, "帮我写一个解析器")
 	sid := str(o.tab(id), "cliSessionId")
 	if sid == "" {
 		t.Fatal("no cliSessionId after send")
 	}
-	jsrt.Run(func() { o.SyncOpenSessionTitle("claude", sid, "CLI 生成的标题") })
+	o.SyncOpenSessionTitle("claude", sid, "CLI 生成的标题")
 	if got := tabTitle(o, id); got != "CLI 生成的标题" {
 		t.Fatalf("title=%q want CLI 生成的标题", got)
 	}
-	if r := jsrt.Call(func() *util.Obj { return o.ApplyAutoTitle(id, "智能名") }); r != nil {
+	if r := o.ApplyAutoTitle(id, "智能名"); r != nil {
 		t.Fatalf("ApplyAutoTitle after CLI title = %v, want nil", r)
 	}
 }
 
 func TestApplyTabNativeTitleAcrossBackendsAndRenameGuard(t *testing.T) {
 	o := titleTestOrch(t)
-	defer jsrt.Run(o.Dispose)
+	defer o.Dispose()
 
 	for _, tc := range []struct {
 		backend, prompt, native string
@@ -186,23 +174,21 @@ func TestApplyTabNativeTitleAcrossBackendsAndRenameGuard(t *testing.T) {
 		{"dsh", "检查 dsh 标题回流", "dsh 原生标题"},
 	} {
 		withThirdPartyGateway(o, tc.backend)
-		tab := jsrt.Call(func() *util.Obj {
-			return o.CreateTab(util.NewObj("backend", tc.backend))
-		})
+		tab := o.CreateTab(util.NewObj("backend", tc.backend))
 		id := str(tab, "id")
 		awaitSend(t, o, id, tc.prompt)
 
-		jsrt.Run(func() { o.applyTabNativeTitle(id, tc.native) })
+		o.applyTabNativeTitle(id, tc.native)
 		if got := tabTitle(o, id); got != tc.native {
 			t.Fatalf("%s title = %q, want %q", tc.backend, got, tc.native)
 		}
-		if r := jsrt.Call(func() *util.Obj { return o.ApplyAutoTitle(id, "智能标题不应覆盖原生") }); r != nil {
+		if r := o.ApplyAutoTitle(id, "智能标题不应覆盖原生"); r != nil {
 			t.Fatalf("%s ApplyAutoTitle after native title = %v, want nil", tc.backend, r)
 		}
 
 		// User manual rename locks against later native title updates.
-		jsrt.Run(func() { o.RenameTab(id, "用户手动标签名") })
-		jsrt.Run(func() { o.applyTabNativeTitle(id, "迟到的原生标题") })
+		o.RenameTab(id, "用户手动标签名")
+		o.applyTabNativeTitle(id, "迟到的原生标题")
 		if got := tabTitle(o, id); got != "用户手动标签名" {
 			t.Fatalf("%s native title overwrote manual rename: got %q", tc.backend, got)
 		}

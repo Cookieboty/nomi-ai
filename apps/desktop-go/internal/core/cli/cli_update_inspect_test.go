@@ -12,7 +12,6 @@ import (
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/builtin"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 type inspectEvents struct {
@@ -82,10 +81,7 @@ func stubInspectBins(t *testing.T, bins map[string]string, versions map[string]s
 
 func runInspect(t *testing.T, s *CliUpdateService, refresh bool) []*util.Obj {
 	t.Helper()
-	var rows []*util.Obj
-	var err error
-	p := jsrt.Call(func() *jsrt.Promise[[]*util.Obj] { return s.Inspect(refresh) })
-	rows, err = jsrt.Block(p)
+	rows, err := s.Inspect(refresh)
 	if err != nil {
 		t.Fatalf("inspect: %v", err)
 	}
@@ -252,8 +248,7 @@ func TestInspectTimesOutInsteadOfHanging(t *testing.T) {
 	}
 }
 
-// Inspect 必须在有人长时间占着 GIL 时仍能探到 plan/rows，
-// 避免启动期其它 jsrt 工作把 inspectInner 卡到 20s 超时（无 plan 日志）。
+// Inspect 在纯 Go 并发下不会受其他并发任务阻塞。
 func TestInspectProgressesWhileGILHeld(t *testing.T) {
 	stubInspectBins(t, map[string]string{"claude": "/usr/bin/claude"}, map[string]string{"/usr/bin/claude": "2.1.0"})
 	lg := &inspectLog{}
@@ -261,25 +256,14 @@ func TestInspectProgressesWhileGILHeld(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := jsrt.Call(func() *jsrt.Promise[[]*util.Obj] { return s.Inspect(false) })
-
-	holding := make(chan struct{})
-	release := make(chan struct{})
-	go jsrt.Run(func() {
-		close(holding)
-		<-release
-	})
-	<-holding
-
 	start := time.Now()
-	rows, err := jsrt.Block(p)
+	rows, err := s.Inspect(false)
 	elapsed := time.Since(start)
-	close(release)
 	if err != nil {
 		t.Fatalf("inspect: %v", err)
 	}
 	if elapsed > 2*time.Second {
-		t.Fatalf("inspect blocked on GIL holder: %s", elapsed)
+		t.Fatalf("inspect took too long: %s", elapsed)
 	}
 	if rowByKind(t, rows, "claude").Get("path") != "/usr/bin/claude" {
 		t.Fatalf("rows=%v", rows)
@@ -292,7 +276,7 @@ func TestInspectProgressesWhileGILHeld(t *testing.T) {
 		}
 	}
 	if !planned {
-		t.Fatalf("expected plan log while GIL held, info=%q warn=%q", lg.infos(), lg.warns())
+		t.Fatalf("expected plan log, info=%q warn=%q", lg.infos(), lg.warns())
 	}
 }
 
@@ -321,11 +305,13 @@ func TestInspectKeepsProbeSnapshotWhenUpdateFinishes(t *testing.T) {
 		latest.Set(kind, "2.0.0")
 	}
 	s.cache = util.NewObj("checkedAt", cuNow(), "latest", latest)
-	s.probed = &probedEntry{at: cuNow(), rows: jsrt.Resolved([]localProbe{{kind: "codex", bin: "/usr/bin/codex", version: "1.0.0"}})}
+	closedDone := make(chan struct{})
+	close(closedDone)
+	s.probed = &probedEntry{at: cuNow(), done: closedDone, rows: []localProbe{{kind: "codex", bin: "/usr/bin/codex", version: "1.0.0"}}}
 	s.jobs["codex"] = &cliJob{kind: "codex", status: "running"}
 	logger.onPlan = func() {
 		// 精确重现 finishJob 与后台 inspect 交错，不靠 sleep 或调度概率。
-		jsrt.Run(func() { s.finishJob("codex", cuResult(true, "", "2.0.0")) })
+		s.finishJob("codex", cuResult(true, "", "2.0.0"))
 	}
 	defer func() {
 		if r := recover(); r != nil {
@@ -421,7 +407,7 @@ func TestAntigravityNonNpmUpdateAndInspect(t *testing.T) {
 	}
 
 	// 3. 运行环境检测不将非 npm 原生 CLI 计入 Node.js 版本依赖
-	env := jsrt.Call(func() *util.Obj { return s2.Environment() })
+	env := s2.Environment()
 	reqs, _ := env.Get("requirements").([]any)
 	for _, r := range reqs {
 		if o, ok := r.(*util.Obj); ok && o.Get("kind") == "antigravity" {
@@ -468,7 +454,7 @@ func TestAntigravityOneClickScriptInstallAndUpdateFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	blockedPlan := jsrt.Call(func() cuPlanned { return sMissing.plan("antigravity", "global") })
+	blockedPlan := sMissing.plan("antigravity", "global")
 	if len(blockedPlan.blocks) == 0 {
 		t.Fatal("expected blocker when curl is missing")
 	}
@@ -488,12 +474,10 @@ func TestAntigravityOneClickScriptInstallAndUpdateFallback(t *testing.T) {
 		OnUpdated: func(kind, _ string) {
 			updatedKinds = append(updatedKinds, kind)
 		},
-		Runner: func(argv []string, onLine func(string), _ int) *jsrt.Promise[CliRunOutput] {
+		Runner: func(argv []string, onLine func(string), _ int) CliRunOutput {
 			ran = append(ran, append([]string{}, argv...))
-			p := jsrt.NewPromise[CliRunOutput]()
 			if err := os.MkdirAll(installDir, 0o755); err != nil {
-				p.Resolve(CliRunOutput{Output: err.Error()})
-				return p
+				return CliRunOutput{Output: err.Error()}
 			}
 			ver := "1.5.0"
 			if len(ran) >= 3 {
@@ -501,19 +485,16 @@ func TestAntigravityOneClickScriptInstallAndUpdateFallback(t *testing.T) {
 			}
 			script := "#!/bin/sh\necho " + ver + "\n"
 			if err := os.WriteFile(agyBin, []byte(script), 0o755); err != nil {
-				p.Resolve(CliRunOutput{Output: err.Error()})
-				return p
+				return CliRunOutput{Output: err.Error()}
 			}
 			onLine("installed " + ver)
 			c0 := 0
 			// 当已经装好后的第二次 Run（先跑 agy update）故意让 update 返回退出码 1，验证回退执行官方安装脚本
 			if len(argv) == 2 && argv[1] == "update" {
 				c1 := 1
-				p.Resolve(CliRunOutput{Code: &c1, Output: "self-update unavailable"})
-				return p
+				return CliRunOutput{Code: &c1, Output: "self-update unavailable"}
 			}
-			p.Resolve(CliRunOutput{Code: &c0, Output: "done"})
-			return p
+			return CliRunOutput{Code: &c0, Output: "done"}
 		},
 	})
 	if err != nil {
@@ -521,7 +502,7 @@ func TestAntigravityOneClickScriptInstallAndUpdateFallback(t *testing.T) {
 	}
 
 	// 初次执行一键安装
-	resObj, err := jsrt.Block(jsrt.Call(func() *jsrt.Promise[*util.Obj] { return s.Run("antigravity", "global") }))
+	resObj, err := s.Run("antigravity", "global")
 	if err != nil {
 		t.Fatalf("Run install: %v", err)
 	}
@@ -540,7 +521,7 @@ func TestAntigravityOneClickScriptInstallAndUpdateFallback(t *testing.T) {
 	}
 
 	// 3. 已安装时触发更新：`agy update` 返回非 0 后自动回退执行官方安装脚本更新到 1.6.0
-	res2, err := jsrt.Block(jsrt.Call(func() *jsrt.Promise[*util.Obj] { return s.Run("antigravity", "global") }))
+	res2, err := s.Run("antigravity", "global")
 	if err != nil {
 		t.Fatalf("Run update fallback: %v", err)
 	}
@@ -623,7 +604,7 @@ func TestMinimaxUpdateRecipesUseNpmWithoutSelfUpdate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	planned := jsrt.Call(func() cuPlanned { return s.plan("minimax", "global") })
+	planned := s.plan("minimax", "global")
 	if len(planned.blocks) > 0 {
 		t.Fatalf("unexpected blockers: %v", planned.blocks)
 	}
@@ -668,22 +649,18 @@ func TestSelfUpdateZeroExitUnchangedFallsBackToNpm(t *testing.T) {
 		Root:     t.TempDir(),
 		Platform: "darwin",
 		Probe:    mockNpmProbe{prefix: home},
-		Runner: func(argv []string, _ func(string), _ int) *jsrt.Promise[CliRunOutput] {
+		Runner: func(argv []string, _ func(string), _ int) CliRunOutput {
 			ran = append(ran, append([]string{}, argv...))
-			p := jsrt.NewPromise[CliRunOutput]()
 			c0 := 0
 			if len(argv) == 2 && argv[1] == "update" {
 				// 模拟自更新退出码为 0，但未写入新版本
-				p.Resolve(CliRunOutput{Code: &c0, Output: "No interactive confirmation is available."})
-				return p
+				return CliRunOutput{Code: &c0, Output: "No interactive confirmation is available."}
 			}
 			// 回退 npm 更新把版本升到 1.1.0
 			if err := os.WriteFile(grokBin, []byte("#!/bin/sh\necho 1.1.0\n"), 0o755); err != nil {
-				p.Resolve(CliRunOutput{Output: err.Error()})
-				return p
+				return CliRunOutput{Output: err.Error()}
 			}
-			p.Resolve(CliRunOutput{Code: &c0, Output: "added 1 package"})
-			return p
+			return CliRunOutput{Code: &c0, Output: "added 1 package"}
 		},
 	})
 	if err != nil {
@@ -693,7 +670,7 @@ func TestSelfUpdateZeroExitUnchangedFallsBackToNpm(t *testing.T) {
 	latest.Set("grok", "1.1.0")
 	s.cache = util.NewObj("checkedAt", cuNow(), "latest", latest)
 
-	res, err := jsrt.Block(jsrt.Call(func() *jsrt.Promise[*util.Obj] { return s.Run("grok", "global") }))
+	res, err := s.Run("grok", "global")
 	if err != nil {
 		t.Fatalf("Run grok: %v", err)
 	}
@@ -724,11 +701,9 @@ func TestUpdateFailsWhenVersionUnchangedButAllowsReinstallAtLatest(t *testing.T)
 		Root:     t.TempDir(),
 		Platform: "darwin",
 		Probe:    mockNpmProbe{prefix: home},
-		Runner: func(_ []string, _ func(string), _ int) *jsrt.Promise[CliRunOutput] {
-			p := jsrt.NewPromise[CliRunOutput]()
+		Runner: func(_ []string, _ func(string), _ int) CliRunOutput {
 			c0 := 0
-			p.Resolve(CliRunOutput{Code: &c0, Output: "up to date"})
-			return p
+			return CliRunOutput{Code: &c0, Output: "up to date"}
 		},
 	})
 	if err != nil {
@@ -739,7 +714,7 @@ func TestUpdateFailsWhenVersionUnchangedButAllowsReinstallAtLatest(t *testing.T)
 	s.cache = util.NewObj("checkedAt", cuNow(), "latest", latest)
 
 	// 1. 已知有新版 0.7.9，但跑完仍停在 0.7.6 → 应判失败并保留版本号与未变更说明
-	res, err := jsrt.Block(jsrt.Call(func() *jsrt.Promise[*util.Obj] { return s.Run("minimax", "global") }))
+	res, err := s.Run("minimax", "global")
 	if err != nil {
 		t.Fatalf("Run minimax: %v", err)
 	}
@@ -755,7 +730,7 @@ func TestUpdateFailsWhenVersionUnchangedButAllowsReinstallAtLatest(t *testing.T)
 	if err := os.WriteFile(mcodeBin, []byte("#!/bin/sh\necho 0.7.9\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	res2, err := jsrt.Block(jsrt.Call(func() *jsrt.Promise[*util.Obj] { return s.Run("minimax", "global") }))
+	res2, err := s.Run("minimax", "global")
 	if err != nil {
 		t.Fatalf("Reinstall minimax at latest: %v", err)
 	}

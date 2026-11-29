@@ -11,12 +11,12 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/builtin"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/usage"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 // PluginStatus = 'loading' | 'ready' | 'invalid' | 'failed'
@@ -45,8 +45,8 @@ type CliPluginHostDeps struct {
 	Home     *string
 	Env      clisdk.Env // nil = process.env
 	Platform string     // "" = process.platform
-	// Version 读 CLI 版本；Promise 值 nil = null
-	Version func(id string) *jsrt.Promise[*string]
+	// Version 同步读 CLI 版本；返回 nil = null
+	Version func(id string) *string
 	Extend  func(id string, impl *clisdk.CliMainImpl) *clisdk.CliMainImpl
 	Events  HostEvents
 	// OnVersionChange 第一次读到版本（from = null）不算
@@ -65,9 +65,11 @@ type hostLoaded struct {
 
 type CliPluginHost struct {
 	d       CliPluginHostDeps
+	mu      sync.Mutex
 	keys    []string
 	loaded  map[string]*hostLoaded
 	started bool
+	gen     uint64
 }
 
 var inRangeWsRe = regexp.MustCompile(`(?:` + util.JSWhitespace + `)+`)
@@ -134,14 +136,14 @@ func NewCliPluginHost(d CliPluginHostDeps) *CliPluginHost {
 	return &CliPluginHost{d: d, loaded: map[string]*hostLoaded{}}
 }
 
-func (h *CliPluginHost) set(id string, l *hostLoaded) {
+func (h *CliPluginHost) setLocked(id string, l *hostLoaded) {
 	if _, ok := h.loaded[id]; !ok {
 		h.keys = append(h.keys, id)
 	}
 	h.loaded[id] = l
 }
 
-func (h *CliPluginHost) del(id string) {
+func (h *CliPluginHost) delLocked(id string) {
 	if _, ok := h.loaded[id]; !ok {
 		return
 	}
@@ -192,70 +194,95 @@ func (h *CliPluginHost) env() clisdk.Env {
 
 func manifestObj(m any) *util.Obj { o, _ := m.(*util.Obj); return o }
 
-// Start 加载全部插件；版本在后台读。
-func (h *CliPluginHost) Start() *jsrt.Promise[struct{}] {
-	return jsrt.Async(func() (struct{}, error) {
-		if h.started {
-			return struct{}{}, nil
+// Start 加载全部插件并同步探测初始版本。
+func (h *CliPluginHost) Start() error {
+	h.mu.Lock()
+	if h.started {
+		h.mu.Unlock()
+		return nil
+	}
+	h.started = true
+	gen := h.gen
+	h.mu.Unlock()
+
+	isBuiltin := h.d.Plugins == nil
+	type stagedEntry struct {
+		key   string
+		entry *hostLoaded
+	}
+	staged := []stagedEntry{}
+	seen := map[string]bool{}
+
+	for _, np := range h.plugins() {
+		key, plugin := np.Key, np.Plugin
+		var mAny any
+		if plugin.Manifest != nil {
+			mAny = plugin.Manifest
 		}
-		h.started = true
-		isBuiltin := h.d.Plugins == nil
-		for _, np := range h.plugins() {
-			key, plugin := np.Key, np.Plugin
-			var mAny any
-			if plugin.Manifest != nil {
-				mAny = plugin.Manifest
-			}
-			errs := clisdk.ValidateManifest(mAny)
-			id := key
-			if m := plugin.Manifest; m != nil {
-				if s, ok := m.Get("id").(string); ok {
-					id = s
-				}
-			}
-			_, dup := h.loaded[id]
-			if len(errs) > 0 || dup {
-				why := errs
-				if len(why) == 0 {
-					why = []string{"duplicate plugin id " + id}
-				}
-				h.d.Logger.Warn("cli plugin rejected", util.NewObj("id", id, "errors", hostStrs(why)))
-				k := id
-				if dup {
-					k = id + "#" + key
-				}
-				h.set(k, &hostLoaded{manifest: mAny, builtin: isBuiltin, status: "invalid", errors: why, handshake: util.NewObj()})
-				continue
-			}
-			entry := &hostLoaded{manifest: mAny, builtin: isBuiltin, status: "loading", errors: []string{}, handshake: util.NewObj()}
-			h.set(id, entry)
-			var impl *clisdk.CliMainImpl
-			var err error
-			if plugin.Main != nil {
-				platform := h.d.Platform
-				if platform == "" {
-					platform = usage.Platform()
-				}
-				impl, err = callMain(plugin.Main, clisdk.CliMainHost{Logger: h.d.Logger, DataDir: filepath.Join(h.d.Root, id),
-					Home: h.home(), Env: h.env(), Platform: platform})
-			}
-			if err == nil {
-				if impl != nil && h.d.Extend != nil {
-					impl = h.d.Extend(id, impl)
-				}
-				entry.impl = impl
-				entry.status = "ready"
-			} else {
-				entry.status = "failed"
-				entry.errors = []string{err.Error()}
-				h.d.Logger.Warn("cli plugin failed to start", util.NewObj("id", id, "error", entry.errors[0]))
+		errs := clisdk.ValidateManifest(mAny)
+		id := key
+		if m := plugin.Manifest; m != nil {
+			if s, ok := m.Get("id").(string); ok {
+				id = s
 			}
 		}
-		h.dropLegacyExternals()
-		h.changed()
-		h.RefreshVersions()
-		return struct{}{}, nil
-	})
+		dup := seen[id]
+		if len(errs) > 0 || dup {
+			why := errs
+			if len(why) == 0 {
+				why = []string{"duplicate plugin id " + id}
+			}
+			h.d.Logger.Warn("cli plugin rejected", util.NewObj("id", id, "errors", hostStrs(why)))
+			k := id
+			if dup {
+				k = id + "#" + key
+			}
+			seen[k] = true
+			staged = append(staged, stagedEntry{
+				key:   k,
+				entry: &hostLoaded{manifest: mAny, builtin: isBuiltin, status: "invalid", errors: why, handshake: util.NewObj()},
+			})
+			continue
+		}
+		seen[id] = true
+		entry := &hostLoaded{manifest: mAny, builtin: isBuiltin, status: "loading", errors: []string{}, handshake: util.NewObj()}
+		var impl *clisdk.CliMainImpl
+		var err error
+		if plugin.Main != nil {
+			platform := h.d.Platform
+			if platform == "" {
+				platform = usage.Platform()
+			}
+			impl, err = callMain(plugin.Main, clisdk.CliMainHost{Logger: h.d.Logger, DataDir: filepath.Join(h.d.Root, id),
+				Home: h.home(), Env: h.env(), Platform: platform})
+		}
+		if err == nil {
+			if impl != nil && h.d.Extend != nil {
+				impl = h.d.Extend(id, impl)
+			}
+			entry.impl = impl
+			entry.status = "ready"
+		} else {
+			entry.status = "failed"
+			entry.errors = []string{err.Error()}
+			h.d.Logger.Warn("cli plugin failed to start", util.NewObj("id", id, "error", entry.errors[0]))
+		}
+		staged = append(staged, stagedEntry{key: id, entry: entry})
+	}
+
+	h.mu.Lock()
+	if !h.started || h.gen != gen {
+		h.mu.Unlock()
+		return nil
+	}
+	for _, s := range staged {
+		h.setLocked(s.key, s.entry)
+	}
+	h.mu.Unlock()
+
+	h.dropLegacyExternals()
+	h.changed()
+	return h.RefreshVersions()
 }
 
 // callMain：工厂里的 panic（JS throw）同样隔离到这一个插件。
@@ -306,58 +333,84 @@ func jsErrString(r any) string {
 
 // Stop 丢掉主进程实现。
 func (h *CliPluginHost) Stop() {
+	h.mu.Lock()
+	h.gen++
 	for _, l := range h.loaded {
 		l.impl = nil
 	}
 	h.loaded = map[string]*hostLoaded{}
 	h.keys = nil
 	h.started = false
+	h.mu.Unlock()
 }
 
 // RefreshVersions 重新读各 CLI 的版本；版本变了才广播。
-func (h *CliPluginHost) RefreshVersions() *jsrt.Promise[struct{}] {
-	return jsrt.Async(func() (struct{}, error) {
-		if h.d.Version == nil {
-			return struct{}{}, nil
+func (h *CliPluginHost) RefreshVersions() error {
+	if h.d.Version == nil {
+		return nil
+	}
+	h.mu.Lock()
+	var ids []string
+	for _, id := range h.keys {
+		if l := h.loaded[id]; l != nil && l.status != "invalid" {
+			ids = append(ids, id)
 		}
-		changed := false
-		ps := []*jsrt.Promise[struct{}]{}
-		for _, id := range append([]string(nil), h.keys...) {
-			id, l := id, h.loaded[id]
-			ps = append(ps, jsrt.Async(func() (struct{}, error) {
-				if l.status == "invalid" {
-					return struct{}{}, nil
+	}
+	h.mu.Unlock()
+	if len(ids) == 0 {
+		return nil
+	}
+
+	versions := make([]*string, len(ids))
+	var wg sync.WaitGroup
+	wg.Add(len(ids))
+	for i, id := range ids {
+		i, id := i, id
+		go func() {
+			defer wg.Done()
+			versions[i] = h.d.Version(id)
+		}()
+	}
+	wg.Wait()
+
+	type versionHook struct {
+		id, from, to string
+	}
+	var hooks []versionHook
+	changed := false
+
+	h.mu.Lock()
+	for i, id := range ids {
+		l := h.loaded[id]
+		if l == nil || l.status == "invalid" {
+			continue
+		}
+		v := versions[i]
+		if !strPtrEq(v, l.version) {
+			from := l.version
+			l.version = v
+			changed = true
+			if from != nil && *from != "" && v != nil && *v != "" && h.d.OnVersionChange != nil {
+				hooks = append(hooks, versionHook{id: id, from: *from, to: *v})
+			}
+		}
+	}
+	h.mu.Unlock()
+
+	for _, hk := range hooks {
+		func(hk versionHook) {
+			defer func() {
+				if r := recover(); r != nil {
+					h.d.Logger.Warn("cli plugin version hook failed", util.NewObj("id", hk.id, "error", jsErrString(r)))
 				}
-				v, err := jsrt.Await(h.d.Version(id))
-				if err != nil {
-					v = nil
-				}
-				if !strPtrEq(v, l.version) {
-					from := l.version
-					l.version = v
-					changed = true
-					if from != nil && *from != "" && v != nil && *v != "" && h.d.OnVersionChange != nil {
-						func() {
-							defer func() {
-								if r := recover(); r != nil {
-									h.d.Logger.Warn("cli plugin version hook failed", util.NewObj("id", id, "error", jsErrString(r)))
-								}
-							}()
-							h.d.OnVersionChange(id, *from, *v)
-						}()
-					}
-				}
-				return struct{}{}, nil
-			}))
-		}
-		for _, p := range ps {
-			_, _ = jsrt.Await(p)
-		}
-		if changed {
-			h.changed()
-		}
-		return struct{}{}, nil
-	})
+			}()
+			h.d.OnVersionChange(hk.id, hk.from, hk.to)
+		}(hk)
+	}
+	if changed {
+		h.changed()
+	}
+	return nil
 }
 
 func strPtrEq(a, b *string) bool {
@@ -369,8 +422,10 @@ func strPtrEq(a, b *string) bool {
 
 // SetHandshake：驱动握手报告的能力，只能关掉能力。
 func (h *CliPluginHost) SetHandshake(id string, caps *util.Obj) {
+	h.mu.Lock()
 	l := h.loaded[id]
 	if l == nil {
+		h.mu.Unlock()
 		return
 	}
 	n := util.NewObj()
@@ -379,11 +434,14 @@ func (h *CliPluginHost) SetHandshake(id string, caps *util.Obj) {
 		n.Assign(caps)
 	}
 	l.handshake = n
+	h.mu.Unlock()
 	h.changed()
 }
 
 // Impl：已就绪插件的主进程实现（nil = undefined）。
 func (h *CliPluginHost) Impl(id string) *clisdk.CliMainImpl {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	if l := h.loaded[id]; l != nil && l.status == "ready" {
 		return l.impl
 	}
@@ -392,14 +450,15 @@ func (h *CliPluginHost) Impl(id string) *clisdk.CliMainImpl {
 
 // Manifest：ok=false = undefined（未加载）；已加载但清单为 null 时 (nil, true)。
 func (h *CliPluginHost) Manifest(id string) (any, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	if l := h.loaded[id]; l != nil {
 		return l.manifest, true
 	}
 	return nil, false
 }
 
-// Capabilities（nil = undefined）。
-func (h *CliPluginHost) Capabilities(id string) *util.Obj {
+func (h *CliPluginHost) capabilitiesLocked(id string) *util.Obj {
 	l := h.loaded[id]
 	if l == nil || l.status == "invalid" {
 		return nil
@@ -411,7 +470,14 @@ func (h *CliPluginHost) Capabilities(id string) *util.Obj {
 	return clisdk.EffectiveCapabilities(m, l.version, InRange, l.handshake)
 }
 
-func (h *CliPluginHost) Snapshot() *util.Obj {
+// Capabilities（nil = undefined）。
+func (h *CliPluginHost) Capabilities(id string) *util.Obj {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.capabilitiesLocked(id)
+}
+
+func (h *CliPluginHost) snapshotLocked() *util.Obj {
 	plugins := []any{}
 	for _, id := range h.keys {
 		l := h.loaded[id]
@@ -431,7 +497,7 @@ func (h *CliPluginHost) Snapshot() *util.Obj {
 		if l.version != nil {
 			ver = *l.version
 		}
-		caps := h.Capabilities(id)
+		caps := h.capabilitiesLocked(id)
 		if caps == nil {
 			caps = util.NewObj()
 		}
@@ -448,8 +514,15 @@ func (h *CliPluginHost) Snapshot() *util.Obj {
 	return util.NewObj("plugins", plugins)
 }
 
+func (h *CliPluginHost) Snapshot() *util.Obj {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.snapshotLocked()
+}
+
 func (h *CliPluginHost) changed() {
 	if h.d.Events != nil {
-		h.d.Events.Publish("cli.registryChanged", h.Snapshot())
+		snap := h.Snapshot()
+		h.d.Events.Publish("cli.registryChanged", snap)
 	}
 }

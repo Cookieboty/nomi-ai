@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/builtin"
@@ -15,7 +16,6 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/i18n"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/usage"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/nodepath"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/nodeproc"
 )
@@ -50,14 +50,15 @@ type localAuthSession struct {
 	out      string
 	lastURL  string
 	last     *util.Obj
-	timer    *jsrt.Timer
+	timer    *time.Timer
 	finished bool
 }
 
 // LocalAuthService manages official CLI login/logout for supported local-only CLIs without touching keychains or secrets.
-// All public methods run under jsrt's single-thread lock convention.
+// All public methods are concurrency-safe and use native Go synchronization without a global lock.
 type LocalAuthService struct {
 	d        LocalAuthDeps
+	mu       sync.Mutex
 	sessions map[string]*localAuthSession
 	order    []string
 	seq      int64
@@ -109,7 +110,15 @@ func (s *LocalAuthService) loginTimeoutMs() int {
 }
 
 func (s *LocalAuthService) bumpGen(kind string) int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.probeGen[kind] = s.probeGen[kind] + 1
+	return s.probeGen[kind]
+}
+
+func (s *LocalAuthService) getGen(kind string) int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return s.probeGen[kind]
 }
 
@@ -125,7 +134,7 @@ func (s *LocalAuthService) emitChanged(kind string) {
 	}
 }
 
-func (s *LocalAuthService) spawn(bin string, args []string, cwd string) *nodeproc.Child {
+func (s *LocalAuthService) spawn(bin string, args []string, cwd string, setup func(*nodeproc.Child)) *nodeproc.Child {
 	lower := strings.ToLower(bin)
 	script := strings.HasSuffix(lower, ".mjs") || strings.HasSuffix(lower, ".js")
 	extra := util.NewObj()
@@ -145,31 +154,60 @@ func (s *LocalAuthService) spawn(bin string, args []string, cwd string) *nodepro
 		Cwd:      cwd,
 		Env:      usage.EnvSlice(launch.Env),
 		Verbatim: launch.Verbatim,
+		Setup:    setup,
 	})
 }
 
-func localAuthWithTimeout[T any](child *nodeproc.Child, timeoutMs int, run func(done func(T), fail func(error))) *jsrt.Promise[T] {
-	p := jsrt.NewPromise[T]()
+func localAuthRunWithTimeout[T any](s *LocalAuthService, bin string, args []string, cwd string, timeoutMs int, run func(child *nodeproc.Child, done func(T), fail func(error))) (T, error) {
+	var mu sync.Mutex
 	settled := false
-	var timer *jsrt.Timer
-	finish := func(fn func()) {
+	doneCh := make(chan struct{})
+	var res T
+	var resErr error
+	var timer *time.Timer
+	var childRef *nodeproc.Child
+
+	finish := func(v T, err error) {
+		mu.Lock()
 		if settled {
+			mu.Unlock()
 			return
 		}
 		settled = true
-		jsrt.ClearTimeout(timer)
-		func() {
-			defer func() { _ = recover() }()
-			KillProcessTree(clisdk.ProcChild{Child: child})
-		}()
-		fn()
+		res = v
+		resErr = err
+		t := timer
+		timer = nil
+		c := childRef
+		close(doneCh)
+		mu.Unlock()
+		if t != nil {
+			t.Stop()
+		}
+		if c != nil {
+			func() {
+				defer func() { _ = recover() }()
+				KillProcessTree(clisdk.ProcChild{Child: c})
+			}()
+		}
 	}
-	timer = jsrt.SetTimeout(time.Duration(timeoutMs)*time.Millisecond, func() {
-		finish(func() { p.Reject(fmt.Errorf("timed out after %dms", timeoutMs)) })
+
+	var zero T
+	s.spawn(bin, args, cwd, func(child *nodeproc.Child) {
+		mu.Lock()
+		childRef = child
+		if !settled {
+			timer = time.AfterFunc(time.Duration(timeoutMs)*time.Millisecond, func() {
+				finish(zero, fmt.Errorf("timed out after %dms", timeoutMs))
+			})
+		}
+		mu.Unlock()
+		child.OnError(func(e error) { finish(zero, e) })
+		run(child, func(v T) { finish(v, nil) }, func(e error) { finish(zero, e) })
 	})
-	child.OnError(func(e error) { finish(func() { p.Reject(e) }) })
-	run(func(v T) { finish(func() { p.Resolve(v) }) }, func(e error) { finish(func() { p.Reject(e) }) })
-	return p
+
+	<-doneCh
+	return res, resErr
 }
 
 func stripLocalAuthTerminal(s string) string {
@@ -187,85 +225,83 @@ func lastNonEmptyLines(raw string, limit int) string {
 }
 
 // Status reports official sign-in status for kind; when probe=true, runs ACP initialize + session/new to verify real auth state.
-func (s *LocalAuthService) Status(kind string, probe bool) *jsrt.Promise[*util.Obj] {
-	return jsrt.Async(func() (*util.Obj, error) {
-		if !LocalAuthSupported(kind) {
-			return util.NewObj(
-				"kind", kind,
-				"loggedIn", false,
-				"canLogin", false,
-				"canLogout", false,
-			), nil
-		}
-		bin := s.resolveBin(kind)
-		if bin == "" {
-			return util.NewObj(
-				"kind", kind,
-				"loggedIn", false,
-				"canLogin", false,
-				"canLogout", false,
-				"detail", i18n.T("electron.common.isn-t-installed-yet-install-it-first", builtin.DisplayName(kind)),
-			), nil
-		}
-		if !probe {
-			loggedIn := DetectLocalLogin(kind, "")
-			return util.NewObj(
-				"kind", kind,
-				"loggedIn", loggedIn,
-				"canLogin", true,
-				"canLogout", true,
-			), nil
-		}
-
-		prevEffective := DetectLocalLogin(kind, "")
-		cachedVal, hadCached := CachedLocalAuth(kind)
-		gen := s.probeGen[kind]
-
-		loggedIn, probeErr := jsrt.Await(s.probeACP(kind, bin))
-		if probeErr == nil {
-			if s.probeGen[kind] == gen {
-				SetLocalAuthCache(kind, loggedIn)
-				if prevEffective != loggedIn {
-					s.emitChanged(kind)
-				}
-			}
-			return util.NewObj(
-				"kind", kind,
-				"loggedIn", loggedIn,
-				"canLogin", true,
-				"canLogout", true,
-			), nil
-		}
-
-		if localAuthRequiredRe.MatchString(probeErr.Error()) {
-			if s.probeGen[kind] == gen {
-				SetLocalAuthCache(kind, false)
-				if prevEffective {
-					s.emitChanged(kind)
-				}
-			}
-			return util.NewObj(
-				"kind", kind,
-				"loggedIn", false,
-				"canLogin", true,
-				"canLogout", true,
-			), nil
-		}
-
-		// Transient error (timeout / network / unexpected exit): preserve any cached true state and fall back cleanly.
-		fallback := prevEffective
-		if hadCached && cachedVal {
-			fallback = true
-		}
-		out := util.NewObj(
+func (s *LocalAuthService) Status(kind string, probe bool) (*util.Obj, error) {
+	if !LocalAuthSupported(kind) {
+		return util.NewObj(
 			"kind", kind,
-			"loggedIn", fallback,
+			"loggedIn", false,
+			"canLogin", false,
+			"canLogout", false,
+		), nil
+	}
+	bin := s.resolveBin(kind)
+	if bin == "" {
+		return util.NewObj(
+			"kind", kind,
+			"loggedIn", false,
+			"canLogin", false,
+			"canLogout", false,
+			"detail", i18n.T("electron.common.isn-t-installed-yet-install-it-first", builtin.DisplayName(kind)),
+		), nil
+	}
+	if !probe {
+		loggedIn := DetectLocalLogin(kind, "")
+		return util.NewObj(
+			"kind", kind,
+			"loggedIn", loggedIn,
 			"canLogin", true,
 			"canLogout", true,
-			"detail", rpc.InnermostMessage(probeErr.Error()),
-		)
-		return out, nil
-	})
+		), nil
+	}
+
+	prevEffective := DetectLocalLogin(kind, "")
+	cachedVal, hadCached := CachedLocalAuth(kind)
+	gen := s.getGen(kind)
+
+	loggedIn, probeErr := s.probeACP(kind, bin)
+	if probeErr == nil {
+		if s.getGen(kind) == gen {
+			SetLocalAuthCache(kind, loggedIn)
+			if prevEffective != loggedIn {
+				s.emitChanged(kind)
+			}
+		}
+		return util.NewObj(
+			"kind", kind,
+			"loggedIn", loggedIn,
+			"canLogin", true,
+			"canLogout", true,
+		), nil
+	}
+
+	if localAuthRequiredRe.MatchString(probeErr.Error()) {
+		if s.getGen(kind) == gen {
+			SetLocalAuthCache(kind, false)
+			if prevEffective {
+				s.emitChanged(kind)
+			}
+		}
+		return util.NewObj(
+			"kind", kind,
+			"loggedIn", false,
+			"canLogin", true,
+			"canLogout", true,
+		), nil
+	}
+
+	// Transient error (timeout / network / unexpected exit): preserve any cached true state and fall back cleanly.
+	fallback := prevEffective
+	if hadCached && cachedVal {
+		fallback = true
+	}
+	out := util.NewObj(
+		"kind", kind,
+		"loggedIn", fallback,
+		"canLogin", true,
+		"canLogout", true,
+		"detail", rpc.InnermostMessage(probeErr.Error()),
+	)
+	return out, nil
 }
 
 func acpInitializeParams(kind string) *util.Obj {
@@ -295,56 +331,62 @@ func supportsAcpLogout(initResult any) bool {
 	return authObj.Get("logout") != nil
 }
 
-func (s *LocalAuthService) probeACP(kind, bin string) *jsrt.Promise[bool] {
+func (s *LocalAuthService) probeACP(kind, bin string) (bool, error) {
 	probeMs := s.probeMs()
-	child := s.spawn(bin, localAuthAcpArgs(kind), os.TempDir())
-	return localAuthWithTimeout[bool](child, probeMs, func(done func(bool), fail func(error)) {
+	return localAuthRunWithTimeout[bool](s, bin, localAuthAcpArgs(kind), os.TempDir(), probeMs, func(child *nodeproc.Child, done func(bool), fail func(error)) {
+		var tailMu sync.Mutex
 		tail := ""
-		child.OnStderr(func(c string) { tail = clisdk.SliceFrom(tail+c, -600) })
+		child.OnStderr(func(c string) {
+			tailMu.Lock()
+			tail = clisdk.SliceFrom(tail+c, -600)
+			tailMu.Unlock()
+		})
 		conn := rpc.NewConnection(clisdk.ProcChild{Child: child}, rpc.Handlers{
 			OnNotification: func(string, rpc.Json) {},
-			OnRequest: func(string, rpc.Json) *jsrt.Promise[any] {
-				return jsrt.Rejected[any](errors.New("not supported"))
+			OnRequest: func(string, rpc.Json) *util.Future[any] {
+				return util.RejectedFuture[any](errors.New("not supported"))
 			},
 		}, rpc.ConnectionOptions{TimeoutMessage: AcpTimeoutMessageFor(kind)})
 		opts := rpc.RequestOptions{TimeoutMs: &probeMs}
-		jsrt.Async(func() (struct{}, error) {
-			if _, err := jsrt.Await(conn.Request("initialize", acpInitializeParams(kind), opts)); err != nil {
+		go func() {
+			if _, err := conn.Request("initialize", acpInitializeParams(kind), opts).Wait(); err != nil {
+				tailMu.Lock()
+				t := lastNonEmptyLines(tail, 3)
+				tailMu.Unlock()
 				if msg := rpc.InnermostMessage(err.Error()); msg != "" {
 					fail(err)
-				} else if t := lastNonEmptyLines(tail, 3); t != "" {
+				} else if t != "" {
 					fail(errors.New(t))
 				} else {
 					fail(err)
 				}
-				return struct{}{}, nil
+				return
 			}
-			sv, err := jsrt.Await(conn.Request("session/new", util.NewObj("cwd", nodepath.Tmpdir(), "mcpServers", []any{}), opts))
+			sv, err := conn.Request("session/new", util.NewObj("cwd", nodepath.Tmpdir(), "mcpServers", []any{}), opts).Wait()
 			if err != nil {
 				fail(err)
-				return struct{}{}, nil
+				return
 			}
 			session := util.AsObj(sv)
 			if sid, ok := session.Get("sessionId").(string); ok && sid != "" {
 				closeMs := 1_500
-				_, _ = jsrt.Await(conn.Request("session/close", util.NewObj("sessionId", sid), rpc.RequestOptions{TimeoutMs: &closeMs}))
+				_, _ = conn.Request("session/close", util.NewObj("sessionId", sid), rpc.RequestOptions{TimeoutMs: &closeMs}).Wait()
 			}
 			done(true)
-			return struct{}{}, nil
-		})
+		}()
 	})
 }
 
-func (s *LocalAuthService) send(sess *localAuthSession, e *util.Obj) {
+func makeAuthEvent(sess *localAuthSession, e *util.Obj) *util.Obj {
 	ev := util.NewObj("id", sess.id, "kind", sess.kind)
 	for _, k := range e.Keys() {
 		ev.Set(k, e.Get(k))
 	}
 	sess.last = ev
-	s.emit(ev)
+	return ev
 }
 
-func (s *LocalAuthService) delSession(id string) {
+func (s *LocalAuthService) delSessionLocked(id string) {
 	delete(s.sessions, id)
 	for i, x := range s.order {
 		if x == id {
@@ -354,207 +396,291 @@ func (s *LocalAuthService) delSession(id string) {
 	}
 }
 
-func (s *LocalAuthService) cleanup(sess *localAuthSession) {
-	jsrt.ClearTimeout(sess.timer)
-	s.delSession(sess.id)
+func (s *LocalAuthService) cleanupLocked(sess *localAuthSession) (*time.Timer, string) {
+	t := sess.timer
+	sess.timer = nil
+	s.delSessionLocked(sess.id)
+	rmDir := ""
 	if sess.cwd != os.TempDir() && strings.HasPrefix(filepath.Base(sess.cwd), "nomi-local-login-") {
-		dir := sess.cwd
-		if sess.child.ExitCode() == nil && sess.child.SignalCode() == "" {
-			sess.child.OnClose(func(*int, string) { _ = os.RemoveAll(dir) })
-		} else {
-			_ = os.RemoveAll(dir)
-		}
+		rmDir = sess.cwd
+	}
+	return t, rmDir
+}
+
+func removeLoginTempDir(child *nodeproc.Child, dir string) {
+	if dir == "" {
+		return
+	}
+	if child != nil && child.ExitCode() == nil && child.SignalCode() == "" {
+		child.OnClose(func(*int, string) { _ = os.RemoveAll(dir) })
+	} else {
+		_ = os.RemoveAll(dir)
 	}
 }
 
 func (s *LocalAuthService) fail(sess *localAuthSession, message string) {
+	s.mu.Lock()
 	if sess.finished {
+		s.mu.Unlock()
 		return
 	}
 	sess.finished = true
-	KillProcessTree(clisdk.ProcChild{Child: sess.child})
+	rawOut := sess.out
+	child := sess.child
 	ev := util.NewObj("state", "error", "message", message)
-	if localAuthBlockedRe.MatchString(stripLocalAuthTerminal(sess.out)) || localAuthBlockedRe.MatchString(message) {
+	if localAuthBlockedRe.MatchString(stripLocalAuthTerminal(rawOut)) || localAuthBlockedRe.MatchString(message) {
 		ev.Set("hint", "network-blocked")
 		ev.Set("useShellProxy", UseShellProxy())
 		if p := DetectedShellProxy(); p != "" {
 			ev.Set("shellProxy", p)
 		}
 	}
-	s.send(sess, ev)
-	s.cleanup(sess)
+	outEv := makeAuthEvent(sess, ev)
+	t, rmDir := s.cleanupLocked(sess)
+	s.mu.Unlock()
+
+	if t != nil {
+		t.Stop()
+	}
+	if child != nil {
+		KillProcessTree(clisdk.ProcChild{Child: child})
+	}
+	s.emit(outEv)
+	removeLoginTempDir(child, rmDir)
 }
 
 // StartLogin starts `<bin> acp --login` in an isolated temp dir and streams login events until done, cancelled, or error.
-func (s *LocalAuthService) StartLogin(kind string) *jsrt.Promise[*util.Obj] {
-	return jsrt.Async(func() (*util.Obj, error) {
-		if !LocalAuthSupported(kind) {
-			return nil, errors.New(i18n.T("electron.common.cli-local-auth-not-supported", kind))
+func (s *LocalAuthService) StartLogin(kind string) (*util.Obj, error) {
+	if !LocalAuthSupported(kind) {
+		return nil, errors.New(i18n.T("electron.common.cli-local-auth-not-supported", kind))
+	}
+	bin := s.resolveBin(kind)
+	if bin == "" {
+		return nil, errors.New(i18n.T("electron.common.isn-t-installed-yet-install-it-first", builtin.DisplayName(kind)))
+	}
+	s.mu.Lock()
+	var existingIDs []string
+	for _, id := range s.order {
+		if existing := s.sessions[id]; existing != nil && existing.kind == kind {
+			existingIDs = append(existingIDs, id)
 		}
-		bin := s.resolveBin(kind)
-		if bin == "" {
-			return nil, errors.New(i18n.T("electron.common.isn-t-installed-yet-install-it-first", builtin.DisplayName(kind)))
-		}
-		for _, id := range append([]string(nil), s.order...) {
-			if existing := s.sessions[id]; existing != nil && existing.kind == kind {
-				s.CancelLogin(id)
-			}
-		}
-		cwd := os.TempDir()
-		if d, err := os.MkdirTemp("", "nomi-local-login-"); err == nil {
-			cwd = d
-		}
-		s.seq++
-		id := fmt.Sprintf("local:%s:%d", kind, s.seq)
-		child := s.spawn(bin, []string{"acp", "--login"}, cwd)
-		sess := &localAuthSession{
-			id:    id,
-			kind:  kind,
-			cwd:   cwd,
-			child: child,
-			last:  util.NewObj("id", id, "kind", kind, "state", "starting"),
-		}
-		sess.timer = jsrt.SetTimeout(time.Duration(s.loginTimeoutMs())*time.Millisecond, func() {
-			s.fail(sess, i18n.T("electron.common.sign-in-timed-out-try-again"))
-		})
-		s.sessions[id] = sess
-		s.order = append(s.order, id)
+	}
+	s.mu.Unlock()
+	for _, id := range existingIDs {
+		s.CancelLogin(id)
+	}
 
-		onData := func(chunk string) {
-			if sess.finished || sess.last.Get("state") == "verifying" {
-				return
-			}
-			sess.out += chunk
-			if len(sess.out) > 64*1024 {
-				sess.out = sess.out[len(sess.out)-64*1024:]
-			}
-			text := stripLocalAuthTerminal(sess.out)
-			if u := localAuthURLRe.FindString(text); u != "" && u != sess.lastURL {
-				sess.lastURL = u
-				s.send(sess, util.NewObj("state", "waiting", "url", u))
-			}
+	cwd := os.TempDir()
+	if d, err := os.MkdirTemp("", "nomi-local-login-"); err == nil {
+		cwd = d
+	}
+	s.mu.Lock()
+	s.seq++
+	id := fmt.Sprintf("local:%s:%d", kind, s.seq)
+	initEv := util.NewObj("id", id, "kind", kind, "state", "starting")
+	sess := &localAuthSession{
+		id:   id,
+		kind: kind,
+		cwd:  cwd,
+		last: initEv,
+	}
+	s.sessions[id] = sess
+	s.order = append(s.order, id)
+	s.mu.Unlock()
+
+	onData := func(chunk string) {
+		var emitEv *util.Obj
+		s.mu.Lock()
+		if sess.finished || sess.last.Get("state") == "verifying" {
+			s.mu.Unlock()
+			return
 		}
+		sess.out += chunk
+		if len(sess.out) > 64*1024 {
+			sess.out = sess.out[len(sess.out)-64*1024:]
+		}
+		text := stripLocalAuthTerminal(sess.out)
+		if u := localAuthURLRe.FindString(text); u != "" && u != sess.lastURL {
+			sess.lastURL = u
+			emitEv = makeAuthEvent(sess, util.NewObj("state", "waiting", "url", u))
+		}
+		s.mu.Unlock()
+		if emitEv != nil {
+			s.emit(emitEv)
+		}
+	}
+
+	s.spawn(bin, []string{"acp", "--login"}, cwd, func(child *nodeproc.Child) {
+		s.mu.Lock()
+		sess.child = child
+		if !sess.finished {
+			sess.timer = time.AfterFunc(time.Duration(s.loginTimeoutMs())*time.Millisecond, func() {
+				s.fail(sess, i18n.T("electron.common.sign-in-timed-out-try-again"))
+			})
+		}
+		s.mu.Unlock()
+
+		// 在读取 pipe 前先发出 starting，保证事件顺序
+		s.emit(initEv)
+
 		child.OnStdout(onData)
 		child.OnStderr(onData)
 		child.OnError(func(e error) { s.fail(sess, e.Error()) })
 		child.OnClose(func(code *int, _ string) {
+			s.mu.Lock()
 			if sess.finished {
+				s.mu.Unlock()
 				return
 			}
 			if code == nil || *code != 0 {
+				rawOut := sess.out
+				s.mu.Unlock()
 				c := "null"
 				if code != nil {
 					c = fmt.Sprint(*code)
 				}
-				msg := lastNonEmptyLines(sess.out, 3)
+				msg := lastNonEmptyLines(rawOut, 3)
 				if msg == "" {
 					msg = i18n.T("electron.common.sign-in-didn-t-finish-exit-code", c)
 				}
 				s.fail(sess, msg)
 				return
 			}
-			s.send(sess, util.NewObj("state", "verifying"))
-			jsrt.Async(func() (struct{}, error) {
-				if sess.finished {
-					return struct{}{}, nil
+			verifyEv := makeAuthEvent(sess, util.NewObj("state", "verifying"))
+			s.mu.Unlock()
+			s.emit(verifyEv)
+
+			go func() {
+				s.mu.Lock()
+				fin := sess.finished
+				s.mu.Unlock()
+				if fin {
+					return
 				}
-				status, err := jsrt.Await(s.Status(kind, true))
+				status, err := s.Status(kind, true)
+				s.mu.Lock()
 				if sess.finished {
-					return struct{}{}, nil
+					s.mu.Unlock()
+					return
 				}
 				if err == nil && util.Truthy(status.Get("loggedIn")) {
 					sess.finished = true
+					doneEv := makeAuthEvent(sess, util.NewObj("state", "done"))
+					t, rmDir := s.cleanupLocked(sess)
+					c := sess.child
+					s.mu.Unlock()
+					if t != nil {
+						t.Stop()
+					}
 					s.emitChanged(kind)
-					s.send(sess, util.NewObj("state", "done"))
-					s.cleanup(sess)
-					return struct{}{}, nil
+					s.emit(doneEv)
+					removeLoginTempDir(c, rmDir)
+					return
 				}
+				s.mu.Unlock()
 				msg := i18n.T("electron.common.sign-in-finished-but-the-cli-still-reports")
 				if err != nil {
 					msg = err.Error()
 				}
 				s.fail(sess, msg)
-				return struct{}{}, nil
-			})
+			}()
 		})
-		s.emit(sess.last)
-		return sess.last, nil
 	})
+	return initEv, nil
 }
 
 // CancelLogin aborts an in-progress local login session and kills its child process tree.
 func (s *LocalAuthService) CancelLogin(id string) bool {
+	s.mu.Lock()
 	sess := s.sessions[id]
 	if sess == nil || sess.finished {
+		s.mu.Unlock()
 		return false
 	}
 	sess.finished = true
-	KillProcessTree(clisdk.ProcChild{Child: sess.child})
-	s.send(sess, util.NewObj("state", "cancelled"))
-	s.cleanup(sess)
+	child := sess.child
+	cancelEv := makeAuthEvent(sess, util.NewObj("state", "cancelled"))
+	t, rmDir := s.cleanupLocked(sess)
+	s.mu.Unlock()
+
+	if t != nil {
+		t.Stop()
+	}
+	if child != nil {
+		KillProcessTree(clisdk.ProcChild{Child: child})
+	}
+	s.emit(cancelEv)
+	removeLoginTempDir(child, rmDir)
 	return true
 }
 
 // Logout runs ACP initialize followed by `"logout"` on the local CLI, clears cache, and notifies listeners.
-func (s *LocalAuthService) Logout(kind string) *jsrt.Promise[*util.Obj] {
-	return jsrt.Async(func() (*util.Obj, error) {
-		if !LocalAuthSupported(kind) {
-			return nil, errors.New(i18n.T("electron.common.cli-local-auth-not-supported", kind))
-		}
-		bin := s.resolveBin(kind)
-		if bin == "" {
-			return nil, errors.New(i18n.T("electron.common.isn-t-installed-yet-install-it-first", builtin.DisplayName(kind)))
-		}
-		s.bumpGen(kind)
-		probeMs := s.probeMs()
-		child := s.spawn(bin, localAuthAcpArgs(kind), os.TempDir())
-		_, err := jsrt.Await(localAuthWithTimeout[struct{}](child, probeMs, func(done func(struct{}), fail func(error)) {
-			tail := ""
-			child.OnStderr(func(c string) { tail = clisdk.SliceFrom(tail+c, -600) })
-			conn := rpc.NewConnection(clisdk.ProcChild{Child: child}, rpc.Handlers{
-				OnNotification: func(string, rpc.Json) {},
-				OnRequest: func(string, rpc.Json) *jsrt.Promise[any] {
-					return jsrt.Rejected[any](errors.New("not supported"))
-				},
-			}, rpc.ConnectionOptions{TimeoutMessage: AcpTimeoutMessageFor(kind)})
-			opts := rpc.RequestOptions{TimeoutMs: &probeMs}
-			jsrt.Async(func() (struct{}, error) {
-				initRes, err := jsrt.Await(conn.Request("initialize", acpInitializeParams(kind), opts))
-				if err != nil {
-					if msg := rpc.InnermostMessage(err.Error()); msg != "" {
-						fail(err)
-					} else if t := lastNonEmptyLines(tail, 3); t != "" {
-						fail(errors.New(t))
-					} else {
-						fail(err)
-					}
-					return struct{}{}, nil
-				}
-				if !supportsAcpLogout(initRes) {
-					fail(errors.New("ACP agent does not advertise auth.logout capability"))
-					return struct{}{}, nil
-				}
-				if _, err := jsrt.Await(conn.Request("logout", util.NewObj(), opts)); err != nil {
+func (s *LocalAuthService) Logout(kind string) (*util.Obj, error) {
+	if !LocalAuthSupported(kind) {
+		return nil, errors.New(i18n.T("electron.common.cli-local-auth-not-supported", kind))
+	}
+	bin := s.resolveBin(kind)
+	if bin == "" {
+		return nil, errors.New(i18n.T("electron.common.isn-t-installed-yet-install-it-first", builtin.DisplayName(kind)))
+	}
+	s.bumpGen(kind)
+	probeMs := s.probeMs()
+	_, err := localAuthRunWithTimeout[struct{}](s, bin, localAuthAcpArgs(kind), os.TempDir(), probeMs, func(child *nodeproc.Child, done func(struct{}), fail func(error)) {
+		var tailMu sync.Mutex
+		tail := ""
+		child.OnStderr(func(c string) {
+			tailMu.Lock()
+			tail = clisdk.SliceFrom(tail+c, -600)
+			tailMu.Unlock()
+		})
+		conn := rpc.NewConnection(clisdk.ProcChild{Child: child}, rpc.Handlers{
+			OnNotification: func(string, rpc.Json) {},
+			OnRequest: func(string, rpc.Json) *util.Future[any] {
+				return util.RejectedFuture[any](errors.New("not supported"))
+			},
+		}, rpc.ConnectionOptions{TimeoutMessage: AcpTimeoutMessageFor(kind)})
+		opts := rpc.RequestOptions{TimeoutMs: &probeMs}
+		go func() {
+			initRes, err := conn.Request("initialize", acpInitializeParams(kind), opts).Wait()
+			if err != nil {
+				tailMu.Lock()
+				t := lastNonEmptyLines(tail, 3)
+				tailMu.Unlock()
+				if msg := rpc.InnermostMessage(err.Error()); msg != "" {
 					fail(err)
-					return struct{}{}, nil
+				} else if t != "" {
+					fail(errors.New(t))
+				} else {
+					fail(err)
 				}
-				done(struct{}{})
-				return struct{}{}, nil
-			})
-		}))
-		if err != nil {
-			return nil, err
-		}
-		s.bumpGen(kind)
-		SetLocalAuthCache(kind, false)
-		s.emitChanged(kind)
-		return util.NewObj("loggedIn", false), nil
+				return
+			}
+			if !supportsAcpLogout(initRes) {
+				fail(errors.New("ACP agent does not advertise auth.logout capability"))
+				return
+			}
+			if _, err := conn.Request("logout", util.NewObj(), opts).Wait(); err != nil {
+				fail(err)
+				return
+			}
+			done(struct{}{})
+		}()
 	})
+	if err != nil {
+		return nil, err
+	}
+	s.bumpGen(kind)
+	SetLocalAuthCache(kind, false)
+	s.emitChanged(kind)
+	return util.NewObj("loggedIn", false), nil
 }
 
 // Dispose cancels all active local login sessions.
 func (s *LocalAuthService) Dispose() {
-	for _, id := range append([]string(nil), s.order...) {
+	s.mu.Lock()
+	ids := append([]string(nil), s.order...)
+	s.mu.Unlock()
+	for _, id := range ids {
 		s.CancelLogin(id)
 	}
 }

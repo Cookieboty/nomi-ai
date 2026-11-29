@@ -49,7 +49,7 @@ func resolveSessionBin(backend string, official bool) (string, []string) {
 // CliTrap：CLI 子进程的 trace 钩子（nil = 无 trace）。
 var CliTrap func(child clisdk.ChildLike, command string, args []string, tabID string)
 
-// SpawnHarness = spawnHarness。须在 jsrt.Run 内调用（nodeproc 约定）。stdin 'error' 由 nodeproc 吞掉。
+// SpawnHarness = spawnHarness。并发安全，stdin 'error' 由 nodeproc 吞掉。
 func SpawnHarness(command string, args []string, cwd string, env *util.Obj, tabID string) clisdk.ChildLike {
 	return spawnHarness(command, args, cwd, env, tabID, nil)
 }

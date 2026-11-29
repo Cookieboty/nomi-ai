@@ -19,6 +19,7 @@ import (
 )
 
 type worker struct {
+	mu                   sync.Mutex
 	last                 *turn
 	notify               func(cr.Event) error
 	onTitle              func(string)
@@ -199,86 +200,120 @@ func (r *Runtime) spawn() *worker {
 		closed:         make(chan struct{}),
 		onTitle:        r.emitTitle,
 	}
-	w.child = nodeproc.Spawn(cfg.Executable, args, nodeproc.Options{Cwd: cfg.Cwd, Env: env, Detached: true})
-	w.child.OnStderr(func(chunk string) {
-		w.stderr = appendCappedStderr(w.stderr, chunk, 8192)
-	})
-	w.child.OnClose(func(*int, string) { w.closeOnce.Do(func() { close(w.closed) }) })
-	bounded := newBoundedChild(w)
-	w.driver = drivers.NewAppServerDriver(drivers.AppServerDriverOptions{
-		Child: bounded,
-		Kill:  func(clisdk.ChildLike) { killGroup(w.child.Pid) },
-		NewID: func() string { return uuid.NewString() },
-		MapItem: func(phase string, item drivers.Json) []drivers.Json {
-			w.inspectItem(phase, item)
-			if item == nil {
-				return nil
-			}
-			itemType, _ := item.Get("type").(string)
-			isAgentMsg := itemType == "agentMessage"
-			if isAgentMsg && (phase != "completed" || (w.active != nil && w.active.text != "")) {
-				return nil
-			}
-			mapped := drivers.CodexExecItem(item)
-			if mapped == nil {
-				return nil
-			}
-			typ := "item.completed"
-			if phase == "started" {
-				typ = "item.started"
-			}
-			raw, err := json.Marshal(util.NewObj("type", typ, "item", mapped))
-			if err != nil {
-				return nil
-			}
-			evs := codex.ParseLine(string(raw))
-			out := make([]drivers.Json, 0, len(evs))
-			for _, ev := range evs {
-				if ev.Get("type") == "done" {
-					continue
+	nodeproc.Spawn(cfg.Executable, args, nodeproc.Options{
+		Cwd:      cfg.Cwd,
+		Env:      env,
+		Detached: true,
+		Setup: func(c *nodeproc.Child) {
+			w.mu.Lock()
+			w.child = c
+			w.mu.Unlock()
+			c.OnStderr(func(chunk string) {
+				w.mu.Lock()
+				w.stderr = appendCappedStderr(w.stderr, chunk, 8192)
+				w.mu.Unlock()
+			})
+			c.OnClose(func(*int, string) { w.closeOnce.Do(func() { close(w.closed) }) })
+			bounded := newBoundedChild(w, c)
+			drv := drivers.NewAppServerDriver(drivers.AppServerDriverOptions{
+				Child: bounded,
+				Kill:  func(clisdk.ChildLike) { killGroup(c.Pid) },
+				NewID: func() string { return uuid.NewString() },
+				MapItem: func(phase string, item drivers.Json) []drivers.Json {
+					w.inspectItem(phase, item)
+					if item == nil {
+						return nil
+					}
+					itemType, _ := item.Get("type").(string)
+					isAgentMsg := itemType == "agentMessage"
+					if isAgentMsg {
+						if phase != "completed" {
+							return nil
+						}
+						w.mu.Lock()
+						hasText := w.active != nil && w.active.text != ""
+						w.mu.Unlock()
+						if hasText {
+							return nil
+						}
+					}
+					mapped := drivers.CodexExecItem(item)
+					if mapped == nil {
+						return nil
+					}
+					typ := "item.completed"
+					if phase == "started" {
+						typ = "item.started"
+					}
+					raw, err := json.Marshal(util.NewObj("type", typ, "item", mapped))
+					if err != nil {
+						return nil
+					}
+					evs := codex.ParseLine(string(raw))
+					out := make([]drivers.Json, 0, len(evs))
+					for _, ev := range evs {
+						if ev.Get("type") == "done" {
+							continue
+						}
+						out = append(out, ev)
+					}
+					return out
+				},
+			})
+			drv.On(func(ev clisdk.SessionEvent) {
+				if ev == nil {
+					return
 				}
-				out = append(out, ev)
-			}
-			return out
+				kind, _ := ev.Get("kind").(string)
+				switch kind {
+				case "harness":
+					w.parsed(util.AsObj(ev.Get("event")))
+				case "request":
+					// Every JSON-RPC request id observed; recovery ACK requires that the
+					// only frames sent were initialize followed by exactly one
+					// thread/resume or thread/start.
+					if m, _ := ev.Get("method").(string); m != "" {
+						w.mu.Lock()
+						if w.methods != nil {
+							w.methods[m] = true
+						}
+						w.mu.Unlock()
+					}
+				case "permission":
+					if w.permissionMode == "deny" {
+						w.fail("unsupported native approval/question; never auto-approved")
+						return
+					}
+					w.onPermission(ev)
+				case "question":
+					w.fail("unsupported native approval/question; never auto-approved")
+				}
+			})
+			w.mu.Lock()
+			w.driver = drv
+			w.mu.Unlock()
 		},
-	})
-	w.driver.On(func(ev clisdk.SessionEvent) {
-		if ev == nil {
-			return
-		}
-		kind, _ := ev.Get("kind").(string)
-		switch kind {
-		case "harness":
-			w.parsed(util.AsObj(ev.Get("event")))
-		case "request":
-			// Every JSON-RPC request id observed; recovery ACK requires that the
-			// only frames sent were initialize followed by exactly one
-			// thread/resume or thread/start.
-			if m, _ := ev.Get("method").(string); m != "" && w.methods != nil {
-				w.methods[m] = true
-			}
-		case "permission":
-			if w.permissionMode == "deny" {
-				w.fail("unsupported native approval/question; never auto-approved")
-				return
-			}
-			w.onPermission(ev)
-		case "question":
-			w.fail("unsupported native approval/question; never auto-approved")
-		}
 	})
 	return w
 }
 
-func (w *worker) queue(e cr.Event) {
+func (w *worker) isFailed() bool {
+	w.mu.Lock()
+	failed := w.failure != ""
+	w.mu.Unlock()
+	return failed
+}
+
+func (w *worker) queueLocked(e cr.Event) string {
 	t := w.active
 	if t == nil {
-		return
+		return ""
 	}
 	select {
 	case t.events <- e:
+		return ""
 	default:
-		w.fail("native event queue exceeds limit")
+		return "native event queue exceeds limit"
 	}
 }
 
@@ -297,19 +332,25 @@ func codexApprovalToolName(method, summary string) string {
 }
 
 func (w *worker) onPermission(se clisdk.SessionEvent) {
+	w.mu.Lock()
+	failDetail := w.onPermissionLocked(se)
+	w.mu.Unlock()
+	if failDetail != "" {
+		w.fail(failDetail)
+	}
+}
+
+func (w *worker) onPermissionLocked(se clisdk.SessionEvent) string {
 	t := w.active
 	if t == nil || !t.started {
-		w.fail("unsolicited native permission outside active turn")
-		return
+		return "unsolicited native permission outside active turn"
 	}
 	id := util.Str(se.Get("id"))
 	if id == "" {
-		w.fail("native permission missing id")
-		return
+		return "native permission missing id"
 	}
 	if _, exists := t.approvals[id]; exists {
-		w.fail("duplicate native approval")
-		return
+		return "duplicate native approval"
 	}
 	req := util.AsObj(se.Get("request"))
 	summary := util.Str(req.Get("summary"))
@@ -328,21 +369,26 @@ func (w *worker) onPermission(se clisdk.SessionEvent) {
 		Danger:  "destructive",
 		Risk:    "high",
 	}
-	w.queue(e)
+	return w.queueLocked(e)
 }
 
 func (w *worker) kill() {
+	w.mu.Lock()
+	child := w.child
+	drv := w.driver
+	w.mu.Unlock()
 	// Never signal a known-exited/reaped PID: its process-group number may
 	// have been reused. Remaining descendants are conservatively unconfirmed.
-	if w.child.ExitCode() == nil && (w.driver == nil || !w.driver.Closed()) {
-		killGroup(w.child.Pid)
+	if child != nil && child.ExitCode() == nil && (drv == nil || !drv.Closed()) {
+		killGroup(child.Pid)
 	}
-	if w.driver != nil {
-		w.driver.Close()
+	if drv != nil {
+		drv.Close()
 	}
 }
 
 func (w *worker) fail(detail string) {
+	w.mu.Lock()
 	if w.failure == "" {
 		w.failure = detail
 		if w.completed && w.active == nil && w.last != nil && w.notify != nil {
@@ -359,45 +405,69 @@ func (w *worker) fail(detail string) {
 		}
 	}
 	w.completed = false
+	w.mu.Unlock()
 	w.kill()
 }
 
 // inspectItem maps v2 ThreadItem types onto the official codex.ParseLine
 // vocabulary and fails closed on tools that would need user approval.
 func (w *worker) inspectItem(phase string, item drivers.Json) {
-	if item == nil || w.failure != "" || w.active == nil {
+	if item == nil {
 		return
 	}
-	typ, _ := item.Get("type").(string)
-	switch typ {
-	case "userMessage":
-		if phase == "completed" {
-			if text, ok := item.Get("text").(string); ok && text == w.active.request.Plan.Payload {
-				w.active.echoed = true
+	var failDetail string
+	w.mu.Lock()
+	if w.failure == "" && w.active != nil {
+		typ, _ := item.Get("type").(string)
+		switch typ {
+		case "userMessage":
+			if phase == "completed" {
+				if text, ok := item.Get("text").(string); ok && text == w.active.request.Plan.Payload {
+					w.active.echoed = true
+				}
+			}
+		case "collabAgentToolCall", "subAgentActivity", "subagent":
+			failDetail = "unsupported native subagent/collab tool"
+		case "commandExecution", "fileChange", "dynamicToolCall", "webSearch":
+			if w.permissionMode == "deny" {
+				failDetail = "unsupported native tool; never auto-approved"
+			}
+		case "mcpToolCall":
+			if w.permissionMode == "deny" && !isReadOnlyContextMcpTool(util.Str(item.Get("server")), util.Str(item.Get("tool"))) {
+				failDetail = "unsupported native tool; never auto-approved"
 			}
 		}
-	case "collabAgentToolCall", "subAgentActivity", "subagent":
-		w.fail("unsupported native subagent/collab tool")
-	case "commandExecution", "fileChange", "dynamicToolCall", "webSearch":
-		if w.permissionMode == "deny" {
-			w.fail("unsupported native tool; never auto-approved")
-		}
-	case "mcpToolCall":
-		if w.permissionMode == "deny" && !isReadOnlyContextMcpTool(util.Str(item.Get("server")), util.Str(item.Get("tool"))) {
-			w.fail("unsupported native tool; never auto-approved")
-		}
+	}
+	w.mu.Unlock()
+	if failDetail != "" {
+		w.fail(failDetail)
 	}
 }
 
 func (w *worker) parsed(ev *util.Obj) {
-	if ev == nil || w.failure != "" {
+	if ev == nil {
 		return
 	}
+	w.mu.Lock()
+	title, onTitle, failDetail := w.parsedLocked(ev)
+	w.mu.Unlock()
+	if title != "" && onTitle != nil {
+		onTitle(title)
+	}
+	if failDetail != "" {
+		w.fail(failDetail)
+	}
+}
+
+func (w *worker) parsedLocked(ev *util.Obj) (title string, onTitle func(string), failDetail string) {
+	if ev == nil || w.failure != "" {
+		return "", nil, ""
+	}
 	if util.Str(ev.Get("type")) == "session-info" {
-		if title := strings.TrimSpace(util.Str(ev.Get("title"))); title != "" && w.onTitle != nil {
-			w.onTitle(title)
+		if t := strings.TrimSpace(util.Str(ev.Get("title"))); t != "" && w.onTitle != nil {
+			return t, w.onTitle, ""
 		}
-		return
+		return "", nil, ""
 	}
 	t := w.active
 	if t == nil || !t.started {
@@ -406,13 +476,13 @@ func (w *worker) parsed(ev *util.Obj) {
 		// During startup however, an explicit server error or a protocol-level
 		// malformed line is a real failure and must not look like a timeout.
 		if typ := util.Str(ev.Get("type")); typ == "error" || typ == "protocol-error" {
-			w.fail("native server error before user input")
+			return "", nil, "native server error before user input"
 		}
-		return
+		return "", nil, ""
 	}
 	typ := util.Str(ev.Get("type"))
 	if t.terminal {
-		return
+		return "", nil, ""
 	}
 	switch typ {
 	case "error":
@@ -420,21 +490,17 @@ func (w *worker) parsed(ev *util.Obj) {
 		if msg == "" {
 			msg = "native error event"
 		}
-		w.fail(msg)
-		return
+		return "", nil, msg
 	case "question", "agent":
-		w.fail("native error or unsupported interactive/background capability")
-		return
+		return "", nil, "native error or unsupported interactive/background capability"
 	case "permission":
 		t.unsupported = true
-		w.fail("unsupported native approval/tool; never auto-approved")
-		return
+		return "", nil, "unsupported native approval/tool; never auto-approved"
 	case "tool":
 		name := util.Str(ev.Get("name"))
 		if w.permissionMode == "deny" && !isReadOnlyContextMcpToolName(name) {
 			t.unsupported = true
-			w.fail("unsupported native approval/tool; never auto-approved")
-			return
+			return "", nil, "unsupported native approval/tool; never auto-approved"
 		}
 		t.clearThinking()
 		id := util.Str(ev.Get("id"))
@@ -460,7 +526,7 @@ func (w *worker) parsed(ev *util.Obj) {
 				Status:  util.Str(ev.Get("status")),
 				At:      time.Now().UnixMilli(),
 			}
-			w.queue(te)
+			return "", nil, w.queueLocked(te)
 		}
 	case "done":
 		t.clearThinking()
@@ -487,8 +553,7 @@ func (w *worker) parsed(ev *util.Obj) {
 		prevLen := len(t.text)
 		t.text = clisdk.AppendText(t.text, ev)
 		if len(t.text) > 2<<20 {
-			w.fail("native assistant output exceeds limit")
-			return
+			return "", nil, "native assistant output exceeds limit"
 		}
 		if len(t.text) > prevLen {
 			t.pushStream(t.text[prevLen:], "", false)
@@ -514,6 +579,7 @@ func (w *worker) parsed(ev *util.Obj) {
 			t.model = m
 		}
 	}
+	return "", nil, ""
 }
 
 // boundedChild bounds raw output BEFORE the shared driver's splitter, decodes
@@ -524,6 +590,7 @@ func (w *worker) parsed(ev *util.Obj) {
 // registered on the raw child; only byte callbacks are).
 type boundedChild struct {
 	clisdk.ChildLike
+	mu       sync.Mutex
 	raw      *nodeproc.Child
 	out      []byte
 	outTotal int
@@ -531,11 +598,16 @@ type boundedChild struct {
 	w        *worker
 }
 
-func newBoundedChild(w *worker) *boundedChild {
-	b := &boundedChild{ChildLike: clisdk.ProcChild{Child: w.child}, raw: w.child, w: w}
-	w.child.OnClose(func(*int, string) {
-		if len(b.out) > 0 && !b.failed {
+func newBoundedChild(w *worker, raw *nodeproc.Child) *boundedChild {
+	b := &boundedChild{ChildLike: clisdk.ProcChild{Child: raw}, raw: raw, w: w}
+	raw.OnClose(func(*int, string) {
+		b.mu.Lock()
+		shouldFail := len(b.out) > 0 && !b.failed
+		if shouldFail {
 			b.failed = true
+		}
+		b.mu.Unlock()
+		if shouldFail {
 			w.fail("truncated native UTF-8 at EOF")
 		}
 	})
@@ -544,11 +616,13 @@ func newBoundedChild(w *worker) *boundedChild {
 
 func (b *boundedChild) OnStdout(fn func(string)) {
 	b.raw.OnStdoutBytes(func(chunk []byte) {
+		b.mu.Lock()
 		if b.failed {
+			b.mu.Unlock()
 			return
 		}
-		w := b.w
 		if b.out == nil {
+			b.mu.Unlock()
 			// Steady state: one pass-through per chunk, no extra copying.
 			fn(string(chunk))
 			return
@@ -558,49 +632,64 @@ func (b *boundedChild) OnStdout(fn func(string)) {
 		b.outTotal += len(chunk)
 		if b.outTotal > 8<<20 {
 			b.failed = true
-			w.fail("native startup output exceeds limit")
+			b.mu.Unlock()
+			b.w.fail("native startup output exceeds limit")
 			return
 		}
 		if completePrefix(b.out) < len(b.out) && !utf8.Valid(b.out) {
 			// Let a split trailing rune arrive with the next chunk.
 			if !utf8.Valid(b.out[:completePrefix(b.out)]) {
 				b.failed = true
-				w.fail("invalid native UTF-8")
+				b.mu.Unlock()
+				b.w.fail("invalid native UTF-8")
+				return
 			}
 		}
+		var lines []string
 		for {
 			i := bytes.IndexByte(b.out, '\n')
 			if i < 0 {
 				break
 			}
-			line := string(b.out[:i])
+			lines = append(lines, string(b.out[:i]))
 			b.out = b.out[i+1:]
-			if w.failure != "" {
-				return
-			}
-			if b.startupLine(line, w) {
-				// Leaving startup: replay buffered frames (driver splitter
-				// handles partial lines) and pass through from now on.
-				out := append([]byte(line), '\n')
-				out = append(out, b.out...)
-				b.out = nil
-				b.outTotal = 0
-				fn(string(out))
-				return
-			}
-			if trimmed := strings.TrimSpace(line); trimmed == "" || !strings.HasPrefix(trimmed, "{") {
-				// Log/stub line: nothing left to validate, so stop buffering.
-				b.out = b.out[i+1:]
-				out := append([]byte(line), '\n')
-				out = append(out, b.out...)
-				b.out = nil
-				b.outTotal = 0
-				fn(string(out))
-				return
-			}
 		}
 		if len(b.out) == 0 {
 			b.outTotal = 0
+		}
+		b.mu.Unlock()
+
+		for idx, line := range lines {
+			if b.w.isFailed() {
+				return
+			}
+			trimmed := strings.TrimSpace(line)
+			leaving, failDetail := b.startupLineCheck(trimmed)
+			if failDetail != "" {
+				b.mu.Lock()
+				b.failed = true
+				b.mu.Unlock()
+				b.w.fail(failDetail)
+				return
+			}
+			if leaving || trimmed == "" || !strings.HasPrefix(trimmed, "{") {
+				// Leaving startup or log/stub line: replay buffered frames
+				// (driver splitter handles partial lines) and pass through from now on.
+				var out []byte
+				out = append(out, line...)
+				out = append(out, '\n')
+				for j := idx + 1; j < len(lines); j++ {
+					out = append(out, lines[j]...)
+					out = append(out, '\n')
+				}
+				b.mu.Lock()
+				out = append(out, b.out...)
+				b.out = nil
+				b.outTotal = 0
+				b.mu.Unlock()
+				fn(string(out))
+				return
+			}
 		}
 	})
 }
@@ -619,15 +708,14 @@ func completePrefix(data []byte) int {
 	return end
 }
 
-// startupLine validates one complete startup frame. Returns true when it is the
-// first thread request frame (thread/resume or thread/start).
-func (b *boundedChild) startupLine(line string, w *worker) bool {
-	trimmed := strings.TrimSpace(line)
+// startupLineCheck validates one complete startup frame. Returns leaving=true when it
+// is the first thread request frame (thread/resume or thread/start), or a non-empty failDetail.
+func (b *boundedChild) startupLineCheck(trimmed string) (leaving bool, failDetail string) {
 	if trimmed == "" {
-		return false
+		return false, ""
 	}
 	if strings.Contains(trimmed, `"method":"thread/resume"`) || strings.Contains(trimmed, `"method":"thread/start"`) {
-		return true
+		return true, ""
 	}
 	var msg struct {
 		ID     any    `json:"id"`
@@ -637,13 +725,10 @@ func (b *boundedChild) startupLine(line string, w *worker) bool {
 		} `json:"error"`
 	}
 	if !strings.HasPrefix(trimmed, "{") || json.Unmarshal([]byte(trimmed), &msg) != nil {
-		b.failed = true
-		w.fail("malformed native startup output")
-		return false
+		return false, "malformed native startup output"
 	}
 	if msg.Error != nil && msg.ID == nil && msg.Method != "" {
-		b.failed = true
-		w.fail("native server rejected a startup frame: " + util.Str(msg.Error.Message))
+		return false, "native server rejected a startup frame: " + util.Str(msg.Error.Message)
 	}
-	return false
+	return false, ""
 }

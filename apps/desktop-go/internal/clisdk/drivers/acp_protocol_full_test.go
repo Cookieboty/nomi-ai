@@ -2,11 +2,11 @@ package drivers
 
 import (
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 func TestAcpMapperFullSessionUpdates(t *testing.T) {
@@ -145,131 +145,145 @@ func TestAcpMapperFullSessionUpdates(t *testing.T) {
 }
 
 func TestAcpDriverCommandsListResumeAndPermissionOptionID(t *testing.T) {
-	jsrt.Run(func() {
-		child := newFakeChild()
-		var permOutcomeOption string
-		var sawMethods []string
-		child.onLine = func(msg *util.Obj) {
-			id := msg.Get("id")
-			if id == nil {
-				return
-			}
-			method, _ := msg.Get("method").(string)
-			sawMethods = append(sawMethods, method)
-			switch method {
-			case "initialize":
-				child.send(O("jsonrpc", "2.0", "id", id, "result", O(
-					"protocolVersion", float64(1),
-					"agentCapabilities", O(
-						"loadSession", true,
-						"sessionCapabilities", O(
-							"resume", O(),
-							"list", O(),
-						),
+	child := newFakeChild()
+	var mu sync.Mutex
+	var permOutcomeOption string
+	var sawMethods []string
+	var mainOnLine func(msg *util.Obj)
+	mainOnLine = func(msg *util.Obj) {
+		id := msg.Get("id")
+		if id == nil {
+			return
+		}
+		method, _ := msg.Get("method").(string)
+		mu.Lock()
+		sawMethods = append(sawMethods, method)
+		mu.Unlock()
+		switch method {
+		case "initialize":
+			child.send(O("jsonrpc", "2.0", "id", id, "result", O(
+				"protocolVersion", float64(1),
+				"agentCapabilities", O(
+					"loadSession", true,
+					"sessionCapabilities", O(
+						"resume", O(),
+						"list", O(),
 					),
-				)))
-			case "session/load":
-				// Fail session/load to verify fallback to session/resume.
-				child.send(O("jsonrpc", "2.0", "id", id, "error", O("code", float64(-32601), "message", "not implemented")))
-			case "session/resume":
-				sid := strQ(getp(msg.Get("params"), "sessionId"))
-				child.send(O("jsonrpc", "2.0", "id", id, "result", O("sessionId", sid, "modes", O("currentModeId", "default"))))
-				child.send(O("jsonrpc", "2.0", "method", "session/update", "params", O(
-					"sessionId", sid,
-					"update", O(
-						"sessionUpdate", "available_commands_update",
-						"availableCommands", []any{
-							O("name", "review", "description", "Review changes", "input", O("hint", "[file]")),
-						},
-					),
-				)))
-			case "session/list":
-				child.send(O("jsonrpc", "2.0", "id", id, "result", O(
-					"sessions", []any{
-						O("sessionId", "s-old-1", "cwd", "/w", "title", "Old Chat", "updatedAt", float64(12345)),
+				),
+			)))
+		case "session/load":
+			// Fail session/load to verify fallback to session/resume.
+			child.send(O("jsonrpc", "2.0", "id", id, "error", O("code", float64(-32601), "message", "not implemented")))
+		case "session/resume":
+			sid := strQ(getp(msg.Get("params"), "sessionId"))
+			child.send(O("jsonrpc", "2.0", "id", id, "result", O("sessionId", sid, "modes", O("currentModeId", "default"))))
+			child.send(O("jsonrpc", "2.0", "method", "session/update", "params", O(
+				"sessionId", sid,
+				"update", O(
+					"sessionUpdate", "available_commands_update",
+					"availableCommands", []any{
+						O("name", "review", "description", "Review changes", "input", O("hint", "[file]")),
 					},
-					"nextCursor", "cur-2",
-				)))
-			case "session/prompt":
-				child.send(O("jsonrpc", "2.0", "id", "srv-p1", "method", "session/request_permission", "params", O(
-					"sessionId", "s-prev",
-					"toolCall", O("toolCallId", "tc-9", "title", "Run script", "rawInput", O("cmd", "echo ok")),
-					"options", []any{
-						O("optionId", "opt-once", "kind", "allow_once", "name", "Allow once"),
-						O("optionId", "opt-always", "kind", "allow_always", "name", "Always allow"),
-					},
-				)))
-				// Wait for response in a tiny goroutine so onLine isn't blocked.
-				prevOnLine := child.onLine
-				child.onLine = func(resp *util.Obj) {
-					if resp.Get("id") == "srv-p1" {
-						permOutcomeOption = strQ(getp(getp(resp.Get("result"), "outcome"), "optionId"))
-						child.onLine = prevOnLine
-						child.send(O("jsonrpc", "2.0", "id", id, "result", O("stopReason", "end_turn")))
-						return
-					}
-					if prevOnLine != nil {
-						prevOnLine(resp)
-					}
+				),
+			)))
+		case "session/list":
+			child.send(O("jsonrpc", "2.0", "id", id, "result", O(
+				"sessions", []any{
+					O("sessionId", "s-old-1", "cwd", "/w", "title", "Old Chat", "updatedAt", float64(12345)),
+				},
+				"nextCursor", "cur-2",
+			)))
+		case "session/prompt":
+			child.send(O("jsonrpc", "2.0", "id", "srv-p1", "method", "session/request_permission", "params", O(
+				"sessionId", "s-prev",
+				"toolCall", O("toolCallId", "tc-9", "title", "Run script", "rawInput", O("cmd", "echo ok")),
+				"options", []any{
+					O("optionId", "opt-once", "kind", "allow_once", "name", "Allow once"),
+					O("optionId", "opt-always", "kind", "allow_always", "name", "Always allow"),
+				},
+			)))
+			child.setOnLine(func(resp *util.Obj) {
+				if resp.Get("id") == "srv-p1" {
+					mu.Lock()
+					permOutcomeOption = strQ(getp(getp(resp.Get("result"), "outcome"), "optionId"))
+					mu.Unlock()
+					child.setOnLine(mainOnLine)
+					child.send(O("jsonrpc", "2.0", "id", id, "result", O("stopReason", "end_turn")))
+					return
 				}
+				mainOnLine(resp)
+			})
+		}
+	}
+	child.setOnLine(mainOnLine)
+
+	d := NewAcpDriver(AcpDriverOptions{Child: child})
+	var evMu sync.Mutex
+	var gotCommands bool
+	var gotPermOptions int
+	d.On(func(ev SessionEvent) {
+		if ev == nil {
+			return
+		}
+		if ev.Get("kind") == "commands" {
+			if arr, ok := ev.Get("commands").([]any); ok && len(arr) == 1 {
+				evMu.Lock()
+				gotCommands = true
+				evMu.Unlock()
 			}
 		}
-
-		d := NewAcpDriver(AcpDriverOptions{Child: child})
-		var gotCommands bool
-		var gotPermOptions int
-		var permID string
-		d.On(func(ev SessionEvent) {
-			if ev == nil {
-				return
+		if ev.Get("kind") == "permission" {
+			permID, _ := ev.Get("id").(string)
+			req := util.AsObj(ev.Get("request"))
+			if opts, ok := req.Get("options").([]any); ok {
+				evMu.Lock()
+				gotPermOptions = len(opts)
+				evMu.Unlock()
 			}
-			if ev.Get("kind") == "commands" {
-				if arr, ok := ev.Get("commands").([]any); ok && len(arr) == 1 {
-					gotCommands = true
-				}
+			if strQ(req.Get("toolName")) != "Run script" || !strings.Contains(strQ(req.Get("argsPreview")), "echo ok") {
+				t.Errorf("permission request metadata = %v", req)
 			}
-			if ev.Get("kind") == "permission" {
-				permID, _ = ev.Get("id").(string)
-				req := util.AsObj(ev.Get("request"))
-				if opts, ok := req.Get("options").([]any); ok {
-					gotPermOptions = len(opts)
-				}
-				if strQ(req.Get("toolName")) != "Run script" || !strings.Contains(strQ(req.Get("argsPreview")), "echo ok") {
-					t.Fatalf("permission request metadata = %v", req)
-				}
-				d.RespondPermission(permID, O("decision", "allow", "optionId", "opt-always"))
-			}
-		})
-
-		prev := "s-prev"
-		startRes, err := jsrt.Await(d.Start(clisdk.StartOptions{Cwd: "/w", ResumeID: &prev}))
-		if err != nil {
-			t.Fatalf("Start with fallback resume: %v", err)
-		}
-		if startRes.Get("resumed") != true || startRes.Get("sessionId") != "s-prev" {
-			t.Fatalf("startRes = %v", startRes)
-		}
-		if !d.SupportsResumeSession() || !d.SupportsListSessions() {
-			t.Fatalf("expected SupportsResumeSession && SupportsListSessions true")
-		}
-		if len(d.AvailableCommands) != 1 || !gotCommands {
-			t.Fatalf("AvailableCommands = %v, gotCommands=%v", d.AvailableCommands, gotCommands)
-		}
-
-		listRes, err := jsrt.Await(d.ListSessions("/w", "", nil))
-		if err != nil {
-			t.Fatalf("ListSessions: %v", err)
-		}
-		sessions, _ := listRes.Get("sessions").([]any)
-		if len(sessions) != 1 || listRes.Get("nextCursor") != "cur-2" {
-			t.Fatalf("ListSessions result = %v", listRes)
-		}
-
-		if _, err := jsrt.Await(d.Send(TurnInput{Text: "run"})); err != nil {
-			t.Fatalf("Send: %v", err)
-		}
-		if gotPermOptions != 2 || permOutcomeOption != "opt-always" {
-			t.Fatalf("gotPermOptions=%d permOutcomeOption=%q", gotPermOptions, permOutcomeOption)
+			d.RespondPermission(permID, O("decision", "allow", "optionId", "opt-always"))
 		}
 	})
+
+	prev := "s-prev"
+	startRes, err := d.Start(clisdk.StartOptions{Cwd: "/w", ResumeID: &prev}).Wait()
+	if err != nil {
+		t.Fatalf("Start with fallback resume: %v", err)
+	}
+	if startRes.Get("resumed") != true || startRes.Get("sessionId") != "s-prev" {
+		t.Fatalf("startRes = %v", startRes)
+	}
+	if !d.SupportsResumeSession() || !d.SupportsListSessions() {
+		t.Fatalf("expected SupportsResumeSession && SupportsListSessions true")
+	}
+	evMu.Lock()
+	cmdsOk := gotCommands
+	evMu.Unlock()
+	if len(d.AvailableCommands) != 1 || !cmdsOk {
+		t.Fatalf("AvailableCommands = %v, gotCommands=%v", d.AvailableCommands, cmdsOk)
+	}
+
+	listRes, err := d.ListSessions("/w", "", nil).Wait()
+	if err != nil {
+		t.Fatalf("ListSessions: %v", err)
+	}
+	sessions, _ := listRes.Get("sessions").([]any)
+	if len(sessions) != 1 || listRes.Get("nextCursor") != "cur-2" {
+		t.Fatalf("ListSessions result = %v", listRes)
+	}
+
+	if _, err := d.Send(TurnInput{Text: "run"}).Wait(); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	evMu.Lock()
+	permOpts := gotPermOptions
+	evMu.Unlock()
+	mu.Lock()
+	optOut := permOutcomeOption
+	mu.Unlock()
+	if permOpts != 2 || optOut != "opt-always" {
+		t.Fatalf("gotPermOptions=%d permOutcomeOption=%q", permOpts, optOut)
+	}
 }

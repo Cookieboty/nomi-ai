@@ -1,6 +1,10 @@
 package clisdk
 
-import "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/nodeproc"
+import (
+	"sync"
+
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/nodeproc"
+)
 
 // StdinLike = ChildLike.stdin。
 type StdinLike interface {
@@ -9,7 +13,7 @@ type StdinLike interface {
 	End()
 }
 
-// ChildLike：子进程接口（所有方法持 jsrt 锁调用；回调也在锁内到来）。
+// ChildLike：子进程接口（方法与回调均并发安全，回调在独立 goroutine 中派发）。
 type ChildLike interface {
 	PID() int // 0 = undefined
 	ExitCode() *int
@@ -60,7 +64,17 @@ func StderrTail(child ChildLike, n int) func() string {
 	if n == 0 {
 		n = 4000
 	}
+	var mu sync.Mutex
 	tail := ""
-	child.OnStderr(func(c string) { tail = SliceFrom(tail+c, -n) })
-	return func() string { return tail }
+	child.OnStderr(func(c string) {
+		mu.Lock()
+		tail = SliceFrom(tail+c, -n)
+		mu.Unlock()
+	})
+	return func() string {
+		mu.Lock()
+		s := tail
+		mu.Unlock()
+		return s
+	}
 }

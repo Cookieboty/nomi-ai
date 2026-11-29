@@ -2,76 +2,104 @@ package harness
 
 import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/resourcepreview"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
-func (o *Orchestrator) AttachPreview(s *resourcepreview.Service) { o.preview = s }
-func (o *Orchestrator) PreviewOpen(cwd, path string, allowOutside bool, source ...bool) *jsrt.Promise[resourcepreview.Result] {
-	if o.preview == nil {
-		return jsrt.Resolved(resourcepreview.Result{Code: "unavailable"})
-	}
-	root := ""
-	if cwd != "" {
-		root = o.KnownDir(cwd)
-	}
-	home, s := o.home, o.preview
-	return ioAsync(func() resourcepreview.Result { return s.Open(root, path, home, allowOutside, source...) })
+func (o *Orchestrator) AttachPreview(s *resourcepreview.Service) {
+	o.mu.Lock()
+	o.preview = s
+	o.mu.Unlock()
 }
+
+func (o *Orchestrator) PreviewOpen(cwd, path string, allowOutside bool, source ...bool) *util.Future[resourcepreview.Result] {
+	o.mu.Lock()
+	s := o.preview
+	home := o.home
+	o.mu.Unlock()
+	if s == nil {
+		return util.ResolvedFuture(resourcepreview.Result{Code: "unavailable"})
+	}
+	return util.AsyncFuture(func() (resourcepreview.Result, error) {
+		root := ""
+		if cwd != "" {
+			root = o.KnownDir(cwd)
+		}
+		return s.Open(root, path, home, allowOutside, source...), nil
+	})
+}
+
 func (o *Orchestrator) PreviewClose(url string) bool {
-	if o.preview != nil {
-		o.preview.Close(url)
+	o.mu.Lock()
+	s := o.preview
+	o.mu.Unlock()
+	if s != nil {
+		s.Close(url)
 	}
 	return true
 }
-func (o *Orchestrator) PreviewWeb(url string) *jsrt.Promise[resourcepreview.Result] {
+
+func (o *Orchestrator) PreviewWeb(url string) *util.Future[resourcepreview.Result] {
+	o.mu.Lock()
 	s := o.preview
-	return ioAsync(func() resourcepreview.Result {
+	o.mu.Unlock()
+	return util.AsyncFuture(func() (resourcepreview.Result, error) {
 		if s == nil {
-			return resourcepreview.Result{Code: "unavailable"}
+			return resourcepreview.Result{Code: "unavailable"}, nil
 		}
-		return s.Web(url)
+		return s.Web(url), nil
 	})
 }
 
-func (o *Orchestrator) PreviewExternal(cwd, path string, allowOutside bool) *jsrt.Promise[resourcepreview.Result] {
-	if o.preview == nil {
-		return jsrt.Resolved(resourcepreview.Result{Code: "unavailable"})
-	}
-	root := ""
-	if cwd != "" {
-		root = o.KnownDir(cwd)
-	}
-	home, s := o.home, o.preview
-	return ioAsync(func() resourcepreview.Result { return s.External(root, path, home, allowOutside) })
-}
-
-func (o *Orchestrator) PreviewRenew(url string) *jsrt.Promise[resourcepreview.Result] {
+func (o *Orchestrator) PreviewExternal(cwd, path string, allowOutside bool) *util.Future[resourcepreview.Result] {
+	o.mu.Lock()
 	s := o.preview
-	return ioAsync(func() resourcepreview.Result {
-		if s == nil {
-			return resourcepreview.Result{Code: "unavailable"}
+	home := o.home
+	o.mu.Unlock()
+	if s == nil {
+		return util.ResolvedFuture(resourcepreview.Result{Code: "unavailable"})
+	}
+	return util.AsyncFuture(func() (resourcepreview.Result, error) {
+		root := ""
+		if cwd != "" {
+			root = o.KnownDir(cwd)
 		}
-		return s.Renew(url)
+		return s.External(root, path, home, allowOutside), nil
 	})
 }
 
-func (o *Orchestrator) PreviewSave(url, revision, content string) *jsrt.Promise[resourcepreview.SaveResult] {
+func (o *Orchestrator) PreviewRenew(url string) *util.Future[resourcepreview.Result] {
+	o.mu.Lock()
 	s := o.preview
-	return ioAsync(func() resourcepreview.SaveResult {
+	o.mu.Unlock()
+	return util.AsyncFuture(func() (resourcepreview.Result, error) {
 		if s == nil {
-			return resourcepreview.SaveResult{Code: "unavailable"}
+			return resourcepreview.Result{Code: "unavailable"}, nil
 		}
-		return s.Save(url, revision, content)
+		return s.Renew(url), nil
+	})
+}
+
+func (o *Orchestrator) PreviewSave(url, revision, content string) *util.Future[resourcepreview.SaveResult] {
+	o.mu.Lock()
+	s := o.preview
+	o.mu.Unlock()
+	return util.AsyncFuture(func() (resourcepreview.SaveResult, error) {
+		if s == nil {
+			return resourcepreview.SaveResult{Code: "unavailable"}, nil
+		}
+		return s.Save(url, revision, content), nil
 	})
 }
 
 // PreviewListDirectory only delegates preview-local filename browsing; no session cwd changes.
-func (o *Orchestrator) PreviewListDirectory(url, path string) *jsrt.Promise[resourcepreview.DirectoryResult] {
+func (o *Orchestrator) PreviewListDirectory(url, path string) *util.Future[resourcepreview.DirectoryResult] {
+	o.mu.Lock()
 	s := o.preview
-	return ioAsync(func() resourcepreview.DirectoryResult {
+	o.mu.Unlock()
+	return util.AsyncFuture(func() (resourcepreview.DirectoryResult, error) {
 		if s == nil {
-			return resourcepreview.DirectoryResult{Code: "unavailable"}
+			return resourcepreview.DirectoryResult{Code: "unavailable"}, nil
 		}
-		return s.ListDirectory(url, path)
+		return s.ListDirectory(url, path), nil
 	})
 }

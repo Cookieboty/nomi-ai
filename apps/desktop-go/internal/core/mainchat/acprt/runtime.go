@@ -11,16 +11,17 @@ import (
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/builtin"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk/drivers"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk/rpc"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/cli"
 	cr "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/conversationruntime"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
-// Mutable adapter state is accessed only under jsrt's lock. Product callbacks
+// Mutable adapter state is accessed under r.mu / w.mu. Product callbacks
 // execute on the ordered consumer, NEVER under that lock or a factory lock.
 type Runtime struct {
+	mu       sync.Mutex
 	config   Config
 	identity cr.NativeIdentity
 	env      cr.CompatibilityKey
@@ -96,10 +97,6 @@ func (t *turn) clearThinking() {
 		t.streamDirty = true
 		wake = true
 	}
-	t.thinkID = ""
-	t.thinkText = ""
-	t.thinkStart = 0
-	t.thinkTextAt = 0
 	t.streamMu.Unlock()
 	if wake {
 		select {
@@ -129,9 +126,9 @@ func (t *turn) drainStream() (text, thinking string, thinkingActive, ok bool) {
 }
 
 func (r *Runtime) setEffort(effort string) {
-	jsrt.Run(func() {
-		r.config.Effort = effort
-	})
+	r.mu.Lock()
+	r.config.Effort = effort
+	r.mu.Unlock()
 }
 
 // SetTitleHandler registers a callback invoked asynchronously when the ACP agent
@@ -253,19 +250,25 @@ func (r *Runtime) emitModel(model, effort string) {
 }
 
 // NativeSessionMeta reports the active ACP session id and isolated config directory
-// outside runtime/jsrt locks.
+// outside runtime/worker locks.
 func (r *Runtime) NativeSessionMeta() (sessionID, configDir string) {
-	jsrt.Run(func() {
-		if r.worker != nil {
-			sessionID = r.worker.sid
-		}
-		configDir = r.config.ConfigDir
-	})
+	r.mu.Lock()
+	w := r.worker
+	configDir = r.config.ConfigDir
+	r.mu.Unlock()
+	if w != nil {
+		w.mu.Lock()
+		sessionID = w.sid
+		w.mu.Unlock()
+	}
 	return sessionID, configDir
 }
 
 func (r *Runtime) target() cr.Target {
-	return cr.Target{Runtime: r, Identity: r.identity, Env: r.env, Effort: r.config.Effort}
+	r.mu.Lock()
+	effort := r.config.Effort
+	r.mu.Unlock()
+	return cr.Target{Runtime: r, Identity: r.identity, Env: r.env, Effort: effort}
 }
 
 func (r *Runtime) Capabilities() cr.Capabilities {
@@ -309,29 +312,39 @@ func (r *Runtime) Capabilities() cr.Capabilities {
 
 // Recover prepares native ACP transport without sending user input.
 func (r *Runtime) Recover(ctx context.Context, q cr.RecoveryRequest) cr.RecoveryResult {
-	var w *worker
-	var warm, closed bool
-	jsrt.Run(func() {
-		r.token = q.Token
-		w = r.worker
-		closed = r.closed
-		warm = w != nil && w.completed && w.failure == "" && w.driver != nil && !w.driver.Closed() && q.Previous.ID != "" && w.sid == q.Previous.NativeSessionID
-	})
+	r.mu.Lock()
+	r.token = q.Token
+	w := r.worker
+	closed := r.closed
+	cfgModel := r.config.Model
+	cfgEffort := r.config.Effort
+	r.mu.Unlock()
 	if closed || ctx.Err() != nil {
 		return cr.RecoveryResult{Kind: cr.RecoveryError, Detail: builtin.FullName(r.config.BackendID) + " owner closed before preparation"}
 	}
+	var warm, needSync bool
+	var warmSID string
+	if w != nil {
+		w.mu.Lock()
+		completed := w.completed
+		failure := w.failure
+		drv := w.driver
+		sid := w.sid
+		appliedModel := w.appliedModel
+		appliedEffort := w.appliedEffort
+		w.mu.Unlock()
+		warm = completed && failure == "" && drv != nil && !drv.Closed() && q.Previous.ID != "" && sid == q.Previous.NativeSessionID
+		warmSID = sid
+		needSync = cfgModel != appliedModel || cfgEffort != appliedEffort
+	}
 	if warm {
-		var needSync bool
-		jsrt.Run(func() {
-			needSync = r.config.Model != w.appliedModel || r.config.Effort != w.appliedEffort
-		})
 		if needSync {
 			if serr := r.applySessionSettings(ctx, w); serr != nil {
 				halt(w)
 				return cr.RecoveryResult{Kind: cr.RecoveryUnknown, Detail: "ACP warm session configuration rejected: " + serr.Error()}
 			}
 		}
-		return cr.RecoveryResult{Kind: cr.RecoveryResumed, NativeSessionID: w.sid, Detail: "same confirmed native ACP process and immutable binding"}
+		return cr.RecoveryResult{Kind: cr.RecoveryResumed, NativeSessionID: warmSID, Detail: "same confirmed native ACP process and immutable binding"}
 	}
 	if w != nil && !stop(ctx, w) {
 		return cr.RecoveryResult{Kind: cr.RecoveryUnknown, Detail: "old native process termination unconfirmed"}
@@ -379,7 +392,13 @@ func (r *Runtime) Recover(ctx context.Context, q cr.RecoveryRequest) cr.Recovery
 		}
 		if officialMissingSession(err) {
 			var usable bool
-			jsrt.Run(func() { usable = w != nil && w.failure == "" && w.driver != nil && !w.driver.Closed() })
+			if w != nil {
+				w.mu.Lock()
+				failure := w.failure
+				drv := w.driver
+				w.mu.Unlock()
+				usable = failure == "" && drv != nil && !drv.Closed()
+			}
 			if !usable {
 				if w != nil && !stop(ctx, w) {
 					return cr.RecoveryResult{Kind: cr.RecoveryUnknown, Detail: "missing-session fallback process termination unconfirmed"}
@@ -429,37 +448,48 @@ func (r *Runtime) Recover(ctx context.Context, q cr.RecoveryRequest) cr.Recovery
 }
 
 func (r *Runtime) initializeWorker(ctx context.Context) (*worker, bool, bool, error) {
-	var w *worker
-	var p *jsrt.Promise[clisdk.Ev]
-	jsrt.Run(func() {
-		if r.closed {
-			return
-		}
-		w = r.spawn()
-		r.worker = w
-		p = w.driver.Initialize(nil)
-	})
-	if w == nil || p == nil {
+	r.mu.Lock()
+	closed := r.closed
+	r.mu.Unlock()
+	if closed {
 		return nil, false, false, errors.New("owner closed")
 	}
-	if _, err := awaitPromise(ctx, p); err != nil {
+	w := r.spawn()
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		_ = stop(context.Background(), w)
+		return nil, false, false, errors.New("owner closed")
+	}
+	r.worker = w
+	r.mu.Unlock()
+	w.mu.Lock()
+	drv := w.driver
+	w.mu.Unlock()
+	if drv == nil {
+		return w, false, false, errors.New("owner closed")
+	}
+	p := drv.Initialize(nil)
+	if p == nil {
+		return w, false, false, errors.New("owner closed")
+	}
+	if _, err := awaitFuture(ctx, p); err != nil {
 		return w, false, false, err
 	}
-	var failure string
+	w.mu.Lock()
+	failure := w.failure
+	w.mu.Unlock()
 	var loadSupported, resumeSupported bool
-	jsrt.Run(func() {
-		failure = w.failure
-		if w.driver != nil && w.driver.AgentCapabilities != nil {
-			loadSupported = w.driver.AgentCapabilities.Get("loadSession") == true
-			if !loadSupported {
-				if sc := util.AsObj(w.driver.AgentCapabilities.Get("sessionCapabilities")); sc != nil && sc.Get("load") != nil {
-					b, ok := sc.Get("load").(bool)
-					loadSupported = !ok || b
-				}
+	if drv.AgentCapabilities != nil {
+		loadSupported = drv.AgentCapabilities.Get("loadSession") == true
+		if !loadSupported {
+			if sc := util.AsObj(drv.AgentCapabilities.Get("sessionCapabilities")); sc != nil && sc.Get("load") != nil {
+				b, ok := sc.Get("load").(bool)
+				loadSupported = !ok || b
 			}
-			resumeSupported = w.driver.SupportsResumeSession()
 		}
-	})
+		resumeSupported = drv.SupportsResumeSession()
+	}
 	if failure != "" {
 		return w, false, false, errors.New("native protocol invalid")
 	}
@@ -507,18 +537,24 @@ func (r *Runtime) mcpServerObjs() []any {
 }
 
 func (r *Runtime) loadExisting(ctx context.Context, w *worker, previous string) error {
-	var p *jsrt.Promise[clisdk.StartResult]
 	mcpServers := r.mcpServerObjs()
-	jsrt.Run(func() {
-		if w == nil || w.driver == nil || r.closed {
-			return
-		}
-		p = w.driver.LoadSession(previous, r.config.Cwd, mcpServers, r.config.ExtraDirs, nil)
-	})
+	r.mu.Lock()
+	closed := r.closed
+	r.mu.Unlock()
+	if closed || w == nil {
+		return errors.New("owner closed")
+	}
+	w.mu.Lock()
+	drv := w.driver
+	w.mu.Unlock()
+	if drv == nil {
+		return errors.New("owner closed")
+	}
+	p := drv.LoadSession(previous, r.config.Cwd, mcpServers, r.config.ExtraDirs, nil)
 	if p == nil {
 		return errors.New("owner closed")
 	}
-	if _, err := awaitPromise(ctx, p); err != nil {
+	if _, err := awaitFuture(ctx, p); err != nil {
 		if cli.LocalAuthSupported(r.config.BackendID) && isAcpAuthError(err) {
 			cli.SetLocalAuthCache(r.config.BackendID, false)
 		}
@@ -528,23 +564,25 @@ func (r *Runtime) loadExisting(ctx context.Context, w *worker, previous string) 
 	var initTitle string
 	var initCmds []cr.SlashCommandInfo
 	var initAvailModes []string
-	jsrt.Run(func() {
-		if ctx.Err() != nil || w.driver == nil || w.failure != "" {
-			return
-		}
-		sid := w.driver.SessionID()
+	w.mu.Lock()
+	failed := w.failure != ""
+	w.mu.Unlock()
+	if ctx.Err() == nil && !failed {
+		sid := drv.SessionID()
 		if sid != nil && *sid == previous {
+			w.mu.Lock()
 			w.sid = *sid
-			initTitle = strings.TrimSpace(w.driver.SessionTitle)
-			if len(w.driver.AvailableCommands) > 0 {
-				initCmds = parseSlashCommands(w.driver.AvailableCommands)
+			w.mu.Unlock()
+			initTitle = strings.TrimSpace(drv.SessionTitle)
+			if len(drv.AvailableCommands) > 0 {
+				initCmds = parseSlashCommands(drv.AvailableCommands)
 			}
-			if len(w.driver.AvailableModes) > 0 {
-				initAvailModes = append([]string(nil), w.driver.AvailableModes...)
+			if len(drv.AvailableModes) > 0 {
+				initAvailModes = append([]string(nil), drv.AvailableModes...)
 			}
 			ok = true
 		}
-	})
+	}
 	if !ok {
 		return errors.New("ACP session/load did not confirm exact session id")
 	}
@@ -564,18 +602,24 @@ func (r *Runtime) loadExisting(ctx context.Context, w *worker, previous string) 
 }
 
 func (r *Runtime) resumeExisting(ctx context.Context, w *worker, previous string) error {
-	var p *jsrt.Promise[clisdk.StartResult]
 	mcpServers := r.mcpServerObjs()
-	jsrt.Run(func() {
-		if w == nil || w.driver == nil || r.closed {
-			return
-		}
-		p = w.driver.ResumeSession(previous, r.config.Cwd, mcpServers, r.config.ExtraDirs, nil)
-	})
+	r.mu.Lock()
+	closed := r.closed
+	r.mu.Unlock()
+	if closed || w == nil {
+		return errors.New("owner closed")
+	}
+	w.mu.Lock()
+	drv := w.driver
+	w.mu.Unlock()
+	if drv == nil {
+		return errors.New("owner closed")
+	}
+	p := drv.ResumeSession(previous, r.config.Cwd, mcpServers, r.config.ExtraDirs, nil)
 	if p == nil {
 		return errors.New("owner closed")
 	}
-	if _, err := awaitPromise(ctx, p); err != nil {
+	if _, err := awaitFuture(ctx, p); err != nil {
 		if cli.LocalAuthSupported(r.config.BackendID) && isAcpAuthError(err) {
 			cli.SetLocalAuthCache(r.config.BackendID, false)
 		}
@@ -585,23 +629,25 @@ func (r *Runtime) resumeExisting(ctx context.Context, w *worker, previous string
 	var initTitle string
 	var initCmds []cr.SlashCommandInfo
 	var initAvailModes []string
-	jsrt.Run(func() {
-		if ctx.Err() != nil || w.driver == nil || w.failure != "" {
-			return
-		}
-		sid := w.driver.SessionID()
+	w.mu.Lock()
+	failed := w.failure != ""
+	w.mu.Unlock()
+	if ctx.Err() == nil && !failed {
+		sid := drv.SessionID()
 		if sid != nil && *sid == previous {
+			w.mu.Lock()
 			w.sid = *sid
-			initTitle = strings.TrimSpace(w.driver.SessionTitle)
-			if len(w.driver.AvailableCommands) > 0 {
-				initCmds = parseSlashCommands(w.driver.AvailableCommands)
+			w.mu.Unlock()
+			initTitle = strings.TrimSpace(drv.SessionTitle)
+			if len(drv.AvailableCommands) > 0 {
+				initCmds = parseSlashCommands(drv.AvailableCommands)
 			}
-			if len(w.driver.AvailableModes) > 0 {
-				initAvailModes = append([]string(nil), w.driver.AvailableModes...)
+			if len(drv.AvailableModes) > 0 {
+				initAvailModes = append([]string(nil), drv.AvailableModes...)
 			}
 			ok = true
 		}
-	})
+	}
 	if !ok {
 		return errors.New("ACP session/resume did not confirm exact session id")
 	}
@@ -621,18 +667,24 @@ func (r *Runtime) resumeExisting(ctx context.Context, w *worker, previous string
 }
 
 func (r *Runtime) startNewSession(ctx context.Context, w *worker) (string, error) {
-	var p *jsrt.Promise[clisdk.StartResult]
 	mcpServers := r.mcpServerObjs()
-	jsrt.Run(func() {
-		if w == nil || w.driver == nil || r.closed {
-			return
-		}
-		p = w.driver.NewSession(r.config.Cwd, mcpServers, r.config.ExtraDirs, nil)
-	})
+	r.mu.Lock()
+	closed := r.closed
+	r.mu.Unlock()
+	if closed || w == nil {
+		return "", errors.New("owner closed")
+	}
+	w.mu.Lock()
+	drv := w.driver
+	w.mu.Unlock()
+	if drv == nil {
+		return "", errors.New("owner closed")
+	}
+	p := drv.NewSession(r.config.Cwd, mcpServers, r.config.ExtraDirs, nil)
 	if p == nil {
 		return "", errors.New("owner closed")
 	}
-	if _, err := awaitPromise(ctx, p); err != nil {
+	if _, err := awaitFuture(ctx, p); err != nil {
 		if cli.LocalAuthSupported(r.config.BackendID) && isAcpAuthError(err) {
 			cli.SetLocalAuthCache(r.config.BackendID, false)
 		}
@@ -641,22 +693,24 @@ func (r *Runtime) startNewSession(ctx context.Context, w *worker) (string, error
 	var sid, initTitle string
 	var initCmds []cr.SlashCommandInfo
 	var initAvailModes []string
-	jsrt.Run(func() {
-		if ctx.Err() != nil || w.driver == nil || w.failure != "" {
-			return
-		}
-		if id := w.driver.SessionID(); id != nil && *id != "" {
+	w.mu.Lock()
+	failed := w.failure != ""
+	w.mu.Unlock()
+	if ctx.Err() == nil && !failed {
+		if id := drv.SessionID(); id != nil && *id != "" {
 			sid = *id
+			w.mu.Lock()
 			w.sid = sid
-			initTitle = strings.TrimSpace(w.driver.SessionTitle)
-			if len(w.driver.AvailableCommands) > 0 {
-				initCmds = parseSlashCommands(w.driver.AvailableCommands)
+			w.mu.Unlock()
+			initTitle = strings.TrimSpace(drv.SessionTitle)
+			if len(drv.AvailableCommands) > 0 {
+				initCmds = parseSlashCommands(drv.AvailableCommands)
 			}
-			if len(w.driver.AvailableModes) > 0 {
-				initAvailModes = append([]string(nil), w.driver.AvailableModes...)
+			if len(drv.AvailableModes) > 0 {
+				initAvailModes = append([]string(nil), drv.AvailableModes...)
 			}
 		}
-	})
+	}
 	if sid == "" {
 		return "", errors.New("ACP agent returned no session")
 	}
@@ -692,36 +746,40 @@ func isUnsupportedAcpModeError(err error) bool {
 }
 
 func (r *Runtime) applySessionMode(ctx context.Context, w *worker) error {
+	if w == nil {
+		return nil
+	}
 	cliMode := toCliPermissionMode(r.config.PermissionMode)
-	var wantMode, editMode, modeNow string
-	var availModes []string
+	w.mu.Lock()
+	drv := w.driver
 	var unsupported map[string]bool
-	jsrt.Run(func() {
-		if w == nil || w.driver == nil || w.driver.Closed() {
-			return
+	if w.unsupportedModes != nil {
+		unsupported = make(map[string]bool, len(w.unsupportedModes))
+		for k, v := range w.unsupportedModes {
+			unsupported[k] = v
 		}
-		impl := builtin.Impl(r.config.BackendID)
-		if impl == nil || impl.Permissions == nil || impl.Permissions.ModeID == nil {
-			return
-		}
-		wantMode = impl.Permissions.ModeID(cliMode)
-		if cliMode == "auto" {
-			editMode = impl.Permissions.ModeID("acceptEdits")
-		}
-		if w.driver.ModeID != nil {
-			modeNow = *w.driver.ModeID
-		}
-		availModes = append([]string(nil), w.driver.AvailableModes...)
-		if w.unsupportedModes != nil {
-			unsupported = make(map[string]bool, len(w.unsupportedModes))
-			for k, v := range w.unsupportedModes {
-				unsupported[k] = v
-			}
-		}
-	})
+	}
+	w.mu.Unlock()
+	if drv == nil || drv.Closed() {
+		return nil
+	}
+	impl := builtin.Impl(r.config.BackendID)
+	if impl == nil || impl.Permissions == nil || impl.Permissions.ModeID == nil {
+		return nil
+	}
+	wantMode := impl.Permissions.ModeID(cliMode)
 	if wantMode == "" {
 		return nil
 	}
+	var editMode string
+	if cliMode == "auto" {
+		editMode = impl.Permissions.ModeID("acceptEdits")
+	}
+	var modeNow string
+	if drv.ModeID != nil {
+		modeNow = *drv.ModeID
+	}
+	availModes := append([]string(nil), drv.AvailableModes...)
 	trySetMode := func(targetModeID string) (ok bool, err error) {
 		if targetModeID == "" {
 			return false, nil
@@ -732,16 +790,14 @@ func (r *Runtime) applySessionMode(ctx context.Context, w *worker) error {
 		if unsupported[targetModeID] || (len(availModes) > 0 && !slices.Contains(availModes, targetModeID)) {
 			return false, nil
 		}
-		var modePromise *jsrt.Promise[string]
-		jsrt.Run(func() {
-			if w != nil && w.driver != nil && !w.driver.Closed() {
-				modePromise = w.driver.SetPermissionMode(targetModeID)
-			}
-		})
-		if modePromise == nil {
+		if drv.Closed() {
 			return true, nil
 		}
-		if _, err := awaitPromise(ctx, modePromise); err != nil {
+		modeFuture := drv.SetPermissionMode(targetModeID)
+		if modeFuture == nil {
+			return true, nil
+		}
+		if _, err := awaitFuture(ctx, modeFuture); err != nil {
 			if cliMode == "plan" && targetModeID == wantMode {
 				return false, err
 			}
@@ -751,14 +807,12 @@ func (r *Runtime) applySessionMode(ctx context.Context, w *worker) error {
 			if !isUnsupportedAcpModeError(err) {
 				return false, err
 			}
-			jsrt.Run(func() {
-				if w != nil {
-					if w.unsupportedModes == nil {
-						w.unsupportedModes = map[string]bool{}
-					}
-					w.unsupportedModes[targetModeID] = true
-				}
-			})
+			w.mu.Lock()
+			if w.unsupportedModes == nil {
+				w.unsupportedModes = map[string]bool{}
+			}
+			w.unsupportedModes[targetModeID] = true
+			w.mu.Unlock()
 			return false, nil
 		}
 		return true, nil
@@ -801,79 +855,88 @@ func (r *Runtime) applySessionSettings(ctx context.Context, w *worker) error {
 	if err := r.applySessionMode(ctx, w); err != nil {
 		return err
 	}
-	defer jsrt.Run(func() {
-		if w != nil {
-			w.modeSyncReady = true
-		}
-	})
-	if r.config.Source == "thirdParty" {
-		jsrt.Run(func() {
-			if w != nil {
-				w.appliedModel = r.config.Model
-				w.appliedEffort = r.config.Effort
-				if eff := currentSessionModel(w); eff != "" {
-					w.effectiveModel = eff
-				}
-			}
-		})
+	if w == nil {
 		return nil
 	}
-	model := r.config.Model
+	defer func() {
+		w.mu.Lock()
+		w.modeSyncReady = true
+		w.mu.Unlock()
+	}()
+	r.mu.Lock()
+	cfgModel := r.config.Model
+	cfgEffort := r.config.Effort
+	r.mu.Unlock()
+
+	w.mu.Lock()
+	drv := w.driver
+	w.mu.Unlock()
+
+	if r.config.Source == "thirdParty" {
+		eff := currentSessionModel(drv)
+		w.mu.Lock()
+		w.appliedModel = cfgModel
+		w.appliedEffort = cfgEffort
+		if eff != "" {
+			w.effectiveModel = eff
+		}
+		w.mu.Unlock()
+		return nil
+	}
+	model := cfgModel
 	if model == "cli-default" {
 		model = ""
 	}
-	effort := r.config.Effort
+	effort := cfgEffort
 	if model == "" && effort == "" {
-		jsrt.Run(func() {
-			if w != nil {
-				w.appliedModel = r.config.Model
-				w.appliedEffort = r.config.Effort
-				eff := currentSessionModel(w)
-				if eff == "" && w.driver != nil && w.driver.SessionRaw != nil {
-					eff = catalogDefaultModel(cli.ParseAcpSessionCatalog(r.config.BackendID, w.driver.SessionRaw))
-				}
-				if eff != "" {
-					w.effectiveModel = eff
-				}
-			}
-		})
+		eff := currentSessionModel(drv)
+		if eff == "" && drv != nil && drv.SessionRaw != nil {
+			eff = catalogDefaultModel(cli.ParseAcpSessionCatalog(r.config.BackendID, drv.SessionRaw))
+		}
+		w.mu.Lock()
+		w.appliedModel = cfgModel
+		w.appliedEffort = cfgEffort
+		if eff != "" {
+			w.effectiveModel = eff
+		}
+		w.mu.Unlock()
+		return nil
+	}
+	if drv == nil || drv.Closed() {
+		w.mu.Lock()
+		w.appliedModel = cfgModel
+		w.appliedEffort = cfgEffort
+		if model != "" && model != "cli-default" {
+			w.effectiveModel = model
+		}
+		w.mu.Unlock()
 		return nil
 	}
 	var parsedCatalog *util.Obj
-	var ov clisdk.ModelOverride
-	var hasCustom bool
-	var fallbackEff string
-	var modelPromise, effortPromise *jsrt.Promise[struct{}]
-	jsrt.Run(func() {
-		if w == nil || w.driver == nil || w.driver.Closed() {
-			return
-		}
-		if w.driver.SessionRaw != nil {
-			if c := cli.ParseAcpSessionCatalog(r.config.BackendID, w.driver.SessionRaw); c != nil {
-				if ms, ok := c.Get("models").([]any); ok && len(ms) > 0 {
-					parsedCatalog = c
-				}
+	if drv.SessionRaw != nil {
+		if c := cli.ParseAcpSessionCatalog(r.config.BackendID, drv.SessionRaw); c != nil {
+			if ms, ok := c.Get("models").([]any); ok && len(ms) > 0 {
+				parsedCatalog = c
 			}
 		}
-		ov, hasCustom = cli.ResolveAcpOverride(r.config.BackendID, parsedCatalog, model, effort)
-		if !hasCustom && effort == "" {
-			// 标准 ACP 未显式指定 effort 时不额外触发 session/set_config_option
-			ov.Effort = ""
-		}
-		if ov.ModelID == "" && model != "" {
-			ov.ModelID = model
-		}
-		fallbackEff = currentSessionModel(w)
-		if fallbackEff == "" {
-			fallbackEff = catalogDefaultModel(parsedCatalog)
-		}
-		if ov.ModelID != "" {
-			modelPromise = w.driver.SetSessionModel(ov.ModelID)
-		}
-	})
-	if modelPromise != nil {
-		if _, err := awaitPromise(ctx, modelPromise); err != nil {
-			return err
+	}
+	ov, hasCustom := cli.ResolveAcpOverride(r.config.BackendID, parsedCatalog, model, effort)
+	if !hasCustom && effort == "" {
+		// 标准 ACP 未显式指定 effort 时不额外触发 session/set_config_option
+		ov.Effort = ""
+	}
+	if ov.ModelID == "" && model != "" {
+		ov.ModelID = model
+	}
+	fallbackEff := currentSessionModel(drv)
+	if fallbackEff == "" {
+		fallbackEff = catalogDefaultModel(parsedCatalog)
+	}
+	if ov.ModelID != "" {
+		if modelFuture := drv.SetSessionModel(ov.ModelID); modelFuture != nil {
+			if _, err := awaitFuture(ctx, modelFuture); err != nil {
+				return err
+			}
 		}
 	}
 	if ov.Effort != "" {
@@ -881,51 +944,44 @@ func (r *Runtime) applySessionSettings(ctx context.Context, w *worker) error {
 		if cfgID == "" {
 			cfgID = "reasoning_effort"
 		}
-		jsrt.Run(func() {
-			if w == nil || w.driver == nil || w.driver.Closed() {
-				return
-			}
-			effortPromise = w.driver.SetConfigOption(cfgID, ov.Effort)
-		})
-		if effortPromise != nil {
-			if _, err := awaitPromise(ctx, effortPromise); err != nil {
-				return err
+		if !drv.Closed() {
+			if effortFuture := drv.SetConfigOption(cfgID, ov.Effort); effortFuture != nil {
+				if _, err := awaitFuture(ctx, effortFuture); err != nil {
+					return err
+				}
 			}
 		}
 	}
-	jsrt.Run(func() {
-		if w == nil {
-			return
-		}
-		w.appliedModel = r.config.Model
-		w.appliedEffort = r.config.Effort
-		eff := ov.ModelID
-		if eff == "" {
-			eff = currentSessionModel(w)
-		}
-		if eff == "" {
-			eff = fallbackEff
-		}
-		if eff == "" {
-			eff = model
-		}
-		if eff != "" && eff != "cli-default" {
-			w.effectiveModel = eff
-		}
-	})
+	eff := ov.ModelID
+	if eff == "" {
+		eff = currentSessionModel(drv)
+	}
+	if eff == "" {
+		eff = fallbackEff
+	}
+	if eff == "" {
+		eff = model
+	}
+	w.mu.Lock()
+	w.appliedModel = cfgModel
+	w.appliedEffort = cfgEffort
+	if eff != "" && eff != "cli-default" {
+		w.effectiveModel = eff
+	}
+	w.mu.Unlock()
 	return nil
 }
 
-func currentSessionModel(w *worker) string {
-	if w == nil || w.driver == nil || w.driver.SessionRaw == nil {
+func currentSessionModel(drv *drivers.AcpDriver) string {
+	if drv == nil || drv.SessionRaw == nil {
 		return ""
 	}
-	if ms := util.AsObj(w.driver.SessionRaw.Get("models")); ms != nil {
+	if ms := util.AsObj(drv.SessionRaw.Get("models")); ms != nil {
 		if cur, ok := ms.Get("currentModelId").(string); ok && cur != "" && cur != "cli-default" {
 			return cur
 		}
 	}
-	if opts, ok := w.driver.SessionRaw.Get("configOptions").([]any); ok {
+	if opts, ok := drv.SessionRaw.Get("configOptions").([]any); ok {
 		for _, item := range opts {
 			o := util.AsObj(item)
 			if o == nil {
@@ -1004,48 +1060,70 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 		streamWake: make(chan struct{}, 1),
 		startedAt:  time.Now(),
 	}
-	var p *jsrt.Promise[clisdk.TurnResult]
-	var w *worker
-	var blockedReason string
-	jsrt.Run(func() {
-		w = r.worker
-		if r.closed || ctx.Err() != nil || w == nil || w.failure != "" || w.driver == nil || w.driver.Closed() || w.active != nil || r.token != q.Token || w.sid != q.NativeSessionID {
-			return
-		}
-		if builtin.InteractiveOnly(r.config.BackendID) && q.Plan.Handoff != "" {
-			blockedReason = builtin.FullName(r.config.BackendID) + " sessions do not allow replaying conversation history; please start a new conversation"
-			return
-		}
-		w.active = t
-		w.last = t
-		w.notify = accept
-		w.completed = false
-		t.started = true
-		payload := q.Plan.Payload
-		if builtin.InteractiveOnly(r.config.BackendID) {
-			payload = q.Plan.RequestBody
-		}
-		in := clisdk.TurnInput{Text: payload}
-		if len(q.Images) > 0 {
-			var imgs []cli.NormalizedImage
-			for _, rawImg := range q.Images {
-				if im, ok := parseManagedDataImage(rawImg); ok {
-					imgs = append(imgs, im)
-				}
-			}
-			if len(imgs) > 0 {
-				in.Blocks = cli.AcpPromptParts(payload, imgs)
-			}
-		}
-		p = w.driver.Send(in)
-	})
-	if p == nil {
-		if blockedReason != "" {
-			return cr.SubmitResult{Kind: cr.SubmitNotSent, Detail: blockedReason}
-		}
+	r.mu.Lock()
+	closed := r.closed
+	w := r.worker
+	owns := r.token == q.Token
+	cfgModel := r.config.Model
+	cfgEffort := r.config.Effort
+	r.mu.Unlock()
+	if closed || ctx.Err() != nil || w == nil || !owns {
 		return cr.SubmitResult{Kind: cr.SubmitNotSent, Detail: "native ACP transport not ready; no user frame queued"}
 	}
-	unwatch := context.AfterFunc(ctx, func() { jsrt.Run(func() { w.kill() }) })
+	w.mu.Lock()
+	drv := w.driver
+	failed := w.failure != ""
+	busy := w.active != nil
+	sidMatch := w.sid == q.NativeSessionID
+	w.mu.Unlock()
+	if failed || busy || !sidMatch || drv == nil || drv.Closed() {
+		return cr.SubmitResult{Kind: cr.SubmitNotSent, Detail: "native ACP transport not ready; no user frame queued"}
+	}
+	if builtin.InteractiveOnly(r.config.BackendID) && q.Plan.Handoff != "" {
+		return cr.SubmitResult{
+			Kind:   cr.SubmitNotSent,
+			Detail: builtin.FullName(r.config.BackendID) + " sessions do not allow replaying conversation history; please start a new conversation",
+		}
+	}
+	w.mu.Lock()
+	if w.failure != "" || w.active != nil || w.sid != q.NativeSessionID || w.driver == nil {
+		w.mu.Unlock()
+		return cr.SubmitResult{Kind: cr.SubmitNotSent, Detail: "native ACP transport not ready; no user frame queued"}
+	}
+	w.active = t
+	w.last = t
+	w.notify = accept
+	w.completed = false
+	t.started = true
+	drv = w.driver
+	w.mu.Unlock()
+
+	payload := q.Plan.Payload
+	if builtin.InteractiveOnly(r.config.BackendID) {
+		payload = q.Plan.RequestBody
+	}
+	in := clisdk.TurnInput{Text: payload}
+	if len(q.Images) > 0 {
+		var imgs []cli.NormalizedImage
+		for _, rawImg := range q.Images {
+			if im, ok := parseManagedDataImage(rawImg); ok {
+				imgs = append(imgs, im)
+			}
+		}
+		if len(imgs) > 0 {
+			in.Blocks = cli.AcpPromptParts(payload, imgs)
+		}
+	}
+	p := drv.Send(in)
+	if p == nil {
+		w.mu.Lock()
+		if w.active == t {
+			w.active = nil
+		}
+		w.mu.Unlock()
+		return cr.SubmitResult{Kind: cr.SubmitNotSent, Detail: "native ACP transport not ready; no user frame queued"}
+	}
+	unwatch := context.AfterFunc(ctx, func() { w.kill() })
 	go func() {
 		defer close(t.finished)
 		defer unwatch()
@@ -1053,7 +1131,7 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 			select {
 			case e := <-t.events:
 				if err := accept(e); err != nil {
-					jsrt.Run(func() { w.fail("product rejected native event") })
+					w.fail("product rejected native event")
 					return
 				}
 			case <-t.streamWake:
@@ -1063,7 +1141,7 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 					se.Thinking = stThink
 					se.ThinkingActive = thActive
 					if accept(se) != nil {
-						jsrt.Run(func() { w.fail("product rejected native stream event") })
+						w.fail("product rejected native stream event")
 						return
 					}
 				}
@@ -1074,7 +1152,7 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 					se.Thinking = stThink
 					se.ThinkingActive = thActive
 					if accept(se) != nil {
-						jsrt.Run(func() { w.fail("product rejected native stream event") })
+						w.fail("product rejected native stream event")
 						return
 					}
 				}
@@ -1082,7 +1160,7 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 					select {
 					case e := <-t.events:
 						if accept(e) != nil {
-							jsrt.Run(func() { w.fail("product rejected native event") })
+							w.fail("product rejected native event")
 							return
 						}
 					default:
@@ -1090,48 +1168,50 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 					}
 				}
 			drained:
-				res, err := p.Result()
+				res, err := p.Wait()
 				var text, modelName, respModel, effortName, failure, stderr, stopReason string
 				var good, acked, denied bool
 				var pendingApprovals int
 				var usage *cr.TurnUsage
 				durationMs := time.Since(t.startedAt).Milliseconds()
-				jsrt.Run(func() {
+				w.mu.Lock()
+				if res != nil {
+					stopReason, _ = res.Get("stopReason").(string)
+					denied = res.Get("denied") == true
+				}
+				pendingApprovals = len(t.approvals)
+				good = err == nil && w.failure == "" && pendingApprovals == 0 && w.sid == q.NativeSessionID && !denied && stopReason != "cancelled" && stopReason != "error"
+				text = t.text
+				if text == "" && res != nil {
+					text, _ = res.Get("text").(string)
+					t.text = text
+				}
+				acked = t.acked
+				failure = w.failure
+				stderr = w.stderr
+				if good {
+					t.success = true
+					modelName = w.effectiveModel
+					effortName = cfgEffort
+					var rawUsage any
 					if res != nil {
-						stopReason, _ = res.Get("stopReason").(string)
-						denied = res.Get("denied") == true
+						rawUsage = res.Get("usage")
 					}
-					pendingApprovals = len(t.approvals)
-					good = err == nil && w.failure == "" && pendingApprovals == 0 && w.sid == q.NativeSessionID && !denied && stopReason != "cancelled" && stopReason != "error"
-					text = t.text
-					if text == "" && res != nil {
-						text, _ = res.Get("text").(string)
-						t.text = text
+					usage = buildTurnUsage(rawUsage, t.ctxTokens, t.ctxWindow, t.costUsd, durationMs)
+				}
+				w.mu.Unlock()
+				if good {
+					if modelName == "" {
+						modelName = currentSessionModel(drv)
 					}
-					acked = t.acked
-					failure = w.failure
-					stderr = w.stderr
-					if good {
-						t.success = true
-						modelName = w.effectiveModel
-						if modelName == "" {
-							modelName = currentSessionModel(w)
-						}
-						if modelName == "" && r.config.Model != "" && r.config.Model != "cli-default" {
-							modelName = r.config.Model
-						}
-						respModel = extractAcpResponseModel(res)
-						if modelName == "" && respModel != "" {
-							modelName = respModel
-						}
-						effortName = r.config.Effort
-						var rawUsage any
-						if res != nil {
-							rawUsage = res.Get("usage")
-						}
-						usage = buildTurnUsage(rawUsage, t.ctxTokens, t.ctxWindow, t.costUsd, durationMs)
+					if modelName == "" && cfgModel != "" && cfgModel != "cli-default" {
+						modelName = cfgModel
 					}
-				})
+					respModel = extractAcpResponseModel(res)
+					if modelName == "" && respModel != "" {
+						modelName = respModel
+					}
+				}
 				if !good && failure == "" && err == nil {
 					switch {
 					case denied:
@@ -1149,7 +1229,7 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 						a := event(t, cr.EventDelivered)
 						a.Delivery = cr.Delivery{PlanID: q.Plan.ID, NativeSessionID: q.NativeSessionID, Kind: cr.DeliveredFull}
 						if accept(a) != nil {
-							jsrt.Run(func() { w.fail("product rejected delivery") })
+							w.fail("product rejected delivery")
 							return
 						}
 					}
@@ -1157,22 +1237,22 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 						a := event(t, cr.EventText)
 						a.Text = text
 						if accept(a) != nil {
-							jsrt.Run(func() { w.fail("product rejected text") })
+							w.fail("product rejected text")
 							return
 						}
 					}
 					unwatch()
 					var lateFailure, lateStderr string
-					jsrt.Run(func() {
-						if w.failure != "" {
-							good = false
-							lateFailure = w.failure
-							lateStderr = w.stderr
-							return
-						}
+					w.mu.Lock()
+					if w.failure != "" {
+						good = false
+						lateFailure = w.failure
+						lateStderr = w.stderr
+					} else {
 						w.completed = true
 						w.active = nil
-					})
+					}
+					w.mu.Unlock()
 					if !good {
 						e.Detail = formatFailureDetail(lateFailure, err, lateStderr, e.Detail)
 					} else {
@@ -1188,11 +1268,9 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 					}
 				}
 				accepted := accept(e) == nil
-				jsrt.Run(func() {
-					if !good || !accepted {
-						w.fail("native completion unconfirmed")
-					}
-				})
+				if !good || !accepted {
+					w.fail("native completion unconfirmed")
+				}
 				return
 			}
 		}
@@ -1334,17 +1412,18 @@ func (r *Runtime) Cancel(ctx context.Context, token cr.AttemptToken) cr.CancelRe
 	if r.config.OnQuestionsCleared != nil {
 		r.config.OnQuestionsCleared()
 	}
-	var w *worker
-	var owns bool
-	jsrt.Run(func() {
-		w = r.worker
-		owns = r.token == token
-		if owns && w != nil && w.driver != nil && !w.driver.Closed() {
-			w.driver.Interrupt()
-		}
-	})
+	r.mu.Lock()
+	w := r.worker
+	owns := r.token == token
+	r.mu.Unlock()
 	if !owns || w == nil {
 		return cr.CancelResult{Kind: cr.CancelUnknown, Detail: "no owned native process stop evidence"}
+	}
+	w.mu.Lock()
+	drv := w.driver
+	w.mu.Unlock()
+	if drv != nil && !drv.Closed() {
+		drv.Interrupt()
 	}
 	if ctx.Err() != nil {
 		ctx = context.Background()
@@ -1356,32 +1435,46 @@ func (r *Runtime) Cancel(ctx context.Context, token cr.AttemptToken) cr.CancelRe
 }
 
 func (r *Runtime) Approve(ctx context.Context, a cr.ApprovalDecision) error {
-	err := cr.ErrStaleEvent
-	jsrt.Run(func() {
-		w := r.worker
-		if ctx.Err() != nil || r.closed || w == nil || w.active == nil || w.active.request.Token != a.Token || w.sid != a.NativeSessionID || w.failure != "" || w.driver == nil {
-			return
+	r.mu.Lock()
+	closed := r.closed
+	w := r.worker
+	r.mu.Unlock()
+	if ctx.Err() != nil || closed || w == nil {
+		return cr.ErrStaleEvent
+	}
+	w.mu.Lock()
+	if w.active == nil || w.active.request.Token != a.Token || w.sid != a.NativeSessionID || w.failure != "" || w.driver == nil {
+		w.mu.Unlock()
+		return cr.ErrStaleEvent
+	}
+	t := w.active
+	summary, ok := t.approvals[a.ApprovalID]
+	if !ok {
+		w.mu.Unlock()
+		return cr.ErrStaleEvent
+	}
+	delete(t.approvals, a.ApprovalID)
+	drv := w.driver
+	w.mu.Unlock()
+	var ans *util.Obj
+	if strings.TrimSpace(a.OptionID) != "" {
+		ans = util.NewObj("optionId", strings.TrimSpace(a.OptionID))
+	} else {
+		dec := "deny"
+		if a.Allow {
+			dec = "allow"
 		}
-		t := w.active
-		if _, ok := t.approvals[a.ApprovalID]; !ok {
-			return
-		}
-		var ans *util.Obj
-		if strings.TrimSpace(a.OptionID) != "" {
-			ans = util.NewObj("optionId", strings.TrimSpace(a.OptionID))
-		} else {
-			dec := "deny"
-			if a.Allow {
-				dec = "allow"
-			}
-			ans = util.NewObj("decision", dec)
-		}
-		if w.driver.RespondPermission(a.ApprovalID, ans) {
-			delete(t.approvals, a.ApprovalID)
-			err = nil
-		}
-	})
-	return err
+		ans = util.NewObj("decision", dec)
+	}
+	if drv.RespondPermission(a.ApprovalID, ans) {
+		return nil
+	}
+	w.mu.Lock()
+	if w.active == t {
+		t.approvals[a.ApprovalID] = summary
+	}
+	w.mu.Unlock()
+	return cr.ErrStaleEvent
 }
 
 func (r *Runtime) close() {
@@ -1403,18 +1496,22 @@ func (r *Runtime) close() {
 	if r.config.OnQuestionsCleared != nil {
 		r.config.OnQuestionsCleared()
 	}
-	var w *worker
-	var closeSession *jsrt.Promise[struct{}]
-	jsrt.Run(func() {
-		r.closed = true
-		w = r.worker
-		if w != nil && w.driver != nil && !w.driver.Closed() && w.driver.SupportsCloseSession() && w.driver.SessionID() != nil {
-			closeSession = w.driver.CloseSession(1500)
+	r.mu.Lock()
+	r.closed = true
+	w := r.worker
+	r.mu.Unlock()
+	var closeSession *util.Future[struct{}]
+	if w != nil {
+		w.mu.Lock()
+		drv := w.driver
+		w.mu.Unlock()
+		if drv != nil && !drv.Closed() && drv.SupportsCloseSession() && drv.SessionID() != nil {
+			closeSession = drv.CloseSession(1500)
 		}
-	})
+	}
 	if closeSession != nil {
 		closeCtx, closeCancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
-		_, _ = awaitPromise(closeCtx, closeSession)
+		_, _ = awaitFuture(closeCtx, closeSession)
 		closeCancel()
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -1426,32 +1523,45 @@ func halt(w *worker) {
 	if w == nil {
 		return
 	}
-	jsrt.Run(func() {
-		if !w.stopped {
-			w.kill()
-		}
-	})
+	w.mu.Lock()
+	stopped := w.stopped
+	w.mu.Unlock()
+	if !stopped {
+		w.kill()
+	}
 }
 
 func stop(ctx context.Context, w *worker) bool {
 	if w == nil {
 		return true
 	}
+	w.mu.Lock()
+	child := w.child
+	stopped := w.stopped
+	w.mu.Unlock()
+	if stopped {
+		return true
+	}
+	w.kill()
 	var pid int
-	var exited, stopped bool
-	jsrt.Run(func() {
-		pid = w.child.Pid
-		stopped = w.stopped
-		if !stopped {
-			w.kill()
-		}
-	})
+	if child != nil {
+		pid = child.Pid
+	}
+	if pid <= 0 {
+		return true
+	}
+	closedCh := w.closed
+	exited := false
 	select {
-	case <-w.closed:
+	case <-closedCh:
 		exited = true
+		closedCh = nil
 	default:
 	}
-	if stopped {
+	if exited && groupGone(pid) {
+		w.mu.Lock()
+		w.stopped = true
+		w.mu.Unlock()
 		return true
 	}
 	timer := time.NewTimer(2 * time.Second)
@@ -1460,21 +1570,19 @@ func stop(ctx context.Context, w *worker) bool {
 	defer tick.Stop()
 	for {
 		select {
+		case <-closedCh:
+			exited = true
+			closedCh = nil
 		case <-ctx.Done():
 			return false
 		case <-timer.C:
 			return false
 		case <-tick.C:
 		}
-		if !exited {
-			select {
-			case <-w.closed:
-				exited = true
-			default:
-			}
-		}
 		if exited && groupGone(pid) {
-			jsrt.Run(func() { w.stopped = true })
+			w.mu.Lock()
+			w.stopped = true
+			w.mu.Unlock()
 			return true
 		}
 	}
@@ -1496,14 +1604,14 @@ func officialMissingSession(err error) bool {
 	return strings.Contains(lower, "session not found") || strings.Contains(lower, "unknown session")
 }
 
-func awaitPromise[T any](ctx context.Context, p *jsrt.Promise[T]) (T, error) {
+func awaitFuture[T any](ctx context.Context, f *util.Future[T]) (T, error) {
 	var zero T
-	if p == nil {
-		return zero, errors.New("missing promise")
+	if f == nil {
+		return zero, errors.New("missing future")
 	}
 	select {
-	case <-p.Done():
-		return p.Result()
+	case <-f.Done():
+		return f.Wait()
 	case <-ctx.Done():
 		return zero, ctx.Err()
 	}

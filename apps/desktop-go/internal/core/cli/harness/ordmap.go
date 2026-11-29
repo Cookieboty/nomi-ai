@@ -1,9 +1,13 @@
 package harness
 
-import "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
+import (
+	"time"
+
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
+)
 
 // ordMap 复刻 JS Map 的插入序语义：Set 已有键保持原位，Delete 后再 Set 排到末尾；
-// Keys() 返回当前插入序快照（对应 `[...map.keys()]`）。
+// Keys() 返回当前插入序快照（对应 `[...map.keys()]`）。由调用方持 Orchestrator.mu 保护。
 type ordMap[V any] struct {
 	m     map[string]V
 	order []string
@@ -34,14 +38,38 @@ func (o *ordMap[V]) Delete(k string) {
 
 func (o *ordMap[V]) Keys() []string { return append([]string{}, o.order...) }
 
-// ioAsync 复刻 `await fs.promises.*`：fn 在锁外线程池执行（不得触碰 jsrt 状态），
-// 结果在之后的宏任务里交付——等待期间事件循环照常运行（其它标签可在此间开跑），
-// 即 libuv 线程池 I/O 的让出语义。
-func ioAsync[T any](fn func() T) *jsrt.Promise[T] {
-	p := jsrt.NewPromise[T]()
-	go func() {
-		v := fn()
-		jsrt.Run(func() { p.Resolve(v) })
-	}()
-	return p
+// ioAsync 在独立 goroutine 中执行 I/O 操作并通过 Future 返回结果。
+func ioAsync[T any](fn func() T) *util.Future[T] {
+	return util.AsyncFuture(func() (T, error) {
+		return fn(), nil
+	})
+}
+
+func isSettled[T any](f *util.Future[T]) bool {
+	if f == nil {
+		return true
+	}
+	select {
+	case <-f.Done():
+		return true
+	default:
+		return false
+	}
+}
+
+func asJSError(r any) (util.JSError, bool) {
+	switch e := r.(type) {
+	case util.JSError:
+		return e, true
+	case *util.JSError:
+		if e != nil {
+			return *e, true
+		}
+		return util.JSError{Message: "js error"}, true
+	}
+	return util.JSError{}, false
+}
+
+type permTimer struct {
+	t *time.Timer
 }

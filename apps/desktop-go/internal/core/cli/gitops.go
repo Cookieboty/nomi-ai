@@ -1,7 +1,6 @@
 package cli
 
 // gitops.go：变更面板的 git 写操作。
-// 所有导出函数须在 jsrt.Run 内调用（async 语义）：git 子进程期间释放 GIL。
 
 import (
 	"bytes"
@@ -23,7 +22,6 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/usage"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 const (
@@ -165,8 +163,6 @@ var GitExec = func(cwd string, args []string, timeoutMs int, input string) GitRu
 }
 
 func gitRun(cwd string, args []string, timeoutMs int, input string) GitRun {
-	jsrt.Leave()
-	defer jsrt.Enter()
 	return GitExec(cwd, args, timeoutMs, input)
 }
 

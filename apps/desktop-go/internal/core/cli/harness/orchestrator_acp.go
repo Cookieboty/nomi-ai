@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/builtin"
@@ -18,7 +19,6 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/cli/gemini"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/i18n"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 // acpTurn = AcpTurn。
@@ -47,40 +47,43 @@ type acpLiveSession struct {
 	questions          map[string]func(*util.Obj, bool)
 	commands           []any
 	lastActivityAt     float64
-	ready              *jsrt.Promise[struct{}]
+	ready              *util.Future[struct{}]
 	modeChange         *modeChange
 	unsupportedModeIDs map[string]bool
 	recycleAfterTurn   bool
 	used               bool
 }
 
-func (l *acpLiveSession) setPerm(id string, f func(*bool, string)) {
+func (l *acpLiveSession) setPermLocked(id string, f func(*bool, string)) {
 	if _, ok := l.perms[id]; !ok {
 		l.permOrder = append(l.permOrder, id)
 	}
 	l.perms[id] = f
 }
-func (l *acpLiveSession) delPerm(id string) {
+func (l *acpLiveSession) delPermLocked(id string) {
 	delete(l.perms, id)
 	l.permOrder = delOrder(l.permOrder, id)
 }
 
-// cancelPerms = for (const done of [...live.perms.values()]) done(null)。
-func (l *acpLiveSession) cancelPerms() {
+// takePermsLocked 取出并保留待在锁外取消的权限回调。
+func (l *acpLiveSession) takePermsLocked() []func() {
+	var out []func()
 	for _, id := range append([]string{}, l.permOrder...) {
 		if f := l.perms[id]; f != nil {
-			f(nil, "")
+			fn := f
+			out = append(out, func() { fn(nil, "") })
 		}
 	}
+	return out
 }
 
-func (l *acpLiveSession) setQuestion(id string, f func(*util.Obj, bool)) {
+func (l *acpLiveSession) setQuestionLocked(id string, f func(*util.Obj, bool)) {
 	if l.questions == nil {
 		l.questions = map[string]func(*util.Obj, bool){}
 	}
 	l.questions[id] = f
 }
-func (l *acpLiveSession) delQuestion(id string) { delete(l.questions, id) }
+func (l *acpLiveSession) delQuestionLocked(id string) { delete(l.questions, id) }
 
 // acpUnavailableError = AcpUnavailableError（如带 fallbackTransport 的 CLI 退回 exec）。
 type acpUnavailableError struct {
@@ -141,31 +144,57 @@ func strsOf(v any) []string {
 	return out
 }
 
-func (o *Orchestrator) ensureAcpLive(tab *util.Obj, signal *jsrt.AbortSignal) *jsrt.Promise[*acpLiveSession] {
-	return jsrt.Async(func() (*acpLiveSession, error) {
+func (o *Orchestrator) ensureAcpLive(tab *util.Obj, signal *util.AbortSignal) *util.Future[*acpLiveSession] {
+	return util.AsyncFuture(func() (*acpLiveSession, error) {
 		id := str(tab, "id")
-		if l := o.live.acp[id]; l != nil && l.modeChange != nil {
-			_, _ = jsrt.Await(l.modeChange.done)
+		o.mu.Lock()
+		var mc *modeChange
+		if l := o.live.acp[id]; l != nil {
+			mc = l.modeChange
 		}
+		o.mu.Unlock()
+		if mc != nil {
+			_, _ = mc.done.Wait()
+		}
+
+		o.mu.Lock()
 		existing := o.live.acp[id]
-		launch := o.launchFor(tab)
-		if existing != nil && existing.cwd == str(tab, "cwd") && existing.launchSig == launch.sig && !existing.driver.Closed() {
-			if _, err := jsrt.Await(existing.ready); err != nil {
+		curTab := o.tabLocked(id)
+		var tabSnap *util.Obj
+		if curTab != nil {
+			tabSnap = curTab.Clone()
+		} else {
+			tabSnap = tab.Clone()
+		}
+		var existingCwd, existingSig string
+		var existingReady *util.Future[struct{}]
+		var existingDrv *drivers.AcpDriver
+		if existing != nil {
+			existingCwd = existing.cwd
+			existingSig = existing.launchSig
+			existingReady = existing.ready
+			existingDrv = existing.driver
+		}
+		o.mu.Unlock()
+
+		launch := o.launchFor(tabSnap)
+		if existing != nil && existingCwd == str(tabSnap, "cwd") && existingSig == launch.sig && !existingDrv.Closed() {
+			if _, err := existingReady.Wait(); err != nil {
 				return nil, err
 			}
-			if _, err := jsrt.Await(o.syncTabBinding(tab)); err != nil {
+			if _, err := o.syncTabBinding(tabSnap).Wait(); err != nil {
 				return nil, err
 			}
-			return jsrt.Await(o.confirmAcpMode(tab, existing))
+			return o.confirmAcpMode(tabSnap, existing).Wait()
 		}
 		if existing != nil {
 			o.teardownAcpLive(id)
 		}
-		spawnLaunch, err := jsrt.Await(o.bindTabLaunch(tab, launch))
+		spawnLaunch, err := o.bindTabLaunch(tabSnap, launch).Wait()
 		if err != nil {
 			return nil, err
 		}
-		backend := str(tab, "backend")
+		backend := str(tabSnap, "backend")
 		if !builtin.UsesAcp(backend) {
 			return nil, errors.New(i18n.T("electron.common.cli-not-found-set-nomi-use-mock", builtin.FullName(backend)))
 		}
@@ -181,19 +210,23 @@ func (o *Orchestrator) ensureAcpLive(tab *util.Obj, signal *jsrt.AbortSignal) *j
 			}
 			bin = found
 			argv = builtin.AcpArgs(backend)
-			argv = append(argv, cli.AcpExtraArgs(backend, o.extraDirs(tab))...)
+			argv = append(argv, cli.AcpExtraArgs(backend, o.extraDirs(tabSnap))...)
 		}
 		useNode := IsScript(bin)
-		o.checkCwd(str(tab, "cwd"))
+		tabCwd := str(tabSnap, "cwd")
+		o.checkCwd(tabCwd)
 		cmd, args := bin, append(prefix, argv...)
 		if useNode {
 			cmd, args = nodeExecPath(), append([]string{bin}, args...)
 		}
-		child := gate(o.spawnCLI(tab, cmd, args, str(tab, "cwd"), o.taskEnv(tab, o.childEnv(useNode, spawnLaunch, nil))))
-		o.watchTabRelease(tab, child)
+		child := gate(o.spawnCLI(tabSnap, cmd, args, tabCwd, o.taskEnv(tabSnap, o.childEnv(useNode, spawnLaunch, nil))))
+		o.watchTabRelease(tabSnap, child)
+		var stderrMu sync.Mutex
 		stderrTail := ""
 		child.OnStderr(func(c string) {
+			stderrMu.Lock()
 			stderrTail = clisdk.SliceFrom(stderrTail+c, -4000)
+			stderrMu.Unlock()
 			o.d.Logger.Warn("harness "+backend+" stderr", clisdk.Slice0(c, 500))
 		})
 		idle := geminiPromptIdleMs
@@ -209,20 +242,25 @@ func (o *Orchestrator) ensureAcpLive(tab *util.Obj, signal *jsrt.AbortSignal) *j
 		}
 		cli.ApplyAcpCapability(&driverOpts, backend)
 		driver := drivers.NewAcpDriver(driverOpts)
+		readyFuture := util.NewFuture[struct{}]()
 		live := &acpLiveSession{
-			backend: backend, launchSig: spawnLaunch.sig, child: child, driver: driver, cwd: str(tab, "cwd"),
-			permissionMode: str(tab, "permissionMode"), perms: map[string]func(*bool, string){},
+			backend: backend, launchSig: spawnLaunch.sig, child: child, driver: driver, cwd: tabCwd,
+			permissionMode: str(tabSnap, "permissionMode"), perms: map[string]func(*bool, string){},
 			questions: map[string]func(*util.Obj, bool){}, unsupportedModeIDs: map[string]bool{},
-			lastActivityAt: nowMs(), ready: jsrt.Resolved(struct{}{}),
+			lastActivityAt: nowMs(), ready: readyFuture,
 		}
 		driver.On(func(e clisdk.SessionEvent) {
+			o.mu.Lock()
 			live.lastActivityAt = nowMs()
+			o.mu.Unlock()
 			if e.Get("kind") == "commands" {
 				cmds, _ := e.Get("commands").([]any)
 				if cmds == nil {
 					cmds = []any{}
 				}
+				o.mu.Lock()
 				live.commands = cmds
+				o.mu.Unlock()
 				o.emitEvent(id, util.NewObj("type", "commands", "commands", cmds))
 				return
 			}
@@ -240,49 +278,65 @@ func (o *Orchestrator) ensureAcpLive(tab *util.Obj, signal *jsrt.AbortSignal) *j
 				}
 				if evTyp == "config-update" {
 					if m := util.JSTrim(jsStr(ev.Get("model"))); m != "" && m != "cli-default" {
+						o.mu.Lock()
 						live.effectiveModel = m
+						o.mu.Unlock()
 					}
 					o.emitEvent(id, ev)
 					return
 				}
 				if evTyp == "agent" || evTyp == "agent-text" || evTyp == "agent-text-delta" {
-					if live.turn != nil {
+					o.mu.Lock()
+					hasTurn := live.turn != nil
+					o.mu.Unlock()
+					if hasTurn {
 						o.onAcpEvents(id, live, []*util.Obj{ev})
 					} else {
 						o.emitEvent(id, ev)
 					}
 					return
 				}
-				if truthy(e.Get("turnId")) && live.turn != nil {
-					o.onAcpEvents(id, live, []*util.Obj{ev})
+				if truthy(e.Get("turnId")) {
+					o.mu.Lock()
+					hasTurn := live.turn != nil
+					o.mu.Unlock()
+					if hasTurn {
+						o.onAcpEvents(id, live, []*util.Obj{ev})
+					}
 				}
 				return
 			}
 			if e.Get("kind") == "question" {
 				pid := jsStr(e.Get("id"))
-				live.setQuestion(pid, func(body *util.Obj, cancel bool) {
-					live.delQuestion(pid)
+				qfn := func(body *util.Obj, cancel bool) {
+					o.mu.Lock()
+					live.delQuestionLocked(pid)
+					o.mu.Unlock()
 					driver.RespondQuestion(pid, body, cancel)
-				})
+				}
+				o.mu.Lock()
+				live.setQuestionLocked(pid, qfn)
+				o.mu.Unlock()
 				if o.QuestionHook != nil {
 					o.QuestionHook(id, util.NewObj("type", "question", "protocol", "acp",
 						"id", pid, "method", e.Get("method"), "params", e.Get("params")))
 					return
 				}
-				if f := live.questions[pid]; f != nil {
-					f(nil, true)
-				}
+				qfn(nil, true)
 				return
 			}
 			if e.Get("kind") != "permission" {
 				return
 			}
 			pid := jsStr(e.Get("id"))
-			live.setPerm(pid, func(allow *bool, optionID string) {
-				live.delPerm(pid)
+			o.mu.Lock()
+			live.setPermLocked(pid, func(allow *bool, optionID string) {
+				o.mu.Lock()
+				live.delPermLocked(pid)
 				if allow != nil && !*allow && live.turn != nil {
 					live.turn.denied = true
 				}
+				o.mu.Unlock()
 				if optionID != "" {
 					driver.RespondPermission(pid, util.NewObj("optionId", optionID))
 					return
@@ -296,6 +350,7 @@ func (o *Orchestrator) ensureAcpLive(tab *util.Obj, signal *jsrt.AbortSignal) *j
 				}
 				driver.RespondPermission(pid, util.NewObj("decision", dec))
 			})
+			o.mu.Unlock()
 			req := util.AsObj(e.Get("request"))
 			var summary, toolName, opts any
 			if req != nil {
@@ -315,29 +370,35 @@ func (o *Orchestrator) ensureAcpLive(tab *util.Obj, signal *jsrt.AbortSignal) *j
 			})
 		})
 		child.OnClose(func(*int, string) {
+			o.mu.Lock()
 			if o.live.acp[id] == live {
 				o.live.delAcp(id)
 			}
-			o.clearPermissionTimeouts(id)
-			live.cancelPerms()
+			var act teardownActions
+			o.collectClearPermissionTimeoutsLocked(id, &act)
+			act.acpPerms = append(act.acpPerms, live.takePermsLocked()...)
+			o.mu.Unlock()
+			act.run(o)
 		})
+		o.mu.Lock()
 		o.live.setAcp(id, live)
 		delete(o.dormant, id)
-		o.startIdleSweep()
-		live.ready = jsrt.Async(func() (struct{}, error) {
+		o.startIdleSweepLocked()
+		var resume *string
+		if s, ok := tabSnap.Get("cliSessionId").(string); ok {
+			resume = &s
+		}
+		o.mu.Unlock()
+
+		startErr := func() error {
 			var sid *string
 			var modeNow any
-			var resume *string
-			if s, ok := tab.Get("cliSessionId").(string); ok {
-				resume = &s
-			}
-			startCwd := str(tab, "cwd")
-			mcpServers := o.acpComputerServers(tab)
+			mcpServers := o.acpComputerServers(tabSnap)
 			if builtin.InteractiveOnly(backend) {
 				mcpServers = []any{}
 			}
-			r, err := jsrt.Await(driver.Start(clisdk.StartOptions{Cwd: startCwd, ResumeID: resume, Signal: signal, AdditionalDirectories: o.extraDirs(tab),
-				McpServers: mcpServers}))
+			r, err := driver.Start(clisdk.StartOptions{Cwd: tabCwd, ResumeID: resume, Signal: signal, AdditionalDirectories: o.extraDirs(tabSnap),
+				McpServers: mcpServers}).Wait()
 			if err == nil {
 				if cli.LocalAuthSupported(backend) {
 					cli.SetLocalAuthCache(backend, true)
@@ -346,13 +407,15 @@ func (o *Orchestrator) ensureAcpLive(tab *util.Obj, signal *jsrt.AbortSignal) *j
 					sid = &s
 				}
 				if v, ok := r.Get("resumed").(bool); ok {
+					o.mu.Lock()
 					live.resumed = &v
+					o.mu.Unlock()
 				}
 				modeNow = r.Get("currentModeId")
 			} else if err.Error() != "ACP agent returned no session" {
 				// 没登录（ACP 的 auth_required）：内置的告诉用户去哪里登录，别只给一句英文报错
 				if acpAuthRequiredRe.MatchString(err.Error()) && builtin.WithAccounts(backend) {
-					return struct{}{}, errors.New(i18n.T("electron.common.cli-needs-sign-in", name))
+					return errors.New(i18n.T("electron.common.cli-needs-sign-in", name))
 				}
 				if acpAuthRequiredRe.MatchString(err.Error()) && builtin.LocalOnly(backend) {
 					if cli.LocalAuthSupported(backend) {
@@ -363,107 +426,140 @@ func (o *Orchestrator) ensureAcpLive(tab *util.Obj, signal *jsrt.AbortSignal) *j
 						binName = bins[0]
 					}
 					if cli.LocalAuthSupported(backend) {
-						return struct{}{}, errors.New(i18n.T("electron.common.cli-local-auth-needs-sign-in", name, binName))
+						return errors.New(i18n.T("electron.common.cli-local-auth-needs-sign-in", name, binName))
 					}
-					return struct{}{}, errors.New(i18n.T("electron.common.cli-local-needs-sign-in", name, binName))
+					return errors.New(i18n.T("electron.common.cli-local-needs-sign-in", name, binName))
 				}
 				if acpAuthRequiredRe.MatchString(err.Error()) {
 					if cap := builtin.Acp(backend); cap != nil && cap.AuthRequiredKey != "" {
-						return struct{}{}, errors.New(i18n.T(cap.AuthRequiredKey))
+						return errors.New(i18n.T(cap.AuthRequiredKey))
 					}
 				}
-				return struct{}{}, err
+				return err
 			}
 			if sid == nil || *sid == "" {
-				return struct{}{}, errors.New(i18n.T("electron.common.didn-t-return-a-session", name))
+				return errors.New(i18n.T("electron.common.didn-t-return-a-session", name))
 			}
-			if signal.Aborted() || o.tab(id) != tab || o.live.acp[id] != live {
-				return struct{}{}, errors.New(i18n.T("electron.common.aborted"))
-			}
-			live.sessionID = sid
-			live.effectiveModel = currentAcpSessionModel(driver.SessionRaw)
-			if driver.SessionRaw != nil {
-				if cat := cli.ParseAcpSessionCatalog(backend, driver.SessionRaw); cat != nil {
-					if live.effectiveModel == "" {
-						if dm := util.AsObj(cat.Get("defaultModel")); dm != nil {
-							if mid := strings.TrimSpace(util.Str(dm.Get("id"))); mid != "" && mid != "cli-default" {
-								live.effectiveModel = mid
+			o.mu.Lock()
+			stillAlive := !signal.Aborted() && o.tabLocked(id) != nil && o.live.acp[id] == live
+			if stillAlive {
+				live.sessionID = sid
+				live.effectiveModel = currentAcpSessionModel(driver.SessionRaw)
+				if driver.SessionRaw != nil {
+					if cat := cli.ParseAcpSessionCatalog(backend, driver.SessionRaw); cat != nil {
+						if live.effectiveModel == "" {
+							if dm := util.AsObj(cat.Get("defaultModel")); dm != nil {
+								if mid := strings.TrimSpace(util.Str(dm.Get("id"))); mid != "" && mid != "cli-default" {
+									live.effectiveModel = mid
+								}
+							}
+						}
+						if models, _ := cat.Get("models").([]any); len(models) > 0 && cli.SupportsModelOverride(backend) {
+							if _, exists := o.modelCatalogs[backend]; !exists || builtin.LocalOnly(backend) {
+								o.modelCatalogs[backend] = catalogEntry{at: nowMs(), catalog: cat}
 							}
 						}
 					}
-					if models, _ := cat.Get("models").([]any); len(models) > 0 && cli.SupportsModelOverride(backend) {
-						if _, exists := o.modelCatalogs[backend]; !exists || builtin.LocalOnly(backend) {
-							o.modelCatalogs[backend] = catalogEntry{at: nowMs(), catalog: cat}
-						}
-					}
 				}
+			}
+			o.mu.Unlock()
+			if !stillAlive {
+				return errors.New(i18n.T("electron.common.aborted"))
 			}
 			if title := util.JSTrim(driver.SessionTitle); title != "" {
 				o.applyAcpSessionTitle(id, live, title)
 			}
-			if len(driver.AvailableCommands) > 0 {
-				live.commands = driver.AvailableCommands
-				o.emitEvent(id, util.NewObj("type", "commands", "commands", driver.AvailableCommands))
-			}
-			o.noteLiveSession(id, backend, startCwd, *sid)
-			initMode := str(tab, "permissionMode")
+			o.noteLiveSession(id, backend, tabCwd, *sid)
+
+			sbxStatus := o.SandboxStatus()
+			o.mu.Lock()
+			cur := o.tabLocked(id)
+			initMode := str(tabSnap, "permissionMode")
 			adoptedHistoryMode := false
-			if tab.Get("permissionModeSource") == "history-cli" {
-				if m, ok := modeNow.(string); ok {
-					cliMode := cli.FromCliPermissionMode(backend, m)
-					if cliMode == "" {
-						tab.Delete("permissionModeSource")
-						o.changed()
-					} else if cliMode != "bypass" {
-						initMode = cliMode
-						tab.Set("permissionMode", cliMode)
-						tab.Delete("permissionModeSource")
-						adoptedHistoryMode = true
-						o.changed()
-					} else {
-						tab.Delete("permissionModeSource")
-						o.changed()
+			var chEff *changedEffect
+			if cur != nil {
+				initMode = str(cur, "permissionMode")
+				if cur.Get("permissionModeSource") == "history-cli" {
+					if m, ok := modeNow.(string); ok {
+						cliMode := cli.FromCliPermissionMode(backend, m)
+						if cliMode == "" {
+							cur.Delete("permissionModeSource")
+							ce := o.prepareChangedLocked(sbxStatus)
+							chEff = &ce
+						} else if cliMode != "bypass" {
+							initMode = cliMode
+							cur.Set("permissionMode", cliMode)
+							cur.Delete("permissionModeSource")
+							adoptedHistoryMode = true
+							ce := o.prepareChangedLocked(sbxStatus)
+							chEff = &ce
+						} else {
+							cur.Delete("permissionModeSource")
+							ce := o.prepareChangedLocked(sbxStatus)
+							chEff = &ce
+						}
 					}
 				}
+				if adoptedHistoryMode {
+					cur.Delete("permissionModeCli")
+				}
 			}
-			if adoptedHistoryMode {
-				tab.Delete("permissionModeCli")
-			} else if want := cli.AcpModeID(backend, initMode); want != "" {
-				appliedModeID, e := jsrt.Await(o.applyAcpSessionMode(live, initMode, modeNow, signal))
+			o.mu.Unlock()
+			if chEff != nil {
+				o.flushChanged(*chEff)
+			}
+
+			if !adoptedHistoryMode && cli.AcpModeID(backend, initMode) != "" {
+				appliedModeID, e := o.applyAcpSessionMode(live, initMode, modeNow, signal).Wait()
 				if e != nil {
 					why := rpc.InnermostMessage(e.Error())
-					if ue := acpUntrustedModeErr(backend, str(tab, "cwd"), e); ue != nil {
-						return struct{}{}, ue
+					if ue := acpUntrustedModeErr(backend, tabCwd, e); ue != nil {
+						return ue
 					}
-					return struct{}{}, withCause(i18n.T("electron.common.cli-did-not-confirm-the-permission-mode-so", name, why), e)
+					return withCause(i18n.T("electron.common.cli-did-not-confirm-the-permission-mode-so", name, why), e)
 				}
-				updateAcpPermissionModeCli(tab, backend, initMode, appliedModeID)
+				o.mu.Lock()
+				updateAcpPermissionModeCli(o.tabLocked(id), backend, initMode, appliedModeID)
+				o.mu.Unlock()
 			}
+			o.mu.Lock()
 			live.permissionMode = initMode
-			return struct{}{}, nil
-		})
-		if _, e := jsrt.Await(live.ready); e != nil {
+			o.mu.Unlock()
+			return nil
+		}()
+
+		readyFuture.Settle(struct{}{}, startErr)
+		if startErr != nil {
 			o.teardownAcpLive(id)
 			if signal.Aborted() {
-				return nil, withCause(i18n.T("electron.common.aborted"), e)
+				return nil, withCause(i18n.T("electron.common.aborted"), startErr)
 			}
-			exited := e.Error() == rpc.RPCExited
+			exited := startErr.Error() == rpc.RPCExited
 			if exited {
-				if ue := acpUntrustedExitErr(backend, str(tab, "cwd"), child.ExitCode(), stderrTail, e); ue != nil {
+				stderrMu.Lock()
+				tailRaw := stderrTail
+				stderrMu.Unlock()
+				if ue := acpUntrustedExitErr(backend, tabCwd, child.ExitCode(), tailRaw, startErr); ue != nil {
 					return nil, ue
 				}
 				if builtin.FallbackTransport(backend) != "" {
-					return nil, &acpUnavailableError{i18n.T("electron.common.couldn-t-start-an-acp-session", name, i18n.T("electron.common.the-process-exited")), e}
+					return nil, &acpUnavailableError{i18n.T("electron.common.couldn-t-start-an-acp-session", name, i18n.T("electron.common.the-process-exited")), startErr}
 				}
-				tail := clisdk.SliceFrom(util.JSTrim(stderrTail), -300)
+				tail := clisdk.SliceFrom(util.JSTrim(tailRaw), -300)
 				if tail == "" {
 					tail = i18n.T("electron.common.the-process-exited")
 				}
-				return nil, withCause(i18n.T("electron.common.couldn-t-start-an-acp-session", name, tail), e)
+				return nil, withCause(i18n.T("electron.common.couldn-t-start-an-acp-session", name, tail), startErr)
 			}
-			return nil, e
+			return nil, startErr
 		}
-		return jsrt.Await(o.confirmAcpMode(tab, live))
+		o.mu.Lock()
+		latest := o.tabLocked(id)
+		if latest != nil {
+			tabSnap = latest.Clone()
+		}
+		o.mu.Unlock()
+		return o.confirmAcpMode(tabSnap, live).Wait()
 	})
 }
 
@@ -502,8 +598,8 @@ func updateAcpPermissionModeCli(tab *util.Obj, backend, tabMode, appliedModeID s
 // applyAcpSessionMode：下发 ACP session/set_mode；非只读（非 plan）且非 default 模式遇到不支持的 modeId
 // （如 Grok 1.0.89 仅接受 plan/default/agent/ask 而拒收 bypassPermissions/acceptEdits）时回退到 default
 // （非 bypass 工具权限由宿主审批回调接管）。plan 档绝不降级。
-func (o *Orchestrator) applyAcpSessionMode(live *acpLiveSession, mode string, modeNow any, signal *jsrt.AbortSignal) *jsrt.Promise[string] {
-	return jsrt.Async(func() (string, error) {
+func (o *Orchestrator) applyAcpSessionMode(live *acpLiveSession, mode string, modeNow any, signal *util.AbortSignal) *util.Future[string] {
+	return util.AsyncFuture(func() (string, error) {
 		want := cli.AcpModeID(live.backend, mode)
 		if want == "" {
 			return "", nil
@@ -512,12 +608,15 @@ func (o *Orchestrator) applyAcpSessionMode(live *acpLiveSession, mode string, mo
 			return want, nil
 		}
 		canFallback := mode != "plan" && want != "default"
-		shouldFallbackDirectly := canFallback && (live.unsupportedModeIDs[want] ||
+		o.mu.Lock()
+		unsupported := live.unsupportedModeIDs[want]
+		o.mu.Unlock()
+		shouldFallbackDirectly := canFallback && (unsupported ||
 			(len(live.driver.AvailableModes) > 0 &&
 				!slices.Contains(live.driver.AvailableModes, want) &&
 				slices.Contains(live.driver.AvailableModes, "default")))
 		if !shouldFallbackDirectly {
-			if _, e := jsrt.Await(live.driver.SetPermissionModeSignal(want, signal)); e == nil {
+			if _, e := live.driver.SetPermissionModeSignal(want, signal).Wait(); e == nil {
 				return want, nil
 			} else {
 				if ue := acpUntrustedModeErr(live.backend, live.cwd, e); ue != nil {
@@ -526,11 +625,13 @@ func (o *Orchestrator) applyAcpSessionMode(live *acpLiveSession, mode string, mo
 				if !canFallback || !isUnsupportedAcpModeError(e) {
 					return "", e
 				}
+				o.mu.Lock()
 				live.unsupportedModeIDs[want] = true
+				o.mu.Unlock()
 			}
 		}
 		if modeNow != "default" {
-			if _, e := jsrt.Await(live.driver.SetPermissionModeSignal("default", signal)); e != nil {
+			if _, e := live.driver.SetPermissionModeSignal("default", signal).Wait(); e != nil {
 				return "", e
 			}
 		}
@@ -540,21 +641,38 @@ func (o *Orchestrator) applyAcpSessionMode(live *acpLiveSession, mode string, mo
 }
 
 // confirmAcpMode：发送前确认档位（#72）。
-func (o *Orchestrator) confirmAcpMode(tab *util.Obj, live *acpLiveSession) *jsrt.Promise[*acpLiveSession] {
-	return jsrt.Async(func() (*acpLiveSession, error) {
+func (o *Orchestrator) confirmAcpMode(tab *util.Obj, live *acpLiveSession) *util.Future[*acpLiveSession] {
+	return util.AsyncFuture(func() (*acpLiveSession, error) {
 		id := str(tab, "id")
 		var failure error
-		for i := 0; i < 4 && o.live.acp[id] == live; i++ {
-			if live.modeChange != nil {
-				if _, e := jsrt.Await(live.modeChange.done); e != nil {
+		for i := 0; i < 4; i++ {
+			o.mu.Lock()
+			if o.live.acp[id] != live {
+				o.mu.Unlock()
+				break
+			}
+			mc := live.modeChange
+			if mc != nil {
+				o.mu.Unlock()
+				if _, e := mc.done.Wait(); e != nil {
 					failure = e
 				}
 				continue
 			}
-			if live.permissionMode == str(tab, "permissionMode") {
+			curTab := o.tabLocked(id)
+			wantMode := str(tab, "permissionMode")
+			if curTab != nil {
+				wantMode = str(curTab, "permissionMode")
+			}
+			if live.permissionMode == wantMode {
+				o.mu.Unlock()
 				return live, nil
 			}
-			o.switchAcpMode(id, live, str(tab, "permissionMode"))
+			req := o.switchAcpModeLocked(id, live, wantMode)
+			o.mu.Unlock()
+			if req != nil {
+				o.runAcpModeChange(*req)
+			}
 		}
 		if failure != nil {
 			return nil, failure
@@ -564,6 +682,7 @@ func (o *Orchestrator) confirmAcpMode(tab *util.Obj, live *acpLiveSession) *jsrt
 }
 
 func (o *Orchestrator) onAcpEvents(tabID string, live *acpLiveSession, evs []*util.Obj) {
+	sbxStatus := o.SandboxStatus()
 	for _, raw := range evs {
 		ev := WithPermissionExpiry(clisdk.StampEvent(raw, nowMs()), o.PermissionTimeoutMs(tabID))
 		if ev.Get("type") == "user-message" {
@@ -571,6 +690,8 @@ func (o *Orchestrator) onAcpEvents(tabID string, live *acpLiveSession, evs []*ut
 			continue
 		}
 		ev = o.normalizeImageEvent(tabID, ev)
+		var chEff *changedEffect
+		o.mu.Lock()
 		if turn := live.turn; turn != nil {
 			turn.text, turn.breaks, ev = cli.FoldAssistantEvent(turn.text, turn.breaks, ev)
 			if ev.Get("type") != "text-delta" {
@@ -581,98 +702,132 @@ func (o *Orchestrator) onAcpEvents(tabID string, live *acpLiveSession, evs []*ut
 			ev = MarkApprovePlanIfExit(ev)
 		}
 		if ev.Get("type") == "status" && truthy(ev.Get("permissionMode")) {
-			o.applyCliPermissionMode(tabID, jsStr(ev.Get("permissionMode")))
+			chEff = o.applyCliPermissionModeLocked(tabID, jsStr(ev.Get("permissionMode")), sbxStatus)
 		}
+		o.mu.Unlock()
+		if chEff != nil {
+			o.flushChanged(*chEff)
+		}
+
 		o.emitEvent(tabID, ev)
 		if ev.Get("type") == "permission" {
-			o.armPermissionTimeout(tabID, jsStr(ev.Get("id")))
-			tab := o.tab(tabID)
+			reqID := jsStr(ev.Get("id"))
+			o.mu.Lock()
+			o.armPermissionTimeoutLocked(tabID, reqID)
+			tab := o.tabLocked(tabID)
+			var tabSnap *util.Obj
+			if tab != nil {
+				tabSnap = tab.Clone()
+			}
+			active := o.activeTabID
+			bypass := o.bypassInEffectLocked(tabID)
+			hasTask := o.hasManagedTask(tabSnap)
+			o.mu.Unlock()
 			pev := ev
 			notify := func() {
 				title := any(acpDisplayName(live.backend))
-				if tab != nil && tab.Get("title") != nil {
-					title = tab.Get("title")
+				if tabSnap != nil && tabSnap.Get("title") != nil {
+					title = tabSnap.Get("title")
 				}
 				o.events.Emit("permission-needed", util.NewObj(
 					"tabId", tabID, "title", title, "backend", live.backend, "summary", pev.Get("summary"),
-					"background", o.activeTabID != tabID || !o.appFocused()))
+					"background", active != tabID || !o.appFocused()))
 			}
 			if pev.Get("kind") == "approve-plan" {
 				notify()
-			} else if !o.bypassInEffect(tabID) && o.hasManagedTask(tab) {
-				reqID := jsStr(pev.Get("id"))
-				jsrt.SetTimeout(120*time.Millisecond, func() {
-					if m := o.pendingPerms.Get(tabID); m != nil && m[reqID] != nil {
+			} else if !bypass && hasTask {
+				time.AfterFunc(120*time.Millisecond, func() {
+					o.mu.Lock()
+					m := o.pendingPerms.Get(tabID)
+					has := !o.disposed && m != nil && m[reqID] != nil
+					o.mu.Unlock()
+					if has {
 						notify()
 					}
 				})
 			} else {
-				o.allowIfBypass(tabID, jsStr(pev.Get("id")), notify)
+				o.allowIfBypass(tabID, reqID, notify)
 			}
 		}
 	}
 }
 
-func (o *Orchestrator) runAcp(tab *util.Obj, prompt string, signal *jsrt.AbortSignal, images []cli.NormalizedImage) *jsrt.Promise[*util.Obj] {
-	return jsrt.Async(func() (*util.Obj, error) {
+func (o *Orchestrator) runAcp(tab *util.Obj, prompt string, signal *util.AbortSignal, images []cli.NormalizedImage) *util.Future[*util.Obj] {
+	return util.AsyncFuture(func() (*util.Obj, error) {
 		id := str(tab, "id")
-		live, err := jsrt.Await(o.ensureAcpLive(tab, signal))
+		live, err := o.ensureAcpLive(tab, signal).Wait()
 		if err != nil {
 			return nil, err
 		}
-		ok, err := jsrt.Await(o.syncAcpOverrides(tab, live))
+		ok, err := o.syncAcpOverrides(tab, live).Wait()
 		if err != nil {
 			return nil, err
 		}
 		if !ok {
 			o.teardownAcpLive(id)
-			if live, err = jsrt.Await(o.ensureAcpLive(tab, signal)); err != nil {
+			if live, err = o.ensureAcpLive(tab, signal).Wait(); err != nil {
 				return nil, err
 			}
 		}
 		if signal.Aborted() {
 			return nil, errors.New(i18n.T("electron.common.aborted"))
 		}
-		if live.turn != nil {
-			return nil, errors.New(i18n.T("electron.common.previous-turn-still-running"))
-		}
 		compactMethod := ""
 		if cap := builtin.Acp(live.backend); cap != nil {
 			compactMethod = cap.CompactMethod
 		}
 		compact := compactMethod != "" && isCompactCommand(prompt) && len(images) == 0
+
+		o.mu.Lock()
+		if live.turn != nil {
+			o.mu.Unlock()
+			return nil, errors.New(i18n.T("electron.common.previous-turn-still-running"))
+		}
 		// 新会话还没发过消息：没有可压缩的内容
 		if compact && str(tab, "cliSessionId") == "" && !live.used {
+			o.mu.Unlock()
 			return nil, errors.New(i18n.T("electron.common.nothing-to-compact-yet"))
 		}
 		turn := &acpTurn{events: []*util.Obj{}, breaks: []float64{}}
 		live.turn = turn
 		live.used = true
 		live.lastActivityAt = nowMs()
+		o.mu.Unlock()
+
 		defer func() {
-			live.turn = nil
+			o.mu.Lock()
+			if live.turn == turn {
+				live.turn = nil
+			}
 			live.lastActivityAt = nowMs()
-			if live.recycleAfterTurn && o.live.acp[id] == live {
+			shouldTeardown := live.recycleAfterTurn && o.live.acp[id] == live
+			o.mu.Unlock()
+			if shouldTeardown {
 				o.teardownAcpLive(id)
 			}
 		}()
 		in := clisdk.TurnInput{Text: prompt, OnTimeout: func() {
-			live.cancelPerms()
+			o.mu.Lock()
+			perms := live.takePermsLocked()
 			live.recycleAfterTurn = true
+			o.mu.Unlock()
+			for _, fn := range perms {
+				fn()
+			}
 		}}
 		if len(images) > 0 {
 			in.Blocks = cli.AcpPromptParts(prompt, images)
 		}
 		var sent clisdk.TurnResult
 		if compact {
-			sent, err = jsrt.Await(live.driver.Compact(compactMethod, clisdk.TurnInput{OnTimeout: in.OnTimeout}))
+			sent, err = live.driver.Compact(compactMethod, clisdk.TurnInput{OnTimeout: in.OnTimeout}).Wait()
 			// 这个版本没有压缩扩展方法：退回原样发 /compact（CLI 自己的命令）
 			var re *rpc.Error
 			if errors.As(err, &re) && util.JSString(re.Code) == "-32601" {
-				sent, err = jsrt.Await(live.driver.Send(in))
+				sent, err = live.driver.Send(in).Wait()
 			}
 		} else {
-			sent, err = jsrt.Await(live.driver.Send(in))
+			sent, err = live.driver.Send(in).Wait()
 		}
 		if err != nil {
 			return nil, err
@@ -684,11 +839,21 @@ func (o *Orchestrator) runAcp(tab *util.Obj, prompt string, signal *jsrt.AbortSi
 			stop = r.Get("stopReason")
 			meta = util.AsObj(r.Get("_meta"))
 		}
-		if stop == "cancelled" && !(turn.denied && !o.stopRequested[id]) {
+		o.mu.Lock()
+		denied := turn.denied
+		stopReq := o.stopRequested[id]
+		turnText := turn.text
+		turnBreaks := append([]float64{}, turn.breaks...)
+		turnEvents := append([]*util.Obj{}, turn.events...)
+		liveSID := live.sessionID
+		effLiveModel := live.effectiveModel
+		o.mu.Unlock()
+
+		if stop == "cancelled" && !(denied && !stopReq) {
 			return nil, errors.New(i18n.T("electron.common.aborted"))
 		}
-		if stop == "cancelled" && util.JSTrim(turn.text) == "" {
-			turn.text = i18n.T("electron.common.you-denied-this-tool-call-so-this-turn")
+		if stop == "cancelled" && util.JSTrim(turnText) == "" {
+			turnText = i18n.T("electron.common.you-denied-this-tool-call-so-this-turn")
 		}
 		var tc *util.Obj
 		var metaUsage, metaAny any
@@ -727,14 +892,14 @@ func (o *Orchestrator) runAcp(tab *util.Obj, prompt string, signal *jsrt.AbortSi
 			}
 			usageObj.Assign(ctx)
 		}
-		done := util.NewObj("type", "done", "text", turn.text)
-		if live.sessionID != nil {
-			done.Set("sessionId", *live.sessionID)
+		done := util.NewObj("type", "done", "text", turnText)
+		if liveSID != nil {
+			done.Set("sessionId", *liveSID)
 		}
 		if effModel := extractAcpTabResponseModel(r, meta, ctx); effModel != "" {
 			done.Set("model", effModel)
-		} else if live.effectiveModel != "" && live.effectiveModel != "cli-default" {
-			done.Set("model", live.effectiveModel)
+		} else if effLiveModel != "" && effLiveModel != "cli-default" {
+			done.Set("model", effLiveModel)
 		} else if live.driver != nil {
 			if curModel := currentAcpSessionModel(live.driver.SessionRaw); curModel != "" {
 				done.Set("model", curModel)
@@ -743,9 +908,13 @@ func (o *Orchestrator) runAcp(tab *util.Obj, prompt string, signal *jsrt.AbortSi
 		if usageObj != nil {
 			done.Set("usage", usageObj)
 		}
-		turn.events = append(turn.events, done)
+		turnEvents = append(turnEvents, done)
+		o.mu.Lock()
+		turn.events = turnEvents
+		turn.text = turnText
+		o.mu.Unlock()
 		o.emitEvent(id, done)
-		text := turn.text
+		text := turnText
 		if text == "" {
 			if compact {
 				text = i18n.T("electron.common.context-compacted")
@@ -753,25 +922,30 @@ func (o *Orchestrator) runAcp(tab *util.Obj, prompt string, signal *jsrt.AbortSi
 				text = i18n.T("electron.common.no-text-output")
 			}
 		}
-		res := util.NewObj("text", text, "sessionId", ptrAny(live.sessionID), "events", evsAny(turn.events))
-		if len(turn.breaks) > 0 {
-			res.Set("textBreaks", breaksAny(turn.breaks))
+		res := util.NewObj("text", text, "sessionId", ptrAny(liveSID), "events", evsAny(turnEvents))
+		if len(turnBreaks) > 0 {
+			res.Set("textBreaks", breaksAny(turnBreaks))
 		}
 		return res, nil
 	})
 }
 
 // syncAcpOverrides：Grok / Antigravity 等支持原地选模型的 ACP 助手模型与思考深度同步；false = 换新进程。
-func (o *Orchestrator) syncAcpOverrides(tab *util.Obj, live *acpLiveSession) *jsrt.Promise[bool] {
-	return jsrt.Async(func() (bool, error) {
-		if !builtin.UsesAcp(live.backend) || !cli.SupportsModelOverride(live.backend) || live.sessionID == nil || *live.sessionID == "" {
+func (o *Orchestrator) syncAcpOverrides(tab *util.Obj, live *acpLiveSession) *util.Future[bool] {
+	return util.AsyncFuture(func() (bool, error) {
+		o.mu.Lock()
+		sid := live.sessionID
+		liveModel := live.model
+		liveEffort := live.effort
+		o.mu.Unlock()
+		if !builtin.UsesAcp(live.backend) || !cli.SupportsModelOverride(live.backend) || sid == nil || *sid == "" {
 			return true, nil
 		}
 		if o.sourceOf(tab) == "thirdParty" {
 			return true, nil
 		}
 		want := o.effectiveOverrides(tab)
-		if eqStrP(live.model, want.model) && eqStrP(live.effort, want.effort) {
+		if eqStrP(liveModel, want.model) && eqStrP(liveEffort, want.effort) {
 			return true, nil
 		}
 		catalog := o.cachedCatalog(live.backend)
@@ -792,14 +966,15 @@ func (o *Orchestrator) syncAcpOverrides(tab *util.Obj, live *acpLiveSession) *js
 			if want.model != nil && wireModel == "" {
 				return false, nil
 			}
-			if want.model == nil && live.model != nil && wireModel == "" {
+			if want.model == nil && liveModel != nil && wireModel == "" {
 				return false, nil
 			}
-			needsModelSync := !eqStrP(live.model, want.model) || (wireEffort == "" && !eqStrP(live.effort, want.effort))
+			needsModelSync := !eqStrP(liveModel, want.model) || (wireEffort == "" && !eqStrP(liveEffort, want.effort))
 			if needsModelSync && wireModel != "" {
-				if _, e := jsrt.Await(live.driver.SetSessionModel(wireModel)); e != nil {
+				if _, e := live.driver.SetSessionModel(wireModel).Wait(); e != nil {
 					return false, fail(i18n.T("electron.common.model"), e)
 				}
+				o.mu.Lock()
 				live.effectiveModel = wireModel
 				live.model = want.model
 				if wireEffort == "" {
@@ -807,14 +982,18 @@ func (o *Orchestrator) syncAcpOverrides(tab *util.Obj, live *acpLiveSession) *js
 				} else {
 					live.effort = nil
 				}
+				liveEffort = live.effort
+				o.mu.Unlock()
 			}
-			if !eqStrP(live.effort, want.effort) {
+			if !eqStrP(liveEffort, want.effort) {
 				if wireEffort != "" && cfgID != "" {
-					if _, e := jsrt.Await(live.driver.SetConfigOption(cfgID, wireEffort)); e != nil {
+					if _, e := live.driver.SetConfigOption(cfgID, wireEffort).Wait(); e != nil {
 						return false, fail(i18n.T("electron.common.reasoning-effort"), e)
 					}
 				}
+				o.mu.Lock()
 				live.effort = want.effort
+				o.mu.Unlock()
 			}
 			return true, nil
 		}
@@ -829,19 +1008,22 @@ func (o *Orchestrator) syncAcpOverrides(tab *util.Obj, live *acpLiveSession) *js
 			}
 			return nil
 		}
-		if !eqStrP(live.model, want.model) {
+		if !eqStrP(liveModel, want.model) {
 			modelID := defaultID()
 			if modelID == nil || *modelID == "" {
 				return false, nil
 			}
-			if _, e := jsrt.Await(live.driver.SetSessionModel(*modelID)); e != nil {
+			if _, e := live.driver.SetSessionModel(*modelID).Wait(); e != nil {
 				return false, fail(i18n.T("electron.common.model"), e)
 			}
+			o.mu.Lock()
 			live.effectiveModel = *modelID
 			live.model = want.model
 			live.effort = nil
+			liveEffort = nil
+			o.mu.Unlock()
 		}
-		if !eqStrP(live.effort, want.effort) {
+		if !eqStrP(liveEffort, want.effort) {
 			modelID := defaultID()
 			var value any
 			if want.effort != nil {
@@ -865,47 +1047,57 @@ func (o *Orchestrator) syncAcpOverrides(tab *util.Obj, live *acpLiveSession) *js
 					cfgID = id
 				}
 			}
-			if _, e := jsrt.Await(live.driver.SetConfigOption(cfgID, value)); e != nil {
+			if _, e := live.driver.SetConfigOption(cfgID, value).Wait(); e != nil {
 				return false, fail(i18n.T("electron.common.reasoning-effort"), e)
 			}
+			o.mu.Lock()
 			live.effort = want.effort
+			o.mu.Unlock()
 		}
 		return true, nil
 	})
 }
 
 func (o *Orchestrator) cancelAcpTurn(live *acpLiveSession) {
-	// Interrupt 会把还没答的提问直接拒绝掉；先按协议写回取消，卡片也收起来
-	if o.OnQuestionsCleared != nil {
-		for id, gl := range o.live.acp {
-			if gl == live {
-				o.OnQuestionsCleared(id)
-				break
-			}
+	o.mu.Lock()
+	var tabID string
+	for id, gl := range o.live.acp {
+		if gl == live {
+			tabID = id
+			break
 		}
 	}
+	perms := live.takePermsLocked()
+	o.mu.Unlock()
+	// Interrupt 会把还没答的提问直接拒绝掉；先按协议写回取消，卡片也收起来
+	if o.OnQuestionsCleared != nil && tabID != "" {
+		o.OnQuestionsCleared(tabID)
+	}
 	live.driver.Interrupt()
-	live.cancelPerms()
+	for _, fn := range perms {
+		fn()
+	}
 }
 
-func (o *Orchestrator) teardownAcpLive(tabID string) {
+func (o *Orchestrator) collectTeardownAcpLiveLocked(tabID string, act *teardownActions) {
 	live := o.live.acp[tabID]
 	if live == nil {
 		return
 	}
 	o.live.delAcp(tabID)
-	live.cancelPerms()
-	if !o.disposed && live.driver != nil && !live.driver.Closed() && live.driver.SupportsCloseSession() && live.driver.SessionID() != nil {
-		p := live.driver.CloseSession(1500)
-		drv := live.driver
-		jsrt.Async(func() (struct{}, error) {
-			_, _ = jsrt.Await(p)
-			drv.Close()
-			return struct{}{}, nil
-		})
-		return
+	act.acpPerms = append(act.acpPerms, live.takePermsLocked()...)
+	if live.driver != nil {
+		closeSess := !o.disposed && !live.driver.Closed() && live.driver.SupportsCloseSession() && live.driver.SessionID() != nil
+		act.acpCloses = append(act.acpCloses, acpCloseReq{drv: live.driver, closeSession: closeSess})
 	}
-	live.driver.Close()
+}
+
+func (o *Orchestrator) teardownAcpLive(tabID string) {
+	o.mu.Lock()
+	var act teardownActions
+	o.collectTeardownAcpLiveLocked(tabID, &act)
+	o.mu.Unlock()
+	act.run(o)
 }
 
 func currentAcpSessionModel(sessionRaw *util.Obj) string {
@@ -974,28 +1166,46 @@ func extractAcpTabResponseModel(r, meta, ctx *util.Obj) string {
 	return ""
 }
 
-func (o *Orchestrator) applyTabNativeTitle(tabID, rawTitle string) {
-	tab := o.tab(tabID)
+func (o *Orchestrator) applyTabNativeTitleLocked(tabID, rawTitle string, sbxStatus string) *changedEffect {
+	tab := o.tabLocked(tabID)
 	if tab == nil {
-		return
+		return nil
 	}
 	next := clisdk.Slice0(util.JSTrim(rawTitle), 60)
 	if next == "" || str(tab, "title") == next {
-		return
+		return nil
 	}
 	if _, pending := o.autoTitlePending[tabID]; !pending && !isGeneratedTabTitle(str(tab, "title"), str(tab, "backend")) {
-		return
+		return nil
 	}
 	tab.Set("title", next)
 	delete(o.autoTitlePending, tabID)
-	o.changed()
+	eff := o.prepareChangedLocked(sbxStatus)
+	return &eff
+}
+
+func (o *Orchestrator) applyTabNativeTitle(tabID, rawTitle string) {
+	sbxStatus := o.SandboxStatus()
+	o.mu.Lock()
+	eff := o.applyTabNativeTitleLocked(tabID, rawTitle, sbxStatus)
+	o.mu.Unlock()
+	if eff != nil {
+		o.flushChanged(*eff)
+	}
 }
 
 func (o *Orchestrator) applyAcpSessionTitle(tabID string, live *acpLiveSession, rawTitle string) {
+	sbxStatus := o.SandboxStatus()
+	o.mu.Lock()
 	if live == nil || o.live.acp[tabID] != live {
+		o.mu.Unlock()
 		return
 	}
-	o.applyTabNativeTitle(tabID, rawTitle)
+	eff := o.applyTabNativeTitleLocked(tabID, rawTitle, sbxStatus)
+	o.mu.Unlock()
+	if eff != nil {
+		o.flushChanged(*eff)
+	}
 }
 
 func envMap(e *util.Obj) map[string]string {
@@ -1010,30 +1220,42 @@ func envMap(e *util.Obj) map[string]string {
 
 // TabCommands 返回指定标签已缓存的 ACP 动态斜杠命令。
 func (o *Orchestrator) TabCommands(tabID string) []any {
+	o.mu.Lock()
+	defer o.mu.Unlock()
 	if gl := o.live.acp[tabID]; gl != nil && len(gl.commands) > 0 {
-		return gl.commands
+		return append([]any{}, gl.commands...)
 	}
 	return []any{}
 }
 
 // ListAcpSessions 按需经 ACP session/list 列举对端历史会话（不触发 prewarm）。
-func (o *Orchestrator) ListAcpSessions(backend, cwd, cursor string) *jsrt.Promise[*util.Obj] {
-	return jsrt.Async(func() (*util.Obj, error) {
+func (o *Orchestrator) ListAcpSessions(backend, cwd, cursor string) *util.Future[*util.Obj] {
+	return util.AsyncFuture(func() (*util.Obj, error) {
 		if !builtin.UsesAcp(backend) || strings.TrimSpace(cwd) == "" {
 			return util.NewObj("sessions", []any{}, "supported", false), nil
 		}
+		o.mu.Lock()
+		var liveDrivers []*drivers.AcpDriver
 		for _, id := range o.live.acpOrder {
 			live := o.live.acp[id]
-			if live == nil || live.backend != backend || live.driver == nil || live.driver.Closed() {
+			if live == nil || live.backend != backend || live.driver == nil {
 				continue
 			}
 			if cwd != "" && live.cwd != cwd {
 				continue
 			}
-			if !live.driver.SupportsListSessions() {
+			liveDrivers = append(liveDrivers, live.driver)
+		}
+		o.mu.Unlock()
+
+		for _, drv := range liveDrivers {
+			if drv.Closed() {
+				continue
+			}
+			if !drv.SupportsListSessions() {
 				return util.NewObj("sessions", []any{}, "supported", false), nil
 			}
-			res, err := jsrt.Await(live.driver.ListSessions(cwd, cursor, nil))
+			res, err := drv.ListSessions(cwd, cursor, nil).Wait()
 			if err != nil {
 				return nil, err
 			}
@@ -1062,16 +1284,16 @@ func (o *Orchestrator) ListAcpSessions(backend, cwd, cursor string) *jsrt.Promis
 		driverOpts.DisableElicitation = true
 		driver := drivers.NewAcpDriver(driverOpts)
 		defer driver.Close()
-		ac := jsrt.NewAbortController()
-		timer := jsrt.SetTimeout(5*time.Second, func() { ac.Abort() })
-		defer jsrt.ClearTimeout(timer)
-		if _, err := jsrt.Await(driver.Initialize(ac.Signal)); err != nil {
+		ac := util.NewAbortController()
+		timer := time.AfterFunc(5*time.Second, func() { ac.Abort() })
+		defer timer.Stop()
+		if _, err := driver.Initialize(ac.Signal).Wait(); err != nil {
 			return nil, err
 		}
 		if !driver.SupportsListSessions() {
 			return util.NewObj("sessions", []any{}, "supported", false), nil
 		}
-		res, err := jsrt.Await(driver.ListSessions(cwd, cursor, ac.Signal))
+		res, err := driver.ListSessions(cwd, cursor, ac.Signal).Wait()
 		if err != nil {
 			return nil, err
 		}

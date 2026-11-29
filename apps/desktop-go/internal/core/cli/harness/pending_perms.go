@@ -14,7 +14,7 @@ type PendingPerm struct {
 	At                             float64
 }
 
-func (o *Orchestrator) rememberPermission(tabID string, ev *util.Obj) {
+func (o *Orchestrator) rememberPermissionLocked(tabID string, ev *util.Obj) {
 	if o.permDetail == nil {
 		o.permDetail = map[string]PendingPerm{}
 	}
@@ -30,8 +30,10 @@ func (o *Orchestrator) rememberPermission(tabID string, ev *util.Obj) {
 		ToolName: str(ev, "toolName"), Agent: str(ev, "agent"), At: nowMs()}
 }
 
-// PendingPermissionList：所有标签里还在等的权限请求（标签顺序、每个标签里先来的在前）。要在 GIL 里调
+// PendingPermissionList：所有标签里还在等的权限请求（标签顺序、每个标签里先来的在前）。
 func (o *Orchestrator) PendingPermissionList() []PendingPerm {
+	o.mu.Lock()
+	defer o.mu.Unlock()
 	out := []PendingPerm{}
 	live := map[string]bool{}
 	for _, tabID := range o.tabs.Keys() {

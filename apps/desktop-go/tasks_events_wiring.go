@@ -3,7 +3,7 @@ package main
 // 持续任务的事件源（docs/features/scheduling-calendar.md），注册到 tasks（registerSource）：
 // web / folder 直接可用；github 经连接只读；app 听内核事件。agent 的 tab-finished 在编排器装好（wireHarness，
 // 晚于任务服务启动）后才接上：先把订阅记在 taskCliFinished 里，attach 时再挂到编排器的事件上。
-// 编排器的事件回调持 GIL（不可重入），转到新 goroutine 再查标签、交给 hub。
+// 编排器的事件回调可能持锁，转到新 goroutine 再查标签、交给 hub（避免锁重入）。
 
 import (
 	"context"
@@ -16,7 +16,6 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/knowledgehandlers"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/tasks"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 // cliFinishedBus：agent 一轮结束（app 事件源 cli.finished）的订阅表
@@ -58,22 +57,20 @@ func (b *cliFinishedBus) attach(o *harness.Orchestrator) {
 	if o == nil {
 		return
 	}
-	jsrt.Run(func() {
-		o.Events().On("tab-finished", func(v any) {
-			e, ok := v.(harness.TabFinished)
-			if !ok {
-				return
-			}
-			go func() {
-				taskTab := false
-				if t := (taskCliHarness{}).tab(e.TabID); t != nil {
-					if d, _ := t.Get("delegation").(*util.Obj); d != nil && util.Str(d.Get("taskId")) != "" {
-						taskTab = true
-					}
+	o.Events().On("tab-finished", func(v any) {
+		e, ok := v.(harness.TabFinished)
+		if !ok {
+			return
+		}
+		go func() {
+			taskTab := false
+			if t := (taskCliHarness{}).tab(e.TabID); t != nil {
+				if d, _ := t.Get("delegation").(*util.Obj); d != nil && util.Str(d.Get("taskId")) != "" {
+					taskTab = true
 				}
-				b.emit(tasks.CliFinished{TabID: e.TabID, Title: e.Title, Backend: e.Backend, OK: e.Ok, TaskTab: taskTab})
-			}()
-		})
+			}
+			b.emit(tasks.CliFinished{TabID: e.TabID, Title: e.Title, Backend: e.Backend, OK: e.Ok, TaskTab: taskTab})
+		}()
 	})
 }
 

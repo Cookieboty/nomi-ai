@@ -129,12 +129,18 @@ func TestRecoverClassification(t *testing.T) {
 			if got.Kind != c.want {
 				t.Fatalf("%s: kind %s (%s), want %s", c.mode, got.Kind, got.Detail, c.want)
 			}
-			t.Logf("%s: %+v stderr=%q", c.mode, got, func() string {
-				if r.worker == nil {
-					return ""
-				}
-				return r.worker.stderr
-			}())
+			r.mu.Lock()
+			w := r.worker
+			r.mu.Unlock()
+			var stderr string
+			var active *turn
+			if w != nil {
+				w.mu.Lock()
+				stderr = w.stderr
+				active = w.active
+				w.mu.Unlock()
+			}
+			t.Logf("%s: %+v stderr=%q", c.mode, got, stderr)
 			if c.sid != "" && got.NativeSessionID != c.sid {
 				t.Fatalf("%s: sid %q, want %q", c.mode, got.NativeSessionID, c.sid)
 			}
@@ -142,10 +148,8 @@ func TestRecoverClassification(t *testing.T) {
 				t.Fatalf("%s: unknown recovery produced a native id", c.mode)
 			}
 			// Recovery must never send the user turn itself.
-			if r.worker != nil {
-				if r.worker.active != nil {
-					t.Fatalf("%s: recovery sent a turn", c.mode)
-				}
+			if active != nil {
+				t.Fatalf("%s: recovery sent a turn", c.mode)
 			}
 		})
 	}

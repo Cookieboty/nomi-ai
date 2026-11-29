@@ -22,7 +22,7 @@ func (o *Orchestrator) delegatedPath() string {
 	return filepath.Join(o.d.Root, "delegated-sessions.json")
 }
 
-func (o *Orchestrator) delegatedSet() map[string]bool {
+func (o *Orchestrator) delegatedSetLocked() map[string]bool {
 	if o.delegatedSessions != nil {
 		return o.delegatedSessions
 	}
@@ -42,11 +42,11 @@ func (o *Orchestrator) delegatedSet() map[string]bool {
 	return o.delegatedSessions
 }
 
-func (o *Orchestrator) noteDelegatedSession(backend, sessionID string) {
+func (o *Orchestrator) noteDelegatedSessionLocked(backend, sessionID string) {
 	if backend == "" || sessionID == "" {
 		return
 	}
-	set := o.delegatedSet()
+	set := o.delegatedSetLocked()
 	key := backend + ":" + sessionID
 	if set[key] {
 		return
@@ -70,8 +70,15 @@ func (o *Orchestrator) noteDelegatedSession(backend, sessionID string) {
 	for i, k := range keys {
 		arr[i] = k
 	}
-	_ = os.MkdirAll(o.d.Root, 0o777)
-	_ = utils.WritePrivateFileAtomic(o.delegatedPath(), []byte(util.Stringify(arr)))
+	payload := util.Stringify(arr)
+	root := o.d.Root
+	path := o.delegatedPath()
+	go func() {
+		o.ioMu.Lock()
+		defer o.ioMu.Unlock()
+		_ = os.MkdirAll(root, 0o777)
+		_ = utils.WritePrivateFileAtomic(path, []byte(payload))
+	}()
 }
 
 // IsDelegatedSession：会话是 Nomi 委派用过的（历史列表里不显示）
@@ -79,11 +86,13 @@ func (o *Orchestrator) IsDelegatedSession(backend, sessionID string) bool {
 	if backend == "" || sessionID == "" {
 		return false
 	}
-	if o.delegatedSet()[backend+":"+sessionID] {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.delegatedSetLocked()[backend+":"+sessionID] {
 		return true
 	}
 	for _, k := range o.tabs.Keys() {
-		x := o.tab(k)
+		x := o.tabLocked(k)
 		if x.Get("backend") == backend && x.Get("cliSessionId") == sessionID {
 			d, _ := x.Get("delegation").(*util.Obj)
 			return d != nil && d.Get("by") == "nomi"
@@ -115,15 +124,20 @@ func appendBoundedID(list any, id string, maxLen int) []any {
 // del.expectTaskId 给了时，标签当前的 taskId 必须还是它（挑选与改写之间没被别的任务领走）——
 // 比对和改写在同一次调用里（编排器串行），两个并发任务挑中同一个标签时只有一个能领到。
 func (o *Orchestrator) RebindDelegation(id string, del *util.Obj) bool {
+	sbxStatus := o.SandboxStatus()
+	o.mu.Lock()
 	if !o.tabs.Has(id) {
+		o.mu.Unlock()
 		return false
 	}
-	tab := o.tab(id)
+	tab := o.tabLocked(id)
 	d, _ := tab.Get("delegation").(*util.Obj)
 	if d == nil || d.Get("by") != "nomi" || truthy(d.Get("takenOver")) || truthy(d.Get("lastError")) || tab.Get("status") != "idle" {
+		o.mu.Unlock()
 		return false
 	}
 	if expect, ok := del.Lookup("expectTaskId"); ok && jsStr(expect) != jsStr(d.Get("taskId")) {
+		o.mu.Unlock()
 		return false
 	}
 	if oldCall := jsStr(d.Get("callId")); oldCall != "" && oldCall != jsStr(del.Get("callId")) {
@@ -157,12 +171,20 @@ func (o *Orchestrator) RebindDelegation(id string, del *util.Obj) bool {
 		d.Delete("sandboxGrants")
 	}
 	d.Set("approvals", util.NewObj("asked", 0.0, "denied", 0.0, "timedOut", 0.0))
+	var pmEff *modeChangeActions
 	if pm, ok := del.Get("permissionMode").(string); ok && pm != "" && pm != str(tab, "permissionMode") {
-		o.tryWarn("harness rebind permission mode failed", func() { o.SetTabPermissionMode(id, pm, PermOpts{Confirmed: true}) })
+		o.tryWarn("harness rebind permission mode failed", func() {
+			_, pmEff = o.setTabPermissionModeWithStatusLocked(id, pm, PermOpts{Confirmed: true}, sbxStatus)
+		})
 	}
 	d.Delete("lastError")
 	o.delegatedUnsent[id] = true
-	o.changed()
+	eff := o.prepareChangedLocked(sbxStatus)
+	o.mu.Unlock()
+	if pmEff != nil {
+		pmEff.run(o)
+	}
+	o.flushChanged(eff)
 	return true
 }
 
@@ -170,22 +192,30 @@ func (o *Orchestrator) RebindDelegation(id string, del *util.Obj) bool {
 //   - dropSession=false：拆掉常驻进程（立即释放几百 MB 内存与卡死的管道/MCP），保留 cliSessionId 标为休眠，下次发消息起新进程续接；
 //   - dropSession=true：连续重试仍崩溃时，清掉可能已损坏/超限的 cliSessionId，把已有对话摘要结转到全新会话。
 func (o *Orchestrator) RecoverDelegatedTab(id string, dropSession bool) bool {
+	sbxStatus := o.SandboxStatus()
+	o.mu.Lock()
 	if !o.tabs.Has(id) {
+		o.mu.Unlock()
 		return false
 	}
-	tab := o.tab(id)
-	if tab == nil || o.tabBusy(id) {
+	tab := o.tabLocked(id)
+	if tab == nil || o.tabBusyLocked(id) {
+		o.mu.Unlock()
 		return false
 	}
-	o.teardownClaudeLive(id)
+	var act teardownActions
+	o.collectTeardownClaudeLiveLocked(id, &act, sbxStatus)
 	if dropSession {
 		if truthy(tab.Get("cliSessionId")) {
 			tab.Set("cliSessionId", nil)
-			o.setCarried(tab, o.TabMessages(id), str(tab, "cwd"))
+			o.setCarriedLocked(tab, o.tabMessagesLocked(id), str(tab, "cwd"))
 		}
 	} else if truthy(tab.Get("cliSessionId")) {
 		o.dormant[id] = true
 	}
-	o.changed()
+	eff := o.prepareChangedLocked(sbxStatus)
+	o.mu.Unlock()
+	act.run(o)
+	o.flushChanged(eff)
 	return true
 }

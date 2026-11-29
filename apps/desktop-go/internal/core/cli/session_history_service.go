@@ -20,6 +20,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/klauspost/compress/zstd"
@@ -31,7 +32,6 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/i18n"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/usage"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 // historyScan：各 CLI 的历史文件扫描（插件的 History）
@@ -84,10 +84,10 @@ type SessionHistoryDeps struct {
 	Logger                    interface{ Warn(m string, d ...any) }
 	OpenKeys                  func() map[string]bool
 	// CloseSession stops matching tabs and waits for their CLI processes to exit before deleting files.
-	CloseSession func(backend, sessionID string) *jsrt.Promise[struct{}]
+	CloseSession func(backend, sessionID string) error
 	// TabSession reads the current native identity; CloseTab handles tabs without native history.
 	TabSession func(id string) *util.Obj
-	CloseTab   func(id string) *jsrt.Promise[struct{}]
+	CloseTab   func(id string) error
 	// Hidden：Nomi 委派用过的会话（只在 Nomi 里看，不进历史）；可空
 	Hidden    func(backend, sessionID string) bool
 	OpenTitle func(backend, sessionID, title string)
@@ -97,8 +97,8 @@ type SessionHistoryDeps struct {
 	GatewaySession   func(backend, sessionID string) bool
 	AccountLabel     func(backend, accountID string) string
 	SessionAccount   func(backend, sessionID string) *HistoryAccount
-	RemovePath       func(p string) *jsrt.Promise[struct{}]
-	CodexThreads     func(file string) *jsrt.Promise[[]*util.Obj]
+	RemovePath       func(p string) error
+	CodexThreads     func(file string) ([]*util.Obj, error)
 	ClaudeConfigDirs func() []string
 }
 
@@ -119,10 +119,15 @@ type historyKeyed struct {
 	meta *util.Obj
 }
 
+type codexRefreshState struct {
+	done chan struct{}
+}
+
 type SessionHistoryService struct {
 	d       SessionHistoryDeps
 	home    string
 	dshHome string
+	mu      sync.Mutex
 	listAt  map[string]float64
 	listEnt map[string][]historyFile
 	parsed  map[string]historyParsed
@@ -130,7 +135,7 @@ type SessionHistoryService struct {
 	idxSig  *string
 	idxRows map[string]*util.Obj
 	idxIDs  []string
-	refresh *jsrt.Promise[struct{}]
+	refresh *codexRefreshState
 }
 
 func NewSessionHistoryService(d SessionHistoryDeps) *SessionHistoryService {
@@ -217,9 +222,14 @@ func (s *SessionHistoryService) historyRoots(backend string) []string {
 func shNowMs() float64 { return float64(time.Now().UnixNano()) / 1e6 }
 
 func (s *SessionHistoryService) candidates(backend string, force bool) []historyFile {
+	s.mu.Lock()
 	if at, ok := s.listAt[backend]; ok && !force && shNowMs()-at < historyListTTLMs {
-		return s.listEnt[backend]
+		cached := append([]historyFile(nil), s.listEnt[backend]...)
+		s.mu.Unlock()
+		return cached
 	}
+	s.mu.Unlock()
+
 	entries := []historyFile{}
 	seenFiles := map[string]bool{}
 	for _, root := range s.historyRoots(backend) {
@@ -234,16 +244,31 @@ func (s *SessionHistoryService) candidates(backend string, force bool) []history
 	}
 	if backend == "codex" {
 		s.refreshCodexIndex(filepath.Join(usage.CodexHomeDir(s.home, s.env()), "state_5.sqlite"))
+	}
+	sort.SliceStable(entries, func(i, j int) bool { return entries[j].Mtime-entries[i].Mtime < 0 })
+
+	s.mu.Lock()
+	if backend == "codex" {
 		for k := range s.byKey {
 			if strings.HasPrefix(k, "codex:") {
 				delete(s.byKey, k)
 			}
 		}
 	}
-	sort.SliceStable(entries, func(i, j int) bool { return entries[j].Mtime-entries[i].Mtime < 0 })
 	s.listAt[backend] = shNowMs()
 	s.listEnt[backend] = entries
-	return entries
+	out := append([]historyFile(nil), entries...)
+	s.mu.Unlock()
+	return out
+}
+
+func (s *SessionHistoryService) codexIdxRow(id string) *util.Obj {
+	if id == "" {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.idxRows[id]
 }
 
 // bufString = Buffer#toString('utf8')（WHATWG 替换，不吞 BOM）。
@@ -479,7 +504,7 @@ func (s *SessionHistoryService) inspect(backend string, f historyFile) *util.Obj
 		}
 		var row *util.Obj
 		if idFromName != "" {
-			row = s.idxRows[idFromName]
+			row = s.codexIdxRow(idFromName)
 		}
 		if row != nil && util.Truthy(row.Get("archived")) {
 			return nil
@@ -685,24 +710,53 @@ func shSp(s string) *string {
 }
 
 func (s *SessionHistoryService) parsedOf(backend string, f historyFile) *util.Obj {
-	var meta *util.Obj
-	if hit, ok := s.parsed[f.Path]; ok && hit.mtime == f.Mtime && hit.size == f.Size {
-		meta = hit.meta
-	} else {
-		meta = s.inspect(backend, f)
-		if len(s.parsed) > historyMaxParsedCache {
-			s.parsed = map[string]historyParsed{}
+	s.mu.Lock()
+	hit, ok := s.parsed[f.Path]
+	if ok && hit.mtime == f.Mtime && hit.size == f.Size {
+		meta := hit.meta
+		if meta != nil {
+			k, _ := meta.Get("key").(string)
+			cur, ok2 := s.byKey[k]
+			if !ok2 || cur.Path == f.Path || f.Mtime > cur.Mtime || (f.Mtime == cur.Mtime && f.Path < cur.Path) {
+				s.byKey[k] = historyKeyed{f, meta}
+			}
 		}
-		s.parsed[f.Path] = historyParsed{f.Mtime, f.Size, meta}
+		s.mu.Unlock()
+		return meta
 	}
+	s.mu.Unlock()
+
+	// 文件扫描与解析 IO 一律在锁外完成
+	meta := s.inspect(backend, f)
+
+	s.mu.Lock()
+	if len(s.parsed) > historyMaxParsedCache {
+		s.parsed = map[string]historyParsed{}
+	}
+	s.parsed[f.Path] = historyParsed{f.Mtime, f.Size, meta}
 	if meta != nil {
 		k, _ := meta.Get("key").(string)
-		cur, ok := s.byKey[k]
-		if !ok || cur.Path == f.Path || f.Mtime > cur.Mtime || (f.Mtime == cur.Mtime && f.Path < cur.Path) {
+		cur, ok2 := s.byKey[k]
+		if !ok2 || cur.Path == f.Path || f.Mtime > cur.Mtime || (f.Mtime == cur.Mtime && f.Path < cur.Path) {
 			s.byKey[k] = historyKeyed{f, meta}
 		}
 	}
+	s.mu.Unlock()
 	return meta
+}
+
+func (s *SessionHistoryService) isCurrentByKey(key, path string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.byKey[key]
+	return ok && c.Path == path
+}
+
+func (s *SessionHistoryService) getByKey(key string) (historyKeyed, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.byKey[key]
+	return c, ok
 }
 
 // HistoryPageOpts = list / index 的参数（nil = undefined）。
@@ -711,12 +765,12 @@ type HistoryPageOpts struct {
 	Force         bool
 }
 
-func (s *SessionHistoryService) List(backend string, o HistoryPageOpts) *jsrt.Promise[*util.Obj] {
-	return jsrt.Async(func() (*util.Obj, error) { return s.page(backend, o, false) })
+func (s *SessionHistoryService) List(backend string, o HistoryPageOpts) (*util.Obj, error) {
+	return s.page(backend, o, false)
 }
 
-func (s *SessionHistoryService) Index(backend string, o HistoryPageOpts) *jsrt.Promise[*util.Obj] {
-	return jsrt.Async(func() (*util.Obj, error) { return s.page(backend, o, true) })
+func (s *SessionHistoryService) Index(backend string, o HistoryPageOpts) (*util.Obj, error) {
+	return s.page(backend, o, true)
 }
 
 func shRound(x float64) float64 { return math.Floor(x + 0.5) }
@@ -777,7 +831,7 @@ func (s *SessionHistoryService) page(backend string, o HistoryPageOpts, cheap bo
 				}
 				continue
 			}
-			if c, ok := s.byKey[key]; !ok || c.Path != f.Path {
+			if !s.isCurrentByKey(key, f.Path) {
 				continue
 			}
 			accountID, _ := m.Get("accountId").(string)
@@ -824,8 +878,8 @@ func (s *SessionHistoryService) page(backend string, o HistoryPageOpts, cheap bo
 	return util.NewObj("items", items, "nextOffset", next, "hasMore", hasMore), nil
 }
 
-func (s *SessionHistoryService) Transcript(backend, sessionID string) *jsrt.Promise[*util.Obj] {
-	return jsrt.Async(func() (*util.Obj, error) { return s.transcript(backend, sessionID), nil })
+func (s *SessionHistoryService) Transcript(backend, sessionID string) (*util.Obj, error) {
+	return s.transcript(backend, sessionID), nil
 }
 
 func shMsgsAny(ms []*util.Obj) []any {
@@ -884,7 +938,7 @@ func shExists(p string) bool { _, err := os.Stat(p); return err == nil }
 
 func (s *SessionHistoryService) locate(backend, sessionID string) *historyKeyed {
 	key := backend + ":" + sessionID
-	if c, ok := s.byKey[key]; ok && shExists(c.Path) {
+	if c, ok := s.getByKey(key); ok && shExists(c.Path) {
 		return &c
 	}
 	entries := s.candidates(backend, true)
@@ -896,21 +950,19 @@ func (s *SessionHistoryService) locate(backend, sessionID string) *historyKeyed 
 		for _, f := range entries[i:end] {
 			s.parsedOf(backend, f)
 		}
-		if h, ok := s.byKey[key]; ok {
+		if h, ok := s.getByKey(key); ok {
 			return &h
 		}
 	}
 	return nil
 }
 
-func (s *SessionHistoryService) Open(backend, sessionID string) *jsrt.Promise[*util.Obj] {
-	return jsrt.Async(func() (*util.Obj, error) {
-		r, err := s.open(backend, sessionID)
-		if err != nil {
-			return util.NewObj("ok", false, "error", err.Error()), nil
-		}
-		return r, nil
-	})
+func (s *SessionHistoryService) Open(backend, sessionID string) (*util.Obj, error) {
+	r, err := s.open(backend, sessionID)
+	if err != nil {
+		return util.NewObj("ok", false, "error", err.Error()), nil
+	}
+	return r, nil
 }
 
 func (s *SessionHistoryService) open(backend, sessionID string) (*util.Obj, error) {
@@ -984,37 +1036,33 @@ func (s *SessionHistoryService) open(backend, sessionID string) (*util.Obj, erro
 	return out, nil
 }
 
-func (s *SessionHistoryService) Remove(backend, sessionID string) *jsrt.Promise[*util.Obj] {
-	return jsrt.Async(func() (*util.Obj, error) {
-		r, err := s.remove(backend, sessionID)
-		if err != nil {
-			return util.NewObj("ok", false, "error", err.Error()), nil
-		}
-		return r, nil
-	})
+func (s *SessionHistoryService) Remove(backend, sessionID string) (*util.Obj, error) {
+	r, err := s.remove(backend, sessionID)
+	if err != nil {
+		return util.NewObj("ok", false, "error", err.Error()), nil
+	}
+	return r, nil
 }
 
 // RemoveTab resolves the identity in the kernel, rather than trusting the sidebar's
-// snapshot from before the confirmation dialog. Resolution and shutdown start in one GIL frame.
-func (s *SessionHistoryService) RemoveTab(id string) *jsrt.Promise[*util.Obj] {
-	return jsrt.Async(func() (*util.Obj, error) {
-		if s.d.TabSession == nil || s.d.CloseTab == nil {
-			return util.NewObj("ok", false, "error", i18n.T("electron.common.deleting-history-sessions-is-not-supported-here")), nil
-		}
-		tab := s.d.TabSession(id)
-		if tab == nil {
-			return util.NewObj("ok", false, "error", i18n.T("electron.common.session-not-found-it-may-have-been-deleted")), nil
-		}
-		backend, _ := tab.Get("backend").(string)
-		sessionID, _ := tab.Get("sessionId").(string)
-		if sessionID != "" && isHistoryBackend(backend) {
-			return jsrt.Await(s.Remove(backend, sessionID))
-		}
-		if _, err := jsrt.Await(s.d.CloseTab(id)); err != nil {
-			return util.NewObj("ok", false, "error", err.Error()), nil
-		}
-		return util.NewObj("ok", true, "removed", 0), nil
-	})
+// snapshot from before the confirmation dialog.
+func (s *SessionHistoryService) RemoveTab(id string) (*util.Obj, error) {
+	if s.d.TabSession == nil || s.d.CloseTab == nil {
+		return util.NewObj("ok", false, "error", i18n.T("electron.common.deleting-history-sessions-is-not-supported-here")), nil
+	}
+	tab := s.d.TabSession(id)
+	if tab == nil {
+		return util.NewObj("ok", false, "error", i18n.T("electron.common.session-not-found-it-may-have-been-deleted")), nil
+	}
+	backend, _ := tab.Get("backend").(string)
+	sessionID, _ := tab.Get("sessionId").(string)
+	if sessionID != "" && isHistoryBackend(backend) {
+		return s.Remove(backend, sessionID)
+	}
+	if err := s.d.CloseTab(id); err != nil {
+		return util.NewObj("ok", false, "error", err.Error()), nil
+	}
+	return util.NewObj("ok", true, "removed", 0), nil
 }
 
 func (s *SessionHistoryService) remove(backend, sessionID string) (*util.Obj, error) {
@@ -1026,7 +1074,7 @@ func (s *SessionHistoryService) remove(backend, sessionID string) (*util.Obj, er
 	}
 	key := backend + ":" + sessionID
 	if s.d.CloseSession != nil {
-		if _, err := jsrt.Await(s.d.CloseSession(backend, sessionID)); err != nil {
+		if err := s.d.CloseSession(backend, sessionID); err != nil {
 			return nil, err
 		}
 	}
@@ -1059,17 +1107,19 @@ func (s *SessionHistoryService) remove(backend, sessionID string) (*util.Obj, er
 			}
 			continue
 		}
-		if _, err := jsrt.Await(s.d.RemovePath(p)); err != nil {
+		if err := s.d.RemovePath(p); err != nil {
 			return nil, err
 		}
 		removed++
 	}
+	s.mu.Lock()
 	delete(s.listAt, backend)
 	delete(s.listEnt, backend)
 	for _, f := range files {
 		delete(s.parsed, f.Path)
 	}
 	delete(s.byKey, key)
+	s.mu.Unlock()
 	return util.NewObj("ok", true, "removed", removed), nil
 }
 
@@ -1123,16 +1173,26 @@ func (s *SessionHistoryService) deletionRoots(backend string) []string {
 }
 
 func (s *SessionHistoryService) refreshCodexIndex(file string) {
-	if s.refresh == nil {
-		p := jsrt.Async(func() (struct{}, error) { s.doRefreshCodexIndex(file); return struct{}{}, nil })
-		s.refresh = p
-		jsrt.Await(p)
-		if s.refresh == p {
-			s.refresh = nil
-		}
+	s.mu.Lock()
+	if s.refresh != nil {
+		r := s.refresh
+		s.mu.Unlock()
+		<-r.done
 		return
 	}
-	jsrt.Await(s.refresh)
+	r := &codexRefreshState{done: make(chan struct{})}
+	s.refresh = r
+	s.mu.Unlock()
+
+	defer func() {
+		s.mu.Lock()
+		if s.refresh == r {
+			s.refresh = nil
+		}
+		s.mu.Unlock()
+		close(r.done)
+	}()
+	s.doRefreshCodexIndex(file)
 }
 
 func (s *SessionHistoryService) doRefreshCodexIndex(file string) {
@@ -1141,7 +1201,10 @@ func (s *SessionHistoryService) doRefreshCodexIndex(file string) {
 	if ok {
 		sig = &sigV
 	}
-	if (sig == nil && s.idxSig == nil) || (sig != nil && s.idxSig != nil && *sig == *s.idxSig) {
+	s.mu.Lock()
+	curSig := s.idxSig
+	s.mu.Unlock()
+	if (sig == nil && curSig == nil) || (sig != nil && curSig != nil && *sig == *curSig) {
 		return
 	}
 	rows := map[string]*util.Obj{}
@@ -1150,9 +1213,9 @@ func (s *SessionHistoryService) doRefreshCodexIndex(file string) {
 		var list []*util.Obj
 		var err error
 		if s.d.CodexThreads != nil {
-			list, err = jsrt.Await(s.d.CodexThreads(file))
+			list, err = s.d.CodexThreads(file)
 		} else {
-			list, err = jsrt.Await(ReadCodexThreadsAsync(file))
+			list, err = ReadCodexThreadsAsync(file)
 		}
 		if err != nil {
 			if s.d.Logger != nil {
@@ -1169,6 +1232,7 @@ func (s *SessionHistoryService) doRefreshCodexIndex(file string) {
 			}
 		}
 	}
+	s.mu.Lock()
 	changed := CodexRowsChanged(s.idxIDs, s.idxRows, ids, rows)
 	if len(changed) > 0 {
 		ch := map[string]bool{}
@@ -1182,6 +1246,7 @@ func (s *SessionHistoryService) doRefreshCodexIndex(file string) {
 		}
 	}
 	s.idxSig, s.idxRows, s.idxIDs = sig, rows, ids
+	s.mu.Unlock()
 }
 
 func shInsideRoots(p string, roots []string) bool {

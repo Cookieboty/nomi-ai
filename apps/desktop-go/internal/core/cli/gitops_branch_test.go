@@ -8,7 +8,6 @@ import (
 	"testing"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 // 分支切换：列出本地分支、切换、新建并切换；名字不合法 / 已存在 / 有会被覆盖的改动时给出 code，不丢改动。
@@ -35,9 +34,7 @@ func TestGitBranchesAndCheckout(t *testing.T) {
 		return strings.TrimSpace(string(out))
 	}
 	run := func(fn func() *util.Obj) *util.Obj {
-		var r *util.Obj
-		jsrt.Run(func() { r = fn() })
-		return r
+		return fn()
 	}
 
 	// 不是仓库：nil

@@ -73,9 +73,8 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/tray"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/voice"
 	gwnet "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/net"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/hostports"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/migrate"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/procs"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/shell"
@@ -790,7 +789,7 @@ func main() {
 	bundle.ConversationRuntime.SetBeforeTurnCapture(func(convID, turnID, cwd string) {
 		captureConvCheckpoint(context.Background(), convID, turnID, cwd)
 	})
-	jsrt.Run(func() { harnessOrch.AttachPreview(previewResources) })
+	harnessOrch.AttachPreview(previewResources)
 	wireNomiBroker(desktopSvc.Broker, harnessOrch)
 	wireComputerHarness(harnessOrch)
 	wireContextHarness(harnessOrch)
@@ -805,7 +804,7 @@ func main() {
 	}()
 	// 命令自动审核：交给 Nomi 的辅助模型（摘要角色，没设时跟主模型）判风险。没配模型、或这个模型在云端
 	// 且用户还没同意过发送（不为审核额外弹窗）时不审，照旧交给人确认
-	desktopSvc.Broker.AIReview = func() bool { return jsrt.Call(harnessOrch.AiReviewEnabled) }
+	desktopSvc.Broker.AIReview = harnessOrch.AiReviewEnabled
 	desktopSvc.Broker.Reviewer = func(ctx context.Context, in desktop.CommandReviewInput) *desktop.CommandReview {
 		if !desktopSvc.Broker.CanSendQuietly(desktopSvc.ProviderFor("summary")) {
 			return nil
@@ -1400,17 +1399,13 @@ func revealChat(sh shell.Shell) {
 func islandOpenItem(sh shell.Shell, router *contract.Router, target, id string) {
 	if harnessOrch != nil {
 		if target == "tab" && id != "" {
-			jsrt.Run(func() {
-				if harnessOrch.HasTab(id) {
-					harnessOrch.SetActiveTab(id)
-				}
-			})
+			if harnessOrch.HasTab(id) {
+				harnessOrch.SetActiveTab(id)
+			}
 		} else if target == "nomi" {
-			jsrt.Run(func() {
-				if harnessOrch.HasTab(harness.MainTabID) {
-					harnessOrch.SetActiveTab(harness.MainTabID)
-				}
-			})
+			if harnessOrch.HasTab(harness.MainTabID) {
+				harnessOrch.SetActiveTab(harness.MainTabID)
+			}
 		}
 	}
 	revealChat(sh)
@@ -1589,23 +1584,14 @@ func desktopWindows(shp *shell.Shell, router *contract.Router, st *startup.Servi
 }
 
 func mergeLoginShellPath() {
-	p := jsrt.Call(func() *jsrt.Promise[struct{}] {
-		return cli.LoadLoginShellPath(func(added []string) {
-			cli.ForgetMissingCliBins()
-			log.Printf("[cli] merged login shell PATH (%d new dirs)", len(added))
-		}, cli.LoadLoginShellPathOpts{})
-	})
-	_, _ = jsrt.Block(p)
+	_, _ = cli.LoadLoginShellPath(func(added []string) {
+		cli.ForgetMissingCliBins()
+		log.Printf("[cli] merged login shell PATH (%d new dirs)", len(added))
+	}, cli.LoadLoginShellPathOpts{}).Wait()
 	time.Sleep(3 * time.Second)
-	// NpmPrefix 在 jsrt 帧里 Await，RememberCliDir 改的也是 jsrt 里读的状态：都放进 jsrt
-	_, _ = jsrt.Block(jsrt.Call(func() *jsrt.Promise[struct{}] {
-		return jsrt.Async(func() (struct{}, error) {
-			if prefix := cli.DefaultCliProbe.NpmPrefix(); prefix != "" {
-				cli.RememberCliDir(cli.NpmPrefixBinDir(prefix, goruntime.GOOS))
-			}
-			return struct{}{}, nil
-		})
-	}))
+	if prefix := cli.DefaultCliProbe.NpmPrefix(); prefix != "" {
+		cli.RememberCliDir(cli.NpmPrefixBinDir(prefix, goruntime.GOOS))
+	}
 }
 
 // sendHostFiles：本机文件路径交给对话页（ai-chat services/api.ts 的 nomi:host-files，按文件名配对）

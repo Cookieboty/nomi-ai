@@ -17,6 +17,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/builtin"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/askuser"
@@ -26,7 +27,6 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/island"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/tasks"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 // islandBackendName：agent 的显示名（品牌名，不翻译；内置的取注册表的完整名称）
@@ -55,19 +55,20 @@ type islandPendingHub struct {
 	isl *island.Service
 	src islandPendingSources
 
-	mu       sync.Mutex
-	actions  map[string]map[string]func() error // 条目 id → 按钮 id → 处理
-	timer    *time.Timer
-	stopTick chan struct{}
+	refreshMu sync.Mutex
+	mu        sync.Mutex
+	actions   map[string]map[string]func() error // 条目 id → 按钮 id → 处理
+	timer     *time.Timer
+	stopTick  chan struct{}
 }
 
 // wireIslandPending：接上来源与灵动岛；返回释放函数
 // islandHub：问题卡出现时让灵动岛重读（askuser_wiring.go）
-var islandHub *islandPendingHub
+var islandHub atomic.Pointer[islandPendingHub]
 
 func wireIslandPending(isl *island.Service, src islandPendingSources) func() {
 	h := &islandPendingHub{isl: isl, src: src, actions: map[string]map[string]func() error{}, stopTick: make(chan struct{})}
-	islandHub = h
+	islandHub.Store(h)
 	isl.SetResolver(h.act)
 	isl.SetOpener(h.openItem)
 	trackIslandActiveTab(src.orch)
@@ -77,22 +78,20 @@ func wireIslandPending(isl *island.Service, src islandPendingSources) func() {
 	var offs []func()
 	if src.orch != nil {
 		o := src.orch
-		jsrt.Run(func() {
-			o.Events().On("tabs", func(any) { h.schedule() })
-			o.Events().On("event", func(v any) {
-				ev, _ := v.(*util.Obj)
-				if ev == nil {
-					return
-				}
-				inner, _ := ev.Get("event").(*util.Obj)
-				if inner == nil {
-					return
-				}
-				switch inner.Get("type") {
-				case "permission", "permission-resolved", "done", "error":
-					h.schedule()
-				}
-			})
+		o.Events().On("tabs", func(any) { h.schedule() })
+		o.Events().On("event", func(v any) {
+			ev, _ := v.(*util.Obj)
+			if ev == nil {
+				return
+			}
+			inner, _ := ev.Get("event").(*util.Obj)
+			if inner == nil {
+				return
+			}
+			switch inner.Get("type") {
+			case "permission", "permission-resolved", "done", "error":
+				h.schedule()
+			}
 		})
 	}
 	if src.tasks != nil {
@@ -134,6 +133,8 @@ func (h *islandPendingHub) schedule() {
 }
 
 func (h *islandPendingHub) refresh() {
+	h.refreshMu.Lock()
+	defer h.refreshMu.Unlock()
 	list, acts := h.collect()
 	for i := range list {
 		list[i].Session = islandSessionOf(list[i].ID)
@@ -253,17 +254,14 @@ func (h *islandPendingHub) collectQuestions(add func(island.Pending, map[string]
 	}
 	names := map[string]string{}
 	if o := h.src.orch; o != nil {
-		jsrt.Call(func() struct{} {
-			arr, _ := o.ListTabs().Get("tabs").([]any)
-			for _, x := range arr {
-				t, _ := x.(*util.Obj)
-				if t == nil {
-					continue
-				}
-				names[util.Str(t.Get("id"))] = util.Str(t.Get("backend"))
+		arr, _ := o.ListTabs().Get("tabs").([]any)
+		for _, x := range arr {
+			t, _ := x.(*util.Obj)
+			if t == nil {
+				continue
 			}
-			return struct{}{}
-		})
+			names[util.Str(t.Get("id"))] = util.Str(t.Get("backend"))
+		}
 	}
 	for _, item := range askBroker.Items() {
 		name := "Nomi"
@@ -308,33 +306,30 @@ func (h *islandPendingHub) collectTabs(add func(island.Pending, map[string]func(
 		at                 float64
 	}
 	var sandbox []sbx
-	jsrt.Call(func() struct{} {
-		arr, _ := o.ListTabs().Get("tabs").([]any)
-		for _, x := range arr {
-			t, _ := x.(*util.Obj)
-			if t == nil {
+	arr, _ := o.ListTabs().Get("tabs").([]any)
+	for _, x := range arr {
+		t, _ := x.(*util.Obj)
+		if t == nil {
+			continue
+		}
+		id := util.JSString(t.Get("id"))
+		info := tabInfo{title: util.Str(t.Get("title")), backend: util.Str(t.Get("backend"))}
+		if d, _ := t.Get("delegation").(*util.Obj); d != nil && !util.Truthy(d.Get("takenOver")) {
+			info.taskID = util.Str(d.Get("taskId"))
+		}
+		tabs[id] = info
+		sp, _ := t.Get("sandboxPending").([]any)
+		for _, y := range sp {
+			p, _ := y.(*util.Obj)
+			if p == nil {
 				continue
 			}
-			id := util.JSString(t.Get("id"))
-			info := tabInfo{title: util.Str(t.Get("title")), backend: util.Str(t.Get("backend"))}
-			if d, _ := t.Get("delegation").(*util.Obj); d != nil && !util.Truthy(d.Get("takenOver")) {
-				info.taskID = util.Str(d.Get("taskId"))
-			}
-			tabs[id] = info
-			sp, _ := t.Get("sandboxPending").([]any)
-			for _, y := range sp {
-				p, _ := y.(*util.Obj)
-				if p == nil {
-					continue
-				}
-				at, _ := p.Get("at").(float64)
-				sandbox = append(sandbox, sbx{tab: id, id: util.Str(p.Get("id")), kind: util.Str(p.Get("kind")),
-					path: util.Str(p.Get("path")), op: util.Str(p.Get("op")), value: util.Str(p.Get("value")), at: at})
-			}
+			at, _ := p.Get("at").(float64)
+			sandbox = append(sandbox, sbx{tab: id, id: util.Str(p.Get("id")), kind: util.Str(p.Get("kind")),
+				path: util.Str(p.Get("path")), op: util.Str(p.Get("op")), value: util.Str(p.Get("value")), at: at})
 		}
-		perms = o.PendingPermissionList()
-		return struct{}{}
-	})
+	}
+	perms = o.PendingPermissionList()
 	for _, p := range perms {
 		tab := tabs[p.TabID]
 		plan := p.Kind == "approve-plan"
@@ -348,7 +343,7 @@ func (h *islandPendingHub) collectTabs(add func(island.Pending, map[string]func(
 			Title: i18n.T("ui.mascot-theme.island-perm-title", name), Body: p.Summary, At: int64(p.At)}
 		reply := func(allow bool) func() error {
 			return func() error {
-				return ok(jsrt.Call(func() bool { return o.ReplyPermission(tabID, reqID, allow, "", "") }))
+				return ok(o.ReplyPermission(tabID, reqID, allow, "", ""))
 			}
 		}
 		fns := map[string]func() error{"allow": reply(true), "deny": reply(false)}
@@ -358,7 +353,7 @@ func (h *islandPendingHub) collectTabs(add func(island.Pending, map[string]func(
 			item.Title = i18n.T("ui.mascot-theme.island-plan-title", name)
 			planReply := func(choice string) func() error {
 				return func() error {
-					return ok(jsrt.Call(func() bool { return o.ReplyApprovePlan(tabID, reqID, choice) }))
+					return ok(o.ReplyApprovePlan(tabID, reqID, choice))
 				}
 			}
 			label := i18n.T("ui.chat-settings.approve-and-auto-edit")
@@ -386,7 +381,7 @@ func (h *islandPendingHub) collectTabs(add func(island.Pending, map[string]func(
 			Body:  strings.TrimSpace(s.op + " " + s.path), At: int64(s.at)}
 		reply := func(choice string) func() error {
 			return func() error {
-				return ok(jsrt.Call(func() bool { return o.SandboxReply(tabID, reqID, choice) }))
+				return ok(o.SandboxReply(tabID, reqID, choice))
 			}
 		}
 		fns := map[string]func() error{"deny": reply("deny")}

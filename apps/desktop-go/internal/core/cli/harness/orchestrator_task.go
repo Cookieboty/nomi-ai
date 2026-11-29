@@ -5,48 +5,65 @@ import (
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/i18n"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 // taskSend keeps plan approval and its follow-up inside the task executor's lifetime.
-// All fields are accessed under the jsrt lock.
+// All fields are accessed under Orchestrator.mu.
 type taskSend struct {
 	stopped bool
 	planID  string
-	plan    *jsrt.Promise[bool]
+	plan    *util.Future[bool]
 }
 
 // SendTaskTab waits through execution-plan approvals, so the caller retains its
 // event subscription, cancellation handle, file claims and completion reporter.
-func (o *Orchestrator) SendTaskTab(id, prompt string) *jsrt.Promise[*util.Obj] {
-	return o.sendTaskTab(id, prompt, func(prompt string) *jsrt.Promise[*util.Obj] {
+func (o *Orchestrator) SendTaskTab(id, prompt string) *util.Future[*util.Obj] {
+	return o.sendTaskTab(id, prompt, func(prompt string) *util.Future[*util.Obj] {
 		return o.SendTab(id, prompt, nil, false)
 	})
 }
 
-func (o *Orchestrator) sendTaskTab(id, prompt string, send func(string) *jsrt.Promise[*util.Obj]) *jsrt.Promise[*util.Obj] {
-	return jsrt.Async(func() (*util.Obj, error) {
+func (o *Orchestrator) sendTaskTab(id, prompt string, send func(string) *util.Future[*util.Obj]) *util.Future[*util.Obj] {
+	return util.AsyncFuture(func() (*util.Obj, error) {
+		o.mu.Lock()
 		if o.taskSends == nil {
 			o.taskSends = map[string]*taskSend{}
 		}
 		if o.taskSends[id] != nil {
+			o.mu.Unlock()
 			return nil, fmt.Errorf("task turn already active: %s", id)
 		}
 		run := &taskSend{}
 		o.taskSends[id] = run
-		defer delete(o.taskSends, id)
+		o.mu.Unlock()
+
+		defer func() {
+			o.mu.Lock()
+			if o.taskSends[id] == run {
+				delete(o.taskSends, id)
+			}
+			o.mu.Unlock()
+		}()
+
 		usage := util.NewObj()
 		costKnown := true
 		for {
-			if run.stopped {
+			o.mu.Lock()
+			stopped := run.stopped
+			run.plan, run.planID = nil, ""
+			o.mu.Unlock()
+			if stopped {
 				return nil, &StoppedError{Msg: "task stopped"}
 			}
-			run.plan, run.planID = nil, ""
-			result, err := jsrt.Await(send(prompt))
+			result, err := send(prompt).Wait()
 			if err != nil {
 				return nil, err
 			}
-			if run.stopped {
+			o.mu.Lock()
+			stopped = run.stopped
+			plan := run.plan
+			o.mu.Unlock()
+			if stopped {
 				return nil, &StoppedError{Msg: "task stopped"}
 			}
 			u, _ := result.Get("usage").(*util.Obj)
@@ -71,14 +88,17 @@ func (o *Orchestrator) sendTaskTab(id, prompt string, send func(string) *jsrt.Pr
 			}
 			result = result.Clone()
 			result.Set("usage", usage)
-			if run.plan == nil {
+			if plan == nil {
 				return result, nil
 			}
-			allowed, err := jsrt.Await(run.plan)
+			allowed, err := plan.Wait()
 			if err != nil {
 				return nil, err
 			}
-			if run.stopped {
+			o.mu.Lock()
+			stopped = run.stopped
+			o.mu.Unlock()
+			if stopped {
 				return nil, &StoppedError{Msg: "task stopped"}
 			}
 			if !allowed {
@@ -89,25 +109,43 @@ func (o *Orchestrator) sendTaskTab(id, prompt string, send func(string) *jsrt.Pr
 	})
 }
 
-func (o *Orchestrator) stopTaskSend(id string) bool {
+type taskStopEffect struct {
+	tabID  string
+	planID string
+	plan   *util.Future[bool]
+	act    teardownActions
+}
+
+func (e *taskStopEffect) run(o *Orchestrator) {
+	e.act.run(o)
+	if e.plan != nil {
+		o.emitEvent(e.tabID, util.NewObj("type", "permission-resolved", "id", e.planID, "reason", "cancelled"))
+		e.plan.Reject(&StoppedError{Msg: "task stopped"})
+	}
+}
+
+func (o *Orchestrator) stopTaskSendLocked(id string) (bool, *taskStopEffect) {
 	run := o.taskSends[id]
 	if run == nil {
-		return false
+		return false, nil
 	}
 	run.stopped = true
-	if run.plan != nil && !run.plan.Settled() {
-		o.clearOnePermissionTimeout(id, run.planID)
-		o.emitEvent(id, util.NewObj("type", "permission-resolved", "id", run.planID, "reason", "cancelled"))
-		run.plan.Reject(&StoppedError{Msg: "task stopped"})
+	if run.plan != nil && !isSettled(run.plan) {
+		eff := &taskStopEffect{tabID: id, planID: run.planID, plan: run.plan}
+		o.clearOnePermissionTimeoutLocked(id, run.planID)
+		return true, eff
 	}
-	return true
+	return true, nil
 }
 
 // ReplyTaskPermission acknowledges an approval already consumed by another UI
 // or its timeout. The original SendTaskTab still owns the final outcome; a late
 // inbox reply must neither start another turn nor mark that live run crashed.
 func (o *Orchestrator) ReplyTaskPermission(id, requestID string, allow bool) bool {
-	if o.pendingPerms.Get(id)[requestID] == nil {
+	o.mu.Lock()
+	missing := o.pendingPerms.Get(id)[requestID] == nil
+	o.mu.Unlock()
+	if missing {
 		return true
 	}
 	return o.ReplyPermission(id, requestID, allow, "", "")

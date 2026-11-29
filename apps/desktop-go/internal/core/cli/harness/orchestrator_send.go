@@ -5,11 +5,11 @@ package harness
 
 import (
 	"errors"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/builtin"
 	"os"
 	"strings"
 	"time"
 
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/builtin"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/shared"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk/rpc"
@@ -18,7 +18,6 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/i18n"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/usage"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 const (
@@ -39,17 +38,22 @@ func (o *Orchestrator) ensureDefaultDir(dir string) string {
 func newMsgID() string { return clisdk.RandomUUID() }
 
 // SendTab = sendTab(id, prompt, images?, {userInitiated?})（async）。
-func (o *Orchestrator) SendTab(id, prompt string, images []any, userInitiated bool) *jsrt.Promise[*util.Obj] {
+func (o *Orchestrator) SendTab(id, prompt string, images []any, userInitiated bool) *util.Future[*util.Obj] {
 	o.thawIfFrozen(id)
-	return jsrt.Async(func() (*util.Obj, error) {
+	return util.AsyncFuture(func() (*util.Obj, error) {
 		o.requireTab(id)
 		// 上一轮运行时项目文件夹变了：这一轮发出前先按最新的项目同步（可能换工作目录、开新会话）
 		o.applyPendingProject(id)
-		tab := o.requireTab(id)
-		if tab.Get("backend") == "nomi" {
+
+		o.mu.Lock()
+		tab := o.requireTabLocked(id)
+		tabSnap := tab.Clone()
+		o.mu.Unlock()
+
+		if tabSnap.Get("backend") == "nomi" {
 			throw(i18n.T("electron.common.nomi-backend-is-active-use-the-built-in"))
 		}
-		o.ensureDefaultDir(str(tab, "cwd"))
+		o.ensureDefaultDir(str(tabSnap, "cwd"))
 		text := clisdk.Slice0(prompt, 100_000)
 		normalized, rejected := cli.InspectImages(images, 8)
 		if len(rejected) > 0 {
@@ -58,110 +62,168 @@ func (o *Orchestrator) SendTab(id, prompt string, images []any, userInitiated bo
 		if util.JSTrim(text) == "" && len(normalized) == 0 {
 			throw(i18n.T("electron.common.message-is-empty"))
 		}
-		backend := str(tab, "backend")
+		backend := str(tabSnap, "backend")
 		if len(normalized) > 0 && cli.ImageSupportFor(backend) == "none" {
 			throw(cli.UnsupportedImageMessage(backend))
 		}
 		if len(normalized) > 0 {
-			if v := o.visionOf(tab); v != nil && v.Get("vision") != true {
+			if v := o.visionOf(tabSnap); v != nil && v.Get("vision") != true {
 				throw(cli.ModelNoVisionMessage(str(v, "model")))
 			}
 		}
+
 		// 委派标签：在跑时用户发消息 = 接手（打断 Nomi 的这一轮）；空闲时就是接着对话，不算接手，结果照样回到来源对话
-		if d, _ := tab.Get("delegation").(*util.Obj); userInitiated && d != nil && d.Get("by") == "nomi" && !truthy(d.Get("takenOver")) &&
-			(tab.Get("status") == "running" || tab.Get("status") == "queued" || o.taskSends[id] != nil) {
-			if _, err := jsrt.Await(o.takeOverDelegatedTab(id)); err != nil {
+		o.mu.Lock()
+		cur := o.tabLocked(id)
+		var needTakeover bool
+		if cur != nil {
+			if d, _ := cur.Get("delegation").(*util.Obj); userInitiated && d != nil && d.Get("by") == "nomi" && !truthy(d.Get("takenOver")) &&
+				(cur.Get("status") == "running" || cur.Get("status") == "queued" || o.taskSends[id] != nil) {
+				needTakeover = true
+			}
+		}
+		o.mu.Unlock()
+		if needTakeover {
+			if _, err := o.takeOverDelegatedTab(id).Wait(); err != nil {
 				return nil, err
 			}
 		}
-		current := o.requireTab(id)
-		origin := o.nextOrigin[id]
-		delete(o.nextOrigin, id)
-		if userInitiated {
-			origin = "user"
+
+		sbxStatus := o.SandboxStatus()
+		var userMessageID string
+		var origin string
+		var stopBeforeStart bool
+		var modelOf func([]*util.Obj, *util.Obj) any
+		var servedRef *string
+		var quality *util.Obj
+		var runCwd string
+		var tabPtr *util.Obj
+		var currentSnap *util.Obj
+		var tabMsgPayload *util.Obj
+		var changedEff changedEffect
+
+		// 先持锁准备消息写入并校验来源（注意避免持锁调外部 Gateway/Accounts 时产生并发问题；reconcile 与 preflight 在锁外做完再持锁提交）
+		o.mu.Lock()
+		current := o.requireTabLocked(id)
+		currentSnap = current.Clone()
+		o.mu.Unlock()
+
+		// 检查并纠偏空标签来源与预检
+		reconcileRec := o.computeReconcileEmptyTab(currentSnap)
+		if reconcileRec != nil {
+			o.applyReconcileEmptyTab(id, reconcileRec)
+			o.mu.Lock()
+			current = o.requireTabLocked(id)
+			currentSnap = current.Clone()
+			o.mu.Unlock()
 		}
-		delete(o.delegatedUnsent, id)
-		had := o.stopBeforeStart[id]
-		delete(o.stopBeforeStart, id)
-		stopBeforeStart := had && !userInitiated
-		autoOnly := current.Get("status") == "running" && o.isAutoOnly(id)
-		if (current.Get("status") == "running" && !autoOnly) || current.Get("status") == "queued" {
-			throw(i18n.T("electron.common.previous-turn-still-running"))
-		}
-		if current.Get("modelScope") != anyOf(o.scopeOf(current)) {
-			o.adoptScope(current)
-			o.changed()
-		}
-		if o.reconcileEmptyTabSource(current) {
-			o.changed()
-		}
-		if msg := o.tabPreflightError(current); msg != "" {
+		if msg := o.tabPreflightError(currentSnap); msg != "" {
 			throw(msg)
 		}
-		modelOf := o.turnModelResolver(current)
-		var servedRef *string
-		if o.sourceOf(current) == "thirdParty" {
-			servedRef = o.effectiveOverrides(current).model
+		modelOf = o.turnModelResolver(currentSnap)
+		if o.sourceOf(currentSnap) == "thirdParty" {
+			servedRef = o.effectiveOverrides(currentSnap).model
 		}
-		var thumbs []any
-		if len(normalized) > 0 {
-			thumbs = cli.ImageThumbsForMessage(normalized)
+
+		func() {
+			o.mu.Lock()
+			defer o.mu.Unlock()
+			current = o.requireTabLocked(id)
+			tabPtr = current
+			origin = o.nextOrigin[id]
+			delete(o.nextOrigin, id)
+			if userInitiated {
+				origin = "user"
+			}
+			delete(o.delegatedUnsent, id)
+			had := o.stopBeforeStart[id]
+			delete(o.stopBeforeStart, id)
+			stopBeforeStart = had && !userInitiated
+			autoOnly := current.Get("status") == "running" && o.isAutoOnlyLocked(id)
+			if (current.Get("status") == "running" && !autoOnly) || current.Get("status") == "queued" {
+				throw(i18n.T("electron.common.previous-turn-still-running"))
+			}
+			if current.Get("modelScope") != anyOf(o.scopeOf(current)) {
+				o.adoptScopeLocked(current)
+			}
+			var thumbs []any
+			if len(normalized) > 0 {
+				thumbs = cli.ImageThumbsForMessage(normalized)
+			}
+			userMessageID = newMsgID()
+			um := util.NewObj("id", userMessageID, "role", "user", "content", text)
+			if len(thumbs) > 0 {
+				um.Set("images", thumbs)
+			}
+			um.Set("timestamp", nowMs())
+			tabMsgPayload = o.appendMessageLocked(id, um)
+			o.armHeuristicTitleLocked(current, text)
+			current.Set("lastError", util.Undefined)
+			o.acquireLocked(id)
+			changedEff = o.prepareChangedLocked(sbxStatus)
+		}()
+
+		if tabMsgPayload != nil {
+			o.post("harness.tabMessage", tabMsgPayload)
 		}
-		userMessageID := newMsgID()
-		um := util.NewObj("id", userMessageID, "role", "user", "content", text)
-		if len(thumbs) > 0 {
-			um.Set("images", thumbs)
-		}
-		um.Set("timestamp", nowMs())
-		o.appendMessage(id, um)
-		o.armHeuristicTitle(current, text)
-		o.changed()
-		current.Set("lastError", util.Undefined)
-		o.acquire(id)
-		jsrt.Await(jsrt.Resolved(struct{}{}))
+		// 发射 "tabs" 事件（此时 status 尚未改为 running、sendAborts[id] 尚未安装，与原 Await 让出窗口语义一致）
+		o.flushChanged(changedEff)
+
+		var abort *util.AbortController
+		var startedAt float64
+		var runEff changedEffect
+		var stored *string
+
+		o.mu.Lock()
 		if !o.tabs.Has(id) {
-			o.release()
+			o.releaseLocked()
+			o.mu.Unlock()
 			throw(i18n.T("electron.common.tab-was-closed"))
 		}
-		// Cancellation can arrive at the await above, before sendAborts is installed.
+		// Cancellation can arrive at the window above, before sendAborts is installed.
 		if task := o.taskSends[id]; task != nil && task.stopped {
-			o.release()
+			o.releaseLocked()
+			o.mu.Unlock()
 			return nil, &StoppedError{Msg: "task stopped"}
 		}
+		current = o.requireTabLocked(id)
 		current.Set("status", "running")
 		if o.turnOrigin == nil {
 			o.turnOrigin = map[string]string{}
 		}
 		o.turnOrigin[id] = origin
-		abort := jsrt.NewAbortController()
+		abort = util.NewAbortController()
 		o.sendAborts[id] = abort
 		if stopBeforeStart {
 			o.stopRequested[id] = true
 			abort.Abort()
 		}
-		startedAt := nowMs()
+		startedAt = nowMs()
 		delete(o.turnExits, id)
-		quality := o.qualityBase(current)
+		quality = o.qualityBaseLocked(current)
 		o.partial[id] = &partialTurn{text: "", breaks: []float64{}, events: []*util.Obj{}, q: &turnQuality{}}
-		o.changed()
-		runCwd := str(current, "cwd")
-		if userInitiated && str(current, "permissionMode") != "plan" && runCwd != "" && o.d.BeforeTurnSnapshot != nil {
+		runCwd = str(current, "cwd")
+		permMode := str(current, "permissionMode")
+		hasSID := truthy(current.Get("cliSessionId"))
+		currentSnap = current.Clone()
+		runEff = o.prepareChangedLocked(sbxStatus)
+		o.mu.Unlock()
+
+		o.flushChanged(runEff)
+
+		if userInitiated && permMode != "plan" && runCwd != "" && o.d.BeforeTurnSnapshot != nil {
 			snap := o.d.BeforeTurnSnapshot
 			done := make(chan struct{})
 			go func() {
 				defer close(done)
 				snap(id, userMessageID, runCwd)
 			}()
-			_, _ = jsrt.Await(jsrt.Async(func() (struct{}, error) {
-				select {
-				case <-done:
-				case <-time.After(900 * time.Millisecond):
-				}
-				return struct{}{}, nil
-			}))
+			select {
+			case <-done:
+			case <-time.After(900 * time.Millisecond):
+			}
 		}
-		var stored *string
-		if !builtin.InteractiveOnly(backend) && !truthy(tab.Get("cliSessionId")) {
+		if !builtin.InteractiveOnly(backend) && !hasSID {
 			stored = o.carriedText(id)
 		}
 		var carried *string
@@ -171,7 +233,7 @@ func (o *Orchestrator) SendTab(id, prompt string, images []any, userInitiated bo
 		}
 		toCli := text
 		if !builtin.InteractiveOnly(backend) {
-			toCli = o.withSandboxNote(current, backend, cli.WithCarriedContext(carried, text))
+			toCli = o.withSandboxNote(currentSnap, backend, cli.WithCarriedContext(carried, text))
 		}
 		stageDir := ""
 		if len(normalized) > 0 {
@@ -181,34 +243,44 @@ func (o *Orchestrator) SendTab(id, prompt string, images []any, userInitiated bo
 			if stageDir != "" {
 				cli.CleanupStagedDir(stageDir)
 			}
+			sbx := o.SandboxStatus()
+			o.mu.Lock()
 			if o.sendAborts[id] == abort {
 				delete(o.sendAborts, id)
 			}
 			delete(o.partial, id)
 			delete(o.turnExits, id)
 			delete(o.stopRequested, id)
-			o.release()
+			o.releaseLocked()
+			var bgEff *changedEffect
 			if backend != "claude" {
-				o.clearBackgroundAgents(id)
+				if o.clearBackgroundAgentsLocked(id) {
+					ce := o.prepareChangedLocked(sbx)
+					bgEff = &ce
+				}
+			}
+			o.mu.Unlock()
+			if bgEff != nil {
+				o.flushChanged(*bgEff)
 			}
 		}()
-		result, err := o.runTurn(current, backend, toCli, abort, normalized, stageDir, userMessageID)
+		result, err := o.runTurn(currentSnap, backend, toCli, abort, normalized, stageDir, userMessageID)
 		if err == nil {
-			return o.turnOk(id, tab, current, backend, runCwd, result, servedRef, stored, modelOf, quality, startedAt), nil
+			return o.turnOk(id, tabPtr, current, backend, runCwd, result, servedRef, stored, modelOf, quality, startedAt), nil
 		}
 		return nil, o.turnFailed(id, current, err, modelOf, quality, startedAt)
 	})
 }
 
 // runTurn：try 块里的 abort 检查 / 暂存图片 / 按后端分派（throw 转成 error）。
-func (o *Orchestrator) runTurn(tab *util.Obj, backend, toCli string, abort *jsrt.AbortController, normalized []cli.NormalizedImage, stageDir, userMessageID string) (res *util.Obj, err error) {
+func (o *Orchestrator) runTurn(tab *util.Obj, backend, toCli string, abort *util.AbortController, normalized []cli.NormalizedImage, stageDir, userMessageID string) (res *util.Obj, err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			jt, ok := r.(jsrt.JSThrow)
+			je, ok := asJSError(r)
 			if !ok {
 				panic(r)
 			}
-			err = jt
+			err = je
 		}
 	}()
 	if abort.Signal.Aborted() {
@@ -223,25 +295,25 @@ func (o *Orchestrator) runTurn(tab *util.Obj, backend, toCli string, abort *jsrt
 		staged = s
 	}
 	id := str(tab, "id")
-	var p *jsrt.Promise[*util.Obj]
+	var f *util.Future[*util.Obj]
 	switch backend {
 	case "claude":
-		p = o.runClaude(tab, toCli, abort.Signal, normalized, userMessageID)
+		f = o.runClaude(tab, toCli, abort.Signal, normalized, userMessageID)
 	case "dsh":
-		p = o.runDsh(tab, toCli)
+		f = o.runDsh(tab, toCli)
 	case "grok":
-		p = o.runGrokTurn(tab, toCli, abort.Signal, normalized)
+		f = o.runGrokTurn(tab, toCli, abort.Signal, normalized)
 	default:
 		// 全部内置 ACP 助手（清单 transport 为 acp）；剩下的是 codex
 		if builtin.UsesAcp(backend) {
-			p = o.runAcp(tab, toCli, abort.Signal, normalized)
+			f = o.runAcp(tab, toCli, abort.Signal, normalized)
 			break
 		}
-		p = o.runCodexTurn(tab, toCli, abort.Signal, staged, func(turn CodexTurnRef) {
+		f = o.runCodexTurn(tab, toCli, abort.Signal, staged, func(turn CodexTurnRef) {
 			o.noteCliTurn(id, userMessageID, util.NewObj("sessionId", turn.SessionID, "turnId", turn.TurnID))
 		})
 	}
-	return jsrt.Await(p)
+	return f.Wait()
 }
 
 func evs(v any) []*util.Obj {
@@ -261,21 +333,34 @@ func evs(v any) []*util.Obj {
 }
 
 func (o *Orchestrator) turnOk(id string, tab, current *util.Obj, backend, runCwd string, result *util.Obj, servedRef, stored *string, modelOf func([]*util.Obj, *util.Obj) any, quality *util.Obj, startedAt float64) *util.Obj {
-	if o.tab(id) != current {
+	sbxStatus := o.SandboxStatus()
+	o.mu.Lock()
+	if o.tabLocked(id) != current {
+		o.mu.Unlock()
 		return result
 	}
+	var noteAccFn func()
 	if sid, _ := result.Get("sessionId").(string); sid != "" && str(current, "backend") == backend && str(current, "cwd") == runCwd {
-		o.bindCliSession(current, sid)
+		noteAccFn = o.bindCliSessionLocked(current, sid)
 	}
-	if servedRef != nil && *servedRef != "" && str(current, "backend") == backend {
-		o.noteServed(current, *servedRef)
+	var servedSID string
+	var servedChanged *changedEffect
+	if servedRef != nil && *servedRef != "" && str(current, "backend") == backend && o.sourceOf(current) == "thirdParty" {
+		if current.Get("lastServedRef") != *servedRef {
+			current.Set("lastServedRef", *servedRef)
+			ce := o.prepareChangedLocked(sbxStatus)
+			servedChanged = &ce
+		}
+		servedSID, _ = current.Get("cliSessionId").(string)
 	}
 	if stored != nil {
-		o.setCarried(tab, nil, "")
+		o.setCarriedLocked(tab, nil, "")
 	}
+	var resumeCh *changedEffect
 	if current.Has("claudeResumeAt") && current.Get("claudeResumeAt") != nil {
 		current.Delete("claudeResumeAt")
-		o.changed()
+		ce := o.prepareChangedLocked(sbxStatus)
+		resumeCh = &ce
 	}
 	if l := o.live.claude[id]; l != nil && l.auto != nil {
 		current.Set("status", "running")
@@ -325,20 +410,44 @@ func (o *Orchestrator) turnOk(id string, tab, current *util.Obj, backend, runCwd
 	if tb, _ := result.Get("textBreaks").([]any); len(tb) > 0 {
 		msg.Set("textBreaks", tb)
 	}
-	o.appendMessage(id, msg)
+	msgPost := o.appendMessageLocked(id, msg)
 	outcome := "ok"
 	if o.turnExits[id] {
 		outcome = "cli-exit"
 	}
 	delete(o.turnExits, id)
 	m, _ := modelOf(events, use).(string)
-	o.recordQuality(id, quality, startedAt, outcome, "", use, m)
+	qRec := o.prepareQualityLocked(id, quality, startedAt, outcome, "", use, m)
+	hasTask := o.taskSends[id] != nil
+	fin := o.prepareFinishLocked(current, true, str(result, "text"), nil, sbxStatus)
+	o.mu.Unlock()
+
+	if noteAccFn != nil {
+		noteAccFn()
+	}
+	if servedSID != "" && servedRef != nil {
+		o.sessionModels.Note(backend, servedSID, *servedRef)
+	}
+	if servedChanged != nil {
+		o.flushChanged(*servedChanged)
+	}
+	if resumeCh != nil {
+		o.flushChanged(*resumeCh)
+	}
+	if msgPost != nil {
+		o.post("harness.tabMessage", msgPost)
+	}
+	if qRec != nil {
+		o.emitQuality(qRec)
+	}
 	// Account for each finished round before offering a plan approval, including
 	// when the next round is cancelled or fails.
-	if o.taskSends[id] != nil {
+	if hasTask {
 		o.events.Emit("task-usage", util.NewObj("tabId", id, "usage", use))
 	}
-	o.finish(current, true, str(result, "text"), nil)
+	if fin != nil {
+		fin.run(o)
+	}
 	out := result.Clone()
 	out.Set("trace", trace)
 	out.Set("durationMs", durationMs)
@@ -350,14 +459,22 @@ func (o *Orchestrator) turnOk(id string, tab, current *util.Obj, backend, runCwd
 
 func (o *Orchestrator) turnFailed(id string, current *util.Obj, e error, modelOf func([]*util.Obj, *util.Obj) any, quality *util.Obj, startedAt float64) error {
 	message := errMsg(e)
+	sbxStatus := o.SandboxStatus()
+	o.mu.Lock()
 	stopped := o.stopRequested[id]
 	delete(o.stopRequested, id)
 	part := o.partial[id]
 	var partEvents []*util.Obj
 	var partCtx *util.Obj
 	partText := ""
+	var partBreaks []float64
+	var partHasFirst bool
 	if part != nil {
 		partEvents, partCtx, partText = part.events, part.context, part.text
+		partBreaks = append([]float64{}, part.breaks...)
+		if part.q != nil {
+			partHasFirst = part.q.hasFirst
+		}
 	}
 	if partEvents == nil {
 		partEvents = []*util.Obj{}
@@ -365,6 +482,10 @@ func (o *Orchestrator) turnFailed(id string, current *util.Obj, e error, modelOf
 	trace := clisdk.BuildTrace(partEvents)
 	durationMs := nowMs() - startedAt
 	model, _ := modelOf(partEvents, partCtx).(string)
+	var msgPost *util.Obj
+	var qRec *util.Obj
+	var chEff *changedEffect
+	var fin *finishEffect
 	if o.tabs.Has(id) {
 		if stopped {
 			current.Set("status", "idle")
@@ -374,20 +495,21 @@ func (o *Orchestrator) turnFailed(id string, current *util.Obj, e error, modelOf
 			if len(trace) > 0 {
 				msg.Set("trace", trace)
 			}
-			if part != nil && len(part.breaks) > 0 {
-				msg.Set("textBreaks", breaksAny(part.breaks))
+			if len(partBreaks) > 0 {
+				msg.Set("textBreaks", breaksAny(partBreaks))
 			}
 			if partCtx != nil {
 				msg.Set("usage", partCtx)
 			}
-			o.appendMessage(id, msg)
+			msgPost = o.appendMessageLocked(id, msg)
 			delete(o.progress, id)
-			o.changed()
+			ce := o.prepareChangedLocked(sbxStatus)
+			chEff = &ce
 			phase := "before-first"
-			if part != nil && part.q != nil && part.q.hasFirst {
+			if partHasFirst {
 				phase = "during"
 			}
-			o.recordQuality(id, quality, startedAt, "client-cancel", phase, partCtx, model)
+			qRec = o.prepareQualityLocked(id, quality, startedAt, "client-cancel", phase, partCtx, model)
 		} else {
 			current.Set("status", "error")
 			current.Set("lastError", message)
@@ -414,19 +536,33 @@ func (o *Orchestrator) turnFailed(id string, current *util.Obj, e error, modelOf
 			if len(trace) > 0 {
 				msg.Set("trace", trace)
 			}
-			if util.JSTrim(partText) != "" && part != nil && len(part.breaks) > 0 {
-				msg.Set("textBreaks", breaksAny(part.breaks))
+			if util.JSTrim(partText) != "" && len(partBreaks) > 0 {
+				msg.Set("textBreaks", breaksAny(partBreaks))
 			}
-			o.appendMessage(id, msg)
+			msgPost = o.appendMessageLocked(id, msg)
 			outcome := "cli-error"
 			ex := o.turnExits[id]
 			delete(o.turnExits, id)
 			if ex || exitedCause(e) {
 				outcome = "cli-exit"
 			}
-			o.recordQuality(id, quality, startedAt, outcome, "", partCtx, model)
-			o.finish(current, false, "", &message)
+			qRec = o.prepareQualityLocked(id, quality, startedAt, outcome, "", partCtx, model)
+			fin = o.prepareFinishLocked(current, false, "", &message, sbxStatus)
 		}
+	}
+	o.mu.Unlock()
+
+	if msgPost != nil {
+		o.post("harness.tabMessage", msgPost)
+	}
+	if chEff != nil {
+		o.flushChanged(*chEff)
+	}
+	if qRec != nil {
+		o.emitQuality(qRec)
+	}
+	if fin != nil {
+		fin.run(o)
 	}
 	if stopped {
 		return &StoppedError{Msg: message, PartialText: partText}
@@ -442,18 +578,18 @@ func jsTrimEnd(s string) string {
 	return t[1:]
 }
 
-// isAutoOnly = isAutoOnly。
-func (o *Orchestrator) isAutoOnly(id string) bool {
+// isAutoOnlyLocked = isAutoOnly（须持 o.mu）。
+func (o *Orchestrator) isAutoOnlyLocked(id string) bool {
 	l := o.live.claude[id]
 	return l != nil && l.auto != nil && l.turn == nil
 }
 
-// qualityBase = qualityBase（QualityBase 对象）。
-func (o *Orchestrator) qualityBase(tab *util.Obj) *util.Obj {
+// qualityBaseLocked = qualityBase（须持 o.mu）。
+func (o *Orchestrator) qualityBaseLocked(tab *util.Obj) *util.Obj {
 	client := str(tab, "backend")
 	if o.sourceOf(tab) == "thirdParty" {
 		ref := ""
-		if m := o.effectiveOverrides(tab).model; m != nil {
+		if m := o.effectiveOverridesLocked(tab).model; m != nil {
 			ref = *m
 		}
 		b := util.NewObj("client", client, "source", "thirdParty")
@@ -485,17 +621,10 @@ func numP(v any) *float64 {
 	return nil
 }
 
-// recordQuality = recordQuality；cancelPhase / model "" = 缺省，usage nil = undefined。
-func (o *Orchestrator) recordQuality(id string, base *util.Obj, startedAt float64, outcome, cancelPhase string, use *util.Obj, model string) {
-	sink := o.d.Quality
-	if sink == nil {
-		return
+func (o *Orchestrator) prepareQualityLocked(id string, base *util.Obj, startedAt float64, outcome, cancelPhase string, use *util.Obj, model string) *util.Obj {
+	if o.d.Quality == nil {
+		return nil
 	}
-	defer func() {
-		if r := recover(); r != nil {
-			o.d.Logger.Warn("harness quality record failed", util.NewObj("error", errMsgAny(r)))
-		}
-	}()
 	var q *turnQuality
 	if p := o.partial[id]; p != nil {
 		q = p.q
@@ -558,12 +687,25 @@ func (o *Orchestrator) recordQuality(id string, base *util.Obj, startedAt float6
 	if q != nil && q.hasFirst && q.last-q.first < burstMs && out >= burstMinTokens {
 		rec.Set("burst", true)
 	}
+	return rec
+}
+
+func (o *Orchestrator) emitQuality(rec *util.Obj) {
+	sink := o.d.Quality
+	if sink == nil || rec == nil {
+		return
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			o.d.Logger.Warn("harness quality record failed", util.NewObj("error", errMsgAny(r)))
+		}
+	}()
 	sink.AddCli(rec)
 }
 
 func errMsgAny(r any) any {
-	if jt, ok := r.(jsrt.JSThrow); ok {
-		return jt.Message
+	if je, ok := asJSError(r); ok {
+		return je.Message
 	}
 	if e, ok := r.(error); ok {
 		return e.Error()
@@ -571,13 +713,16 @@ func errMsgAny(r any) any {
 	return util.Undefined
 }
 
-// finish = finish(tab, ok, text, error?)。
-func (o *Orchestrator) finish(tab *util.Obj, ok bool, text string, errStr *string) {
+func (o *Orchestrator) prepareFinishLocked(tab *util.Obj, ok bool, text string, errStr *string, sbxStatus string) *finishEffect {
 	id := str(tab, "id")
 	delete(o.progress, id)
-	background := o.activeTabID != id || !o.appFocused()
-	if background && id != MainTabID {
-		tab.Set("unread", jsToNumber(tab.Get("unread"))+1)
+	fe := &finishEffect{tab: tab.Clone(), ok: ok, text: text, errStr: errStr, origin: o.turnOrigin[id]}
+	delete(o.turnOrigin, id)
+	if o.activeTabID != id {
+		fe.bg = true
+		if id != MainTabID {
+			tab.Set("unread", jsToNumber(tab.Get("unread"))+1)
+		}
 	}
 	// 完成也在侧栏留一个点：让用户知道「这一轮刚跑完」，进会话就消失。
 	// 失败不标记（它有自己的红点），新的一轮开始后由下一次 finish 覆盖。
@@ -594,17 +739,15 @@ func (o *Orchestrator) finish(tab *util.Obj, ok bool, text string, errStr *strin
 			// 未被用户接手的委派标签出错：下一拍拆掉常驻子进程释放内存（转录与 cliSessionId 仍在，重试或查看时按需拉起），
 			// 防止报错的 CLI 进程越攒越多拖垮系统内存
 			if !truthy(d.Get("takenOver")) {
-				jsrt.SetTimeout(0, func() { o.RecoverDelegatedTab(id, false) })
+				fe.recoverTab = true
 			}
 		}
 	}
-	o.changed()
-	dur := 0.0
 	if msgs := o.messages[id]; len(msgs) > 0 {
 		for i := len(msgs) - 1; i >= 0; i-- {
 			if msgs[i].Get("role") == "user" {
 				if at, ok := msgs[i].Get("timestamp").(float64); ok {
-					dur = nowMs() - at
+					fe.dur = nowMs() - at
 				}
 				break
 			}
@@ -612,41 +755,98 @@ func (o *Orchestrator) finish(tab *util.Obj, ok bool, text string, errStr *strin
 	}
 	// 运行中项目文件夹变了：这一轮结束后同步（放到下一拍，不在 CLI 进程自己的事件回调里断开它）
 	if o.projectPending[id] {
-		jsrt.SetTimeout(0, func() { o.applyPendingProject(id) })
+		fe.applyProject = true
 	}
-	o.events.Emit("tab-finished", TabFinished{TabID: id, Title: str(tab, "title"), Backend: str(tab, "backend"), Ok: ok, Text: text,
-		Error: errStr, Background: background, DurationMs: dur, Origin: o.turnOrigin[id]})
-	delete(o.turnOrigin, id)
 	b := str(tab, "backend")
 	if ok && tab.Get("permissionMode") == "plan" && builtin.PlanFollowUp(b) && util.JSTrim(text) != "" {
-		o.offerExecutePlan(tab)
+		fe.offerPlan = true
 	}
+	fe.changed = o.prepareChangedLocked(sbxStatus)
+	return fe
+}
+
+func (e *finishEffect) run(o *Orchestrator) {
+	if e == nil {
+		return
+	}
+	if e.tab != nil && !e.bg && !o.appFocused() {
+		// 窗口不在前台：在锁外补计 unread（注意仅当 activeTabID == id 且 !appFocused 时）
+		sbxStatus := o.SandboxStatus()
+		o.mu.Lock()
+		id := str(e.tab, "id")
+		if tab := o.tabLocked(id); tab != nil && o.activeTabID == id {
+			e.bg = true
+			if id != MainTabID {
+				tab.Set("unread", jsToNumber(tab.Get("unread"))+1)
+				e.changed = o.prepareChangedLocked(sbxStatus)
+			}
+		}
+		o.mu.Unlock()
+	}
+	o.flushChanged(e.changed)
+	if e.tab == nil {
+		return
+	}
+	id := str(e.tab, "id")
+	if e.recoverTab {
+		go o.RecoverDelegatedTab(id, false)
+	}
+	if e.applyProject {
+		go o.applyPendingProject(id)
+	}
+	o.events.Emit("tab-finished", TabFinished{TabID: id, Title: str(e.tab, "title"), Backend: str(e.tab, "backend"), Ok: e.ok, Text: e.text,
+		Error: e.errStr, Background: e.bg, DurationMs: e.dur, Origin: e.origin})
+	if e.offerPlan {
+		o.offerExecutePlan(e.tab)
+	}
+}
+
+// finish = finish(tab, ok, text, error?)。
+func (o *Orchestrator) finish(tab *util.Obj, ok bool, text string, errStr *string) {
+	sbxStatus := o.SandboxStatus()
+	o.mu.Lock()
+	fe := o.prepareFinishLocked(tab, ok, text, errStr, sbxStatus)
+	o.mu.Unlock()
+	fe.run(o)
 }
 
 // offerExecutePlan = offerExecutePlan。
 func (o *Orchestrator) offerExecutePlan(tab *util.Obj) {
 	id := str(tab, "id")
-	timeoutMs := o.PermissionTimeoutMs(id)
+	o.mu.Lock()
+	timeoutMs := o.permissionTimeoutMsLocked(id)
 	ev := ExecutePlanEvent(id+":"+util.JSString(nowMs()), i18n.T("electron.common.execute-this-plan-switch-to-auto-edit-and"), timeoutMs)
 	if run := o.taskSends[id]; run != nil {
 		run.planID = str(ev, "id")
-		run.plan = jsrt.NewPromise[bool]()
+		run.plan = util.NewFuture[bool]()
 	}
-	o.armPermissionTimeout(id, str(ev, "id"))
+	o.armPermissionTimeoutLocked(id, str(ev, "id"))
+	curTab := o.tabLocked(id)
+	var title, backend any
+	if curTab != nil {
+		title = curTab.Get("title")
+		backend = curTab.Get("backend")
+	} else {
+		title = tab.Get("title")
+		backend = tab.Get("backend")
+	}
+	active := o.activeTabID
+	o.mu.Unlock()
+
 	o.emitEvent(id, ev)
-	o.events.Emit("permission-needed", util.NewObj("tabId", id, "title", tab.Get("title"), "backend", tab.Get("backend"),
-		"summary", ev.Get("summary"), "background", o.activeTabID != id || !o.appFocused()))
+	o.events.Emit("permission-needed", util.NewObj("tabId", id, "title", title, "backend", backend,
+		"summary", ev.Get("summary"), "background", active != id || !o.appFocused()))
 }
 
-func (o *Orchestrator) acquire(string) { o.running++ }
-func (o *Orchestrator) release() {
+func (o *Orchestrator) acquireLocked(string) { o.running++ }
+func (o *Orchestrator) releaseLocked() {
 	if o.running--; o.running < 0 {
 		o.running = 0
 	}
 }
 
-// trackProgress = trackProgress。
-func (o *Orchestrator) trackProgress(tabID string, ev *util.Obj) {
+// trackProgressLocked = trackProgress（须持 o.mu）。
+func (o *Orchestrator) trackProgressLocked(tabID string, ev *util.Obj) {
 	prev, has := o.progress[tabID]
 	switch t := ev.Get("type"); {
 	case t == "text-delta" || t == "text":
@@ -670,7 +870,9 @@ func (o *Orchestrator) trackProgress(tabID string, ev *util.Obj) {
 
 // ProgressHint = progressHint（"" = undefined）。
 func (o *Orchestrator) ProgressHint(tabID string) string {
+	o.mu.Lock()
 	p, ok := o.progress[tabID]
+	o.mu.Unlock()
 	if !ok || util.JSTrim(p[1]) == "" {
 		return ""
 	}
@@ -692,9 +894,9 @@ func slimResult(r *util.Obj) *util.Obj {
 }
 
 // SendTabReply = sendTabReply（async）：用户在标签里发送（userInitiated：接管委派标签）。
-func (o *Orchestrator) SendTabReply(id, prompt string, images []any) *jsrt.Promise[*util.Obj] {
-	return jsrt.Async(func() (*util.Obj, error) {
-		r, err := jsrt.Await(o.SendTab(id, prompt, images, true))
+func (o *Orchestrator) SendTabReply(id, prompt string, images []any) *util.Future[*util.Obj] {
+	return util.AsyncFuture(func() (*util.Obj, error) {
+		r, err := o.SendTab(id, prompt, images, true).Wait()
 		if err != nil {
 			return nil, err
 		}
@@ -706,7 +908,10 @@ var wsRunRe = util.JSRe(`\s+`)
 
 // emitEvent = emitEvent。
 func (o *Orchestrator) emitEvent(tabID string, ev *util.Obj) {
-	if o.tab(tabID) == nil {
+	o.mu.Lock()
+	has := o.tabLocked(tabID) != nil
+	o.mu.Unlock()
+	if !has {
 		return
 	}
 	if ev.Get("type") == "user-message" {
@@ -714,13 +919,19 @@ func (o *Orchestrator) emitEvent(tabID string, ev *util.Obj) {
 		return
 	}
 	ev = o.normalizeImageEvent(tabID, ev)
-	o.trackProgress(tabID, ev)
+	sbxStatus := o.SandboxStatus()
+	o.mu.Lock()
+	if o.tabLocked(tabID) == nil {
+		o.mu.Unlock()
+		return
+	}
+	o.trackProgressLocked(tabID, ev)
 	if ev.Get("type") == "permission-resolved" && ev.Get("reason") != "allowed" {
 		k := "denied"
 		if ev.Get("reason") == "timeout" {
 			k = "timedOut"
 		}
-		o.countDelegatedApproval(tabID, k)
+		o.countDelegatedApprovalLocked(tabID, k)
 	}
 	part := o.partial[tabID]
 	outgoing := ev
@@ -747,20 +958,29 @@ func (o *Orchestrator) emitEvent(tabID string, ev *util.Obj) {
 			part.events = append(part.events, outgoing)
 		}
 	}
+	if outgoing.Get("type") == "permission" {
+		o.rememberPermissionLocked(tabID, outgoing)
+	}
+	var bgEff *changedEffect
+	if outgoing.Get("type") == "agent" {
+		if o.trackBackgroundAgentLocked(tabID, outgoing) {
+			ce := o.prepareChangedLocked(sbxStatus)
+			bgEff = &ce
+		}
+	}
+	o.mu.Unlock()
+
 	b := outgoing.Clone()
 	b.Set("tabId", tabID)
 	o.eventBatcher.Push(b)
-	if outgoing.Get("type") == "permission" {
-		o.rememberPermission(tabID, outgoing)
-	}
 	o.events.Emit("event", util.NewObj("tabId", tabID, "event", outgoing))
-	if outgoing.Get("type") == "agent" {
-		o.trackBackgroundAgent(tabID, outgoing)
+	if bgEff != nil {
+		o.flushChanged(*bgEff)
 	}
 }
 
-// trackBackgroundAgent = trackBackgroundAgent。
-func (o *Orchestrator) trackBackgroundAgent(tabID string, ev *util.Obj) {
+// trackBackgroundAgentLocked = trackBackgroundAgent（须持 o.mu；返回是否改变了状态）。
+func (o *Orchestrator) trackBackgroundAgentLocked(tabID string, ev *util.Obj) bool {
 	m := o.bgAgents[tabID]
 	aid := str(ev, "id")
 	if ev.Get("op") == "start" && truthy(ev.Get("background")) {
@@ -776,7 +996,7 @@ func (o *Orchestrator) trackBackgroundAgent(tabID string, ev *util.Obj) {
 			}
 			m.m[aid] = a
 			m.ids = append(m.ids, aid)
-			o.changed()
+			return true
 		}
 	} else if ev.Get("op") == "end" && m != nil {
 		if _, ok := m.m[aid]; ok {
@@ -785,17 +1005,19 @@ func (o *Orchestrator) trackBackgroundAgent(tabID string, ev *util.Obj) {
 			if len(m.ids) == 0 {
 				delete(o.bgAgents, tabID)
 			}
-			o.changed()
+			return true
 		}
 	}
+	return false
 }
 
-// clearBackgroundAgents = clearBackgroundAgents。
-func (o *Orchestrator) clearBackgroundAgents(tabID string) {
+// clearBackgroundAgentsLocked（须持 o.mu）。
+func (o *Orchestrator) clearBackgroundAgentsLocked(tabID string) bool {
 	if _, ok := o.bgAgents[tabID]; ok {
 		delete(o.bgAgents, tabID)
-		o.changed()
+		return true
 	}
+	return false
 }
 
 // noteQuality = noteQuality。
@@ -835,14 +1057,40 @@ func exitedCause(e error) bool {
 	return false
 }
 
-// armHeuristicTitle = armHeuristicTitle：首条启发式标题；仅默认生成名时改写并挂起 pending。
+// armHeuristicTitleLocked = armHeuristicTitle：首条启发式标题；仅默认生成名时改写并挂起 pending（须持 o.mu）。
 // RepairTabTitles：启动时修一遍已有标签的标题。以前从本机历史打开的会话可能拿 Nomi 注入的沙箱说明 /
 // 带入的前文当了标题；还叫默认名（「Claude Code 11」）但已经说过话的标签也补上。都按第一句提问起标题
 // （与 armHeuristicTitle 一样截 30 字）；取不到时，坏标题退回默认名，默认名保持不动。空标签不动
 func (o *Orchestrator) RepairTabTitles() {
+	sbxStatus := o.SandboxStatus()
+	o.mu.Lock()
+	var needDisk []string
+	for _, k := range o.tabs.Keys() {
+		tab := o.tabLocked(k)
+		if k == MainTabID || tab == nil || str(tab, "backend") == "nomi" {
+			continue
+		}
+		title := str(tab, "title")
+		head := clisdk.JSTrimStart(title)
+		leaked := strings.HasPrefix(head, clisdk.SandboxNoteStart) || strings.HasPrefix(head, "[Nomi]")
+		if !leaked && !isGeneratedTabTitle(title, str(tab, "backend")) {
+			continue
+		}
+		if o.messages[k] == nil {
+			needDisk = append(needDisk, k)
+		}
+	}
+	o.mu.Unlock()
+
+	diskMsgs := map[string][]*util.Obj{}
+	for _, k := range needDisk {
+		diskMsgs[k] = o.readMessagesFile(k)
+	}
+
+	o.mu.Lock()
 	n := 0
 	for _, k := range o.tabs.Keys() {
-		tab := o.tab(k)
+		tab := o.tabLocked(k)
 		if k == MainTabID || tab == nil {
 			continue
 		}
@@ -858,7 +1106,7 @@ func (o *Orchestrator) RepairTabTitles() {
 		}
 		msgs := o.messages[k]
 		if msgs == nil {
-			msgs = o.readMessagesFile(k)
+			msgs = diskMsgs[k]
 		}
 		var next *string
 		for _, m := range msgs {
@@ -879,12 +1127,18 @@ func (o *Orchestrator) RepairTabTitles() {
 		}
 		n++
 	}
+	var eff *changedEffect
 	if n > 0 {
-		o.changed()
+		ce := o.prepareChangedLocked(sbxStatus)
+		eff = &ce
+	}
+	o.mu.Unlock()
+	if eff != nil {
+		o.flushChanged(*eff)
 	}
 }
 
-func (o *Orchestrator) armHeuristicTitle(tab *util.Obj, prompt string) {
+func (o *Orchestrator) armHeuristicTitleLocked(tab *util.Obj, prompt string) {
 	backend := str(tab, "backend")
 	if backend == "nomi" {
 		return

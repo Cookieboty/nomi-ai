@@ -19,7 +19,6 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/usage"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/models"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 // strP：字符串字段（非字符串 / 缺省 = nil）。
@@ -51,14 +50,19 @@ func isBuiltin(b string) bool { return builtin.IsBuiltinCliID(b) }
 
 // ClearTabCarry = clearTabCarry。
 func (o *Orchestrator) ClearTabCarry(id string) *util.Obj {
-	tab := o.requireTab(id)
-	o.setCarried(tab, nil, "")
-	o.changed()
-	return tab.Clone()
+	sbxStatus := o.SandboxStatus()
+	o.mu.Lock()
+	tab := o.requireTabLocked(id)
+	o.setCarriedLocked(tab, nil, "")
+	eff := o.prepareChangedLocked(sbxStatus)
+	res := tab.Clone()
+	o.mu.Unlock()
+	o.flushChanged(eff)
+	return res
 }
 
-func (o *Orchestrator) findUser(id, messageID string) int {
-	for i, m := range o.TabMessages(id) {
+func (o *Orchestrator) findUserLocked(id, messageID string) int {
+	for i, m := range o.tabMessagesLocked(id) {
 		if m.Get("id") == messageID && m.Get("role") == "user" {
 			return i
 		}
@@ -69,76 +73,109 @@ func (o *Orchestrator) findUser(id, messageID string) int {
 func msgsCopy(list []*util.Obj) []*util.Obj { return append([]*util.Obj{}, list...) }
 
 // RewindTab = rewindTab（async）。
-func (o *Orchestrator) RewindTab(id, messageID string) *jsrt.Promise[[]*util.Obj] {
-	return jsrt.Async(func() ([]*util.Obj, error) {
-		tab := o.requireTab(id)
+func (o *Orchestrator) RewindTab(id, messageID string) *util.Future[[]*util.Obj] {
+	return util.AsyncFuture(func() ([]*util.Obj, error) {
 		if id == MainTabID {
 			throw(i18n.T("electron.common.cannot-write-a-cli-transcript-on-the-main"))
 		}
-		busy := func() bool { s := tab.Get("status"); return s == "running" || s == "queued" }
-		if busy() {
-			throw(i18n.T("electron.common.previous-turn-still-running"))
+		sbxStatus := o.SandboxStatus()
+		var backend string
+		var sessionID *string
+		var tabSnap *util.Obj
+		var start int
+		var earlyRes []*util.Obj
+		var earlyEff *changedEffect
+
+		o.mu.Lock()
+		func() {
+			defer o.mu.Unlock()
+			tab := o.requireTabLocked(id)
+			if o.busyLocked(tab) {
+				throw(i18n.T("electron.common.previous-turn-still-running"))
+			}
+			start = o.findUserLocked(id, messageID)
+			if start < 0 {
+				throw(i18n.T("electron.common.message-not-found"))
+			}
+			backend = str(tab, "backend")
+			if backend != "claude" && backend != "codex" {
+				list := msgsCopy(o.tabMessagesLocked(id)[:start])
+				o.messages[id] = list
+				o.persistMessagesLocked(id)
+				delete(o.progress, id)
+				eff := o.prepareChangedLocked(sbxStatus)
+				earlyEff = &eff
+				earlyRes = msgsCopy(list)
+				return
+			}
+			sessionID = strP(tab, "cliSessionId")
+			tabSnap = tab.Clone()
+		}()
+		if earlyEff != nil {
+			o.flushChanged(*earlyEff)
+			return earlyRes, nil
 		}
-		start := o.findUser(id, messageID)
-		if start < 0 {
-			throw(i18n.T("electron.common.message-not-found"))
-		}
-		backend := str(tab, "backend")
-		if backend != "claude" && backend != "codex" {
-			o.messages[id] = o.TabMessages(id)[:start]
-			o.persistMessages(id)
-			delete(o.progress, id)
-			o.changed()
-			return msgsCopy(o.messages[id]), nil
-		}
-		sessionID := strP(tab, "cliSessionId")
+
 		claudeAt := ""
 		codexReverted := false
 		if sessionID != nil && *sessionID != "" && backend == "claude" {
-			env := usage.ProcessEnv().Clone().Assign(o.launchEnvOf(tab))
+			env := usage.ProcessEnv().Clone().Assign(o.launchEnvOf(tabSnap))
 			dir := usage.ClaudeConfigDir(o.home, env)
-			cwd, sid := str(tab, "cwd"), *sessionID
-			claudeAt, _ = jsrt.Await(ioAsync(func() string { return cli.ClaudeRewindPoint(dir, cwd, sid, messageID) }))
+			cwd, sid := str(tabSnap, "cwd"), *sessionID
+			claudeAt = cli.ClaudeRewindPoint(dir, cwd, sid, messageID)
 		} else if sessionID != nil && *sessionID != "" && backend == "codex" {
 			if turnID := codexRevertTarget(o.TabMessages(id), start, *sessionID); turnID != "" {
-				codexReverted, _ = jsrt.Await(o.revertCodexThread(tab, *sessionID, turnID))
+				codexReverted, _ = o.revertCodexThread(tabSnap, *sessionID, turnID).Wait()
 			}
 		}
-		if busy() {
-			throw(i18n.T("electron.common.previous-turn-still-running"))
-		}
-		idx := o.findUser(id, messageID)
-		if idx < 0 {
-			throw(i18n.T("electron.common.message-not-found"))
-		}
-		if codexReverted {
-			o.teardownAcpLive(id)
-		} else {
-			o.teardownClaudeLive(id)
-		}
-		list := o.TabMessages(id)[:idx]
-		o.messages[id] = list
-		o.persistMessages(id)
-		cur := strP(tab, "cliSessionId")
-		same := sessionID != nil && cur != nil && *cur == *sessionID
-		if same && claudeAt != "" {
-			tab.Set("claudeResumeAt", util.NewObj("sessionId", *sessionID, "at", claudeAt))
-			o.setCarried(tab, nil, "")
-		} else if same && codexReverted {
-			tab.Delete("claudeResumeAt")
-			o.setCarried(tab, nil, "")
-		} else {
-			tab.Delete("claudeResumeAt")
-			tab.Set("cliSessionId", nil)
-			if len(list) > 0 {
-				o.setCarried(tab, list, str(tab, "cwd"))
+
+		sbxStatus = o.SandboxStatus()
+		var td teardownActions
+		var eff changedEffect
+		var out []*util.Obj
+		o.mu.Lock()
+		func() {
+			defer o.mu.Unlock()
+			tab := o.requireTabLocked(id)
+			if o.busyLocked(tab) {
+				throw(i18n.T("electron.common.previous-turn-still-running"))
+			}
+			idx := o.findUserLocked(id, messageID)
+			if idx < 0 {
+				throw(i18n.T("electron.common.message-not-found"))
+			}
+			if codexReverted {
+				o.collectTeardownAcpLiveLocked(id, &td)
 			} else {
-				o.setCarried(tab, nil, str(tab, "cwd"))
+				o.collectTeardownClaudeLiveLocked(id, &td, sbxStatus)
 			}
-		}
-		delete(o.progress, id)
-		o.changed()
-		return msgsCopy(list), nil
+			list := msgsCopy(o.tabMessagesLocked(id)[:idx])
+			o.messages[id] = list
+			o.persistMessagesLocked(id)
+			cur := strP(tab, "cliSessionId")
+			same := sessionID != nil && cur != nil && *cur == *sessionID
+			if same && claudeAt != "" {
+				tab.Set("claudeResumeAt", util.NewObj("sessionId", *sessionID, "at", claudeAt))
+				o.setCarriedLocked(tab, nil, "")
+			} else if same && codexReverted {
+				tab.Delete("claudeResumeAt")
+				o.setCarriedLocked(tab, nil, "")
+			} else {
+				tab.Delete("claudeResumeAt")
+				tab.Set("cliSessionId", nil)
+				if len(list) > 0 {
+					o.setCarriedLocked(tab, list, str(tab, "cwd"))
+				} else {
+					o.setCarriedLocked(tab, nil, str(tab, "cwd"))
+				}
+			}
+			delete(o.progress, id)
+			eff = o.prepareChangedLocked(sbxStatus)
+			out = msgsCopy(list)
+		}()
+		td.run(o)
+		o.flushChanged(eff)
+		return out, nil
 	})
 }
 
@@ -161,17 +198,24 @@ func codexRevertTarget(list []*util.Obj, idx int, threadID string) string {
 }
 
 // revertCodexThread = revertCodexThread。
-func (o *Orchestrator) revertCodexThread(tab *util.Obj, threadID, beforeTurnID string) *jsrt.Promise[bool] {
-	return jsrt.Async(func() (bool, error) {
+func (o *Orchestrator) revertCodexThread(tab *util.Obj, threadID, beforeTurnID string) *util.Future[bool] {
+	return util.AsyncFuture(func() (bool, error) {
 		if !o.usesCodexApp() {
 			return false, nil
 		}
-		live, err := jsrt.Await(o.ensureCodexLive(tab, nil))
+		live, err := o.ensureCodexLive(tab, nil).Wait()
+		var conn *rpc.Connection
 		if err == nil {
-			if live.turn != nil || live.threadID == nil || *live.threadID != threadID {
+			o.mu.Lock()
+			ok := live.turn == nil && live.threadID != nil && *live.threadID == threadID
+			if ok && live.driver != nil {
+				conn = live.driver.Conn
+			}
+			o.mu.Unlock()
+			if !ok || conn == nil {
 				return false, nil
 			}
-			_, err = jsrt.Await(live.driver.Conn.Request("thread/revert", util.NewObj("threadId", threadID, "beforeTurnId", beforeTurnID), rpc.RequestOptions{}))
+			_, err = conn.Request("thread/revert", util.NewObj("threadId", threadID, "beforeTurnId", beforeTurnID), rpc.RequestOptions{}).Wait()
 			if err == nil {
 				return true, nil
 			}
@@ -183,13 +227,15 @@ func (o *Orchestrator) revertCodexThread(tab *util.Obj, threadID, beforeTurnID s
 
 // noteCliTurn = noteCliTurn。
 func (o *Orchestrator) noteCliTurn(tabID, messageID string, turn *util.Obj) {
-	if o.tab(tabID) == nil {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.tabLocked(tabID) == nil {
 		return
 	}
-	for _, m := range o.TabMessages(tabID) {
+	for _, m := range o.tabMessagesLocked(tabID) {
 		if m.Get("id") == messageID {
 			m.Set("cliTurn", turn)
-			o.persistMessages(tabID)
+			o.persistMessagesLocked(tabID)
 			return
 		}
 	}
@@ -199,7 +245,7 @@ func (o *Orchestrator) noteCliTurn(tabID, messageID string, turn *util.Obj) {
 func (o *Orchestrator) launchEnvOf(tab *util.Obj) (env *util.Obj) {
 	defer func() {
 		if r := recover(); r != nil {
-			if _, ok := r.(jsrt.JSThrow); !ok {
+			if _, ok := asJSError(r); !ok {
 				panic(r)
 			}
 			env = util.NewObj()
@@ -282,6 +328,86 @@ func seedExtras(dst, m *util.Obj) {
 	}
 }
 
+type tabRemovalCleanup struct {
+	id             string
+	send           *util.AbortController
+	td             teardownActions
+	extraChildren  []clisdk.ChildLike
+	msgPath        string
+	carryPath      string
+	dropBinding    func()
+	releaseBackend string
+	runCloseHook   bool
+}
+
+func (c *tabRemovalCleanup) run(o *Orchestrator) {
+	if c.send != nil {
+		c.send.Abort()
+	}
+	c.td.run(o)
+	for _, ch := range c.extraChildren {
+		if ch != nil && ch.ExitCode() == nil && !ch.Killed() {
+			killTree(ch)
+		}
+	}
+	if c.msgPath != "" {
+		o.writer.Cancel(c.msgPath)
+		_ = os.RemoveAll(c.msgPath)
+	}
+	if c.runCloseHook && o.d.CloseTabCleanup != nil {
+		go o.d.CloseTabCleanup(c.id)
+	}
+	if c.carryPath != "" {
+		_ = os.RemoveAll(c.carryPath)
+	}
+	if c.dropBinding != nil {
+		c.dropBinding()
+	}
+	if c.releaseBackend != "" && o.d.Gateway != nil {
+		o.d.Gateway.ReleaseAgent(c.releaseBackend, c.id)
+	}
+}
+
+func (o *Orchestrator) collectTabRemovalLocked(id string, tab *util.Obj, sbxStatus string, clearAutoTitle bool) tabRemovalCleanup {
+	cl := tabRemovalCleanup{
+		id:           id,
+		send:         o.sendAborts[id],
+		msgPath:      o.messagesPath(id),
+		carryPath:    o.carryPath(id),
+		runCloseHook: true,
+	}
+	delete(o.live.claudeStarting, id)
+	o.collectTeardownClaudeLiveLocked(id, &cl.td, sbxStatus)
+	o.collectTeardownCodexLiveLocked(id, &cl.td)
+	o.collectTeardownAcpLiveLocked(id, &cl.td)
+	if child := o.children.Get(id); child != nil {
+		cl.extraChildren = append(cl.extraChildren, child)
+		o.children.Delete(id)
+	}
+	for _, child := range o.tabProcs[id] {
+		cl.extraChildren = append(cl.extraChildren, child)
+	}
+	delete(o.tabProcs, id)
+	o.collectClearPermissionTimeoutsLocked(id, &cl.td)
+	o.forgetSandboxLocked(id)
+	o.tabs.Delete(id)
+	delete(o.messages, id)
+	delete(o.msgSaveGen, id)
+	delete(o.migratedImgTabs, id)
+	delete(o.delegatedUnsent, id)
+	delete(o.stopBeforeStart, id)
+	delete(o.tabFileBytes, id)
+	delete(o.progress, id)
+	if clearAutoTitle {
+		delete(o.autoTitlePending, id)
+	}
+	if b := str(tab, "backend"); isBuiltin(b) {
+		cl.dropBinding = o.dropTabBindingLocked(tab)
+		cl.releaseBackend = b
+	}
+	return cl
+}
+
 // CreateTab = createTab(opts)；opts nil = {}。
 func (o *Orchestrator) CreateTab(opts *util.Obj) *util.Obj {
 	if opts == nil {
@@ -312,17 +438,21 @@ func (o *Orchestrator) CreateTab(opts *util.Obj) *util.Obj {
 		}
 	}
 	var cwd string
+	needRemember := false
 	switch {
 	case truthy(opts.Get("cwd")):
 		cwd = validDir(jsStr(opts.Get("cwd")))
 		o.checkCwd(cwd)
-		o.rememberCwd(cwd)
+		needRemember = true
 	case projectPrimary != "":
 		cwd = validDir(projectPrimary)
 		o.checkCwd(cwd)
-		o.rememberCwd(cwd)
+		needRemember = true
 	default:
-		cwd = o.EnsureDefaultDir(str(o.tab(o.activeTabID), "cwd"))
+		o.mu.Lock()
+		activeCwd := str(o.tabLocked(o.activeTabID), "cwd")
+		o.mu.Unlock()
+		cwd = o.EnsureDefaultDir(activeCwd)
 	}
 	// 没指定项目：工作目录在某个已有项目里就直接归进去（本机历史打开的会话、委派开的 worktree 标签等），
 	// 不然侧栏里落到「其他对话」，启动时也带不上项目的其余文件夹。项目主文件夹此刻不能用时不归
@@ -333,10 +463,48 @@ func (o *Orchestrator) CreateTab(opts *util.Obj) *util.Obj {
 			}
 		}
 	}
+	want, _ := opts.Get("source").(string)
+	src := o.defaultSource(backend, want)
+	var defAcc *string
+	if src == "official" && isAccountBackend(backend) && !cli.LauncherManagesLogin(backend) && !truthy(opts.Get("accountId")) {
+		defAcc = o.defaultAccountId(backend)
+	}
+	var tpDef *string
+	if src == "thirdParty" && o.d.Gateway != nil {
+		d := o.d.Gateway.Defaults(backend)
+		if d.Model == nil || *d.Model == "" {
+			tpDef = o.defaultThirdPartyModel(backend)
+		}
+	}
+
 	now := nowMs()
+	var seeded []*util.Obj
+	if raw, ok := opts.Get("messages").([]any); ok {
+		seeded = seedMessages(raw, func() float64 { return now })
+	} else {
+		seeded = []*util.Obj{}
+	}
+	var imgStore *cli.MessageImageStore
+	if o.d.ImageStore != nil {
+		st := *o.d.ImageStore
+		st.Cwd = cwd
+		imgStore = &st
+		imgStore.Messages(seeded, backend)
+	}
+
+	sbxStatus := o.SandboxStatus()
+	var recentPayload string
+	var eff changedEffect
+	var res *util.Obj
+	var id string
+
+	o.mu.Lock()
+	if needRemember {
+		recentPayload = o.rememberCwdLocked(cwd)
+	}
 	sameKind := 0
 	for _, k := range o.tabs.Keys() {
-		x := o.tab(k)
+		x := o.tabLocked(k)
 		if str(x, "backend") == backend {
 			sameKind++
 		}
@@ -356,7 +524,7 @@ func (o *Orchestrator) CreateTab(opts *util.Obj) *util.Obj {
 	pm := opts.Get("permissionMode")
 	internalBypass := opts.Get("delegation") != nil || opts.Get("subagentOf") != nil
 	explicit := cli.IsPermissionMode(pm) && (pm != "bypass" || internalBypass)
-	mode := o.newTabMode()
+	mode := o.newTabModeLocked()
 	if builtin.InteractiveOnly(backend) && mode == "bypass" {
 		mode = "auto"
 	}
@@ -408,21 +576,20 @@ func (o *Orchestrator) CreateTab(opts *util.Obj) *util.Obj {
 		}
 		tab.Set("subagentOf", x)
 	}
-	want, _ := opts.Get("source").(string)
-	tab.Set("source", o.defaultSource(backend, want))
-	if tab.Get("source") == "official" && isAccountBackend(backend) && !cli.LauncherManagesLogin(backend) {
+	tab.Set("source", src)
+	if src == "official" && isAccountBackend(backend) && !cli.LauncherManagesLogin(backend) {
 		var acc *string
 		if truthy(opts.Get("accountId")) {
 			s := jsStr(opts.Get("accountId"))
 			acc = &s
 		} else {
-			acc = o.defaultAccountId(backend)
+			acc = defAcc
 		}
 		if acc != nil && *acc != "" {
 			tab.Set("accountId", *acc)
 		}
 	}
-	o.inheritSettings(tab, explicit)
+	o.inheritSettingsLocked(tab, explicit)
 	if mo, ok := opts.Get("modelOverride").(string); ok && mo != "" && clisdk.IsValidModelID(mo) {
 		tab.Set("modelOverride", mo)
 	}
@@ -434,49 +601,46 @@ func (o *Orchestrator) CreateTab(opts *util.Obj) *util.Obj {
 		tab.Set("reasoningEffort", re)
 	}
 	if o.sourceOf(tab) == "thirdParty" && o.d.Gateway != nil && !truthy(tab.Get("modelOverride")) && !truthy(tab.Get("lastServedRef")) {
-		d := o.d.Gateway.Defaults(backend)
-		if d.Model == nil || *d.Model == "" {
-			if tp := o.defaultThirdPartyModel(backend); tp != nil && *tp != "" {
-				tab.Set("modelOverride", *tp)
-			}
+		if tpDef != nil && *tpDef != "" {
+			tab.Set("modelOverride", *tpDef)
 		}
 	}
-	id := str(tab, "id")
+	id = str(tab, "id")
 	o.tabs.Set(id, tab)
 	if truthy(opts.Get("delegation")) {
 		o.delegatedUnsent[id] = true
 	}
-	var seeded []*util.Obj
-	if raw, ok := opts.Get("messages").([]any); ok {
-		seeded = seedMessages(raw, func() float64 { return now })
-	} else {
-		seeded = []*util.Obj{}
-	}
-	if o.d.ImageStore != nil {
-		o.imageStoreFor(id).Messages(seeded, str(tab, "backend"))
-	}
 	o.messages[id] = seeded
 	if len(seeded) > 0 {
-		o.persistMessages(id)
+		o.persistMessagesLocked(id)
 		tab.Set("updatedAt", seeded[len(seeded)-1].Get("timestamp"))
 		if !truthy(tab.Get("cliSessionId")) {
-			o.setCarried(tab, seeded, "")
+			o.setCarriedLocked(tab, seeded, "")
 		}
 	}
 	if opts.Get("activate") != false {
 		o.activeTabID = id
 	}
-	o.changed()
+	eff = o.prepareChangedLocked(sbxStatus)
+	res = tab.Clone()
+	o.mu.Unlock()
+
+	if recentPayload != "" {
+		o.writeRecentFile(recentPayload)
+	}
+	o.flushChanged(eff)
 	o.prewarm(id)
-	return tab.Clone()
+	return res
 }
 
 // OpenSessionKeys = openSessionKeys（插入序）。
 func (o *Orchestrator) OpenSessionKeys() []string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
 	out := []string{}
 	seen := map[string]bool{}
 	for _, k := range o.tabs.Keys() {
-		x := o.tab(k)
+		x := o.tabLocked(k)
 		if sid := x.Get("cliSessionId"); truthy(sid) {
 			key := str(x, "backend") + ":" + jsStr(sid)
 			if !seen[key] {
@@ -488,9 +652,9 @@ func (o *Orchestrator) OpenSessionKeys() []string {
 	return out
 }
 
-func (o *Orchestrator) findSessionTab(backend, sessionID any) *util.Obj {
+func (o *Orchestrator) findSessionTabLocked(backend, sessionID any) *util.Obj {
 	for _, k := range o.tabs.Keys() {
-		x := o.tab(k)
+		x := o.tabLocked(k)
 		if x.Get("backend") == backend && x.Get("cliSessionId") == sessionID {
 			return x
 		}
@@ -500,29 +664,52 @@ func (o *Orchestrator) findSessionTab(backend, sessionID any) *util.Obj {
 
 // SyncOpenSessionTitle = syncOpenSessionTitle。
 func (o *Orchestrator) SyncOpenSessionTitle(backend, sessionID string, title any) {
-	tab := o.findSessionTab(backend, sessionID)
 	next := ""
 	if title != nil {
 		next = clisdk.Slice0(util.JSTrim(jsStr(title)), 60)
 	}
-	if tab == nil || next == "" || str(tab, "title") == next {
+	if next == "" {
+		return
+	}
+	sbxStatus := o.SandboxStatus()
+	o.mu.Lock()
+	tab := o.findSessionTabLocked(backend, sessionID)
+	if tab == nil || str(tab, "title") == next {
+		o.mu.Unlock()
 		return
 	}
 	// 首条发送时写入的截取标题（autoTitlePending）也让位给 CLI 自己的标题，之后不再被智能标题覆盖
 	if _, pending := o.autoTitlePending[str(tab, "id")]; !pending && !isGeneratedTabTitle(str(tab, "title"), backend) {
+		o.mu.Unlock()
 		return
 	}
 	tab.Set("title", next)
 	delete(o.autoTitlePending, str(tab, "id"))
-	o.changed()
+	eff := o.prepareChangedLocked(sbxStatus)
+	o.mu.Unlock()
+	o.flushChanged(eff)
 }
 
 // OpenHistorySession = openHistorySession → {tab, reused}。
 func (o *Orchestrator) OpenHistorySession(h *util.Obj) *util.Obj {
-	if existing := o.findSessionTab(h.Get("backend"), h.Get("sessionId")); existing != nil {
-		o.restoreHistoryImages(str(existing, "id"), h.Get("messages"))
-		o.SetActiveTab(str(existing, "id"))
-		return util.NewObj("tab", existing.Clone(), "reused", true)
+	o.mu.Lock()
+	existing := o.findSessionTabLocked(h.Get("backend"), h.Get("sessionId"))
+	var existingID string
+	var existingSnap *util.Obj
+	if existing != nil {
+		existingID = str(existing, "id")
+		existingSnap = existing.Clone()
+	}
+	o.mu.Unlock()
+	if existingSnap != nil {
+		o.restoreHistoryImages(existingID, h.Get("messages"))
+		o.SetActiveTab(existingID)
+		o.mu.Lock()
+		if cur := o.tabLocked(existingID); cur != nil {
+			existingSnap = cur.Clone()
+		}
+		o.mu.Unlock()
+		return util.NewObj("tab", existingSnap, "reused", true)
 	}
 	opts := util.NewObj("backend", h.Get("backend"), "cwd", h.Get("cwd"), "title", h.Get("title"),
 		"messages", h.Get("messages"), "cliSessionId", h.Get("sessionId"))
@@ -542,110 +729,113 @@ func (o *Orchestrator) OpenHistorySession(h *util.Obj) *util.Obj {
 
 // SeedTabMessages = seedTabMessages。
 func (o *Orchestrator) SeedTabMessages(id string, messages []any) *util.Obj {
-	tab := o.requireTab(id)
 	if id == MainTabID {
 		throw(i18n.T("electron.common.cannot-write-a-cli-transcript-on-the-main"))
 	}
-	if be := str(tab, "backend"); builtin.InteractiveOnly(be) && !truthy(tab.Get("cliSessionId")) && len(messages) > 0 {
+	o.mu.Lock()
+	tab := o.tabLocked(id)
+	if tab == nil {
+		o.mu.Unlock()
+		throw(i18n.T("electron.common.tab-not-found"))
+	}
+	be := str(tab, "backend")
+	hasSid := truthy(tab.Get("cliSessionId"))
+	store := o.imageStoreForLocked(id)
+	o.mu.Unlock()
+
+	if builtin.InteractiveOnly(be) && !hasSid && len(messages) > 0 {
 		throw(i18n.T("electron.common.cli-interactive-only-no-fork", backendTitle(be)))
 	}
 	seeded := seedMessages(messages, nowMs)
-	if o.d.ImageStore != nil {
-		o.imageStoreFor(id).Messages(seeded, str(tab, "backend"))
+	if store != nil {
+		store.Messages(seeded, be)
 	}
+
+	sbxStatus := o.SandboxStatus()
+	o.mu.Lock()
+	tab = o.requireTabLocked(id)
 	o.messages[id] = seeded
-	o.persistMessages(id)
+	o.persistMessagesLocked(id)
 	if len(seeded) > 0 {
 		tab.Set("updatedAt", seeded[len(seeded)-1].Get("timestamp"))
 	}
 	if !truthy(tab.Get("cliSessionId")) {
 		if len(seeded) > 0 {
-			o.setCarried(tab, seeded, "")
+			o.setCarriedLocked(tab, seeded, "")
 		} else {
-			o.setCarried(tab, nil, "")
+			o.setCarriedLocked(tab, nil, "")
 		}
 	}
-	o.changed()
-	return tab.Clone()
+	eff := o.prepareChangedLocked(sbxStatus)
+	res := tab.Clone()
+	o.mu.Unlock()
+	o.flushChanged(eff)
+	return res
 }
 
 // CloseTab = closeTab。
 func (o *Orchestrator) CloseTab(id string) *util.Obj {
-	o.stopTaskSend(id)
 	o.thawIfFrozen(id)
 	if id == MainTabID {
 		throw(i18n.T("electron.common.the-main-chat-tab-cannot-be-closed"))
 	}
-	tab := o.requireTab(id)
 	// 看板冻结（SIGSTOP）的标签先恢复并清掉冻结记录：不再经 CancelTab，这里不做的话
 	// 关掉的标签会一直留在冻结列表（并写进磁盘），看板上显示一个已不存在的「已暂停」
 	o.thawIfFrozen(id)
-	finishClose := o.beginHistoryClose(tab)
-	defer finishClose()
-	// Closing a tab ends its process, rather than only interrupting a turn.
-	// Abort setup too: an awaited launch must not spawn after the tab is gone.
-	if send := o.sendAborts[id]; send != nil {
-		send.Abort()
-	}
-	delete(o.live.claudeStarting, id)
-	o.teardownClaudeLive(id)
-	if child := o.children.Get(id); child != nil {
-		killTree(child)
-		o.children.Delete(id)
-	}
-	for _, child := range o.tabProcs[id] {
-		if procAlive(child) {
-			killTree(child)
+	sbxStatus := o.SandboxStatus()
+	var armWatch, finishClose func()
+	var cl tabRemovalCleanup
+	var taskEff *taskStopEffect
+	var eff changedEffect
+	var listSnap *util.Obj
+
+	o.mu.Lock()
+	func() {
+		defer o.mu.Unlock()
+		_, taskEff = o.stopTaskSendLocked(id)
+		tab := o.requireTabLocked(id)
+		armWatch, finishClose = o.beginHistoryCloseLocked(tab)
+		order := o.tabs.Keys()
+		idx := -1
+		for i, k := range order {
+			if k == id {
+				idx = i
+			}
 		}
-	}
-	delete(o.tabProcs, id)
-	o.clearPermissionTimeouts(id)
-	o.forgetSandbox(id)
-	order := o.tabs.Keys()
-	idx := -1
-	for i, k := range order {
-		if k == id {
-			idx = i
+		// Closing a tab ends its process, rather than only interrupting a turn.
+		// Abort setup too: an awaited launch must not spawn after the tab is gone.
+		cl = o.collectTabRemovalLocked(id, tab, sbxStatus, false)
+		if o.activeTabID == id {
+			rest := removeS(order, id)
+			i := idx - 1
+			if i < 0 {
+				i = 0
+			}
+			if i < len(rest) {
+				o.activeTabID = rest[i]
+			} else {
+				o.activeTabID = MainTabID
+			}
 		}
+		eff = o.prepareChangedLocked(sbxStatus)
+		listSnap = o.listTabsLocked(sbxStatus)
+	}()
+	if finishClose != nil {
+		defer finishClose()
 	}
-	o.tabs.Delete(id)
-	delete(o.messages, id)
-	delete(o.migratedImgTabs, id)
-	delete(o.delegatedUnsent, id)
-	delete(o.stopBeforeStart, id)
-	delete(o.tabFileBytes, id)
-	delete(o.progress, id)
-	o.writer.Cancel(o.messagesPath(id))
-	_ = os.RemoveAll(o.messagesPath(id))
-	if o.d.CloseTabCleanup != nil {
-		go o.d.CloseTabCleanup(id)
+	if armWatch != nil {
+		armWatch()
 	}
-	_ = os.RemoveAll(o.carryPath(id))
-	if b := str(tab, "backend"); isBuiltin(b) {
-		o.dropTabBinding(tab)
-		if o.d.Gateway != nil {
-			o.d.Gateway.ReleaseAgent(b, id)
-		}
+	if taskEff != nil {
+		taskEff.run(o)
 	}
-	if o.activeTabID == id {
-		rest := removeS(order, id)
-		i := idx - 1
-		if i < 0 {
-			i = 0
-		}
-		if i < len(rest) {
-			o.activeTabID = rest[i]
-		} else {
-			o.activeTabID = MainTabID
-		}
-	}
-	o.changed()
-	return o.ListTabs()
+	cl.run(o)
+	o.flushChanged(eff)
+	return listSnap
 }
 
 // RenameTab = renameTab。
 func (o *Orchestrator) RenameTab(id string, title any) *util.Obj {
-	tab := o.requireTab(id)
 	next := ""
 	if title != nil {
 		next = clisdk.Slice0(util.JSTrim(jsStr(title)), 60)
@@ -653,21 +843,20 @@ func (o *Orchestrator) RenameTab(id string, title any) *util.Obj {
 	if next == "" {
 		throw(i18n.T("electron.common.title-cannot-be-empty"))
 	}
+	sbxStatus := o.SandboxStatus()
+	o.mu.Lock()
+	tab := o.requireTabLocked(id)
 	tab.Set("title", next)
 	delete(o.autoTitlePending, id)
-	o.changed()
-	return tab.Clone()
+	eff := o.prepareChangedLocked(sbxStatus)
+	res := tab.Clone()
+	o.mu.Unlock()
+	o.flushChanged(eff)
+	return res
 }
 
 // ApplyAutoTitle = applyAutoTitle：仅 autoTitlePending 时生效；成功后清门控。
 func (o *Orchestrator) ApplyAutoTitle(id string, title any) *util.Obj {
-	if _, ok := o.autoTitlePending[id]; !ok {
-		return nil
-	}
-	tab := o.tab(id)
-	if tab == nil {
-		return nil
-	}
 	next := ""
 	if title != nil {
 		next = clisdk.Slice0(util.JSTrim(jsStr(title)), 60)
@@ -675,10 +864,24 @@ func (o *Orchestrator) ApplyAutoTitle(id string, title any) *util.Obj {
 	if next == "" {
 		return nil
 	}
+	sbxStatus := o.SandboxStatus()
+	o.mu.Lock()
+	if _, ok := o.autoTitlePending[id]; !ok {
+		o.mu.Unlock()
+		return nil
+	}
+	tab := o.tabLocked(id)
+	if tab == nil {
+		o.mu.Unlock()
+		return nil
+	}
 	tab.Set("title", next)
 	delete(o.autoTitlePending, id)
-	o.changed()
-	return tab.Clone()
+	eff := o.prepareChangedLocked(sbxStatus)
+	res := tab.Clone()
+	o.mu.Unlock()
+	o.flushChanged(eff)
+	return res
 }
 
 // HasTab 判断指定标签是否存在
@@ -688,35 +891,87 @@ func (o *Orchestrator) HasTab(id string) bool {
 
 // SetActiveTab = setActiveTab。
 func (o *Orchestrator) SetActiveTab(id string) *util.Obj {
-	prev := o.activeTabID
-	tab := o.requireTab(id)
-	dirty := false
-	if prev != "" && prev != id && o.isTransientEmptyTab(o.tab(prev)) {
-		o.discardEmptyTab(prev)
-		dirty = true
+	var prev string
+	var trPrev, needDiskPrev bool
+	var curSnap *util.Obj
+
+	o.mu.Lock()
+	func() {
+		defer o.mu.Unlock()
+		tab := o.requireTabLocked(id)
+		prev = o.activeTabID
+		if prev != "" && prev != id {
+			trPrev, needDiskPrev = o.isTransientEmptyMemLocked(o.tabLocked(prev))
+		}
+		curSnap = tab.Clone()
+	}()
+
+	discardPrev := prev != "" && prev != id && (trPrev || (needDiskPrev && o.isTransientDiskEmpty(prev)))
+	reconcileRec := o.computeReconcileEmptyTab(curSnap)
+
+	sbxStatus := o.SandboxStatus()
+	var td teardownActions
+	var dropPrev *tabRemovalCleanup
+	var dropReconcile func()
+	var eff changedEffect
+	var listSnap *util.Obj
+	var noChange bool
+
+	o.mu.Lock()
+	func() {
+		defer o.mu.Unlock()
+		tab := o.requireTabLocked(id)
+		dirty := false
+		if discardPrev {
+			if prevTab := o.tabLocked(prev); prevTab != nil {
+				pTr, pNeed := o.isTransientEmptyMemLocked(prevTab)
+				if pTr || pNeed {
+					cl := o.collectTabRemovalLocked(prev, prevTab, sbxStatus, true)
+					dropPrev = &cl
+					dirty = true
+				}
+			}
+		}
+		if reconcileRec != nil {
+			var ch bool
+			ch, dropReconcile = o.applyReconcileEmptyTabLocked(id, reconcileRec, &td, sbxStatus)
+			if ch {
+				dirty = true
+			}
+		}
+		// 已经在这个标签上且没有新结果 / 完成点：无事可做（刚清理或纠偏过仍须通知视图）。
+		// 有完成点时也要往下走——用户点一下就是「看到了」，点得消失。
+		pending := jsToNumber(tab.Get("unread")) != 0 || truthy(tab.Get("finished"))
+		if o.activeTabID == str(tab, "id") && !pending && !dirty {
+			listSnap = o.listTabsLocked(sbxStatus)
+			noChange = true
+			return
+		}
+		o.activeTabID = str(tab, "id")
+		tab.Set("unread", 0.0)
+		tab.Delete("finished")
+		eff = o.prepareChangedLocked(sbxStatus)
+		listSnap = o.listTabsLocked(sbxStatus)
+	}()
+
+	if dropPrev != nil {
+		dropPrev.run(o)
 	}
-	if o.reconcileEmptyTabSource(tab) {
-		dirty = true
+	if dropReconcile != nil {
+		dropReconcile()
 	}
-	o.prewarm(str(tab, "id"))
-	// 已经在这个标签上且没有新结果 / 完成点：无事可做（刚清理或纠偏过仍须通知视图）。
-	// 有完成点时也要往下走——用户点一下就是「看到了」，点得消失。
-	pending := jsToNumber(tab.Get("unread")) != 0 || truthy(tab.Get("finished"))
-	if o.activeTabID == str(tab, "id") && !pending && !dirty {
-		return o.ListTabs()
+	td.run(o)
+	if !noChange {
+		o.flushChanged(eff)
 	}
-	o.activeTabID = str(tab, "id")
-	tab.Set("unread", 0.0)
-	tab.Delete("finished")
-	o.changed()
-	return o.ListTabs()
+	o.prewarm(id)
+	return listSnap
 }
 
 var spaceDigitsRe = regexp.MustCompile(`^ \d+$`)
 
 // SetTabBackend = setTabBackend。
 func (o *Orchestrator) SetTabBackend(id string, backendV any) *util.Obj {
-	tab := o.requireTab(id)
 	if !isBackend(backendV) {
 		throw(i18n.T("electron.common.unknown-backend"))
 	}
@@ -724,66 +979,92 @@ func (o *Orchestrator) SetTabBackend(id string, backendV any) *util.Obj {
 	if backend == "nomi" && id != MainTabID {
 		throw(i18n.T("electron.common.new-tabs-can-only-use-a-coding-agent"))
 	}
-	if s := tab.Get("status"); s == "running" || s == "queued" {
-		throw(i18n.T("electron.common.previous-turn-still-running"))
-	}
-	switched := backend != str(tab, "backend")
-	if switched {
-		oldBackend := str(tab, "backend")
-		if builtin.InteractiveOnly(oldBackend) || builtin.InteractiveOnly(backend) {
-			throw(i18n.T("electron.common.cli-interactive-only-no-switch", backendTitle(oldBackend), backendTitle(backend)))
-		}
-		o.teardownClaudeLive(id)
-		o.teardownCodexLive(id)
-		o.teardownAcpLive(id)
-		tab.Set("cliSessionId", nil)
-		tab.Delete("permissionModeSource")
-		oldDefault := backendTitle(str(tab, "backend"))
-		title := str(tab, "title")
-		if strings.HasPrefix(title, oldDefault) {
-			rest := title[len(oldDefault):]
-			if rest == "" || spaceDigitsRe.MatchString(rest) {
-				sameKind := 0
-				for _, k := range o.tabs.Keys() {
-					if x := o.tab(k); k != id && x.Get("backend") == backend {
-						sameKind++
-					}
-				}
-				if sameKind > 0 {
-					tab.Set("title", fmt.Sprintf("%s %d", backendTitle(backend), sameKind+1))
-				} else {
-					tab.Set("title", backendTitle(backend))
-				}
-			}
-		}
-	}
-	tab.Set("backend", backend)
-	if switched {
-		if backend == "nomi" {
-			tab.Delete("source")
-		} else {
-			tab.Set("source", o.defaultSource(backend, ""))
-		}
-		tab.Set("modelScope", anyOf(o.scopeOf(tab)))
-		tab.Delete("modelByScope")
-		tab.Delete("lastServedRef")
-	}
-	m, _ := cli.EffectiveMode(backend, str(tab, "permissionMode"))
-	tab.Set("permissionMode", m)
-	if switched {
-		tab.Set("modelOverride", nil)
-		tab.Set("reasoningEffort", nil)
-		if o.sourceOf(tab) == "thirdParty" && o.d.Gateway != nil {
+	var defSource string
+	var defTPModel *string
+	if backend != "nomi" {
+		defSource = o.defaultSource(backend, "")
+		if defSource == "thirdParty" && o.d.Gateway != nil {
 			d := o.d.Gateway.Defaults(backend)
 			if d.Model == nil || *d.Model == "" {
-				if tp := o.defaultThirdPartyModel(backend); tp != nil && *tp != "" {
-					tab.Set("modelOverride", *tp)
+				defTPModel = o.defaultThirdPartyModel(backend)
+			}
+		}
+	}
+
+	sbxStatus := o.SandboxStatus()
+	var td teardownActions
+	var eff changedEffect
+	var res *util.Obj
+	switched := false
+
+	o.mu.Lock()
+	func() {
+		defer o.mu.Unlock()
+		tab := o.requireTabLocked(id)
+		if o.busyLocked(tab) {
+			throw(i18n.T("electron.common.previous-turn-still-running"))
+		}
+		switched = backend != str(tab, "backend")
+		if switched {
+			oldBackend := str(tab, "backend")
+			if builtin.InteractiveOnly(oldBackend) || builtin.InteractiveOnly(backend) {
+				throw(i18n.T("electron.common.cli-interactive-only-no-switch", backendTitle(oldBackend), backendTitle(backend)))
+			}
+			o.collectTeardownClaudeLiveLocked(id, &td, sbxStatus)
+			o.collectTeardownCodexLiveLocked(id, &td)
+			o.collectTeardownAcpLiveLocked(id, &td)
+			tab.Set("cliSessionId", nil)
+			tab.Delete("permissionModeSource")
+			oldDefault := backendTitle(oldBackend)
+			title := str(tab, "title")
+			if strings.HasPrefix(title, oldDefault) {
+				rest := title[len(oldDefault):]
+				if rest == "" || spaceDigitsRe.MatchString(rest) {
+					sameKind := 0
+					for _, k := range o.tabs.Keys() {
+						if x := o.tabLocked(k); k != id && x.Get("backend") == backend {
+							sameKind++
+						}
+					}
+					if sameKind > 0 {
+						tab.Set("title", fmt.Sprintf("%s %d", backendTitle(backend), sameKind+1))
+					} else {
+						tab.Set("title", backendTitle(backend))
+					}
 				}
 			}
 		}
-		o.changed()
+		tab.Set("backend", backend)
+		if switched {
+			if backend == "nomi" {
+				tab.Delete("source")
+			} else {
+				tab.Set("source", defSource)
+			}
+			tab.Set("modelScope", anyOf(o.scopeOf(tab)))
+			tab.Delete("modelByScope")
+			tab.Delete("lastServedRef")
+		}
+		m, _ := cli.EffectiveMode(backend, str(tab, "permissionMode"))
+		tab.Set("permissionMode", m)
+		if switched {
+			tab.Set("modelOverride", nil)
+			tab.Set("reasoningEffort", nil)
+			if o.sourceOf(tab) == "thirdParty" && o.d.Gateway != nil {
+				if defTPModel != nil && *defTPModel != "" {
+					tab.Set("modelOverride", *defTPModel)
+				}
+			}
+			eff = o.prepareChangedLocked(sbxStatus)
+		}
+		res = tab.Clone()
+	}()
+
+	td.run(o)
+	if switched {
+		o.flushChanged(eff)
 	}
-	return tab.Clone()
+	return res
 }
 
 // defaultSource = defaultSource(backend, want?)；want "" = undefined。
@@ -997,210 +1278,251 @@ func (o *Orchestrator) defaultThirdPartyModel(backend string) *string {
 	return singleOf(false)
 }
 
+// isTransientEmptyMemLocked：持锁检查标签内存状态是否仍为空白（未发过消息且无运行/会话痕迹）。
+// 返回 (transient, needDiskCheck)：若需查磁盘，调用方须在锁外调 isTransientDiskEmpty(id) 确认。
+func (o *Orchestrator) isTransientEmptyMemLocked(tab *util.Obj) (bool, bool) {
+	if tab == nil {
+		return false, false
+	}
+	id := str(tab, "id")
+	if id == "" || id == MainTabID {
+		return false, false
+	}
+	if truthy(tab.Get("cliSessionId")) || truthy(tab.Get("delegation")) || truthy(tab.Get("subagentOf")) {
+		return false, false
+	}
+	st := str(tab, "status")
+	if st == "running" || st == "queued" || st == "error" || truthy(tab.Get("lastError")) {
+		return false, false
+	}
+	if truthy(tab.Get("carriedMessages")) || truthy(tab.Get("finished")) || o.delegatedUnsent[id] {
+		return false, false
+	}
+	if list, ok := o.messages[id]; ok && len(list) > 0 {
+		return false, false
+	}
+	return false, true
+}
+
 // isTransientEmptyTab：判断标签是否仍是未发过任何消息、无状态痕迹的瞬态空标签（只读无副作用）。
 func (o *Orchestrator) isTransientEmptyTab(tab *util.Obj) bool {
 	if tab == nil {
 		return false
 	}
 	id := str(tab, "id")
-	if id == "" || id == MainTabID {
+	o.mu.Lock()
+	cur := o.tabLocked(id)
+	if cur == nil {
+		cur = tab
+	}
+	tr, needDisk := o.isTransientEmptyMemLocked(cur)
+	o.mu.Unlock()
+	if tr {
+		return true
+	}
+	if !needDisk {
 		return false
 	}
-	if truthy(tab.Get("cliSessionId")) || truthy(tab.Get("delegation")) || truthy(tab.Get("subagentOf")) {
-		return false
-	}
-	st := str(tab, "status")
-	if st == "running" || st == "queued" || st == "error" || truthy(tab.Get("lastError")) {
-		return false
-	}
-	if truthy(tab.Get("carriedMessages")) || truthy(tab.Get("finished")) || o.delegatedUnsent[id] {
-		return false
-	}
-	if list, ok := o.messages[id]; ok {
-		if len(list) > 0 {
-			return false
-		}
-	} else if len(o.readMessagesFile(id)) > 0 {
-		return false
-	}
-	if _, err := os.Stat(o.carryPath(id)); err == nil {
-		return false
-	}
-	return true
+	return o.isTransientDiskEmpty(id)
 }
 
-// discardEmptyTab：静默清理瞬态空标签及其进程与临时文件，不修改 o.activeTabID / 不触发 changed。
-func (o *Orchestrator) discardEmptyTab(id string) {
-	if id == "" || id == MainTabID {
-		return
-	}
-	tab := o.tab(id)
-	if tab == nil {
-		return
-	}
-	if send := o.sendAborts[id]; send != nil {
-		send.Abort()
-	}
-	delete(o.live.claudeStarting, id)
-	o.teardownClaudeLive(id)
-	o.teardownCodexLive(id)
-	o.teardownAcpLive(id)
-	if child := o.children.Get(id); child != nil {
-		killTree(child)
-		o.children.Delete(id)
-	}
-	for _, child := range o.tabProcs[id] {
-		if procAlive(child) {
-			killTree(child)
-		}
-	}
-	delete(o.tabProcs, id)
-	o.clearPermissionTimeouts(id)
-	o.forgetSandbox(id)
-	o.tabs.Delete(id)
-	delete(o.messages, id)
-	delete(o.migratedImgTabs, id)
-	delete(o.delegatedUnsent, id)
-	delete(o.stopBeforeStart, id)
-	delete(o.tabFileBytes, id)
-	delete(o.progress, id)
-	delete(o.autoTitlePending, id)
-	o.writer.Cancel(o.messagesPath(id))
-	_ = os.RemoveAll(o.messagesPath(id))
-	if o.d.CloseTabCleanup != nil {
-		go o.d.CloseTabCleanup(id)
-	}
-	_ = os.RemoveAll(o.carryPath(id))
-	if b := str(tab, "backend"); isBuiltin(b) {
-		o.dropTabBinding(tab)
-		if o.d.Gateway != nil {
-			o.d.Gateway.ReleaseAgent(b, id)
-		}
-	}
+type reconcilePatch struct {
+	teardown      bool
+	setSource     *string
+	deleteAccount bool
+	setAccount    *string
+	adoptScope    bool
+	clearModel    bool
+	setModel      *string
 }
 
-// reconcileEmptyTabSource：对尚未说话的空标签纠偏不可用来源或失效第三方模型；返回是否有改动。
-func (o *Orchestrator) reconcileEmptyTabSource(tab *util.Obj) bool {
-	if !o.isTransientEmptyTab(tab) {
-		return false
+// computeReconcileEmptyTab：在锁外计算空标签来源与模型纠偏补丁；不需要纠偏时返回 nil。
+func (o *Orchestrator) computeReconcileEmptyTab(tabSnap *util.Obj) *reconcilePatch {
+	if !o.isTransientEmptyTab(tabSnap) {
+		return nil
 	}
-	backend := str(tab, "backend")
+	backend := str(tabSnap, "backend")
 	if !isBuiltin(backend) {
-		return false
+		return nil
 	}
-	id := str(tab, "id")
-	src := o.sourceOf(tab)
-	teardown := func() {
-		o.teardownClaudeLive(id)
-		o.teardownCodexLive(id)
-		o.teardownAcpLive(id)
-		o.dropTabBinding(tab)
-	}
-	syncThirdPartyModel := func() bool {
-		changed := false
-		if o.d.Gateway != nil {
-			if mo := trimOrNil(tab.Get("modelOverride")); mo != nil && !o.gatewayHasModel(*mo) {
-				tab.Set("modelOverride", nil)
-				changed = true
-			}
-			if !truthy(tab.Get("modelOverride")) && !truthy(tab.Get("lastServedRef")) {
-				d := o.d.Gateway.Defaults(backend)
-				if d.Model == nil || *d.Model == "" || !o.gatewayHasModel(*d.Model) {
-					if def := o.defaultThirdPartyModel(backend); def != nil && *def != "" {
-						tab.Set("modelOverride", *def)
-						changed = true
-					}
+	src := o.sourceOf(tabSnap)
+	calcSyncTP := func() (clearModel bool, setModel *string) {
+		if o.d.Gateway == nil {
+			return false, nil
+		}
+		mo := trimOrNil(tabSnap.Get("modelOverride"))
+		if mo != nil && !o.gatewayHasModel(*mo) {
+			clearModel = true
+			mo = nil
+		}
+		if mo == nil && !truthy(tabSnap.Get("lastServedRef")) {
+			d := o.d.Gateway.Defaults(backend)
+			if d.Model == nil || *d.Model == "" || !o.gatewayHasModel(*d.Model) {
+				if def := o.defaultThirdPartyModel(backend); def != nil && *def != "" {
+					s := *def
+					setModel = &s
 				}
 			}
 		}
-		return changed
+		return clearModel, setModel
 	}
 	switch src {
 	case "official":
 		if !isAccountBackend(backend) || cli.LauncherManagesLogin(backend) || o.d.Accounts == nil || o.hasSignedInOfficialAccount(backend) {
-			return false
+			return nil
 		}
 		if o.hasLocalLogin(backend) {
-			teardown()
-			tab.Set("source", "local")
-			tab.Delete("accountId")
-			o.adoptScope(tab)
-			return true
+			return &reconcilePatch{teardown: true, setSource: sp("local"), deleteAccount: true, adoptScope: true}
 		}
 		if o.hasThirdPartyModelFor(backend) {
-			teardown()
-			tab.Set("source", "thirdParty")
-			tab.Delete("accountId")
-			o.adoptScope(tab)
-			syncThirdPartyModel()
-			return true
+			cm, sm := calcSyncTP()
+			return &reconcilePatch{teardown: true, setSource: sp("thirdParty"), deleteAccount: true, adoptScope: true, clearModel: cm, setModel: sm}
 		}
-		return false
+		return nil
 	case "local":
 		if o.hasLocalLogin(backend) {
-			return false
+			return nil
 		}
 		if !cli.LauncherManagesLogin(backend) && o.d.Accounts != nil && o.hasSignedInOfficialAccount(backend) {
-			teardown()
-			tab.Set("source", "official")
-			if acc := o.defaultAccountId(backend); acc != nil && *acc != "" {
-				tab.Set("accountId", *acc)
-			}
-			o.adoptScope(tab)
-			return true
+			return &reconcilePatch{teardown: true, setSource: sp("official"), setAccount: o.defaultAccountId(backend), adoptScope: true}
 		}
 		if o.hasThirdPartyModelFor(backend) {
-			teardown()
-			tab.Set("source", "thirdParty")
-			tab.Delete("accountId")
-			o.adoptScope(tab)
-			syncThirdPartyModel()
-			return true
+			cm, sm := calcSyncTP()
+			return &reconcilePatch{teardown: true, setSource: sp("thirdParty"), deleteAccount: true, adoptScope: true, clearModel: cm, setModel: sm}
 		}
-		return false
+		return nil
 	case "thirdParty":
 		if isAccountBackend(backend) && !o.hasThirdPartyModelFor(backend) {
 			if !cli.LauncherManagesLogin(backend) && o.d.Accounts != nil && o.hasSignedInOfficialAccount(backend) {
-				teardown()
-				tab.Set("source", "official")
-				if acc := o.defaultAccountId(backend); acc != nil && *acc != "" {
-					tab.Set("accountId", *acc)
-				} else {
-					tab.Delete("accountId")
-				}
-				o.adoptScope(tab)
-				return true
+				acc := o.defaultAccountId(backend)
+				return &reconcilePatch{teardown: true, setSource: sp("official"), setAccount: acc, deleteAccount: acc == nil || *acc == "", adoptScope: true}
 			}
 			if o.hasLocalLogin(backend) {
-				teardown()
-				tab.Set("source", "local")
-				tab.Delete("accountId")
-				o.adoptScope(tab)
-				return true
+				return &reconcilePatch{teardown: true, setSource: sp("local"), deleteAccount: true, adoptScope: true}
 			}
 		}
-		if syncThirdPartyModel() {
-			teardown()
-			return true
+		cm, sm := calcSyncTP()
+		if cm || sm != nil {
+			return &reconcilePatch{teardown: true, clearModel: cm, setModel: sm}
 		}
+		return nil
+	}
+	return nil
+}
+
+func (o *Orchestrator) applyReconcileEmptyTabLocked(id string, p *reconcilePatch, td *teardownActions, sbxStatus string) (bool, func()) {
+	if p == nil {
+		return false, nil
+	}
+	tab := o.tabLocked(id)
+	if tab == nil {
+		return false, nil
+	}
+	tr, needDisk := o.isTransientEmptyMemLocked(tab)
+	if !tr && !needDisk {
+		return false, nil
+	}
+	var drop func()
+	if p.teardown {
+		o.collectTeardownClaudeLiveLocked(id, td, sbxStatus)
+		o.collectTeardownCodexLiveLocked(id, td)
+		o.collectTeardownAcpLiveLocked(id, td)
+		drop = o.dropTabBindingLocked(tab)
+	}
+	if p.setSource != nil {
+		tab.Set("source", *p.setSource)
+	}
+	if p.deleteAccount {
+		tab.Delete("accountId")
+	} else if p.setAccount != nil && *p.setAccount != "" {
+		tab.Set("accountId", *p.setAccount)
+	}
+	if p.adoptScope {
+		o.adoptScopeLocked(tab)
+	}
+	if p.clearModel {
+		tab.Set("modelOverride", nil)
+	}
+	if p.setModel != nil {
+		tab.Set("modelOverride", *p.setModel)
+	}
+	return true, drop
+}
+
+func (o *Orchestrator) applyReconcileEmptyTab(id string, p *reconcilePatch) bool {
+	if p == nil {
 		return false
 	}
-	return false
+	sbxStatus := o.SandboxStatus()
+	var td teardownActions
+	o.mu.Lock()
+	changed, drop := o.applyReconcileEmptyTabLocked(id, p, &td, sbxStatus)
+	o.mu.Unlock()
+	if drop != nil {
+		drop()
+	}
+	td.run(o)
+	return changed
 }
 
 // ReconcileEmptyTabs：账号或网关供应商变化后，自动纠偏仍为空白的标签来源与失效模型。
 func (o *Orchestrator) ReconcileEmptyTabs() {
+	o.mu.Lock()
 	if o == nil || o.disposed {
+		o.mu.Unlock()
 		return
 	}
-	moved := false
+	snaps := make([]*util.Obj, 0, o.tabs.Len())
 	for _, k := range o.tabs.Keys() {
-		if o.reconcileEmptyTabSource(o.tab(k)) {
-			moved = true
+		if t := o.tabLocked(k); t != nil {
+			snaps = append(snaps, t.Clone())
 		}
 	}
-	if moved {
-		o.changed()
+	o.mu.Unlock()
+
+	type patchItem struct {
+		id    string
+		patch *reconcilePatch
+	}
+	var items []patchItem
+	for _, snap := range snaps {
+		if p := o.computeReconcileEmptyTab(snap); p != nil {
+			items = append(items, patchItem{id: str(snap, "id"), patch: p})
+		}
+	}
+	if len(items) == 0 {
+		return
+	}
+
+	sbxStatus := o.SandboxStatus()
+	var td teardownActions
+	var drops []func()
+	var eff *changedEffect
+	moved := false
+	o.mu.Lock()
+	if !o.disposed {
+		for _, it := range items {
+			ch, drop := o.applyReconcileEmptyTabLocked(it.id, it.patch, &td, sbxStatus)
+			if ch {
+				moved = true
+			}
+			if drop != nil {
+				drops = append(drops, drop)
+			}
+		}
+		if moved {
+			ce := o.prepareChangedLocked(sbxStatus)
+			eff = &ce
+		}
+	}
+	o.mu.Unlock()
+
+	for _, d := range drops {
+		d()
+	}
+	td.run(o)
+	if eff != nil {
+		o.flushChanged(*eff)
 	}
 }
 
@@ -1233,7 +1555,7 @@ func (o *Orchestrator) migrateLocalSignIn(tab *util.Obj) bool {
 			// 官方会话里的推理内容不能续到第三方接口：换新会话，带上原来的对话作前文
 			tab.Set("cliSessionId", nil)
 			if id := str(tab, "id"); id != MainTabID {
-				o.setCarried(tab, o.readMessagesFile(id), str(tab, "cwd"))
+				o.setCarriedLocked(tab, o.readMessagesFile(id), str(tab, "cwd"))
 			}
 		}
 		tab.Set("modelScope", anyOf(o.scopeOf(tab)))
@@ -1253,26 +1575,8 @@ func (o *Orchestrator) defaultAccountId(backend string) *string {
 
 // SetTabSource = setTabSource(id, source, model?)；model nil = undefined。
 func (o *Orchestrator) SetTabSource(id string, source any, model *string) *util.Obj {
-	tab := o.requireTab(id)
-	backend := str(tab, "backend")
-	if backend == "nomi" {
-		throw(i18n.T("electron.common.nomi-chat-has-no-source-to-choose"))
-	}
 	if source != "local" && source != "official" && source != "thirdParty" {
 		throw(i18n.T("electron.common.unknown-source"))
-	}
-	if builtin.LocalOnly(backend) {
-		if source != "local" {
-			throw(i18n.T("electron.common.cli-local-only", builtin.DisplayName(backend)))
-		}
-	} else if (source == "official" || source == "local") && isBuiltin(backend) && !isAccountBackend(backend) {
-		throw(i18n.T("electron.common.only-third-party-models", builtin.DisplayName(backend)))
-	}
-	if source == "thirdParty" && o.d.Gateway == nil {
-		throw(i18n.T("electron.common.the-model-gateway-is-unavailable"))
-	}
-	if s := tab.Get("status"); s == "running" || s == "queued" {
-		throw(i18n.T("electron.common.switch-after-this-turn-finishes"))
 	}
 	ref := ""
 	if model != nil {
@@ -1281,69 +1585,163 @@ func (o *Orchestrator) SetTabSource(id string, source any, model *string) *util.
 	if ref != "" && !clisdk.IsValidModelID(ref) {
 		throw(i18n.T("electron.common.invalid-model-name"))
 	}
-	if source == o.sourceOf(tab) {
+
+	var backend, curSource string
+	o.mu.Lock()
+	func() {
+		defer o.mu.Unlock()
+		tab := o.requireTabLocked(id)
+		backend = str(tab, "backend")
+		if backend == "nomi" {
+			throw(i18n.T("electron.common.nomi-chat-has-no-source-to-choose"))
+		}
+		if builtin.LocalOnly(backend) {
+			if source != "local" {
+				throw(i18n.T("electron.common.cli-local-only", builtin.DisplayName(backend)))
+			}
+		} else if (source == "official" || source == "local") && isBuiltin(backend) && !isAccountBackend(backend) {
+			throw(i18n.T("electron.common.only-third-party-models", builtin.DisplayName(backend)))
+		}
+		if source == "thirdParty" && o.d.Gateway == nil {
+			throw(i18n.T("electron.common.the-model-gateway-is-unavailable"))
+		}
+		if o.busyLocked(tab) {
+			throw(i18n.T("electron.common.switch-after-this-turn-finishes"))
+		}
+		curSource = o.sourceOf(tab)
+	}()
+
+	if source == curSource {
 		if ref != "" {
 			return o.SetTabModel(id, ref, "")
 		}
-		return tab.Clone()
+		o.mu.Lock()
+		res := o.requireTabLocked(id).Clone()
+		o.mu.Unlock()
+		return res
 	}
 	if source == "thirdParty" && ref == "" {
 		if !o.hasThirdPartyModelFor(backend) {
 			throw(i18n.T("electron.common.assign-a-third-party-model-to-this-coding"))
 		}
 	}
-	prevSource := o.sourceOf(tab)
-	hadSession := truthy(tab.Get("cliSessionId")) || len(o.TabMessages(id)) > 0
-	o.teardownClaudeLive(id)
-	o.teardownCodexLive(id)
-	o.teardownAcpLive(id)
-	tab.Set("source", source)
-	if source == "local" || source == "thirdParty" {
-		tab.Delete("accountId")
-	} else if source == "official" && !truthy(tab.Get("accountId")) && isAccountBackend(backend) && !cli.LauncherManagesLogin(backend) {
-		if acc := o.defaultAccountId(backend); acc != nil && *acc != "" {
-			tab.Set("accountId", *acc)
+	var defAcc *string
+	if source == "official" && isAccountBackend(backend) && !cli.LauncherManagesLogin(backend) {
+		defAcc = o.defaultAccountId(backend)
+	}
+	var gwValid map[string]bool
+	gwEmpty := false
+	if source == "thirdParty" && ref == "" && o.d.Gateway != nil {
+		ms := o.d.Gateway.Models()
+		if len(ms) == 0 {
+			gwEmpty = true
+		} else {
+			gwValid = make(map[string]bool, len(ms))
+			for _, m := range ms {
+				gwValid[m.Ref] = true
+			}
 		}
 	}
-	o.adoptScope(tab)
-	if ref != "" {
-		tab.Set("modelOverride", ref)
-	} else if source == "thirdParty" {
-		if mo := trimOrNil(tab.Get("modelOverride")); mo != nil && !o.gatewayHasModel(*mo) {
-			tab.Set("modelOverride", nil)
+
+	sbxStatus := o.SandboxStatus()
+	var td teardownActions
+	var eff changedEffect
+	var res *util.Obj
+	sameAfterLock := false
+
+	o.mu.Lock()
+	func() {
+		defer o.mu.Unlock()
+		tab := o.requireTabLocked(id)
+		if o.busyLocked(tab) {
+			throw(i18n.T("electron.common.switch-after-this-turn-finishes"))
 		}
+		if source == o.sourceOf(tab) {
+			sameAfterLock = true
+			res = tab.Clone()
+			return
+		}
+		prevSource := o.sourceOf(tab)
+		msgs := o.tabMessagesLocked(id)
+		hadSession := truthy(tab.Get("cliSessionId")) || len(msgs) > 0
+		o.collectTeardownClaudeLiveLocked(id, &td, sbxStatus)
+		o.collectTeardownCodexLiveLocked(id, &td)
+		o.collectTeardownAcpLiveLocked(id, &td)
+		tab.Set("source", source)
+		if source == "local" || source == "thirdParty" {
+			tab.Delete("accountId")
+		} else if source == "official" && !truthy(tab.Get("accountId")) && isAccountBackend(backend) && !cli.LauncherManagesLogin(backend) {
+			if defAcc != nil && *defAcc != "" {
+				tab.Set("accountId", *defAcc)
+			}
+		}
+		o.adoptScopeLocked(tab)
+		if ref != "" {
+			tab.Set("modelOverride", ref)
+		} else if source == "thirdParty" && !gwEmpty {
+			if mo := trimOrNil(tab.Get("modelOverride")); mo != nil && !gwValid[*mo] {
+				tab.Set("modelOverride", nil)
+			}
+		}
+		if hadSession && (source == "official" || source == "local" || prevSource == "local" || backend == "codex") {
+			tab.Set("cliSessionId", nil)
+			o.setCarriedLocked(tab, msgs, str(tab, "cwd"))
+		}
+		eff = o.prepareChangedLocked(sbxStatus)
+		res = tab.Clone()
+	}()
+
+	if sameAfterLock {
+		if ref != "" {
+			return o.SetTabModel(id, ref, "")
+		}
+		return res
 	}
-	if hadSession && (source == "official" || source == "local" || prevSource == "local" || backend == "codex") {
-		tab.Set("cliSessionId", nil)
-		o.setCarried(tab, o.TabMessages(id), str(tab, "cwd"))
-	}
-	o.changed()
-	return tab.Clone()
+	td.run(o)
+	o.flushChanged(eff)
+	return res
 }
 
 // SetTabCwd = setTabCwd。
 func (o *Orchestrator) SetTabCwd(id, cwd string, carry bool) *util.Obj {
-	tab := o.requireTab(id)
 	abs := validDir(cwd)
 	o.checkCwd(abs)
-	if abs != str(tab, "cwd") {
-		if tab.Get("status") != "running" {
-			o.teardownClaudeLive(id)
-			o.teardownCodexLive(id)
-			o.teardownAcpLive(id)
+	sbxStatus := o.SandboxStatus()
+	var td teardownActions
+	var eff changedEffect
+	var recentPayload string
+	var res *util.Obj
+
+	o.mu.Lock()
+	func() {
+		defer o.mu.Unlock()
+		tab := o.requireTabLocked(id)
+		if abs != str(tab, "cwd") {
+			if tab.Get("status") != "running" {
+				o.collectTeardownClaudeLiveLocked(id, &td, sbxStatus)
+				o.collectTeardownCodexLiveLocked(id, &td)
+				o.collectTeardownAcpLiveLocked(id, &td)
+			}
+			tab.Set("cliSessionId", nil)
+			if carry {
+				o.setCarriedLocked(tab, o.tabMessagesLocked(id), str(tab, "cwd"))
+			} else {
+				o.setCarriedLocked(tab, nil, str(tab, "cwd"))
+			}
+			o.clearTabMessagesLocked(id)
 		}
-		tab.Set("cliSessionId", nil)
-		if carry {
-			o.setCarried(tab, o.TabMessages(id), str(tab, "cwd"))
-		} else {
-			o.setCarried(tab, nil, str(tab, "cwd"))
-		}
-		o.clearTabMessages(id)
+		tab.Set("cwd", abs)
+		recentPayload = o.rememberCwdLocked(abs)
+		eff = o.prepareChangedLocked(sbxStatus)
+		res = tab.Clone()
+	}()
+
+	td.run(o)
+	if recentPayload != "" {
+		o.writeRecentFile(recentPayload)
 	}
-	tab.Set("cwd", abs)
-	o.rememberCwd(abs)
-	o.changed()
-	return tab.Clone()
+	o.flushChanged(eff)
+	return res
 }
 
 // PermOpts = setTabPermissionMode 的 opts（Expect nil = undefined；其字段 nil = undefined）。
@@ -1352,9 +1750,8 @@ type PermOpts struct {
 	Expect    *struct{ Backend, Cwd *string }
 }
 
-// SetTabPermissionMode = setTabPermissionMode → {...tab, degraded}。
-func (o *Orchestrator) SetTabPermissionMode(id string, mode any, opts PermOpts) *util.Obj {
-	tab := o.requireTab(id)
+func (o *Orchestrator) setTabPermissionModeFullLocked(id string, mode any, opts PermOpts, sbxStatus string) (changedEffect, *modeChangeActions, *util.Obj) {
+	tab := o.requireTabLocked(id)
 	if !cli.IsPermissionMode(mode) {
 		throw(i18n.T("electron.common.unknown-permission-mode"))
 	}
@@ -1367,198 +1764,292 @@ func (o *Orchestrator) SetTabPermissionMode(id string, mode any, opts PermOpts) 
 	}
 	next, degraded := cli.EffectiveMode(str(tab, "backend"), mode.(string))
 	tab.Delete("permissionModeSource")
+	var eff changedEffect
+	var pmEff *modeChangeActions
 	if next != str(tab, "permissionMode") {
 		tab.Set("permissionMode", next)
-		o.rememberSettings(tab)
+		o.rememberSettingsLocked(tab)
+		var reqs []modeChangeReq
 		if gl := o.live.acp[id]; gl != nil && gl.sessionID != nil && *gl.sessionID != "" && (gl.permissionMode != next || gl.modeChange != nil) {
-			o.switchAcpMode(id, gl, next)
+			if req := o.switchAcpModeLocked(id, gl, next); req != nil {
+				reqs = append(reqs, *req)
+			}
 		}
 		if live := o.live.claude[id]; live != nil && (live.permissionMode != next || live.modeChange != nil) {
-			o.switchClaudeMode(id, live, next)
+			if req := o.switchClaudeModeLocked(id, live, next); req != nil {
+				reqs = append(reqs, *req)
+			}
 		}
-		o.changed()
+		if len(reqs) > 0 {
+			pmEff = &modeChangeActions{reqs: reqs}
+		}
+		eff = o.prepareChangedLocked(sbxStatus)
 	}
-	return tab.Clone().Set("degraded", degraded)
+	return eff, pmEff, tab.Clone().Set("degraded", degraded)
+}
+
+func (o *Orchestrator) setTabPermissionModeWithStatusLocked(id string, mode any, opts PermOpts, sbxStatus string) (changedEffect, *modeChangeActions) {
+	eff, pmEff, _ := o.setTabPermissionModeFullLocked(id, mode, opts, sbxStatus)
+	return eff, pmEff
+}
+
+func (o *Orchestrator) setTabPermissionModeLocked(id string, mode any, opts PermOpts) (changedEffect, *modeChangeActions) {
+	return o.setTabPermissionModeWithStatusLocked(id, mode, opts, "")
+}
+
+// SetTabPermissionMode = setTabPermissionMode → {...tab, degraded}。
+func (o *Orchestrator) SetTabPermissionMode(id string, mode any, opts PermOpts) *util.Obj {
+	sbxStatus := o.SandboxStatus()
+	var eff changedEffect
+	var pmEff *modeChangeActions
+	var res *util.Obj
+	o.mu.Lock()
+	func() {
+		defer o.mu.Unlock()
+		eff, pmEff, res = o.setTabPermissionModeFullLocked(id, mode, opts, sbxStatus)
+	}()
+	pmEff.run(o)
+	o.flushChanged(eff)
+	return res
 }
 
 // ApplyTabPermissionMode = applyTabPermissionMode（async）。
-func (o *Orchestrator) ApplyTabPermissionMode(id string, mode any, opts PermOpts) *jsrt.Promise[*util.Obj] {
-	return jsrt.Async(func() (*util.Obj, error) {
+func (o *Orchestrator) ApplyTabPermissionMode(id string, mode any, opts PermOpts) *util.Future[*util.Obj] {
+	return util.AsyncFuture(func() (*util.Obj, error) {
 		r := o.SetTabPermissionMode(id, mode, opts)
-		// Promise.all([claude?.modeChange?.done, acp?.modeChange?.done])：先拒绝的先报
-		var ps []*jsrt.Promise[struct{}]
-		if l := o.live.claude[id]; l != nil && l.modeChange != nil {
-			ps = append(ps, l.modeChange.done)
+		var dones []*util.Future[struct{}]
+		o.mu.Lock()
+		if l := o.live.claude[id]; l != nil && l.modeChange != nil && l.modeChange.done != nil {
+			dones = append(dones, l.modeChange.done)
 		}
-		if l := o.live.acp[id]; l != nil && l.modeChange != nil {
-			ps = append(ps, l.modeChange.done)
+		if l := o.live.acp[id]; l != nil && l.modeChange != nil && l.modeChange.done != nil {
+			dones = append(dones, l.modeChange.done)
 		}
-		if _, err := jsrt.Await(promiseAll(ps)); err != nil {
+		o.mu.Unlock()
+		if err := waitAllFutures(dones); err != nil {
 			return nil, err
 		}
 		if o.bypassInEffect(id) {
-			for _, rid := range append([]string{}, o.pendingPermOrder[id]...) {
+			o.mu.Lock()
+			rids := append([]string{}, o.pendingPermOrder[id]...)
+			o.mu.Unlock()
+			for _, rid := range rids {
 				o.replyPermission(id, rid, true)
 			}
 		}
-		return o.requireTab(id).Clone().Set("degraded", r.Get("degraded")), nil
+		o.mu.Lock()
+		res := o.requireTabLocked(id).Clone().Set("degraded", r.Get("degraded"))
+		o.mu.Unlock()
+		return res, nil
 	})
 }
 
-// promiseAll = Promise.all（只关心结算与第一个拒绝）。
-func promiseAll(ps []*jsrt.Promise[struct{}]) *jsrt.Promise[struct{}] {
-	out := jsrt.NewPromise[struct{}]()
-	left := len(ps)
-	if left == 0 {
-		// Promise.all([undefined, undefined]) 仍是一个微任务后结算
-		out.Resolve(struct{}{})
-		return out
+func waitAllFutures(fs []*util.Future[struct{}]) error {
+	if len(fs) == 0 {
+		return nil
 	}
-	for _, p := range ps {
-		p := p
+	errCh := make(chan error, len(fs))
+	for _, f := range fs {
+		f := f
 		go func() {
-			<-p.Done()
-			jsrt.Dispatch(func() {
-				if _, err := p.Result(); err != nil {
-					out.Reject(err)
-					return
-				}
-				left--
-				if left == 0 {
-					out.Resolve(struct{}{})
-				}
-			})
+			_, err := f.Wait()
+			errCh <- err
 		}()
 	}
-	return out
+	for range fs {
+		if err := <-errCh; err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-// switchClaudeMode = switchClaudeMode。
-func (o *Orchestrator) switchClaudeMode(id string, live *claudeLiveSession, mode string) {
+// switchClaudeModeLocked = switchClaudeMode（须持 o.mu，返回锁外执行的 modeChangeReq）。
+func (o *Orchestrator) switchClaudeModeLocked(id string, live *claudeLiveSession, mode string) *modeChangeReq {
 	launchMode := mode
-	if tab := o.tab(id); tab != nil {
+	if tab := o.tabLocked(id); tab != nil {
 		launchMode = o.claudeLaunchMode(tab, live.capKey)
 	}
-	change := &modeChange{mode: mode}
-	req := o.requestClaudeControl(live, util.NewObj("subtype", "set_permission_mode", "mode", cli.ClaudeModeName(launchMode)))
-	change.done = jsrt.Async(func() (struct{}, error) {
-		_, err := jsrt.Await(req)
+	change := &modeChange{mode: mode, done: util.NewFuture[struct{}]()}
+	live.modeChange = change
+	return &modeChangeReq{
+		kind:       "claude",
+		tabID:      id,
+		mode:       mode,
+		launchMode: launchMode,
+		claudeLive: live,
+		change:     change,
+	}
+}
+
+func (o *Orchestrator) runClaudeModeChange(req modeChangeReq) {
+	live, change, id := req.claudeLive, req.change, req.tabID
+	ctrlReq := o.requestClaudeControl(live, util.NewObj("subtype", "set_permission_mode", "mode", cli.ClaudeModeName(req.launchMode)))
+	go func() {
+		_, err := ctrlReq.Wait()
 		if err == nil {
+			o.mu.Lock()
 			if o.live.claude[id] == live {
-				live.permissionMode = mode
-				live.launchMode = launchMode
+				live.permissionMode = req.mode
+				live.launchMode = req.launchMode
 			}
 			if live.modeChange == change {
 				live.modeChange = nil
 			}
-			return struct{}{}, nil
+			o.mu.Unlock()
+			change.done.Resolve(struct{}{})
+			return
 		}
+		sbxStatus := o.SandboxStatus()
+		var td teardownActions
+		stale := false
+		o.mu.Lock()
 		if live.modeChange != change {
-			return struct{}{}, nil
+			stale = true
+		} else {
+			live.modeChange = nil
+			if o.live.claude[id] == live {
+				o.collectTeardownClaudeLiveLocked(id, &td, sbxStatus)
+			}
 		}
-		live.modeChange = nil
-		if o.live.claude[id] == live {
-			o.teardownClaudeLive(id)
+		o.mu.Unlock()
+		if stale {
+			change.done.Resolve(struct{}{})
+			return
 		}
-		return struct{}{}, fmt.Errorf("%s", i18n.T("electron.common.claude-code-did-not-confirm-the-permission-mode", errMsg(err)))
-	})
-	live.modeChange = change
+		td.run(o)
+		change.done.Reject(fmt.Errorf("%s", i18n.T("electron.common.claude-code-did-not-confirm-the-permission-mode", errMsg(err))))
+	}()
 }
 
-// switchAcpMode = switchAcpMode。
-func (o *Orchestrator) switchAcpMode(id string, gl *acpLiveSession, mode string) {
+// switchAcpModeLocked = switchAcpMode（须持 o.mu，返回锁外执行的 modeChangeReq）。
+func (o *Orchestrator) switchAcpModeLocked(id string, gl *acpLiveSession, mode string) *modeChangeReq {
 	modeID := cli.AcpModeID(gl.backend, mode)
 	if modeID == "" {
 		gl.permissionMode = mode
-		if tab := o.tab(id); tab != nil {
+		if tab := o.tabLocked(id); tab != nil {
 			tab.Delete("permissionModeCli")
 		}
-		return
+		return nil
 	}
-	change := &modeChange{mode: mode}
+	change := &modeChange{mode: mode, done: util.NewFuture[struct{}]()}
 	var modeNow any
-	if gl.driver.ModeID != nil {
+	if gl.driver != nil && gl.driver.ModeID != nil {
 		modeNow = *gl.driver.ModeID
 	}
-	req := o.applyAcpSessionMode(gl, mode, modeNow, nil)
-	change.done = jsrt.Async(func() (struct{}, error) {
-		appliedModeID, err := jsrt.Await(req)
+	gl.modeChange = change
+	return &modeChangeReq{
+		kind:    "acp",
+		tabID:   id,
+		mode:    mode,
+		acpLive: gl,
+		change:  change,
+		modeNow: modeNow,
+	}
+}
+
+func (o *Orchestrator) runAcpModeChange(req modeChangeReq) {
+	gl, change, id := req.acpLive, req.change, req.tabID
+	appReq := o.applyAcpSessionMode(gl, req.mode, req.modeNow, nil)
+	go func() {
+		appliedModeID, err := appReq.Wait()
 		if err == nil {
+			o.mu.Lock()
 			if o.live.acp[id] == gl {
-				updateAcpPermissionModeCli(o.tab(id), gl.backend, mode, appliedModeID)
-				gl.permissionMode = mode
+				updateAcpPermissionModeCli(o.tabLocked(id), gl.backend, req.mode, appliedModeID)
+				gl.permissionMode = req.mode
 			}
 			if gl.modeChange == change {
 				gl.modeChange = nil
 			}
-			return struct{}{}, nil
+			o.mu.Unlock()
+			change.done.Resolve(struct{}{})
+			return
 		}
+		var td teardownActions
+		var cwd string
+		stale := false
+		o.mu.Lock()
 		if gl.modeChange != change {
-			return struct{}{}, nil
+			stale = true
+		} else {
+			gl.modeChange = nil
+			if o.live.acp[id] == gl {
+				o.collectTeardownAcpLiveLocked(id, &td)
+			}
+			cwd = str(o.tabLocked(id), "cwd")
 		}
-		gl.modeChange = nil
-		if o.live.acp[id] == gl {
-			o.teardownAcpLive(id)
+		o.mu.Unlock()
+		if stale {
+			change.done.Resolve(struct{}{})
+			return
 		}
+		td.run(o)
 		why := rpc.InnermostMessage(errMsg(err))
-		if ue := acpUntrustedModeErr(gl.backend, str(o.tab(id), "cwd"), err); ue != nil {
-			return struct{}{}, ue
+		if ue := acpUntrustedModeErr(gl.backend, cwd, err); ue != nil {
+			change.done.Reject(ue)
+			return
 		}
-		return struct{}{}, fmt.Errorf("%s", i18n.T("electron.common.cli-did-not-confirm-the-permission-mode-change",
-			acpDisplayName(gl.backend), why))
-	})
-	gl.modeChange = change
+		change.done.Reject(fmt.Errorf("%s", i18n.T("electron.common.cli-did-not-confirm-the-permission-mode-change",
+			acpDisplayName(gl.backend), why)))
+	}()
 }
 
 // ModelCatalogFor = modelCatalogFor(backend, {refresh, source})；结果 nil = null。
-func (o *Orchestrator) ModelCatalogFor(backend string, refresh bool, source string) *jsrt.Promise[*util.Obj] {
-	return jsrt.Async(func() (*util.Obj, error) {
-		o.adoptScopes(backend)
-		if !isBuiltin(backend) {
-			return nil, nil
+func (o *Orchestrator) ModelCatalogFor(backend string, refresh bool, source string) *util.Future[*util.Obj] {
+	o.adoptScopes(backend)
+	if !isBuiltin(backend) {
+		return util.ResolvedFuture[*util.Obj](nil)
+	}
+	if source == "thirdParty" {
+		return util.ResolvedFuture(o.gatewayCatalog(backend))
+	}
+	if !cli.SupportsModelOverride(backend) {
+		// 官方来源列不出模型（CLI 没有选模型的参数）：能接第三方的仍给一个空目录，
+		// 输入栏照样显示模型按钮，可以在里面换到第三方供应商
+		if builtin.WithThirdParty(backend) {
+			return util.ResolvedFuture(util.NewObj("backend", backend, "models", []any{}, "defaultModel", nil))
 		}
-		if source == "thirdParty" {
-			return o.gatewayCatalog(backend), nil
+		return util.ResolvedFuture[*util.Obj](nil)
+	}
+	cacheKey := backend
+	useLocal := source == "local" && isAccountBackend(backend)
+	if useLocal {
+		cacheKey = backend + ":local"
+	}
+	if isAccountBackend(backend) {
+		if useLocal && !o.hasLocalLogin(backend) {
+			o.mu.Lock()
+			delete(o.modelCatalogs, cacheKey)
+			o.mu.Unlock()
+			return util.ResolvedFuture(util.NewObj(
+				"backend", backend,
+				"models", []any{},
+				"defaultModel", nil,
+				"error", i18n.T("electron.common.no-local-login-detected-for", builtin.DisplayName(backend)),
+			))
 		}
-		if !cli.SupportsModelOverride(backend) {
-			// 官方来源列不出模型（CLI 没有选模型的参数）：能接第三方的仍给一个空目录，
-			// 输入栏照样显示模型按钮，可以在里面换到第三方供应商
-			if builtin.WithThirdParty(backend) {
-				return util.NewObj("backend", backend, "models", []any{}, "defaultModel", nil), nil
-			}
-			return nil, nil
+		if !useLocal && !cli.LauncherManagesLogin(backend) && o.d.Accounts != nil && !o.hasSignedInOfficialAccount(backend) {
+			o.mu.Lock()
+			delete(o.modelCatalogs, cacheKey)
+			o.mu.Unlock()
+			return util.ResolvedFuture(util.NewObj(
+				"backend", backend,
+				"models", []any{},
+				"defaultModel", nil,
+				"error", i18n.T("electron.common.no-official-account-signed-in-for", builtin.DisplayName(backend)),
+			))
 		}
-		cacheKey := backend
-		useLocal := source == "local" && isAccountBackend(backend)
-		if useLocal {
-			cacheKey = backend + ":local"
+	}
+
+	startDiscoverLocked := func() (*util.Future[*util.Obj], func()) {
+		if existing := o.modelCatalogInflight[cacheKey]; existing != nil {
+			return existing, nil
 		}
-		if isAccountBackend(backend) {
-			if useLocal && !o.hasLocalLogin(backend) {
-				delete(o.modelCatalogs, cacheKey)
-				return util.NewObj(
-					"backend", backend,
-					"models", []any{},
-					"defaultModel", nil,
-					"error", i18n.T("electron.common.no-local-login-detected-for", builtin.DisplayName(backend)),
-				), nil
-			}
-			if !useLocal && !cli.LauncherManagesLogin(backend) && o.d.Accounts != nil && !o.hasSignedInOfficialAccount(backend) {
-				delete(o.modelCatalogs, cacheKey)
-				return util.NewObj(
-					"backend", backend,
-					"models", []any{},
-					"defaultModel", nil,
-					"error", i18n.T("electron.common.no-official-account-signed-in-for", builtin.DisplayName(backend)),
-				), nil
-			}
-		}
-		startDiscover := func() *jsrt.Promise[*util.Obj] {
-			if existing := o.modelCatalogInflight[cacheKey]; existing != nil {
-				return existing
-			}
-			gen := o.modelCatalogGen[cacheKey]
-			current := func() bool { return o.modelCatalogGen[cacheKey] == gen }
+		gen := o.modelCatalogGen[cacheKey]
+		run := util.NewFuture[*util.Obj]()
+		o.modelCatalogInflight[cacheKey] = run
+		startBg := func() {
 			launchFn := func(b string) *tabLaunch {
 				if builtin.LocalOnly(b) || (useLocal && isAccountBackend(b)) {
 					return o.localLaunchFor(b)
@@ -1604,45 +2095,54 @@ func (o *Orchestrator) ModelCatalogFor(backend string, refresh bool, source stri
 			} else {
 				deps.AntigravitySettingsPath = filepath.Join(o.home, ".gemini", "antigravity-cli", "settings.json")
 			}
-			disc := cli.DiscoverModels(backend, deps)
-			var run *jsrt.Promise[*util.Obj]
-			run = jsrt.Async(func() (*util.Obj, error) {
-				catalog, err := jsrt.Await(disc)
-				if err != nil {
-					e := errMsg(err)
-					o.d.Logger.Warn("harness model discovery failed", util.NewObj("backend", backend, "error", e))
-					catalog = util.NewObj("backend", backend, "models", []any{}, "defaultModel", nil, "error", e)
-				}
-				if current() {
-					if truthy(catalog.Get("error")) {
-						delete(o.modelCatalogs, cacheKey)
-					} else {
-						o.modelCatalogs[cacheKey] = catalogEntry{at: nowMs(), catalog: catalog}
-					}
-					o.saveModelCatalogs()
-				}
-				jsrt.QueueMicrotask(func() {
-					if o.modelCatalogInflight[cacheKey] == run {
-						delete(o.modelCatalogInflight, cacheKey)
-					}
-				})
-				return catalog, nil
-			})
-			o.modelCatalogInflight[cacheKey] = run
-			return run
-		}
-		if c, ok := o.modelCatalogs[cacheKey]; ok && !refresh {
-			age := nowMs() - c.at
-			if age < modelCatalogTTLMs {
-				return c.catalog, nil
+			catalog, err := cli.DiscoverModels(backend, deps)
+			if err != nil {
+				e := errMsg(err)
+				o.d.Logger.Warn("harness model discovery failed", util.NewObj("backend", backend, "error", e))
+				catalog = util.NewObj("backend", backend, "models", []any{}, "defaultModel", nil, "error", e)
 			}
-			if age < modelCatalogHardTTLMs {
-				_ = startDiscover()
-				return c.catalog, nil
+			o.mu.Lock()
+			if o.modelCatalogGen[cacheKey] == gen {
+				if truthy(catalog.Get("error")) {
+					delete(o.modelCatalogs, cacheKey)
+				} else {
+					o.modelCatalogs[cacheKey] = catalogEntry{at: nowMs(), catalog: catalog}
+				}
+				o.saveModelCatalogsLocked()
 			}
+			if o.modelCatalogInflight[cacheKey] == run {
+				delete(o.modelCatalogInflight, cacheKey)
+			}
+			o.mu.Unlock()
+			run.Resolve(catalog)
 		}
-		return jsrt.Await(startDiscover())
-	})
+		return run, startBg
+	}
+
+	o.mu.Lock()
+	if c, ok := o.modelCatalogs[cacheKey]; ok && !refresh {
+		age := nowMs() - c.at
+		if age < modelCatalogTTLMs {
+			cat := c.catalog
+			o.mu.Unlock()
+			return util.ResolvedFuture(cat)
+		}
+		if age < modelCatalogHardTTLMs {
+			cat := c.catalog
+			_, startBg := startDiscoverLocked()
+			o.mu.Unlock()
+			if startBg != nil {
+				go startBg()
+			}
+			return util.ResolvedFuture(cat)
+		}
+	}
+	run, startBg := startDiscoverLocked()
+	o.mu.Unlock()
+	if startBg != nil {
+		go startBg()
+	}
+	return run
 }
 
 // gatewayCatalog = gatewayCatalog。
@@ -1729,18 +2229,17 @@ func (o *Orchestrator) visionOf(tab *util.Obj) *util.Obj {
 	return util.NewObj("model", label, "vision", m.Get("vision"))
 }
 
-// turnModelResolver = turnModelResolver。
-func (o *Orchestrator) turnModelResolver(tab *util.Obj) func(events []*util.Obj, usage *util.Obj) any {
+func (o *Orchestrator) buildTurnModelResolver(tab *util.Obj, cat *util.Obj) func(events []*util.Obj, usage *util.Obj) any {
 	if str(tab, "backend") == "nomi" {
 		return func([]*util.Obj, *util.Obj) any { return nil }
 	}
-	picked := o.effectiveOverrides(tab).model
+	picked := o.effectiveOverridesLocked(tab).model
 	if o.sourceOf(tab) == "thirdParty" {
 		return func([]*util.Obj, *util.Obj) any { return anyOf(picked) }
 	}
 	fallback := anyOf(picked)
 	if fallback == nil {
-		if dm, _ := o.cachedCatalog(str(tab, "backend")).Get("defaultModel").(*util.Obj); dm != nil {
+		if dm, _ := cat.Get("defaultModel").(*util.Obj); dm != nil {
 			fallback = dm.Get("id")
 		}
 	}
@@ -1755,30 +2254,59 @@ func (o *Orchestrator) turnModelResolver(tab *util.Obj) func(events []*util.Obj,
 	}
 }
 
+func (o *Orchestrator) turnModelResolverLocked(tab *util.Obj) func(events []*util.Obj, usage *util.Obj) any {
+	return o.buildTurnModelResolver(tab, o.cachedCatalogLocked(str(tab, "backend")))
+}
+
+// turnModelResolver = turnModelResolver。
+func (o *Orchestrator) turnModelResolver(tab *util.Obj) func(events []*util.Obj, usage *util.Obj) any {
+	var cat *util.Obj
+	if tab != nil && str(tab, "backend") != "nomi" && o.sourceOf(tab) != "thirdParty" {
+		cat = o.cachedCatalog(str(tab, "backend"))
+	}
+	return o.buildTurnModelResolver(tab, cat)
+}
+
 // InvalidateModelCatalog 清空指定底座的模型目录缓存并推进世代号。
 func (o *Orchestrator) InvalidateModelCatalog(backend string) {
+	o.mu.Lock()
 	delete(o.modelCatalogs, backend)
 	delete(o.modelCatalogs, backend+":local")
 	o.modelCatalogGen[backend] = o.modelCatalogGen[backend] + 1
 	o.modelCatalogGen[backend+":local"] = o.modelCatalogGen[backend+":local"] + 1
-	o.saveModelCatalogs()
+	o.saveModelCatalogsLocked()
+	o.mu.Unlock()
 }
 
-// cachedCatalog：nil = null。
-func (o *Orchestrator) cachedCatalog(backend string) *util.Obj {
+func (o *Orchestrator) cachedCatalogLocked(backend string) *util.Obj {
 	if c, ok := o.modelCatalogs[backend]; ok {
 		return c.catalog
 	}
 	return nil
 }
 
-func (o *Orchestrator) cachedCatalogFor(backend string, scope *string) *util.Obj {
+// cachedCatalog：nil = null。
+func (o *Orchestrator) cachedCatalog(backend string) *util.Obj {
+	o.mu.Lock()
+	cat := o.cachedCatalogLocked(backend)
+	o.mu.Unlock()
+	return cat
+}
+
+func (o *Orchestrator) cachedCatalogForLocked(backend string, scope *string) *util.Obj {
 	if scope != nil && *scope == "local" {
 		if c, ok := o.modelCatalogs[backend+":local"]; ok {
 			return c.catalog
 		}
 	}
-	return o.cachedCatalog(backend)
+	return o.cachedCatalogLocked(backend)
+}
+
+func (o *Orchestrator) cachedCatalogFor(backend string, scope *string) *util.Obj {
+	o.mu.Lock()
+	cat := o.cachedCatalogForLocked(backend, scope)
+	o.mu.Unlock()
+	return cat
 }
 
 // CachedModelIDs 返回已缓存的官方/本机模型 ID 列表；缓存尚未预热且 CLI 已安装时触发一次异步后台拉取。
@@ -1814,32 +2342,33 @@ func (o *Orchestrator) CachedModelIDs(backend, source string) []string {
 
 // SetTabModel = setTabModel(id, model, {expectSource})；expectSource "" = undefined。
 func (o *Orchestrator) SetTabModel(id, model, expectSource string) *util.Obj {
-	tab := o.requireTab(id)
-	backend := str(tab, "backend")
-	if !o.canOverride(tab) {
-		throw(i18n.T("electron.common.this-coding-assistant-doesn-t-support-switching-models"))
-	}
-	if expectSource != "" && expectSource != o.sourceOf(tab) {
-		throw(i18n.T("electron.common.this-tab-s-model-source-has-changed-pick"))
-	}
 	name := util.JSTrim(model)
-	scope := o.adoptScope(tab)
-	if name == "" {
-		if truthy(tab.Get("modelOverride")) || truthy(tab.Get("reasoningEffort")) {
-			tab.Set("modelOverride", nil)
-			tab.Set("reasoningEffort", nil)
-			o.rememberSettings(tab)
-			o.changed()
-			o.recycleLiveForOverride(tab)
-		}
-		return tab.Clone()
-	}
-	if !clisdk.IsValidModelID(name) {
+	if name != "" && !clisdk.IsValidModelID(name) {
 		throw(i18n.T("electron.common.invalid-model-name"))
 	}
-	if isGatewayScope(scope) && o.d.Gateway != nil {
+
+	var backend string
+	var isGW bool
+	o.mu.Lock()
+	func() {
+		defer o.mu.Unlock()
+		tab := o.requireTabLocked(id)
+		backend = str(tab, "backend")
+		if !o.canOverride(tab) {
+			throw(i18n.T("electron.common.this-coding-assistant-doesn-t-support-switching-models"))
+		}
+		if expectSource != "" && expectSource != o.sourceOf(tab) {
+			throw(i18n.T("electron.common.this-tab-s-model-source-has-changed-pick"))
+		}
+		isGW = isGatewayScope(o.scopeOf(tab))
+	}()
+
+	var gwModels []ports.GatewayModel
+	gwAllows := false
+	if name != "" && isGW && o.d.Gateway != nil {
+		gwModels = o.d.Gateway.Models()
 		found := false
-		for _, m := range o.d.Gateway.Models() {
+		for _, m := range gwModels {
 			if m.Ref == name {
 				found = true
 				break
@@ -1849,50 +2378,134 @@ func (o *Orchestrator) SetTabModel(id, model, expectSource string) *util.Obj {
 			throw(i18n.T("electron.common.isn-t-among-the-third-party-models-enable", name))
 		}
 	}
-	if tab.Get("modelOverride") != name {
-		tab.Set("modelOverride", name)
-		tab.Set("modelScope", anyOf(scope))
-		if isGatewayScope(scope) {
-			// 第三方：选过的档位换了模型还在新模型的档位里就留着（与 Nomi 对话一致），否则回到新模型的默认档
-			if e, _ := tab.Get("reasoningEffort").(string); e != "" && o.thirdPartyAllows(name, e) {
-				tab.Set("reasoningEffort", e)
-			} else {
-				tab.Set("reasoningEffort", nil)
-			}
-		} else if e := clisdk.SanitizeEffort(o.cachedCatalogFor(backend, scope), &name, tab.Get("reasoningEffort")); e != "" {
-			tab.Set("reasoningEffort", e)
-		} else {
-			tab.Set("reasoningEffort", nil)
+
+	sbxStatus := o.SandboxStatus()
+	var td teardownActions
+	var eff changedEffect
+	var res *util.Obj
+	changed := false
+
+	o.mu.Lock()
+	var needThirdPartyEffortCheck bool
+	var checkEffort string
+	func() {
+		defer o.mu.Unlock()
+		tab := o.requireTabLocked(id)
+		if expectSource != "" && expectSource != o.sourceOf(tab) {
+			throw(i18n.T("electron.common.this-tab-s-model-source-has-changed-pick"))
 		}
-		o.rememberSettings(tab)
-		o.changed()
-		o.recycleLiveForOverride(tab)
+		scope := o.adoptScopeLocked(tab)
+		if name == "" {
+			if truthy(tab.Get("modelOverride")) || truthy(tab.Get("reasoningEffort")) {
+				tab.Set("modelOverride", nil)
+				tab.Set("reasoningEffort", nil)
+				o.rememberSettingsLocked(tab)
+				eff = o.prepareChangedLocked(sbxStatus)
+				o.collectRecycleLiveForOverrideLocked(tab, &td, sbxStatus)
+				changed = true
+			}
+			res = tab.Clone()
+			return
+		}
+		if isGatewayScope(scope) {
+			if e, _ := tab.Get("reasoningEffort").(string); e != "" {
+				needThirdPartyEffortCheck = true
+				checkEffort = e
+			}
+		}
+	}()
+	if needThirdPartyEffortCheck {
+		gwAllows = o.thirdPartyAllows(name, checkEffort)
 	}
-	return tab.Clone()
+	if name != "" {
+		o.mu.Lock()
+		func() {
+			defer o.mu.Unlock()
+			tab := o.requireTabLocked(id)
+			scope := o.adoptScopeLocked(tab)
+			if tab.Get("modelOverride") != name {
+				tab.Set("modelOverride", name)
+				tab.Set("modelScope", anyOf(scope))
+				if isGatewayScope(scope) {
+					// 第三方：选过的档位换了模型还在新模型的档位里就留着（与 Nomi 对话一致），否则回到新模型的默认档
+					if gwAllows {
+						tab.Set("reasoningEffort", checkEffort)
+					} else {
+						tab.Set("reasoningEffort", nil)
+					}
+				} else if e := clisdk.SanitizeEffort(o.cachedCatalogForLocked(backend, scope), &name, tab.Get("reasoningEffort")); e != "" {
+					tab.Set("reasoningEffort", e)
+				} else {
+					tab.Set("reasoningEffort", nil)
+				}
+				o.rememberSettingsLocked(tab)
+				eff = o.prepareChangedLocked(sbxStatus)
+				o.collectRecycleLiveForOverrideLocked(tab, &td, sbxStatus)
+				changed = true
+			}
+			res = tab.Clone()
+		}()
+	}
+
+	td.run(o)
+	if changed {
+		o.flushChanged(eff)
+	}
+	return res
 }
 
 // SetTabReasoningEffort = setTabReasoningEffort（effort nil = null）。
 func (o *Orchestrator) SetTabReasoningEffort(id string, effort any) *util.Obj {
-	tab := o.requireTab(id)
-	backend := str(tab, "backend")
+	sbxStatus := o.SandboxStatus()
+	var td teardownActions
+	var eff changedEffect
+	var res *util.Obj
+	var pushSnap *util.Obj
+	changed := false
+
 	if effort == nil {
-		if truthy(tab.Get("reasoningEffort")) {
-			tab.Set("reasoningEffort", nil)
-			o.rememberSettings(tab)
-			o.changed()
-			o.recycleLiveForOverride(tab)
-			o.pushTabEffort(tab)
+		o.mu.Lock()
+		func() {
+			defer o.mu.Unlock()
+			tab := o.requireTabLocked(id)
+			if truthy(tab.Get("reasoningEffort")) {
+				tab.Set("reasoningEffort", nil)
+				o.rememberSettingsLocked(tab)
+				eff = o.prepareChangedLocked(sbxStatus)
+				o.collectRecycleLiveForOverrideLocked(tab, &td, sbxStatus)
+				pushSnap = tab.Clone()
+				changed = true
+			}
+			res = tab.Clone()
+		}()
+		td.run(o)
+		if changed {
+			o.flushChanged(eff)
+			o.pushTabEffort(pushSnap)
 		}
-		return tab.Clone()
+		return res
 	}
-	if !o.canOverride(tab) {
-		throw(i18n.T("electron.common.this-coding-assistant-doesn-t-support-switching-models"))
-	}
-	scope := o.adoptScope(tab)
-	if isGatewayScope(scope) {
+
+	var backend string
+	var tabSnap *util.Obj
+	var isGW bool
+	o.mu.Lock()
+	func() {
+		defer o.mu.Unlock()
+		tab := o.requireTabLocked(id)
+		backend = str(tab, "backend")
+		if !o.canOverride(tab) {
+			throw(i18n.T("electron.common.this-coding-assistant-doesn-t-support-switching-models"))
+		}
+		scope := o.adoptScopeLocked(tab)
+		isGW = isGatewayScope(scope)
+		tabSnap = tab.Clone()
+	}()
+
+	if isGW {
 		// 第三方模型：档位按网关的模型能力（与 Nomi 对话同一份），登记在标签绑定上，由网关写进请求
 		e, _ := effort.(string)
-		model := o.effectiveOverrides(tab).model
+		model := o.effectiveOverrides(tabSnap).model
 		if model == nil || *model == "" {
 			throw(i18n.T("electron.common.this-tab-has-no-third-party-model-yet"))
 		}
@@ -1903,72 +2516,118 @@ func (o *Orchestrator) SetTabReasoningEffort(id string, effort any) *util.Obj {
 		if !o.thirdPartyAllows(*model, e) {
 			throw(i18n.T("electron.common.this-model-doesn-t-support-that-reasoning-effort"))
 		}
-		if tab.Get("reasoningEffort") != e {
-			tab.Set("reasoningEffort", e)
-			o.rememberSettings(tab)
-			o.changed()
-			o.pushTabEffort(tab)
+		o.mu.Lock()
+		func() {
+			defer o.mu.Unlock()
+			tab := o.requireTabLocked(id)
+			if tab.Get("reasoningEffort") != e {
+				tab.Set("reasoningEffort", e)
+				o.rememberSettingsLocked(tab)
+				eff = o.prepareChangedLocked(sbxStatus)
+				pushSnap = tab.Clone()
+				changed = true
+			}
+			res = tab.Clone()
+		}()
+		if changed {
+			o.flushChanged(eff)
+			o.pushTabEffort(pushSnap)
 		}
-		return tab.Clone()
+		return res
 	}
+
 	if !clisdk.IsReasoningEffort(effort) {
 		throw(i18n.T("electron.common.unknown-reasoning-effort"))
 	}
-	levels, st := clisdk.EffortsForModel(o.cachedCatalogFor(backend, scope), strP(tab, "modelOverride"))
-	if st == 1 {
-		throw(i18n.T("electron.common.this-model-doesn-t-support-reasoning-effort"))
-	}
-	if st == 2 {
-		ok := false
-		for _, l := range levels {
-			if l == effort {
-				ok = true
+	o.mu.Lock()
+	func() {
+		defer o.mu.Unlock()
+		tab := o.requireTabLocked(id)
+		scope := o.adoptScopeLocked(tab)
+		levels, st := clisdk.EffortsForModel(o.cachedCatalogForLocked(backend, scope), strP(tab, "modelOverride"))
+		if st == 1 {
+			throw(i18n.T("electron.common.this-model-doesn-t-support-reasoning-effort"))
+		}
+		if st == 2 {
+			ok := false
+			for _, l := range levels {
+				if l == effort {
+					ok = true
+				}
+			}
+			if !ok {
+				throw(i18n.T("electron.common.this-model-doesn-t-support-that-reasoning-effort"))
 			}
 		}
-		if !ok {
-			throw(i18n.T("electron.common.this-model-doesn-t-support-that-reasoning-effort"))
+		if tab.Get("reasoningEffort") != effort {
+			tab.Set("reasoningEffort", effort)
+			o.rememberSettingsLocked(tab)
+			eff = o.prepareChangedLocked(sbxStatus)
+			o.collectRecycleLiveForOverrideLocked(tab, &td, sbxStatus)
+			changed = true
 		}
+		res = tab.Clone()
+	}()
+	td.run(o)
+	if changed {
+		o.flushChanged(eff)
 	}
-	if tab.Get("reasoningEffort") != effort {
-		tab.Set("reasoningEffort", effort)
-		o.rememberSettings(tab)
-		o.changed()
-		o.recycleLiveForOverride(tab)
-	}
-	return tab.Clone()
+	return res
 }
 
 // SetTabLongContext = setTabLongContext（on nil = null）。
 func (o *Orchestrator) SetTabLongContext(id string, on *bool) *util.Obj {
-	tab := o.requireTab(id)
+	o.mu.Lock()
+	tab := o.requireTabLocked(id)
 	if o.sourceOf(tab) != "thirdParty" {
+		o.mu.Unlock()
 		throw(i18n.T("electron.common.long-context-is-only-for-third-party-models"))
 	}
-	model := o.effectiveOverrides(tab).model
+	tabSnap := tab.Clone()
+	o.mu.Unlock()
+
+	model := o.effectiveOverrides(tabSnap).model
 	if model == nil || *model == "" {
 		throw(i18n.T("electron.common.this-tab-has-no-third-party-model-yet"))
 	}
-	var next any
-	if on != nil {
-		next = util.NewObj("model", *model, "on", *on)
+
+	sbxStatus := o.SandboxStatus()
+	var eff changedEffect
+	var res *util.Obj
+	changed := false
+
+	o.mu.Lock()
+	func() {
+		defer o.mu.Unlock()
+		tab := o.requireTabLocked(id)
+		var next any
+		if on != nil {
+			next = util.NewObj("model", *model, "on", *on)
+		}
+		var curOn any
+		if lc, _ := tab.Get("longContext").(*util.Obj); lc != nil && lc.Get("model") == *model {
+			curOn = lc.Get("on")
+		}
+		var nextOn any
+		if on != nil {
+			nextOn = *on
+		}
+		if curOn == nextOn {
+			res = tab.Clone()
+			return
+		}
+		if jsToNumber(tab.Get("background")) > 0 {
+			throw(i18n.T("electron.common.background-tasks-are-still-running-switch-long"))
+		}
+		tab.Set("longContext", next)
+		eff = o.prepareChangedLocked(sbxStatus)
+		changed = true
+		res = tab.Clone()
+	}()
+	if changed {
+		o.flushChanged(eff)
 	}
-	var curOn any
-	if lc, _ := tab.Get("longContext").(*util.Obj); lc != nil && lc.Get("model") == *model {
-		curOn = lc.Get("on")
-	}
-	var nextOn any
-	if on != nil {
-		nextOn = *on
-	}
-	if curOn == nextOn {
-		return tab.Clone()
-	}
-	if jsToNumber(tab.Get("background")) > 0 {
-		throw(i18n.T("electron.common.background-tasks-are-still-running-switch-long"))
-	}
-	tab.Set("longContext", next)
-	o.changed()
-	return tab.Clone()
+	return res
 }
 
 // longContextOf：nil = undefined。
@@ -1981,18 +2640,18 @@ func (o *Orchestrator) longContextOf(tab *util.Obj, model string) *bool {
 	return nil
 }
 
-// recycleLiveForOverride = recycleLiveForOverride。
-func (o *Orchestrator) recycleLiveForOverride(tab *util.Obj) {
+// collectRecycleLiveForOverrideLocked：须持 o.mu。
+func (o *Orchestrator) collectRecycleLiveForOverrideLocked(tab *util.Obj, td *teardownActions, sbxStatus string) {
 	if str(tab, "backend") != "claude" {
 		return
 	}
 	id := str(tab, "id")
 	live := o.live.claude[id]
-	if live != nil && eqStrP(live.reasoningEffort, o.effectiveOverrides(tab).effort) {
+	if live != nil && eqStrP(live.reasoningEffort, o.effectiveOverridesLocked(tab).effort) {
 		return
 	}
 	if live != nil && live.turn == nil && !claudeBackgroundActive(live) {
-		o.teardownClaudeLive(id)
+		o.collectTeardownClaudeLiveLocked(id, td, sbxStatus)
 	}
 }
 
@@ -2031,8 +2690,8 @@ func (o *Orchestrator) canOverride(tab *util.Obj) bool {
 	return o.sourceOf(tab) == "thirdParty" || cli.SupportsModelOverride(b)
 }
 
-// adoptScope = adoptScope（nil = null）。
-func (o *Orchestrator) adoptScope(tab *util.Obj) *string {
+// adoptScopeLocked = adoptScope（须持 o.mu；nil = null）。
+func (o *Orchestrator) adoptScopeLocked(tab *util.Obj) *string {
 	scope := o.scopeOf(tab)
 	had := strP(tab, "modelScope")
 	if eqStrP(had, scope) {
@@ -2067,19 +2726,31 @@ func (o *Orchestrator) adoptScope(tab *util.Obj) *string {
 	return scope
 }
 
-// adoptScopes = adoptScopes。
-func (o *Orchestrator) adoptScopes(backend string) {
+func (o *Orchestrator) adoptScopesLocked(backend string) bool {
 	moved := false
 	for _, k := range o.tabs.Keys() {
-		tab := o.tab(k)
+		tab := o.tabLocked(k)
 		if str(tab, "backend") != backend || eqStrP(strP(tab, "modelScope"), o.scopeOf(tab)) {
 			continue
 		}
-		o.adoptScope(tab)
+		o.adoptScopeLocked(tab)
 		moved = true
 	}
+	return moved
+}
+
+// adoptScopes = adoptScopes。
+func (o *Orchestrator) adoptScopes(backend string) {
+	sbxStatus := o.SandboxStatus()
+	o.mu.Lock()
+	moved := o.adoptScopesLocked(backend)
+	var eff changedEffect
 	if moved {
-		o.changed()
+		eff = o.prepareChangedLocked(sbxStatus)
+	}
+	o.mu.Unlock()
+	if moved {
+		o.flushChanged(eff)
 	}
 }
 
@@ -2095,6 +2766,10 @@ func (o *Orchestrator) sessionRef(tab *util.Obj) *string {
 		}
 	}
 	return nil
+}
+
+func (o *Orchestrator) effectiveOverridesLocked(tab *util.Obj) overrides {
+	return o.effectiveOverrides(tab)
 }
 
 // effectiveOverrides = effectiveOverrides。
@@ -2197,16 +2872,22 @@ func (o *Orchestrator) thirdPartyLevel(backend string, model, stored *string) *s
 
 // pushTabEffort：第三方标签改了档位，立刻更新网关里的标签绑定（下一个请求就生效，不重启 CLI）
 func (o *Orchestrator) pushTabEffort(tab *util.Obj) {
-	if !o.needsTabBinding(tab) || o.tabBindings[str(tab, "id")] == nil {
+	if !o.needsTabBinding(tab) {
 		return
 	}
-	p := o.syncTabBinding(tab)
-	jsrt.Async(func() (struct{}, error) {
-		if _, err := jsrt.Await(p); err != nil {
+	id := str(tab, "id")
+	o.mu.Lock()
+	has := o.tabBindings[id] != nil
+	o.mu.Unlock()
+	if !has {
+		return
+	}
+	f := o.syncTabBinding(tab)
+	go func() {
+		if _, err := f.Wait(); err != nil {
 			o.d.Logger.Warn("harness tab effort sync failed", err)
 		}
-		return struct{}{}, nil
-	})
+	}()
 }
 
 func containsString(xs []string, s string) bool {

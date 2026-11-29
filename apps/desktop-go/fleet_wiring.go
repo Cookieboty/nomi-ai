@@ -18,11 +18,10 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/tasks"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/usage"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/nodeproc"
 )
 
-// wireFleet：Agent 看板。标签从编排器取（进 GIL），任务从持续任务服务取（GIL 外），
+// wireFleet：Agent 看板。标签从编排器取，任务从持续任务服务取，
 // 标签 / 任务变化时推 fleet.changed。
 // fleetSvc：看板服务（委派的同步路径问「内存是不是正紧张」，coding_wiring.go）
 var fleetSvc atomic.Pointer[fleet.Service]
@@ -72,28 +71,26 @@ func wireFleet(router *contract.Router, userData string, ts *tasks.Service, chat
 			if o == nil {
 				return nil
 			}
-			return jsrt.Call(func() []fleet.Tab {
-				out := []fleet.Tab{}
-				frozen := o.FrozenTabs()
-				arr, _ := o.ListTabs().Get("tabs").([]any)
-				for _, x := range arr {
-					if t, ok := x.(*util.Obj); ok {
-						ft := fleetTab(t, o.TabPids, o.PendingPermissions)
-						if askBroker != nil && askBroker.WaitingTabs()[ft.ID] {
-							ft.PendingQuestions = 1
-						}
-						if f, ok := frozen[ft.ID]; ok {
-							ft.Paused = &fleet.Paused{By: f.By, At: f.At.UnixMilli()}
-						}
-						// 已完成卡片上的总结：没在跑的才取（第一次会读一次消息文件，之后在内存里）
-						if ft.HasSession && ft.Status != "running" && ft.Status != "queued" {
-							ft.Summary = o.LastReply(ft.ID)
-						}
-						out = append(out, ft)
+			out := []fleet.Tab{}
+			frozen := o.FrozenTabs()
+			arr, _ := o.ListTabs().Get("tabs").([]any)
+			for _, x := range arr {
+				if t, ok := x.(*util.Obj); ok {
+					ft := fleetTab(t, o.TabPids, o.PendingPermissions)
+					if askBroker != nil && askBroker.WaitingTabs()[ft.ID] {
+						ft.PendingQuestions = 1
 					}
+					if f, ok := frozen[ft.ID]; ok {
+						ft.Paused = &fleet.Paused{By: f.By, At: f.At.UnixMilli()}
+					}
+					// 已完成卡片上的总结：没在跑的才取（第一次会读一次消息文件，之后在内存里）
+					if ft.HasSession && ft.Status != "running" && ft.Status != "queued" {
+						ft.Summary = o.LastReply(ft.ID)
+					}
+					out = append(out, ft)
 				}
-				return out
-			})
+			}
+			return out
 		},
 		Tasks: func() []tasks.Task {
 			if ts == nil {
@@ -160,25 +157,25 @@ func wireFleet(router *contract.Router, userData string, ts *tasks.Service, chat
 			if o == nil {
 				return false
 			}
-			return jsrt.Call(func() bool { return o.FreezeTab(id, pids, by) })
+			return o.FreezeTab(id, pids, by)
 		},
 		Thaw: func(id string) bool {
 			if o == nil {
 				return false
 			}
-			return jsrt.Call(func() bool { return o.ThawTab(id) })
+			return o.ThawTab(id)
 		},
 		Foreground: func() string {
 			if o == nil {
 				return ""
 			}
-			return jsrt.Call(func() string { return o.ForegroundTab() })
+			return o.ForegroundTab()
 		},
 		ReclaimIdle: func() []string {
 			if o == nil {
 				return nil
 			}
-			return jsrt.Call(func() []string { return o.ReclaimIdleNow() })
+			return o.ReclaimIdleNow()
 		},
 	})
 	var offTasks func()
@@ -188,11 +185,9 @@ func wireFleet(router *contract.Router, userData string, ts *tasks.Service, chat
 	if chats != nil {
 		chats.OnActiveChange(s.Changed)
 	}
-	jsrt.Run(func() {
-		if o != nil {
-			o.Events().On("tabs", func(any) { s.Changed() })
-		}
-	})
+	if o != nil {
+		o.Events().On("tabs", func(any) { s.Changed() })
+	}
 	setOnAgentsChanged(s.Changed)
 	codinghandlers.RegisterFleet(router, func() codinghandlers.Fleet { return s })
 	// 内存紧张时，agent 与后台 Nomi 的任务先排着；不再紧张时马上再排一次队

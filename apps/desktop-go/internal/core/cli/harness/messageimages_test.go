@@ -8,7 +8,6 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/cli"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 const tinyImage = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jWZkAAAAASUVORK5CYII="
@@ -17,12 +16,10 @@ func withImageOrchestrator(t *testing.T, run func(*Orchestrator)) {
 	t.Helper()
 	root := t.TempDir()
 	idle := 0.0
-	jsrt.Run(func() {
-		o := New(Deps{Root: filepath.Join(root, "h"), Home: root, Logger: nopLogger{}, Ports: nopPorts{}, IdleReclaimMs: &idle,
-			ImageStore: &cli.MessageImageStore{ChatRoot: filepath.Join(root, "chat")}})
-		defer o.Dispose()
-		run(o)
-	})
+	o := New(Deps{Root: filepath.Join(root, "h"), Home: root, Logger: nopLogger{}, Ports: nopPorts{}, IdleReclaimMs: &idle,
+		ImageStore: &cli.MessageImageStore{ChatRoot: filepath.Join(root, "chat")}})
+	defer o.Dispose()
+	run(o)
 }
 func imageTurn(id, text string, at float64) *util.Obj {
 	return util.NewObj("id", id, "role", "user", "content", text, "timestamp", at, "images", []any{clisdk.ImageReference(tinyImage, "photo.png")})

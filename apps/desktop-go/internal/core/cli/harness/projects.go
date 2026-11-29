@@ -65,21 +65,35 @@ func inside(child, parent string) bool {
 // SetTabProject：把标签换到另一个项目（工作目录换成它的主文件夹，像换目录一样开新会话；carry = 带上前文）。
 // projectId 为空 = 不用项目（目录不变；活着的 CLI 进程断开，下一轮不再带旧项目的其余文件夹）
 func (o *Orchestrator) SetTabProject(id, projectID string, carry bool) *util.Obj {
-	tab := o.requireTab(id)
 	if projectID == "" {
-		tab.Delete("projectId")
-		// 用户选了「不使用项目」：之后不再按工作目录自动归回项目（AdoptUnboundTabs）
-		tab.Set(projectOptOutKey, true)
-		o.changed()
+		sbxStatus := o.SandboxStatus()
+		var eff changedEffect
+		var res *util.Obj
+		o.mu.Lock()
+		func() {
+			defer o.mu.Unlock()
+			tab := o.requireTabLocked(id)
+			tab.Delete("projectId")
+			// 用户选了「不使用项目」：之后不再按工作目录自动归回项目（AdoptUnboundTabs）
+			tab.Set(projectOptOutKey, true)
+			eff = o.prepareChangedLocked(sbxStatus)
+			res = tab.Clone()
+		}()
+		o.flushChanged(eff)
 		o.syncOrDefer(id)
-		return tab.Clone()
+		return res
 	}
 	primary, _ := o.projectRoots(projectID)
 	if primary == "" {
 		throw(i18n.T("electron.common.invalid-working-directory"))
 	}
-	tab.Set("projectId", projectID)
-	tab.Delete(projectOptOutKey)
+	o.mu.Lock()
+	func() {
+		defer o.mu.Unlock()
+		tab := o.requireTabLocked(id)
+		tab.Set("projectId", projectID)
+		tab.Delete(projectOptOutKey)
+	}()
 	return o.SetTabCwd(id, primary, carry)
 }
 
@@ -88,37 +102,51 @@ func (o *Orchestrator) SetTabProject(id, projectID string, carry bool) *util.Obj
 func (o *Orchestrator) ProjectChanged(projectID string) {
 	// 新建 / 改了项目：工作目录落在里面、还没归项目的标签先归进来（再按下面同步）
 	o.AdoptUnboundTabs()
+	o.mu.Lock()
+	var ids []string
 	for _, k := range o.tabs.Keys() {
-		if k == MainTabID || str(o.tab(k), "projectId") != projectID {
-			continue
+		if k != MainTabID && str(o.tabLocked(k), "projectId") == projectID {
+			ids = append(ids, k)
 		}
+	}
+	o.mu.Unlock()
+	for _, k := range ids {
 		o.syncOrDefer(k)
 	}
 }
 
 func (o *Orchestrator) syncOrDefer(id string) {
-	if o.tab(id).Get("status") == "running" {
+	o.mu.Lock()
+	tab := o.tabLocked(id)
+	if tab != nil && tab.Get("status") == "running" {
 		o.projectPending[id] = true
+		o.mu.Unlock()
 		return
 	}
 	delete(o.projectPending, id)
+	o.mu.Unlock()
 	o.syncTabProject(id)
 }
 
 // applyPendingProject：标签空闲了，补上运行期间记下的项目变化（多次变化按最新的项目算）
 func (o *Orchestrator) applyPendingProject(id string) {
+	o.mu.Lock()
 	if !o.projectPending[id] {
+		o.mu.Unlock()
 		return
 	}
-	tab := o.tab(id)
+	tab := o.tabLocked(id)
 	if tab == nil {
 		delete(o.projectPending, id)
+		o.mu.Unlock()
 		return
 	}
 	if tab.Get("status") == "running" {
+		o.mu.Unlock()
 		return
 	}
 	delete(o.projectPending, id)
+	o.mu.Unlock()
 	o.syncTabProject(id)
 }
 
@@ -127,25 +155,39 @@ func (o *Orchestrator) applyPendingProject(id string) {
 // 否则断开活着的 CLI 进程（--add-dir / 沙箱可写目录只在启动时给），下一轮按新的文件夹重新启动（接着原会话）。
 // 项目不在了（或标签不再用项目）也断开，不让旧进程留着旧文件夹的授权
 func (o *Orchestrator) syncTabProject(k string) {
-	tab := o.tab(k)
+	o.mu.Lock()
+	tab := o.tabLocked(k)
 	if tab == nil {
+		o.mu.Unlock()
 		return
 	}
-	primary, extra := o.projectRoots(str(tab, "projectId"))
-	if primary != "" && tab.Get("delegation") == nil && !withinAny(str(tab, "cwd"), append([]string{primary}, extra...)) {
+	pid := str(tab, "projectId")
+	cwd := str(tab, "cwd")
+	hasDeleg := tab.Get("delegation") != nil
+	o.mu.Unlock()
+
+	primary, extra := o.projectRoots(pid)
+	if primary != "" && !hasDeleg && !withinAny(cwd, append([]string{primary}, extra...)) {
 		o.SetTabCwd(k, primary, true)
 		return
 	}
-	o.teardownClaudeLive(k)
-	o.teardownCodexLive(k)
-	o.teardownAcpLive(k)
+	sbxStatus := o.SandboxStatus()
+	var td teardownActions
+	o.mu.Lock()
+	o.collectTeardownClaudeLiveLocked(k, &td, sbxStatus)
+	o.collectTeardownCodexLiveLocked(k, &td)
+	o.collectTeardownAcpLiveLocked(k, &td)
+	o.mu.Unlock()
+	td.run(o)
 }
 
 // TabCwds：agent 标签（不含主标签与委派开的）的工作目录，首启迁移建项目用
 func (o *Orchestrator) TabCwds() []string {
+	o.mu.Lock()
+	defer o.mu.Unlock()
 	out := []string{}
 	for _, k := range o.tabs.Keys() {
-		tab := o.tab(k)
+		tab := o.tabLocked(k)
 		if k == MainTabID || tab.Get("delegation") != nil || str(tab, "projectId") != "" || truthy(tab.Get(projectOptOutKey)) {
 			continue
 		}
@@ -166,33 +208,65 @@ func (o *Orchestrator) AdoptUnboundTabs() {
 	if o.d.ProjectFor == nil {
 		return
 	}
-	n := 0
+	type cand struct {
+		id, cwd string
+	}
+	o.mu.Lock()
+	var cands []cand
 	for _, k := range o.tabs.Keys() {
-		tab := o.tab(k)
+		tab := o.tabLocked(k)
 		if k == MainTabID || tab == nil || str(tab, "projectId") != "" || truthy(tab.Get(projectOptOutKey)) {
 			continue
 		}
-		cwd := str(tab, "cwd")
-		if cwd == "" {
-			continue
+		if cwd := str(tab, "cwd"); cwd != "" {
+			cands = append(cands, cand{id: k, cwd: cwd})
 		}
-		if pid := o.d.ProjectFor(cwd); pid != "" {
+	}
+	o.mu.Unlock()
+
+	if len(cands) == 0 {
+		return
+	}
+	assign := make(map[string]string, len(cands))
+	for _, c := range cands {
+		if pid := o.d.ProjectFor(c.cwd); pid != "" {
 			if primary, _ := o.projectRoots(pid); primary != "" {
-				tab.Set("projectId", pid)
-				n++
+				assign[c.id] = pid
 			}
 		}
 	}
+	if len(assign) == 0 {
+		return
+	}
+
+	sbxStatus := o.SandboxStatus()
+	o.mu.Lock()
+	n := 0
+	for id, pid := range assign {
+		tab := o.tabLocked(id)
+		if tab == nil || str(tab, "projectId") != "" || truthy(tab.Get(projectOptOutKey)) {
+			continue
+		}
+		tab.Set("projectId", pid)
+		n++
+	}
+	var eff changedEffect
 	if n > 0 {
-		o.changed()
+		eff = o.prepareChangedLocked(sbxStatus)
+	}
+	o.mu.Unlock()
+	if n > 0 {
+		o.flushChanged(eff)
 	}
 }
 
 // AdoptProjects：迁移：按 目录 → 项目 id 给还没有项目的标签补上 projectId（用户选了不使用项目的不动）
 func (o *Orchestrator) AdoptProjects(byDir map[string]string) {
+	sbxStatus := o.SandboxStatus()
+	o.mu.Lock()
 	n := 0
 	for _, k := range o.tabs.Keys() {
-		tab := o.tab(k)
+		tab := o.tabLocked(k)
 		if k == MainTabID || tab.Get("delegation") != nil || str(tab, "projectId") != "" || truthy(tab.Get(projectOptOutKey)) {
 			continue
 		}
@@ -201,7 +275,12 @@ func (o *Orchestrator) AdoptProjects(byDir map[string]string) {
 			n++
 		}
 	}
+	var eff changedEffect
 	if n > 0 {
-		o.changed()
+		eff = o.prepareChangedLocked(sbxStatus)
+	}
+	o.mu.Unlock()
+	if n > 0 {
+		o.flushChanged(eff)
 	}
 }

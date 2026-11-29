@@ -20,7 +20,6 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/prompts"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/usage"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/nodeproc"
 )
 
@@ -108,7 +107,7 @@ type sbxState struct {
 	monitor *sandbox.Monitor
 }
 
-func (o *Orchestrator) sbxTab(id string) *tabSandbox {
+func (o *Orchestrator) sbxTabLocked(id string) *tabSandbox {
 	if o.sbx.tabs == nil {
 		o.sbx.tabs = map[string]*tabSandbox{}
 	}
@@ -138,21 +137,38 @@ func (o *Orchestrator) SandboxStatus() string {
 
 // grantedFor：这个标签现在生效的授权：「始终允许」（按项目过滤）、任务预授权的类别、本会话的授权
 func (o *Orchestrator) grantedFor(id string) []SandboxGrant {
-	var out []SandboxGrant
-	tab := o.tab(id)
-	cwd := ""
-	if tab != nil {
-		cwd = str(tab, "cwd")
-	}
+	var always []SandboxGrant
 	if o.d.Sandbox != nil && o.d.Sandbox.Always != nil {
-		for _, g := range o.d.Sandbox.Always() {
-			if grantApplies(g, cwd) {
-				out = append(out, g)
-			}
+		always = o.d.Sandbox.Always()
+	}
+	o.mu.Lock()
+	var tabSnap *util.Obj
+	if tab := o.tabLocked(id); tab != nil {
+		tabSnap = tab.Clone()
+	}
+	var sessionKeys []string
+	if t := o.sbx.tabs[id]; t != nil {
+		for k := range t.granted {
+			sessionKeys = append(sessionKeys, k)
 		}
 	}
-	if tab != nil {
-		if d, _ := tab.Get("delegation").(*util.Obj); d != nil {
+	o.mu.Unlock()
+	return collectGranted(tabSnap, always, sessionKeys)
+}
+
+func collectGranted(tabSnap *util.Obj, always []SandboxGrant, sessionKeys []string) []SandboxGrant {
+	var out []SandboxGrant
+	cwd := ""
+	if tabSnap != nil {
+		cwd = str(tabSnap, "cwd")
+	}
+	for _, g := range always {
+		if grantApplies(g, cwd) {
+			out = append(out, g)
+		}
+	}
+	if tabSnap != nil {
+		if d, _ := tabSnap.Get("delegation").(*util.Obj); d != nil {
 			if list, ok := d.Get("sandboxGrants").([]any); ok {
 				for _, c := range list {
 					if s, ok := c.(string); ok && sandbox.CategoryByID(s) != nil {
@@ -162,11 +178,9 @@ func (o *Orchestrator) grantedFor(id string) []SandboxGrant {
 			}
 		}
 	}
-	if t := o.sbx.tabs[id]; t != nil {
-		for k := range t.granted {
-			kind, value := splitKey(k)
-			out = append(out, SandboxGrant{Kind: kind, Value: value})
-		}
+	for _, k := range sessionKeys {
+		kind, value := splitKey(k)
+		out = append(out, SandboxGrant{Kind: kind, Value: value})
 	}
 	return out
 }
@@ -198,22 +212,29 @@ func (o *Orchestrator) sandboxSpec(tab *util.Obj, cwd string, env *util.Obj) *sa
 func (o *Orchestrator) buildSandboxSpec(tab *util.Obj, cwd string, env *util.Obj) *sandbox.Spec {
 	id := str(tab, "id")
 	token := newToken()
+	o.mu.Lock()
 	if o.sbx.tokens == nil {
 		o.sbx.tokens = map[string]string{}
 	}
 	o.sbx.tokens[token] = id
+	tabSnap := tab.Clone()
+	if cur := o.tabLocked(id); cur != nil {
+		tabSnap = cur.Clone()
+	}
+	o.mu.Unlock()
+
 	spec := &sandbox.Spec{
-		Token: token, Home: o.home, Cwd: cwd, CwdWritable: str(tab, "permissionMode") != "plan",
+		Token: token, Home: o.home, Cwd: cwd, CwdWritable: str(tabSnap, "permissionMode") != "plan",
 		NomiData: filepath.Dir(o.d.Root),
 		// 桌面操作 MCP：只放行这个标签自己的 token 文件（agent 拉起的桥接进程要读）
-		ReadAllow: append([]string{filepath.Join(o.d.Root, "prompt-images")}, o.computerMcpFiles(tab)...),
+		ReadAllow: append([]string{filepath.Join(o.d.Root, "prompt-images")}, o.computerMcpFiles(tabSnap)...),
 		Granted:   map[string]bool{},
 	}
 	if o.d.Sandbox != nil && o.d.Sandbox.Protected != nil {
 		spec.Protected = o.d.Sandbox.Protected()
 	}
 	// 第三方模型下这个标签的私有目录（Nomi 写的配置、私有主目录）：CLI 要读要写。dsh 经 --patch 传文件，不走主目录变量
-	if b := str(tab, "backend"); isBuiltin(b) {
+	if b := str(tabSnap, "backend"); isBuiltin(b) {
 		spec.Writable = append(spec.Writable, cli.GatewayAgentDir(filepath.Join(spec.NomiData, "gateway"), b, id))
 	}
 	for _, k := range cliHomeEnvs {
@@ -223,7 +244,7 @@ func (o *Orchestrator) buildSandboxSpec(tab *util.Obj, cwd string, env *util.Obj
 	}
 	// 项目的其余文件夹：与工作目录一样能写（「计划」只读）
 	if spec.CwdWritable {
-		spec.Writable = append(spec.Writable, o.extraDirs(tab)...)
+		spec.Writable = append(spec.Writable, o.extraDirs(tabSnap)...)
 	}
 	for _, g := range o.grantedFor(id) {
 		switch g.Kind {
@@ -242,7 +263,13 @@ func (o *Orchestrator) buildSandboxSpec(tab *util.Obj, cwd string, env *util.Obj
 
 // spawnCLI：起一个标签的 CLI 会话进程；沙箱开着时包进去（并关掉 CLI 自己的沙箱）
 func (o *Orchestrator) spawnCLI(tab *util.Obj, command string, args []string, cwd string, env *util.Obj) clisdk.ChildLike {
-	if o.tab(str(tab, "id")) != tab {
+	id := str(tab, "id")
+	o.mu.Lock()
+	// 兼容传入活 tab 或快照：只要该 id 仍存在即可（如原 tab != nil 且是活对象则比对 id）
+	cur := o.tabLocked(id)
+	exists := cur != nil
+	o.mu.Unlock()
+	if !exists {
 		throw(i18n.T("electron.common.tab-was-closed"))
 	}
 	spec := o.sandboxSpec(tab, cwd, env)
@@ -257,8 +284,8 @@ func (o *Orchestrator) spawnCLI(tab *util.Obj, command string, args []string, cw
 		}
 		o.ensureSandboxMonitor()
 	}
-	ch := spawnHarness(command, args, cwd, env, str(tab, "id"), spec)
-	o.trackProc(str(tab, "id"), ch)
+	ch := spawnHarness(command, args, cwd, env, id, spec)
+	o.trackProc(id, ch)
 	return ch
 }
 
@@ -302,25 +329,15 @@ func (o *Orchestrator) withSandboxNote(tab *util.Obj, backend, toCli string) str
 }
 
 func (o *Orchestrator) ensureSandboxMonitor() {
+	o.mu.Lock()
 	if o.sbx.monitor == nil {
 		o.sbx.monitor = &sandbox.Monitor{OnDeny: func(d sandbox.Denial) {
-			jsrt.Run(func() {
-				if !o.disposed {
-					o.onSandboxDeny(d)
-				}
-			})
+			o.onSandboxDeny(d)
 		}}
 	}
-	o.sbx.monitor.Ensure()
-}
-
-func (o *Orchestrator) alwaysGranted(id string, r sandbox.Request) bool {
-	for _, g := range o.grantedFor(id) {
-		if g.Kind == r.Kind && g.Value == r.Value {
-			return true
-		}
-	}
-	return false
+	m := o.sbx.monitor
+	o.mu.Unlock()
+	m.Ensure()
 }
 
 // persistedCovers：当前的「始终允许」记录里有没有对这个标签生效的这一项
@@ -328,10 +345,12 @@ func (o *Orchestrator) persistedCovers(id string, r sandbox.Request) bool {
 	if o.d.Sandbox == nil || o.d.Sandbox.Always == nil {
 		return false
 	}
+	o.mu.Lock()
 	cwd := ""
-	if tab := o.tab(id); tab != nil {
+	if tab := o.tabLocked(id); tab != nil {
 		cwd = str(tab, "cwd")
 	}
+	o.mu.Unlock()
 	for _, g := range o.d.Sandbox.Always() {
 		if g.Kind == r.Kind && g.Value == r.Value && grantApplies(g, cwd) {
 			return true
@@ -342,8 +361,15 @@ func (o *Orchestrator) persistedCovers(id string, r sandbox.Request) bool {
 
 // onSandboxDeny：一条违规 → 标签上的授权请求（同一项只挂一次；授权过 / 拒绝过的不再问）
 func (o *Orchestrator) onSandboxDeny(d sandbox.Denial) {
+	o.mu.Lock()
+	if o.disposed {
+		o.mu.Unlock()
+		return
+	}
 	id := o.sbx.tokens[d.Token]
-	if id == "" || o.tab(id) == nil {
+	tab := o.tabLocked(id)
+	o.mu.Unlock()
+	if id == "" || tab == nil {
 		return
 	}
 	if sandbox.RoutineRead(d, o.home) {
@@ -354,36 +380,67 @@ func (o *Orchestrator) onSandboxDeny(d sandbox.Denial) {
 		o.d.Logger.Info("cli sandbox blocked nomi data", util.NewObj("tab", id, "op", d.Op, "proc", d.Proc))
 		return
 	}
-	t := o.sbxTab(id)
-	key := req.Key()
-	if t.granted[key] || t.dismissed[key] || o.alwaysGranted(id, req) {
-		return
+	var always []SandboxGrant
+	if o.d.Sandbox != nil && o.d.Sandbox.Always != nil {
+		always = o.d.Sandbox.Always()
 	}
-	for _, p := range t.pending {
-		if p.req.Key() == key {
-			return
+
+	sbxStatus := o.SandboxStatus()
+	var eff changedEffect
+	var emitTitle, emitBackend any
+	var isNotActive bool
+	added := false
+
+	o.mu.Lock()
+	if !o.disposed {
+		tab := o.tabLocked(id)
+		if tab != nil {
+			t := o.sbxTabLocked(id)
+			key := req.Key()
+			coveredByAlways := false
+			for _, g := range collectGranted(tab, always, nil) {
+				if g.Kind == req.Kind && g.Value == req.Value {
+					coveredByAlways = true
+					break
+				}
+			}
+			dup := false
+			for _, p := range t.pending {
+				if p.req.Key() == key {
+					dup = true
+					break
+				}
+			}
+			if !t.granted[key] && !t.dismissed[key] && !coveredByAlways && !dup && len(t.pending) < maxSandboxPending {
+				o.sbx.seq++
+				op := "read"
+				if len(d.Rule) >= 5 && d.Rule[:5] == "write" {
+					op = "write"
+				}
+				t.pending = append(t.pending, &sbxPending{id: "sbx-" + strconv.Itoa(o.sbx.seq), req: req, op: op, path: d.Path, at: nowMs()})
+				eff = o.prepareChangedLocked(sbxStatus)
+				emitTitle = tab.Get("title")
+				emitBackend = tab.Get("backend")
+				isNotActive = o.activeTabID != id
+				added = true
+			}
 		}
 	}
-	if len(t.pending) >= maxSandboxPending {
+	o.mu.Unlock()
+
+	if !added {
 		return
 	}
-	o.sbx.seq++
-	op := "read"
-	if len(d.Rule) >= 5 && d.Rule[:5] == "write" {
-		op = "write"
-	}
-	t.pending = append(t.pending, &sbxPending{id: "sbx-" + strconv.Itoa(o.sbx.seq), req: req, op: op, path: d.Path, at: nowMs()})
 	o.d.Logger.Info("cli sandbox blocked", util.NewObj("tab", id, "rule", d.Rule, "op", d.Op, "proc", d.Proc))
-	o.changed()
+	o.flushChanged(eff)
 	// 没人看着时（别的标签 / 窗口没在前台 / 委派与任务的标签）走「等权限」的通知：桌面角色气泡与系统通知
-	tab := o.tab(id)
-	o.events.Emit("permission-needed", util.NewObj("tabId", id, "title", tab.Get("title"), "backend", tab.Get("backend"),
+	o.events.Emit("permission-needed", util.NewObj("tabId", id, "title", emitTitle, "backend", emitBackend,
 		"summary", i18n.T("electron.common.sandbox-needs-permission", grantLabel(req)),
-		"background", o.activeTabID != id || !o.appFocused()))
+		"background", isNotActive || !o.appFocused()))
 }
 
-// sandboxPendingOf：标签状态里的待授权列表（不落盘）
-func (o *Orchestrator) sandboxPendingOf(id string) []any {
+// sandboxPendingOfLocked：须持 o.mu，标签状态里的待授权列表（不落盘）
+func (o *Orchestrator) sandboxPendingOfLocked(id string) []any {
 	t := o.sbx.tabs[id]
 	if t == nil || len(t.pending) == 0 {
 		return nil
@@ -397,73 +454,123 @@ func (o *Orchestrator) sandboxPendingOf(id string) []any {
 
 // SandboxReply：回答一条授权请求。choice：session（本会话允许）/ always（始终允许）/ deny（不允许，本会话不再问）
 func (o *Orchestrator) SandboxReply(tabID, requestID, choice string) bool {
+	if choice != "deny" && choice != "session" && choice != "always" {
+		return false
+	}
+	o.mu.Lock()
 	t := o.sbx.tabs[tabID]
-	if t == nil {
+	var hitReq sandbox.Request
+	var cwd string
+	found := false
+	if t != nil {
+		for _, p := range t.pending {
+			if p.id == requestID {
+				hitReq = p.req
+				found = true
+				break
+			}
+		}
+	}
+	if found {
+		if tab := o.tabLocked(tabID); tab != nil {
+			cwd = str(tab, "cwd")
+		}
+	}
+	o.mu.Unlock()
+	if !found {
 		return false
 	}
-	var hit *sbxPending
-	rest := t.pending[:0:0]
-	for _, p := range t.pending {
-		if p.id == requestID {
-			hit = p
-			continue
-		}
-		rest = append(rest, p)
+	if (choice == "session" || choice == "always") && hitReq.Kind == "protected" {
+		return false // 受保护的文件夹只能在设置里取消保护
 	}
-	if hit == nil {
-		return false
-	}
-	key := hit.req.Key()
-	switch choice {
-	case "deny":
-		t.dismissed[key] = true
-	case "session", "always":
-		if hit.req.Kind == "protected" {
-			return false // 受保护的文件夹只能在设置里取消保护
-		}
+
+	grantSession := false
+	if choice == "session" || choice == "always" {
 		if choice == "always" && o.d.Sandbox != nil && o.d.Sandbox.Persist != nil {
-			g := SandboxGrant{Kind: hit.req.Kind, Value: hit.req.Value}
-			if projectScoped(g.Kind) {
-				if tab := o.tab(tabID); tab != nil {
-					g.Project = o.projectRoot(str(tab, "cwd"))
-				}
+			g := SandboxGrant{Kind: hitReq.Kind, Value: hitReq.Value}
+			if projectScoped(g.Kind) && cwd != "" {
+				g.Project = o.projectRoot(cwd)
 			}
 			o.d.Sandbox.Persist(g)
 		}
 		// 「始终允许」记下来了就只靠持久记录（撤销即失效）；没记下来（不能记 / 被拒）按本会话授权
-		if choice == "session" || !o.persistedCovers(tabID, hit.req) {
-			t.granted[key] = true
+		if choice == "session" || !o.persistedCovers(tabID, hitReq) {
+			grantSession = true
 		}
-		o.recycleTab(tabID)
-	default:
+	}
+
+	sbxStatus := o.SandboxStatus()
+	var td teardownActions
+	var eff changedEffect
+	applied := false
+
+	o.mu.Lock()
+	if t := o.sbx.tabs[tabID]; t != nil {
+		var hit *sbxPending
+		rest := t.pending[:0:0]
+		for _, p := range t.pending {
+			if p.id == requestID && hit == nil {
+				hit = p
+				continue
+			}
+			rest = append(rest, p)
+		}
+		if hit != nil {
+			key := hit.req.Key()
+			switch choice {
+			case "deny":
+				t.dismissed[key] = true
+			case "session", "always":
+				if grantSession {
+					t.granted[key] = true
+				}
+				o.collectRecycleTabLocked(tabID, &td, sbxStatus)
+			}
+			t.pending = rest
+			eff = o.prepareChangedLocked(sbxStatus)
+			applied = true
+		}
+	}
+	o.mu.Unlock()
+
+	if !applied {
 		return false
 	}
-	t.pending = rest
-	o.changed()
+	td.run(o)
+	o.flushChanged(eff)
 	return true
 }
 
-// recycleTab：这个标签的常驻 CLI 进程空闲时立刻关掉、在跑时这一轮结束后关掉；下一轮按新的沙箱配置重开（续接会话）
 func (o *Orchestrator) recycleTab(id string) {
+	sbxStatus := o.SandboxStatus()
+	var td teardownActions
+	o.mu.Lock()
+	o.collectRecycleTabLocked(id, &td, sbxStatus)
+	o.mu.Unlock()
+	td.run(o)
+}
+
+// collectRecycleTabLocked：须持 o.mu；这个标签的常驻 CLI 进程空闲时立刻关掉、在跑时这一轮结束后关掉；下一轮按新的沙箱配置重开（续接会话）
+func (o *Orchestrator) collectRecycleTabLocked(id string, td *teardownActions, sbxStatus string) {
 	if l := o.live.claude[id]; l != nil {
 		if l.turn != nil && !l.turn.settled {
 			l.recycleAfterTurn = true
 		} else {
-			o.teardownClaudeLive(id)
+			o.collectTeardownClaudeLiveLocked(id, td, sbxStatus)
 		}
 	}
 	if cl := o.live.codex[id]; cl != nil {
 		if cl.turn != nil {
 			cl.recycleAfterTurn = true
 		} else {
-			o.teardownCodexLive(id)
+			o.collectTeardownCodexLiveLocked(id, td)
 		}
 	}
 	if gl := o.live.acp[id]; gl != nil {
 		if gl.turn != nil {
 			gl.recycleAfterTurn = true
 		} else {
-			o.teardownAcpLive(id)
+			o.collectTeardownAcpLiveLocked(id, td)
 		}
 	}
 }
@@ -471,6 +578,9 @@ func (o *Orchestrator) recycleTab(id string) {
 // SandboxPolicyChanged：沙箱开关、受保护文件夹、「始终允许」变了：所有常驻 CLI 按新配置重开。
 // 标签上不留「始终允许」的副本（见 tabSandbox.granted），重开时 grantedFor 读的就是当前记录
 func (o *Orchestrator) SandboxPolicyChanged() {
+	sbxStatus := o.SandboxStatus()
+	var td teardownActions
+	o.mu.Lock()
 	ids := map[string]bool{}
 	for _, id := range o.live.claudeOrder {
 		ids[id] = true
@@ -482,9 +592,13 @@ func (o *Orchestrator) SandboxPolicyChanged() {
 		ids[id] = true
 	}
 	for id := range ids {
-		o.recycleTab(id)
+		o.collectRecycleTabLocked(id, &td, sbxStatus)
 	}
-	o.changed()
+	eff := o.prepareChangedLocked(sbxStatus)
+	o.mu.Unlock()
+
+	td.run(o)
+	o.flushChanged(eff)
 }
 
 // sandboxCategoryKeys：类别 → 名称（写全 key，i18n 检查才认得出）
@@ -504,8 +618,8 @@ func grantLabel(r sandbox.Request) string {
 	return r.Value
 }
 
-// forgetSandbox：关标签时清掉它的授权与启动标记
-func (o *Orchestrator) forgetSandbox(id string) {
+// forgetSandboxLocked：须持 o.mu；关标签时清掉它的授权与启动标记
+func (o *Orchestrator) forgetSandboxLocked(id string) {
 	delete(o.sbx.tabs, id)
 	for tok, tab := range o.sbx.tokens {
 		if tab == id {
@@ -515,8 +629,12 @@ func (o *Orchestrator) forgetSandbox(id string) {
 }
 
 func (o *Orchestrator) disposeSandbox() {
-	if o.sbx.monitor != nil {
-		o.sbx.monitor.Stop()
+	o.mu.Lock()
+	m := o.sbx.monitor
+	o.sbx.monitor = nil
+	o.mu.Unlock()
+	if m != nil {
+		m.Stop()
 	}
 }
 

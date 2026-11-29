@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/codex"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk"
@@ -17,7 +18,6 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/cli/gemini"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/i18n"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 // compactCommand：用户输入的 `/compact`，Codex（app-server）与 Grok（ACP）改发各自的
@@ -58,36 +58,39 @@ type codexLiveSession struct {
 	permOrder        []string
 	questions        map[string]func(*util.Obj, bool)
 	lastActivityAt   float64
-	ready            *jsrt.Promise[struct{}]
+	ready            *util.Future[struct{}]
 	recycleAfterTurn bool
 	used             bool
 }
 
-func (l *codexLiveSession) setPerm(id string, f func(*bool)) {
+func (l *codexLiveSession) setPermLocked(id string, f func(*bool)) {
 	if _, ok := l.perms[id]; !ok {
 		l.permOrder = append(l.permOrder, id)
 	}
 	l.perms[id] = f
 }
-func (l *codexLiveSession) delPerm(id string) {
+func (l *codexLiveSession) delPermLocked(id string) {
 	delete(l.perms, id)
 	l.permOrder = delOrder(l.permOrder, id)
 }
-func (l *codexLiveSession) cancelPerms() {
+func (l *codexLiveSession) takePermsLocked() []func() {
+	var out []func()
 	for _, id := range append([]string{}, l.permOrder...) {
 		if f := l.perms[id]; f != nil {
-			f(nil)
+			fn := f
+			out = append(out, func() { fn(nil) })
 		}
 	}
+	return out
 }
 
-func (l *codexLiveSession) setQuestion(id string, f func(*util.Obj, bool)) {
+func (l *codexLiveSession) setQuestionLocked(id string, f func(*util.Obj, bool)) {
 	if l.questions == nil {
 		l.questions = map[string]func(*util.Obj, bool){}
 	}
 	l.questions[id] = f
 }
-func (l *codexLiveSession) delQuestion(id string) { delete(l.questions, id) }
+func (l *codexLiveSession) delQuestionLocked(id string) { delete(l.questions, id) }
 
 // CodexTurnRef = runCodexTurn 的 onTurn 回调参数。
 type CodexTurnRef struct{ SessionID, TurnID string }
@@ -95,10 +98,10 @@ type CodexTurnRef struct{ SessionID, TurnID string }
 // appServerExited = 'app-server process exited'。
 const appServerExited = "app-server process exited"
 
-func (o *Orchestrator) runCodexTurn(tab *util.Obj, prompt string, signal *jsrt.AbortSignal, staged []cli.NormalizedImage, onTurn func(CodexTurnRef)) *jsrt.Promise[*util.Obj] {
-	return jsrt.Async(func() (*util.Obj, error) {
+func (o *Orchestrator) runCodexTurn(tab *util.Obj, prompt string, signal *util.AbortSignal, staged []cli.NormalizedImage, onTurn func(CodexTurnRef)) *util.Future[*util.Obj] {
+	return util.AsyncFuture(func() (*util.Obj, error) {
 		if o.usesCodexApp() {
-			r, err := jsrt.Await(o.runCodexLive(tab, prompt, signal, staged, onTurn))
+			r, err := o.runCodexLive(tab, prompt, signal, staged, onTurn).Wait()
 			if err == nil {
 				return r, nil
 			}
@@ -106,24 +109,50 @@ func (o *Orchestrator) runCodexTurn(tab *util.Obj, prompt string, signal *jsrt.A
 			if !errors.As(err, &ua) || ua != err || signal.Aborted() {
 				return nil, err
 			}
+			o.mu.Lock()
 			o.live.codexAppUnavailable = true
+			o.mu.Unlock()
 			o.d.Logger.Warn("harness codex app-server unavailable, falling back to codex exec", err)
 		}
-		return jsrt.Await(o.runCodex(tab, prompt, staged))
+		return o.runCodex(tab, prompt, staged).Wait()
 	})
 }
 
-func (o *Orchestrator) usesCodexApp() bool {
+func (o *Orchestrator) usesCodexAppLocked() bool {
 	return o.d.CodexAppServer && !o.live.codexAppUnavailable
 }
 
-func (o *Orchestrator) ensureCodexLive(tab *util.Obj, signal *jsrt.AbortSignal) *jsrt.Promise[*codexLiveSession] {
-	return jsrt.Async(func() (*codexLiveSession, error) {
+func (o *Orchestrator) usesCodexApp() bool {
+	o.mu.Lock()
+	v := o.usesCodexAppLocked()
+	o.mu.Unlock()
+	return v
+}
+
+func (o *Orchestrator) ensureCodexLive(tab *util.Obj, signal *util.AbortSignal) *util.Future[*codexLiveSession] {
+	return util.AsyncFuture(func() (*codexLiveSession, error) {
 		id := str(tab, "id")
+		o.mu.Lock()
 		existing := o.live.codex[id]
-		launch := o.launchFor(tab)
-		if existing != nil && existing.cwd == str(tab, "cwd") && existing.launchSig == launch.sig && !existing.driver.Closed() {
-			if _, err := jsrt.Await(existing.ready); err != nil {
+		curTab := o.tabLocked(id)
+		tabSnap := tab.Clone()
+		if curTab != nil {
+			tabSnap = curTab.Clone()
+		}
+		var existingCwd, existingSig string
+		var existingReady *util.Future[struct{}]
+		var existingDrv *drivers.AppServerDriver
+		if existing != nil {
+			existingCwd = existing.cwd
+			existingSig = existing.launchSig
+			existingReady = existing.ready
+			existingDrv = existing.driver
+		}
+		o.mu.Unlock()
+
+		launch := o.launchFor(tabSnap)
+		if existing != nil && existingCwd == str(tabSnap, "cwd") && existingSig == launch.sig && !existingDrv.Closed() {
+			if _, err := existingReady.Wait(); err != nil {
 				return nil, err
 			}
 			return existing, nil
@@ -131,7 +160,7 @@ func (o *Orchestrator) ensureCodexLive(tab *util.Obj, signal *jsrt.AbortSignal) 
 		if existing != nil {
 			o.teardownCodexLive(id)
 		}
-		spawnLaunch, err := jsrt.Await(o.bindTabLaunch(tab, launch))
+		spawnLaunch, err := o.bindTabLaunch(tabSnap, launch).Wait()
 		if err != nil {
 			return nil, err
 		}
@@ -140,15 +169,16 @@ func (o *Orchestrator) ensureCodexLive(tab *util.Obj, signal *jsrt.AbortSignal) 
 			throw(i18n.T("electron.common.codex-not-found-set-nomi-use-mock-cli"))
 		}
 		useNode := IsScript(bin)
-		o.checkCwd(str(tab, "cwd"))
-		argv := append(append([]string{"app-server"}, launch.args...), o.codexComputerArgs(tab)...)
+		tabCwd := str(tabSnap, "cwd")
+		o.checkCwd(tabCwd)
+		argv := append(append([]string{"app-server"}, launch.args...), o.codexComputerArgs(tabSnap)...)
 		cmd, args := bin, append(prefix, argv...)
 		if useNode {
 			cmd, args = nodeExecPath(), append([]string{bin}, args...)
 		}
 		sandboxed := o.SandboxActive()
-		child := gate(o.spawnCLI(tab, cmd, args, str(tab, "cwd"), o.taskEnv(tab, o.childEnv(useNode, spawnLaunch, nil))))
-		o.watchTabRelease(tab, child)
+		child := gate(o.spawnCLI(tabSnap, cmd, args, tabCwd, o.taskEnv(tabSnap, o.childEnv(useNode, spawnLaunch, nil))))
+		o.watchTabRelease(tabSnap, child)
 		child.OnStderr(func(c string) { o.d.Logger.Warn("harness codex stderr", clisdk.Slice0(c, 500)) })
 		driver := drivers.NewAppServerDriver(drivers.AppServerDriverOptions{
 			Child:              child,
@@ -173,13 +203,17 @@ func (o *Orchestrator) ensureCodexLive(tab *util.Obj, signal *jsrt.AbortSignal) 
 				return out
 			},
 		})
+		readyFuture := util.NewFuture[struct{}]()
 		live := &codexLiveSession{
-			child: child, driver: driver, cwd: str(tab, "cwd"), launchSig: spawnLaunch.sig, sandboxed: sandboxed,
+			child: child, driver: driver, cwd: tabCwd, launchSig: spawnLaunch.sig, sandboxed: sandboxed,
 			perms: map[string]func(*bool){}, questions: map[string]func(*util.Obj, bool){},
-			lastActivityAt: nowMs(), ready: jsrt.Resolved(struct{}{}),
+			lastActivityAt: nowMs(), ready: readyFuture,
 		}
 		driver.On(func(e clisdk.SessionEvent) {
+			o.mu.Lock()
 			live.lastActivityAt = nowMs()
+			hasTurn := live.turn != nil
+			o.mu.Unlock()
 			if e.Get("kind") == "harness" && truthy(e.Get("child")) {
 				o.onCodexChildEvent(id, live, util.AsObj(e.Get("event")))
 				return
@@ -192,31 +226,37 @@ func (o *Orchestrator) ensureCodexLive(tab *util.Obj, signal *jsrt.AbortSignal) 
 					return
 				}
 			}
-			if e.Get("kind") == "harness" && truthy(e.Get("turnId")) && live.turn != nil {
+			if e.Get("kind") == "harness" && truthy(e.Get("turnId")) && hasTurn {
 				o.onCodexEvents(id, live, []*util.Obj{util.AsObj(e.Get("event"))})
 			}
 			if e.Get("kind") == "question" {
 				pid := jsStr(e.Get("id"))
-				live.setQuestion(pid, func(body *util.Obj, cancel bool) {
-					live.delQuestion(pid)
+				qfn := func(body *util.Obj, cancel bool) {
+					o.mu.Lock()
+					live.delQuestionLocked(pid)
+					o.mu.Unlock()
 					driver.RespondQuestion(pid, body, cancel)
-				})
+				}
+				o.mu.Lock()
+				live.setQuestionLocked(pid, qfn)
+				o.mu.Unlock()
 				if o.QuestionHook != nil {
 					o.QuestionHook(id, util.NewObj("type", "question", "protocol", "codex",
 						"id", pid, "method", e.Get("method"), "params", e.Get("params")))
 					return
 				}
-				if f := live.questions[pid]; f != nil {
-					f(nil, true)
-				}
+				qfn(nil, true)
 				return
 			}
 			if e.Get("kind") != "permission" {
 				return
 			}
 			pid := jsStr(e.Get("id"))
-			live.setPerm(pid, func(allow *bool) {
-				live.delPerm(pid)
+			o.mu.Lock()
+			live.setPermLocked(pid, func(allow *bool) {
+				o.mu.Lock()
+				live.delPermLocked(pid)
+				o.mu.Unlock()
 				dec := "cancel"
 				if allow != nil {
 					dec = "deny"
@@ -226,6 +266,7 @@ func (o *Orchestrator) ensureCodexLive(tab *util.Obj, signal *jsrt.AbortSignal) 
 				}
 				driver.RespondPermission(pid, util.NewObj("decision", dec))
 			})
+			o.mu.Unlock()
 			var summary any
 			if req := util.AsObj(e.Get("request")); req != nil {
 				summary = req.Get("summary")
@@ -235,57 +276,72 @@ func (o *Orchestrator) ensureCodexLive(tab *util.Obj, signal *jsrt.AbortSignal) 
 			})
 		})
 		child.OnClose(func(*int, string) {
+			o.mu.Lock()
 			if o.live.codex[id] == live {
 				o.live.delCodex(id)
 			}
-			o.clearPermissionTimeouts(id)
-			live.cancelPerms()
+			var act teardownActions
+			o.collectClearPermissionTimeoutsLocked(id, &act)
+			act.codexPerms = append(act.codexPerms, live.takePermsLocked()...)
 			turn := live.turn
 			live.turn = nil
+			var rejectTurn *codexTurn
+			var rejectMsg string
 			if turn != nil && !turn.settled {
 				turn.settled = true
-				msg := i18n.T("electron.common.the-codex-process-exited")
+				rejectTurn = turn
+				rejectMsg = i18n.T("electron.common.the-codex-process-exited")
 				if turn.lastError != nil {
-					msg = *turn.lastError
+					rejectMsg = *turn.lastError
 				}
-				turn.reject(errors.New(msg))
+			}
+			o.mu.Unlock()
+			act.run(o)
+			if rejectTurn != nil {
+				rejectTurn.reject(errors.New(rejectMsg))
 			}
 		})
+		o.mu.Lock()
 		o.live.setCodex(id, live)
 		delete(o.dormant, id)
-		o.startIdleSweep()
-		live.ready = jsrt.Async(func() (struct{}, error) {
-			var resume *string
-			if s, ok := tab.Get("cliSessionId").(string); ok {
-				resume = &s
+		o.startIdleSweepLocked()
+		var resume *string
+		if s, ok := tabSnap.Get("cliSessionId").(string); ok {
+			resume = &s
+		}
+		o.mu.Unlock()
+
+		startErr := func() error {
+			if _, err := driver.Start(clisdk.StartOptions{Cwd: tabCwd, ResumeID: resume, Signal: signal}).Wait(); err != nil {
+				return err
 			}
-			if _, err := jsrt.Await(driver.Start(clisdk.StartOptions{Cwd: str(tab, "cwd"), ResumeID: resume, Signal: signal})); err != nil {
-				return struct{}{}, err
-			}
+			o.mu.Lock()
 			live.threadID = driver.ThreadID
+			o.mu.Unlock()
 			if title := util.JSTrim(driver.SessionTitle); title != "" {
 				o.applyTabNativeTitle(id, title)
 			}
-			return struct{}{}, nil
-		})
-		if _, e := jsrt.Await(live.ready); e != nil {
+			return nil
+		}()
+		readyFuture.Settle(struct{}{}, startErr)
+		if startErr != nil {
 			o.teardownCodexLive(id)
 			if signal.Aborted() {
-				return nil, withCause(i18n.T("electron.common.aborted"), e)
+				return nil, withCause(i18n.T("electron.common.aborted"), startErr)
 			}
-			if e.Error() == rpc.RPCExited {
-				return nil, &acpUnavailableError{i18n.T("electron.common.codex-could-not-start-the-app-server"), e}
+			if startErr.Error() == rpc.RPCExited {
+				return nil, &acpUnavailableError{i18n.T("electron.common.codex-could-not-start-the-app-server"), startErr}
 			}
-			return nil, withCause(rpc.InnermostMessage(e.Error()), e)
+			return nil, withCause(rpc.InnermostMessage(startErr.Error()), startErr)
 		}
 		return live, nil
 	})
 }
 
-func (o *Orchestrator) runCodexLive(tab *util.Obj, prompt string, signal *jsrt.AbortSignal, staged []cli.NormalizedImage, onTurn func(CodexTurnRef)) *jsrt.Promise[*util.Obj] {
-	return jsrt.Async(func() (*util.Obj, error) {
+func (o *Orchestrator) runCodexLive(tab *util.Obj, prompt string, signal *util.AbortSignal, staged []cli.NormalizedImage, onTurn func(CodexTurnRef)) *util.Future[*util.Obj] {
+	return util.AsyncFuture(func() (*util.Obj, error) {
 		id := str(tab, "id")
-		live, err := jsrt.Await(o.ensureCodexLive(tab, signal))
+		live, err := o.ensureCodexLive(tab, signal).Wait()
 		if err != nil {
 			return nil, err
 		}
@@ -297,14 +353,18 @@ func (o *Orchestrator) runCodexLive(tab *util.Obj, prompt string, signal *jsrt.A
 				defaultModel = &s
 			}
 		}
+		o.mu.Lock()
+		liveModel := live.model
+		liveEffort := live.effort
+		o.mu.Unlock()
 		var model, effort *string
-		if !eqStrP(live.model, want.model) {
+		if !eqStrP(liveModel, want.model) {
 			model = want.model
 			if model == nil {
 				model = defaultModel
 			}
 		}
-		if !eqStrP(live.effort, want.effort) || model != nil {
+		if !eqStrP(liveEffort, want.effort) || model != nil {
 			effort = want.effort
 			if effort == nil && catalog != nil {
 				target := want.model
@@ -323,35 +383,43 @@ func (o *Orchestrator) runCodexLive(tab *util.Obj, prompt string, signal *jsrt.A
 				}
 			}
 		}
-		if (!eqStrP(live.model, want.model) && (model == nil || *model == "")) || (!eqStrP(live.effort, want.effort) && (effort == nil || *effort == "")) {
+		if (!eqStrP(liveModel, want.model) && (model == nil || *model == "")) || (!eqStrP(liveEffort, want.effort) && (effort == nil || *effort == "")) {
 			o.teardownCodexLive(id)
-			if live, err = jsrt.Await(o.ensureCodexLive(tab, signal)); err != nil {
+			if live, err = o.ensureCodexLive(tab, signal).Wait(); err != nil {
 				return nil, err
 			}
 		}
-		if _, err := jsrt.Await(o.syncTabBinding(tab)); err != nil {
+		if _, err := o.syncTabBinding(tab).Wait(); err != nil {
 			return nil, err
 		}
 		if signal.Aborted() {
 			return nil, errors.New(i18n.T("electron.common.aborted"))
 		}
+		o.mu.Lock()
 		if live.turn != nil {
+			o.mu.Unlock()
 			return nil, errors.New(i18n.T("electron.common.previous-turn-still-running"))
 		}
 		compact := isCompactCommand(prompt) && len(staged) == 0
+		tidPtr := live.threadID
+		o.mu.Unlock()
+
 		// 还没有线程：没有可压缩的内容（不为它新建空线程）
-		if compact && (live.threadID == nil || *live.threadID == "") {
+		if compact && (tidPtr == nil || *tidPtr == "") {
 			return nil, errors.New(i18n.T("electron.common.nothing-to-compact-yet"))
 		}
-		if live.threadID == nil || *live.threadID == "" {
-			tid, e := jsrt.Await(live.driver.EnsureThread(str(tab, "cwd")))
+		if tidPtr == nil || *tidPtr == "" {
+			tid, e := live.driver.EnsureThread(str(tab, "cwd")).Wait()
 			if e != nil {
 				if e.Error() == "app-server returned no thread" {
 					return nil, withCause(i18n.T("electron.common.codex-did-not-return-a-session"), e)
 				}
 				return nil, e
 			}
+			o.mu.Lock()
 			live.threadID = &tid
+			tidPtr = live.threadID
+			o.mu.Unlock()
 			if title := util.JSTrim(live.driver.SessionTitle); title != "" {
 				o.applyTabNativeTitle(id, title)
 			}
@@ -359,8 +427,8 @@ func (o *Orchestrator) runCodexLive(tab *util.Obj, prompt string, signal *jsrt.A
 		if signal.Aborted() {
 			return nil, errors.New(i18n.T("electron.common.aborted"))
 		}
-		if live.threadID != nil {
-			o.bindRunningSession(tab, *live.threadID)
+		if tidPtr != nil {
+			o.bindRunningSession(tab, *tidPtr)
 		}
 		text := prompt
 		if tab.Get("permissionMode") == "plan" {
@@ -368,16 +436,20 @@ func (o *Orchestrator) runCodexLive(tab *util.Obj, prompt string, signal *jsrt.A
 			text = p + prompt
 		}
 		chatRoot := filepath.Join(filepath.Dir(o.d.Root), "chat")
-		live.used = true
-		live.lastActivityAt = nowMs()
-		p := jsrt.NewPromise[*util.Obj]()
+		p := util.NewFuture[*util.Obj]()
 		turn := &codexTurn{
 			events: []*util.Obj{}, breaks: []float64{}, resolve: p.Resolve, reject: p.Reject,
 			chatRoot: chatRoot, imageAliases: LoadImageAliases(chatRoot), compact: compact,
 		}
+		o.mu.Lock()
+		live.used = true
+		live.lastActivityAt = nowMs()
 		live.turn = turn
+		codexNet := o.codexNetwork
+		o.mu.Unlock()
+
 		params := util.NewObj("cwd", str(tab, "cwd"))
-		params.Assign(drivers.CodexTurnPolicy(str(tab, "permissionMode"), o.codexNetwork, live.sandboxed, o.extraDirs(tab)))
+		params.Assign(drivers.CodexTurnPolicy(str(tab, "permissionMode"), codexNet, live.sandboxed, o.extraDirs(tab)))
 		if model != nil && *model != "" {
 			params.Set("model", *model)
 		}
@@ -389,31 +461,36 @@ func (o *Orchestrator) runCodexLive(tab *util.Obj, prompt string, signal *jsrt.A
 			in.Blocks = cli.CodexTurnInput(text, staged)
 		}
 		// 手动压缩：thread/compact/start 也是一轮（turn/started → contextCompaction → turn/completed）
-		var sent *jsrt.Promise[clisdk.TurnResult]
+		var sent *util.Future[clisdk.TurnResult]
 		if compact {
 			sent = live.driver.Compact()
 		} else {
 			sent = live.driver.Send(in)
 		}
-		jsrt.Async(func() (struct{}, error) {
-			r, e := jsrt.Await(sent)
+		go func() {
+			r, e := sent.Wait()
 			if e == nil {
 				// turn/start 已被接受：覆盖已下发（压缩请求不带模型 / 档位，留到下一轮下发）
+				o.mu.Lock()
 				if !compact {
 					live.model = want.model
 					live.effort = want.effort
 				}
-				if tid, ok := r.Get("cliTurnId").(string); ok && tid != "" && live.threadID != nil && *live.threadID != "" && onTurn != nil {
-					onTurn(CodexTurnRef{SessionID: *live.threadID, TurnID: tid})
+				tidP := live.threadID
+				o.mu.Unlock()
+				if tid, ok := r.Get("cliTurnId").(string); ok && tid != "" && tidP != nil && *tidP != "" && onTurn != nil {
+					onTurn(CodexTurnRef{SessionID: *tidP, TurnID: tid})
 				}
 				o.finishCodexTurn(id, live, turn, r)
-				return struct{}{}, nil
+				return
 			}
+			o.mu.Lock()
 			if live.turn == turn {
 				live.turn = nil
 			}
 			if turn.settled {
-				return struct{}{}, nil
+				o.mu.Unlock()
+				return
 			}
 			turn.settled = true
 			msg := e.Error()
@@ -423,18 +500,18 @@ func (o *Orchestrator) runCodexLive(tab *util.Obj, prompt string, signal *jsrt.A
 				if turn.lastError != nil {
 					m = *turn.lastError
 				}
+				o.mu.Unlock()
 				p.Reject(errors.New(m))
 			} else {
+				o.mu.Unlock()
 				p.Reject(errors.New(rpc.InnermostMessage(msg)))
 			}
-			return struct{}{}, nil
-		})
-		return jsrt.Await(p)
+		}()
+		return p.Wait()
 	})
 }
 
 func (o *Orchestrator) onCodexEvents(tabID string, live *codexLiveSession, evs []*util.Obj) {
-	turn := live.turn
 	for _, raw := range evs {
 		ev := WithPermissionExpiry(clisdk.StampEvent(raw, nowMs()), o.PermissionTimeoutMs(tabID))
 		if ev.Get("type") == "user-message" {
@@ -442,6 +519,8 @@ func (o *Orchestrator) onCodexEvents(tabID string, live *codexLiveSession, evs [
 			continue
 		}
 		ev = o.normalizeImageEvent(tabID, ev)
+		o.mu.Lock()
+		turn := live.turn
 		if turn != nil {
 			if ev.Get("type") == "tool" && truthy(ev.Get("output")) {
 				MaterializeGeneratedImages(jsStr(ev.Get("output")), o.home, turn.chatRoot, turn.imageAliases)
@@ -465,40 +544,62 @@ func (o *Orchestrator) onCodexEvents(tabID string, live *codexLiveSession, evs [
 		if ev.Get("type") == "permission" {
 			ev = MarkApprovePlanIfExit(ev)
 		}
+		o.mu.Unlock()
+
 		o.emitEvent(tabID, ev)
 		if ev.Get("type") == "permission" {
-			o.armPermissionTimeout(tabID, jsStr(ev.Get("id")))
-			tab := o.tab(tabID)
+			reqID := jsStr(ev.Get("id"))
+			o.mu.Lock()
+			o.armPermissionTimeoutLocked(tabID, reqID)
+			tab := o.tabLocked(tabID)
+			var title any = "Codex"
+			if tab != nil && tab.Get("title") != nil {
+				title = tab.Get("title")
+			}
+			active := o.activeTabID
+			o.mu.Unlock()
 			pev := ev
 			notify := func() {
-				var title any = "Codex"
-				if tab != nil && tab.Get("title") != nil {
-					title = tab.Get("title")
-				}
 				o.events.Emit("permission-needed", util.NewObj(
 					"tabId", tabID, "title", title, "backend", "codex", "summary", pev.Get("summary"),
-					"background", o.activeTabID != tabID || !o.appFocused()))
+					"background", active != tabID || !o.appFocused()))
 			}
 			if pev.Get("kind") == "approve-plan" {
 				notify()
 			} else {
-				o.allowIfBypass(tabID, jsStr(pev.Get("id")), notify)
+				o.allowIfBypass(tabID, reqID, notify)
 			}
 		}
 	}
 }
 
 func (o *Orchestrator) finishCodexTurn(tabID string, live *codexLiveSession, turn *codexTurn, r *util.Obj) {
+	o.mu.Lock()
 	if live.turn == turn {
 		live.turn = nil
 	}
 	live.lastActivityAt = nowMs()
-	o.clearPermissionTimeouts(tabID)
-	live.cancelPerms()
+	var act teardownActions
+	o.collectClearPermissionTimeoutsLocked(tabID, &act)
+	act.codexPerms = append(act.codexPerms, live.takePermsLocked()...)
 	if turn.settled {
+		o.mu.Unlock()
+		act.run(o)
 		return
 	}
 	turn.settled = true
+	turnText := turn.text
+	turnBreaks := append([]float64{}, turn.breaks...)
+	turnEvents := append([]*util.Obj{}, turn.events...)
+	turnLastErr := turn.lastError
+	turnCompact := turn.compact
+	imageAliases := turn.imageAliases
+	threadID := live.threadID
+	shouldRecycle := live.recycleAfterTurn && o.live.codex[tabID] == live
+	o.mu.Unlock()
+
+	act.run(o)
+
 	switch r.Get("stopReason") {
 	case "interrupted":
 		turn.reject(errors.New(i18n.T("electron.common.aborted")))
@@ -506,8 +607,8 @@ func (o *Orchestrator) finishCodexTurn(tabID string, live *codexLiveSession, tur
 		msg := jsStr(r.Get("error"))
 		if !truthy(r.Get("error")) {
 			msg = ""
-			if turn.lastError != nil {
-				msg = *turn.lastError
+			if turnLastErr != nil {
+				msg = *turnLastErr
 			}
 			if msg == "" {
 				msg = i18n.T("electron.common.codex-error")
@@ -515,30 +616,33 @@ func (o *Orchestrator) finishCodexTurn(tabID string, live *codexLiveSession, tur
 		}
 		turn.reject(errors.New(msg))
 	default:
-		ev := util.NewObj("type", "done", "text", turn.text)
-		if live.threadID != nil {
-			ev.Set("sessionId", *live.threadID)
+		ev := util.NewObj("type", "done", "text", turnText)
+		if threadID != nil {
+			ev.Set("sessionId", *threadID)
 		}
 		if truthy(r.Get("usage")) {
 			ev.Set("usage", r.Get("usage"))
 		}
-		turn.events = append(turn.events, ev)
+		turnEvents = append(turnEvents, ev)
+		o.mu.Lock()
+		turn.events = turnEvents
+		o.mu.Unlock()
 		o.emitEvent(tabID, ev)
-		text := RewriteGeneratedImageLinks(turn.text, turn.imageAliases)
+		text := RewriteGeneratedImageLinks(turnText, imageAliases)
 		if text == "" {
-			if turn.compact {
+			if turnCompact {
 				text = i18n.T("electron.common.context-compacted")
 			} else {
 				text = i18n.T("electron.common.no-text-output")
 			}
 		}
-		res := util.NewObj("text", text, "sessionId", ptrAny(live.threadID), "events", evsAny(turn.events))
-		if len(turn.breaks) > 0 {
-			res.Set("textBreaks", breaksAny(turn.breaks))
+		res := util.NewObj("text", text, "sessionId", ptrAny(threadID), "events", evsAny(turnEvents))
+		if len(turnBreaks) > 0 {
+			res.Set("textBreaks", breaksAny(turnBreaks))
 		}
 		turn.resolve(res)
 	}
-	if live.recycleAfterTurn && o.live.codex[tabID] == live {
+	if shouldRecycle {
 		o.teardownCodexLive(tabID)
 	}
 }
@@ -549,42 +653,65 @@ func (o *Orchestrator) interruptCodexTurn(id string, live *codexLiveSession, tur
 	if o.OnQuestionsCleared != nil {
 		o.OnQuestionsCleared(id)
 	}
-	live.cancelPerms()
+	o.mu.Lock()
+	perms := live.takePermsLocked()
+	o.mu.Unlock()
+	for _, fn := range perms {
+		fn()
+	}
 	fallback := func() {
-		if o.live.codex[id] == live && live.turn == turn && !turn.settled {
-			o.teardownCodexLive(id)
+		o.mu.Lock()
+		need := o.live.codex[id] == live && live.turn == turn && !turn.settled
+		var act teardownActions
+		if need {
+			o.collectTeardownCodexLiveLocked(id, &act)
+		}
+		o.mu.Unlock()
+		if need {
+			act.run(o)
 		}
 	}
-	jsrt.SetTimeout(o.graceMs(o.d.ClaudeInterruptGraceMs, claudeInterruptGraceMs), fallback)
+	grace := time.AfterFunc(o.graceMs(o.d.ClaudeInterruptGraceMs, claudeInterruptGraceMs), fallback)
 	ip := live.driver.Interrupt()
-	jsrt.Async(func() (struct{}, error) {
-		if _, e := jsrt.Await(ip); e != nil {
+	go func() {
+		_, e := ip.Wait()
+		grace.Stop()
+		if e != nil {
 			fallback()
 		}
-		return struct{}{}, nil
-	})
+	}()
 }
 
-func (o *Orchestrator) teardownCodexLive(tabID string) {
+func (o *Orchestrator) collectTeardownCodexLiveLocked(tabID string, act *teardownActions) {
 	live := o.live.codex[tabID]
 	if live == nil {
 		return
 	}
 	o.live.delCodex(tabID)
-	live.cancelPerms()
-	o.clearPermissionTimeouts(tabID)
+	act.codexPerms = append(act.codexPerms, live.takePermsLocked()...)
+	o.collectClearPermissionTimeoutsLocked(tabID, act)
 	turn := live.turn
 	live.turn = nil
-	live.driver.Close()
+	if live.driver != nil {
+		act.codexDrvs = append(act.codexDrvs, live.driver)
+	}
 	if turn != nil && !turn.settled {
 		turn.settled = true
-		turn.reject(errors.New(i18n.T("electron.common.aborted")))
+		act.codexRejectTurns = append(act.codexRejectTurns, turn)
 	}
 }
 
-func (o *Orchestrator) runCodex(tab *util.Obj, prompt string, staged []cli.NormalizedImage) *jsrt.Promise[*util.Obj] {
-	// 同步出错也以 rejected Promise 交付：Async 同步执行到首个 await，JSThrow 即 rejection
-	return jsrt.Async(func() (*util.Obj, error) {
+func (o *Orchestrator) teardownCodexLive(tabID string) {
+	o.mu.Lock()
+	var act teardownActions
+	o.collectTeardownCodexLiveLocked(tabID, &act)
+	o.mu.Unlock()
+	act.run(o)
+}
+
+func (o *Orchestrator) runCodex(tab *util.Obj, prompt string, staged []cli.NormalizedImage) *util.Future[*util.Obj] {
+	// 同步出错也以 rejected Future 交付：util.AsyncFuture 自动捕获 panic(util.JSError)
+	return util.AsyncFuture(func() (*util.Obj, error) {
 		// exec 每轮一个进程，没有压缩请求；不把 /compact 当消息发给模型
 		if isCompactCommand(prompt) {
 			return nil, errors.New(i18n.T("electron.common.codex-compact-needs-app-server"))
@@ -595,7 +722,9 @@ func (o *Orchestrator) runCodex(tab *util.Obj, prompt string, staged []cli.Norma
 			return nil, errors.New(i18n.T("electron.common.codex-not-found-set-nomi-use-mock-cli"))
 		}
 		useNode := IsScript(bin)
+		o.mu.Lock()
 		net := o.codexNetwork
+		o.mu.Unlock()
 		sandbox := cli.PermissionLaunchFor("codex", str(tab, "permissionMode"), &net).Args
 		if o.SandboxActive() {
 			sandbox = []string{"-c", `sandbox_mode="danger-full-access"`}
@@ -628,6 +757,6 @@ func (o *Orchestrator) runCodex(tab *util.Obj, prompt string, staged []cli.Norma
 		if useNode {
 			cmd, args = nodeExecPath(), append([]string{bin}, args...)
 		}
-		return jsrt.Await(o.spawnCollect(tab, collectOpts{cmd: cmd, argv: args, parseLine: codex.ParseLine, kind: "codex", launch: launch, asNode: useNode}))
+		return o.spawnCollect(tab, collectOpts{cmd: cmd, argv: args, parseLine: codex.ParseLine, kind: "codex", launch: launch, asNode: useNode}).Wait()
 	})
 }

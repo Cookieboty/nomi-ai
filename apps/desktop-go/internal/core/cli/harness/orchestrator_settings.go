@@ -14,40 +14,49 @@ const brandAppName = "Nomi"
 // SetPermissionDefaults = setPermissionDefaults(o)：各字段 util.Undefined/nil 表示缺省。
 // extra：[aiReview, nomiAutoApprove]（可省略，按位置）
 func (o *Orchestrator) SetPermissionDefaults(dpm, codexNetwork, autoApprove any, extra ...any) *util.Obj {
-	if dpm != nil && dpm != util.Undefined {
-		if !cli.IsPermissionMode(dpm) {
-			throw(i18n.T("electron.common.unknown-permission-mode"))
+	sbxStatus := o.SandboxStatus()
+	var eff changedEffect
+	var list *util.Obj
+	func() {
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		if dpm != nil && dpm != util.Undefined {
+			if !cli.IsPermissionMode(dpm) {
+				throw(i18n.T("electron.common.unknown-permission-mode"))
+			}
+			if dpm == "bypass" {
+				throw(i18n.T("electron.common.full-access-can-t-be-the-default-mode"))
+			}
+			o.defaultPermMode = dpm.(string)
+			for _, k := range o.lastSettings.Keys() {
+				o.lastSettings.Get(k).(*util.Obj).Delete("permissionMode")
+			}
 		}
-		if dpm == "bypass" {
-			throw(i18n.T("electron.common.full-access-can-t-be-the-default-mode"))
+		if b, ok := codexNetwork.(bool); ok {
+			o.codexNetwork = b
 		}
-		o.defaultPermMode = dpm.(string)
-		for _, k := range o.lastSettings.Keys() {
-			o.lastSettings.Get(k).(*util.Obj).Delete("permissionMode")
+		if b, ok := autoApprove.(bool); ok {
+			o.autoApprove = b
 		}
-	}
-	if b, ok := codexNetwork.(bool); ok {
-		o.codexNetwork = b
-	}
-	if b, ok := autoApprove.(bool); ok {
-		o.autoApprove = b
-	}
-	if len(extra) > 0 {
-		if b, ok := extra[0].(bool); ok {
-			o.aiReviewOff = !b
+		if len(extra) > 0 {
+			if b, ok := extra[0].(bool); ok {
+				o.aiReviewOff = !b
+			}
 		}
-	}
-	if len(extra) > 1 {
-		if b, ok := extra[1].(bool); ok {
-			o.nomiAutoApprove = &b
+		if len(extra) > 1 {
+			if b, ok := extra[1].(bool); ok {
+				o.nomiAutoApprove = &b
+			}
 		}
-	}
-	o.changed()
-	return o.ListTabs()
+		eff = o.prepareChangedLocked(sbxStatus)
+		list = o.listTabsLocked(sbxStatus)
+	}()
+	o.flushChanged(eff)
+	return list
 }
 
-// restoredMode：raw 为 util.Undefined 表示字段缺失。
-func (o *Orchestrator) restoredMode(backend string, raw any) string {
+// restoredModeLocked：raw 为 util.Undefined 表示字段缺失（须持 o.mu 调用）。
+func (o *Orchestrator) restoredModeLocked(backend string, raw any) string {
 	var mode string
 	switch {
 	case cli.IsPermissionMode(raw) && raw != "bypass":
@@ -57,7 +66,7 @@ func (o *Orchestrator) restoredMode(backend string, raw any) string {
 	case backend == "nomi":
 		mode = o.defaultPermMode
 	default:
-		mode = o.newTabMode()
+		mode = o.newTabModeLocked()
 		if builtin.InteractiveOnly(backend) && mode == "bypass" {
 			mode = "auto"
 		}
@@ -175,9 +184,16 @@ func (o *Orchestrator) restoreLastSettings(raw any) {
 	}
 }
 
-func (o *Orchestrator) usesGrokAcp() bool { return o.d.GrokAcp && !o.live.grokAcpUnavailable }
+func (o *Orchestrator) usesGrokAcpLocked() bool { return o.d.GrokAcp && !o.live.grokAcpUnavailable }
 
-func (o *Orchestrator) rememberSettings(tab *util.Obj) {
+func (o *Orchestrator) usesGrokAcp() bool {
+	o.mu.Lock()
+	v := o.usesGrokAcpLocked()
+	o.mu.Unlock()
+	return v
+}
+
+func (o *Orchestrator) rememberSettingsLocked(tab *util.Obj) {
 	b := str(tab, "backend")
 	if b == "nomi" {
 		return

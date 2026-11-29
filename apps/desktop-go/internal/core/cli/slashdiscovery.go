@@ -20,7 +20,6 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/charcontract"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 const (
@@ -842,9 +841,7 @@ const slashDiffMax = 4 * 1024 * 1024
 
 // slashGit = slashDiscovery 的 git()：失败时错误为 stderr 首个非空行，否则 execFile 的错误。
 func slashGit(cwd string, args []string) (string, error) {
-	jsrt.Leave()
 	r := gitExecWith(cwd, args, 8000, "", 32*1024*1024, GitEnv())
-	jsrt.Enter()
 	if r.err == "" {
 		return r.Stdout, nil
 	}
@@ -864,10 +861,9 @@ func gitOr(cwd string, args []string) string {
 	return s
 }
 
-// gitOrAll：几条只读 git 命令并行跑（只释放一次 JS 锁），各自失败时为 ""，顺序与 argsList 一致。
+// gitOrAll：几条只读 git 命令并行跑，各自失败时为 ""，顺序与 argsList 一致。
 func gitOrAll(cwd string, argsList [][]string) []string {
 	out := make([]string, len(argsList))
-	jsrt.Leave()
 	var wg sync.WaitGroup
 	for i, args := range argsList {
 		wg.Add(1)
@@ -879,7 +875,6 @@ func gitOrAll(cwd string, argsList [][]string) []string {
 		}(i, args)
 	}
 	wg.Wait()
-	jsrt.Enter()
 	return out
 }
 

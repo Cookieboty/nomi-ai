@@ -78,15 +78,12 @@ type Item struct {
 	At int64
 }
 
-// Options：Emit 把事件推到对话窗口；Changed 让看板与灵动岛重读；
-// DispatchAsync/DispatchAnswer 为过渡期宿主调度注入钩子（默认异步 go / 同步直调）。
+// Options：Emit 把事件推到对话窗口；Changed 让看板与灵动岛重读。
 type Options struct {
-	Now            func() int64
-	Timeout        time.Duration
-	Emit           func(Event)
-	Changed        func()
-	DispatchAsync  func(func())
-	DispatchAnswer func(func())
+	Now     func() int64
+	Timeout time.Duration
+	Emit    func(Event)
+	Changed func()
 }
 
 type waiter struct {
@@ -99,15 +96,13 @@ type waiter struct {
 
 // Broker：进行中的问题。Ask 阻塞到有结果；Offer 登记一条外部（CLI）提问，答复经 reply 送回。
 type Broker struct {
-	mu             sync.Mutex
-	order          []string
-	waits          map[string]*waiter
-	now            func() int64
-	timeout        time.Duration
-	emit           func(Event)
-	changed        func()
-	dispatchAsync  func(func())
-	dispatchAnswer func(func())
+	mu      sync.Mutex
+	order   []string
+	waits   map[string]*waiter
+	now     func() int64
+	timeout time.Duration
+	emit    func(Event)
+	changed func()
 }
 
 func New(o Options) *Broker {
@@ -127,22 +122,12 @@ func New(o Options) *Broker {
 	if changed == nil {
 		changed = func() {}
 	}
-	dispatchAsync := o.DispatchAsync
-	if dispatchAsync == nil {
-		dispatchAsync = func(fn func()) { go fn() }
-	}
-	dispatchAnswer := o.DispatchAnswer
-	if dispatchAnswer == nil {
-		dispatchAnswer = func(fn func()) { fn() }
-	}
 	return &Broker{
-		waits:          map[string]*waiter{},
-		now:            now,
-		timeout:        timeout,
-		emit:           emit,
-		changed:        changed,
-		dispatchAsync:  dispatchAsync,
-		dispatchAnswer: dispatchAnswer,
+		waits:   map[string]*waiter{},
+		now:     now,
+		timeout: timeout,
+		emit:    emit,
+		changed: changed,
 	}
 }
 
@@ -202,8 +187,7 @@ func (b *Broker) Ask(ctx context.Context, conversationID string, questions []Que
 	}
 }
 
-// Offer：登记一条不在这个进程里阻塞的提问（Claude Code）。reply 在持有 jsrt 锁时调用
-// （超时时由本方法自己排到 jsrt 上）。id 已在等时返回 false。
+// Offer：登记一条不在这个进程里阻塞的提问（Claude Code）。超时时异步调用 reply。id 已在等时返回 false。
 func (b *Broker) Offer(id, source, conversationID, tabID string, questions []Question, reply func(Result)) bool {
 	if id == "" || len(questions) == 0 || reply == nil {
 		return false
@@ -220,7 +204,7 @@ func (b *Broker) Offer(id, source, conversationID, tabID string, questions []Que
 			return
 		}
 		res := Result{Action: ActionTimeout}
-		b.dispatchAsync(func() { taken.reply(res) })
+		go taken.reply(res)
 		b.emit(Event{ID: id, Closed: true})
 		b.changed()
 	})
@@ -281,14 +265,14 @@ func (b *Broker) finish(w *waiter, res Result, sync bool) {
 			w.reply(res)
 		} else {
 			reply := w.reply
-			b.dispatchAsync(func() { reply(res) })
+			go reply(res)
 		}
 	}
 	b.emit(Event{ID: w.ev.ID, Closed: true})
 	b.changed()
 }
 
-// Answer：用户提交或跳过（CLI 的 reply 经 DispatchAnswer 包装）。
+// Answer：用户提交或跳过。
 func (b *Broker) Answer(id string, res Result) bool {
 	w, ok := b.take(id)
 	if !ok {
@@ -301,13 +285,9 @@ func (b *Broker) Answer(id string, res Result) bool {
 	return true
 }
 
-// AnswerDispatched 在预设 DispatchAnswer 上下文中执行 Answer。
+// AnswerDispatched 保留兼容签名，直接执行 Answer。
 func (b *Broker) AnswerDispatched(id string, res Result) bool {
-	var ok bool
-	b.dispatchAnswer(func() {
-		ok = b.Answer(id, res)
-	})
-	return ok
+	return b.Answer(id, res)
 }
 
 // CancelConversation：这个对话里还在等的问题全部取消（删会话、停止这一轮）
@@ -318,7 +298,7 @@ func (b *Broker) CancelConversation(conversationID string) {
 	b.cancelWhere(func(w *waiter) bool { return w.ev.ConversationID == conversationID }, false)
 }
 
-// CancelTab：这个 agent 标签上的问题全部取消。sync 为真时 reply 就地调用（调用方已在 jsrt 上）。
+// CancelTab：这个 agent 标签上的问题全部取消。sync 为真时 reply 就地调用。
 func (b *Broker) CancelTab(tabID string, sync bool) {
 	if tabID == "" {
 		return

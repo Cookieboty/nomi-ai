@@ -1,13 +1,13 @@
 package cli
 
-// model_discovery.go：从各 CLI 自己读取模型目录。
-// 所有函数持 jsrt 锁调用（单线程语义）。
+// model_discovery.go：从各 CLI 自己读取模型目录（纯 Go 原生并发安全）。
 
 import (
 	"errors"
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	antigravityp "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/antigravity"
@@ -19,7 +19,6 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk/rpc"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/nodepath"
 )
 
@@ -43,8 +42,8 @@ type ModelDiscoveryDeps struct {
 	TimeoutMs               *int
 }
 
-// DiscoverModels：读 backend 的模型目录。
-func DiscoverModels(backend string, deps ModelDiscoveryDeps) *jsrt.Promise[*util.Obj] {
+// DiscoverModels：同步读取 backend 的模型目录。
+func DiscoverModels(backend string, deps ModelDiscoveryDeps) (*util.Obj, error) {
 	timeoutMs := ModelDiscoveryTimeoutMs
 	if deps.TimeoutMs != nil {
 		timeoutMs = *deps.TimeoutMs
@@ -59,7 +58,7 @@ func DiscoverModels(backend string, deps ModelDiscoveryDeps) *jsrt.Promise[*util
 	case "antigravity":
 		return discoverAntigravity(deps, timeoutMs)
 	}
-	return jsrt.Rejected[*util.Obj](fmt.Errorf("no model discovery for %s", backend))
+	return nil, fmt.Errorf("no model discovery for %s", backend)
 }
 
 func mdSpawn(deps ModelDiscoveryDeps, backend string, args []string) (clisdk.ChildLike, error) {
@@ -71,10 +70,18 @@ func mdSpawn(deps ModelDiscoveryDeps, backend string, args []string) (clisdk.Chi
 }
 
 func mdStderrTail(child clisdk.ChildLike) func() string {
+	var mu sync.Mutex
 	tail := ""
-	child.OnStderr(func(c string) { tail = clisdk.SliceFrom(tail+c, -600) })
+	child.OnStderr(func(c string) {
+		mu.Lock()
+		tail = clisdk.SliceFrom(tail+c, -600)
+		mu.Unlock()
+	})
 	return func() string {
-		lines := strings.Split(util.JSTrim(tail), "\n")
+		mu.Lock()
+		t := tail
+		mu.Unlock()
+		lines := strings.Split(util.JSTrim(t), "\n")
 		if len(lines) > 3 {
 			lines = lines[len(lines)-3:]
 		}
@@ -82,28 +89,48 @@ func mdStderrTail(child clisdk.ChildLike) func() string {
 	}
 }
 
-func withTimeout(child clisdk.ChildLike, timeoutMs int, run func(done func(*util.Obj), fail func(error))) *jsrt.Promise[*util.Obj] {
-	p := jsrt.NewPromise[*util.Obj]()
+func withTimeout(child clisdk.ChildLike, timeoutMs int, run func(done func(*util.Obj), fail func(error))) (*util.Obj, error) {
+	var mu sync.Mutex
 	settled := false
-	var timer *jsrt.Timer
-	finish := func(fn func()) {
+	doneCh := make(chan struct{})
+	var res *util.Obj
+	var resErr error
+	var timer *time.Timer
+
+	finish := func(v *util.Obj, err error) {
+		mu.Lock()
 		if settled {
+			mu.Unlock()
 			return
 		}
 		settled = true
-		jsrt.ClearTimeout(timer)
+		res = v
+		resErr = err
+		t := timer
+		timer = nil
+		close(doneCh)
+		mu.Unlock()
+		if t != nil {
+			t.Stop()
+		}
 		func() {
 			defer func() { _ = recover() }()
 			child.Kill("")
 		}()
-		fn()
 	}
-	timer = jsrt.SetTimeout(time.Duration(timeoutMs)*time.Millisecond, func() {
-		finish(func() { p.Reject(fmt.Errorf("timed out after %dms", timeoutMs)) })
-	})
-	child.OnError(func(e error) { finish(func() { p.Reject(e) }) })
-	run(func(v *util.Obj) { finish(func() { p.Resolve(v) }) }, func(e error) { finish(func() { p.Reject(e) }) })
-	return p
+
+	mu.Lock()
+	if !settled {
+		timer = time.AfterFunc(time.Duration(timeoutMs)*time.Millisecond, func() {
+			finish(nil, fmt.Errorf("timed out after %dms", timeoutMs))
+		})
+	}
+	mu.Unlock()
+
+	child.OnError(func(e error) { finish(nil, e) })
+	run(func(v *util.Obj) { finish(v, nil) }, func(e error) { finish(nil, e) })
+	<-doneCh
+	return res, resErr
 }
 
 func exitStr(code *int) string {
@@ -120,19 +147,22 @@ func orStr(a, b string) string {
 	return b
 }
 
-func discoverClaude(deps ModelDiscoveryDeps, timeoutMs int) *jsrt.Promise[*util.Obj] {
+func discoverClaude(deps ModelDiscoveryDeps, timeoutMs int) (*util.Obj, error) {
 	child, err := mdSpawn(deps, "claude", []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"})
 	if err != nil {
-		return jsrt.Rejected[*util.Obj](err)
+		return nil, err
 	}
 	stderr := mdStderrTail(child)
 	const requestId = "nomi-models"
 	return withTimeout(child, timeoutMs, func(done func(*util.Obj), fail func(error)) {
+		var bufMu sync.Mutex
 		buf := ""
 		child.OnStdout(func(c string) {
+			bufMu.Lock()
 			buf += c
 			lines := strings.Split(buf, "\n")
 			buf = lines[len(lines)-1]
+			bufMu.Unlock()
 			for _, line := range lines[:len(lines)-1] {
 				v, err := util.ParseString(line)
 				if err != nil {
@@ -187,22 +217,30 @@ func ClaudeConfiguredEffort(deps ModelDiscoveryDeps) (string, bool) {
 	return claudep.ReadEffortSetting(string(b))
 }
 
-func discoverCodex(deps ModelDiscoveryDeps, timeoutMs int) *jsrt.Promise[*util.Obj] {
+func discoverCodex(deps ModelDiscoveryDeps, timeoutMs int) (*util.Obj, error) {
 	child, err := mdSpawn(deps, "codex", []string{"debug", "models"})
 	if err != nil {
-		return jsrt.Rejected[*util.Obj](err)
+		return nil, err
 	}
 	child.Stdin().End()
 	stderr := mdStderrTail(child)
 	return withTimeout(child, timeoutMs, func(done func(*util.Obj), fail func(error)) {
+		var outMu sync.Mutex
 		out := ""
-		child.OnStdout(func(c string) { out += c })
+		child.OnStdout(func(c string) {
+			outMu.Lock()
+			out += c
+			outMu.Unlock()
+		})
 		child.OnClose(func(code *int, _ string) {
 			if code == nil || *code != 0 {
 				fail(errors.New(orStr(stderr(), "codex exited ("+exitStr(code)+")")))
 				return
 			}
-			json, err := util.ParseString(out)
+			outMu.Lock()
+			raw := out
+			outMu.Unlock()
+			json, err := util.ParseString(raw)
 			if err != nil {
 				fail(errors.New("codex debug models: invalid JSON"))
 				return
@@ -222,30 +260,30 @@ func discoverCodex(deps ModelDiscoveryDeps, timeoutMs int) *jsrt.Promise[*util.O
 	})
 }
 
-func discoverModelsViaAcp(backend string, deps ModelDiscoveryDeps, timeoutMs int) *jsrt.Promise[*util.Obj] {
+func discoverModelsViaAcp(backend string, deps ModelDiscoveryDeps, timeoutMs int) (*util.Obj, error) {
 	args := builtin.AcpArgs(backend)
 	if len(args) == 0 {
 		args = []string{"acp"}
 	}
 	child, err := mdSpawn(deps, backend, args)
 	if err != nil {
-		return jsrt.Rejected[*util.Obj](err)
+		return nil, err
 	}
 	stderr := mdStderrTail(child)
 	return withTimeout(child, timeoutMs, func(done func(*util.Obj), fail func(error)) {
 		conn := rpc.NewConnection(child, rpc.Handlers{
 			OnNotification: func(string, rpc.Json) {},
-			OnRequest: func(string, rpc.Json) *jsrt.Promise[any] {
-				return jsrt.Rejected[any](errors.New("not supported"))
+			OnRequest: func(string, rpc.Json) *util.Future[any] {
+				return util.RejectedFuture[any](errors.New("not supported"))
 			},
 		}, rpc.ConnectionOptions{TimeoutMessage: AcpTimeoutMessageFor(backend)})
 		opts := rpc.RequestOptions{TimeoutMs: &timeoutMs}
-		jsrt.Async(func() (struct{}, error) {
+		go func() {
 			res, err := func() (*util.Obj, error) {
-				if _, err := jsrt.Await(conn.Request("initialize", AcpInitializeParams(backend), opts)); err != nil {
+				if _, err := conn.Request("initialize", AcpInitializeParams(backend), opts).Wait(); err != nil {
 					return nil, err
 				}
-				sv, err := jsrt.Await(conn.Request("session/new", util.NewObj("cwd", nodepath.Tmpdir(), "mcpServers", []any{}), opts))
+				sv, err := conn.Request("session/new", util.NewObj("cwd", nodepath.Tmpdir(), "mcpServers", []any{}), opts).Wait()
 				if err != nil {
 					return nil, err
 				}
@@ -253,7 +291,7 @@ func discoverModelsViaAcp(backend string, deps ModelDiscoveryDeps, timeoutMs int
 				catalog := ParseAcpSessionCatalog(backend, session)
 				if sid, ok := session.Get("sessionId").(string); ok && sid != "" {
 					t := 3_000
-					_, _ = jsrt.Await(conn.Request("session/close", util.NewObj("sessionId", sid), rpc.RequestOptions{TimeoutMs: &t}))
+					_, _ = conn.Request("session/close", util.NewObj("sessionId", sid), rpc.RequestOptions{TimeoutMs: &t}).Wait()
 				}
 				return catalog, nil
 			}()
@@ -263,11 +301,10 @@ func discoverModelsViaAcp(backend string, deps ModelDiscoveryDeps, timeoutMs int
 				} else {
 					fail(err)
 				}
-				return struct{}{}, nil
+				return
 			}
 			done(res)
-			return struct{}{}, nil
-		})
+		}()
 	})
 }
 
@@ -297,28 +334,15 @@ func mergeGrokCache(acp, cache *util.Obj) *util.Obj {
 	return acp.Clone().Set("models", merged).Set("defaultModel", def)
 }
 
-func discoverGrok(deps ModelDiscoveryDeps, timeoutMs int) *jsrt.Promise[*util.Obj] {
-	src := jsrt.Async(func() (*util.Obj, error) {
-		acp, err := jsrt.Await(discoverModelsViaAcp("grok", deps, timeoutMs))
-		if err != nil {
-			return nil, err
-		}
+func discoverGrok(deps ModelDiscoveryDeps, timeoutMs int) (*util.Obj, error) {
+	acp, err := discoverModelsViaAcp("grok", deps, timeoutMs)
+	if err == nil {
 		return mergeGrokCache(acp, readGrokCache(deps)), nil
-	})
-	out := jsrt.NewPromise[*util.Obj]()
-	go func() {
-		v, err := jsrt.Block(src)
-		jsrt.Run(func() {
-			if err == nil {
-				out.Resolve(v)
-			} else if c := readGrokCache(deps); c != nil {
-				out.Resolve(c)
-			} else {
-				out.Reject(err)
-			}
-		})
-	}()
-	return out
+	}
+	if c := readGrokCache(deps); c != nil {
+		return c, nil
+	}
+	return nil, err
 }
 
 func mdReadJSON(file string) (any, bool) {
@@ -375,16 +399,21 @@ func readGrokCache(deps ModelDiscoveryDeps) *util.Obj {
 	return catalog
 }
 
-func discoverAntigravityCLI(deps ModelDiscoveryDeps, timeoutMs int) *jsrt.Promise[*util.Obj] {
+func discoverAntigravityCLI(deps ModelDiscoveryDeps, timeoutMs int) (*util.Obj, error) {
 	child, err := mdSpawn(deps, "antigravity", []string{"models"})
 	if err != nil {
-		return jsrt.Rejected[*util.Obj](err)
+		return nil, err
 	}
 	child.Stdin().End()
 	stderr := mdStderrTail(child)
 	return withTimeout(child, timeoutMs, func(done func(*util.Obj), fail func(error)) {
+		var outMu sync.Mutex
 		out := ""
-		child.OnStdout(func(c string) { out += c })
+		child.OnStdout(func(c string) {
+			outMu.Lock()
+			out += c
+			outMu.Unlock()
+		})
 		child.OnClose(func(code *int, _ string) {
 			if code == nil || *code != 0 {
 				fail(errors.New(orStr(stderr(), "agy models exited ("+exitStr(code)+")")))
@@ -396,34 +425,35 @@ func discoverAntigravityCLI(deps ModelDiscoveryDeps, timeoutMs int) *jsrt.Promis
 					settingsJSON = string(b)
 				}
 			}
-			done(antigravityp.ParseModelsCLI(out, settingsJSON))
+			outMu.Lock()
+			raw := out
+			outMu.Unlock()
+			done(antigravityp.ParseModelsCLI(raw, settingsJSON))
 		})
 	})
 }
 
-func discoverAntigravity(deps ModelDiscoveryDeps, timeoutMs int) *jsrt.Promise[*util.Obj] {
-	return jsrt.Async(func() (*util.Obj, error) {
-		cliCat, cliErr := jsrt.Await(discoverAntigravityCLI(deps, timeoutMs))
-		if cliErr == nil && cliCat != nil {
-			if models, _ := cliCat.Get("models").([]any); len(models) > 0 {
-				return cliCat, nil
-			}
+func discoverAntigravity(deps ModelDiscoveryDeps, timeoutMs int) (*util.Obj, error) {
+	cliCat, cliErr := discoverAntigravityCLI(deps, timeoutMs)
+	if cliErr == nil && cliCat != nil {
+		if models, _ := cliCat.Get("models").([]any); len(models) > 0 {
+			return cliCat, nil
 		}
-		if cliErr != nil && strings.Contains(cliErr.Error(), "CLI not found") {
-			return nil, cliErr
+	}
+	if cliErr != nil && strings.Contains(cliErr.Error(), "CLI not found") {
+		return nil, cliErr
+	}
+	acpCat, acpErr := discoverModelsViaAcp("antigravity", deps, timeoutMs)
+	if acpErr == nil && acpCat != nil {
+		if models, _ := acpCat.Get("models").([]any); len(models) > 0 {
+			return acpCat, nil
 		}
-		acpCat, acpErr := jsrt.Await(discoverModelsViaAcp("antigravity", deps, timeoutMs))
-		if acpErr == nil && acpCat != nil {
-			if models, _ := acpCat.Get("models").([]any); len(models) > 0 {
-				return acpCat, nil
-			}
-		}
-		if acpErr != nil {
-			return nil, acpErr
-		}
-		if cliErr != nil {
-			return nil, cliErr
-		}
-		return nil, errors.New("antigravity returned no models")
-	})
+	}
+	if acpErr != nil {
+		return nil, acpErr
+	}
+	if cliErr != nil {
+		return nil, cliErr
+	}
+	return nil, errors.New("antigravity returned no models")
 }

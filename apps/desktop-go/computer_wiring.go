@@ -22,9 +22,8 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/desktop"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/gwstore"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/usage"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/hostports"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/shell"
 )
 
@@ -125,11 +124,9 @@ func stopComputer() {
 	if computerMcpSrv != nil {
 		if tabs := computerMcpSrv.StopAll(); len(tabs) > 0 && harnessOrch != nil {
 			o := harnessOrch
-			jsrt.Run(func() {
-				for _, id := range tabs {
-					o.CancelTab(id)
-				}
-			})
+			for _, id := range tabs {
+				o.CancelTab(id)
+			}
 		}
 	}
 	if computerBroker != nil {
@@ -144,30 +141,31 @@ func wireComputerHarness(o *harness.Orchestrator) {
 		return
 	}
 	srv := computerMcpSrv
+	var mu sync.Mutex
 	prev := map[string]string{}
-	jsrt.Run(func() {
-		o.Events().On("tabs", func(any) {
-			arr, _ := o.ListTabs().Get("tabs").([]any)
-			alive := map[string]bool{}
-			for _, x := range arr {
-				t, _ := x.(*util.Obj)
-				if t == nil {
-					continue
-				}
-				id, status := util.JSString(t.Get("id")), util.Str(t.Get("status"))
-				alive[id] = true
-				if status == "running" && prev[id] != "running" && srv.Stopped(id) {
-					srv.Resume(id)
-				}
-				prev[id] = status
+	o.Events().On("tabs", func(any) {
+		arr, _ := o.ListTabs().Get("tabs").([]any)
+		alive := map[string]bool{}
+		mu.Lock()
+		for _, x := range arr {
+			t, _ := x.(*util.Obj)
+			if t == nil {
+				continue
 			}
-			for id := range prev {
-				if !alive[id] {
-					delete(prev, id)
-				}
+			id, status := util.JSString(t.Get("id")), util.Str(t.Get("status"))
+			alive[id] = true
+			if status == "running" && prev[id] != "running" && srv.Stopped(id) {
+				srv.Resume(id)
 			}
-			srv.RevokeExcept(alive)
-		})
+			prev[id] = status
+		}
+		for id := range prev {
+			if !alive[id] {
+				delete(prev, id)
+			}
+		}
+		mu.Unlock()
+		srv.RevokeExcept(alive)
 	})
 }
 
@@ -236,7 +234,7 @@ func wireComputer(router *contract.Router, userData string, d *desktop.Service) 
 			if o == nil {
 				return false
 			}
-			return jsrt.Call(func() bool { return o.PermissionModeOf(tabID) == "plan" })
+			return o.PermissionModeOf(tabID) == "plan"
 		},
 	})
 	if err := srv.Start(); err != nil {

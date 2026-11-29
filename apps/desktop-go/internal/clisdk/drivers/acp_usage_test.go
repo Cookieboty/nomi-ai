@@ -6,7 +6,6 @@ import (
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 func TestAcpMapperThoughtStreamingAndTruncation(t *testing.T) {
@@ -149,98 +148,96 @@ func TestAcpMapperPlanAndPlanUpdate(t *testing.T) {
 }
 
 func TestAcpDriverUsageAndNotifications(t *testing.T) {
-	jsrt.Run(func() {
-		child := newFakeChild()
-		withUsage := true
-		child.onLine = func(msg *util.Obj) {
-			id := msg.Get("id")
-			if id == nil {
-				return
-			}
-			switch msg.Get("method") {
-			case "initialize":
-				child.send(O("jsonrpc", "2.0", "id", id, "result", O("protocolVersion", float64(1))))
-			case "session/new":
-				child.send(O("jsonrpc", "2.0", "id", id, "result", O(
-					"sessionId", "s-1",
-					"modes", O("currentModeId", "default"),
-				)))
-			case "session/prompt":
-				if withUsage {
-					child.send(O("jsonrpc", "2.0", "method", "session/update", "params", O(
-						"sessionId", "s-1",
-						"update", O("sessionUpdate", "current_mode_update", "currentModeId", "bypassPermissions"),
-					)))
-					child.send(O("jsonrpc", "2.0", "method", "session/update", "params", O(
-						"sessionId", "s-1",
-						"update", O("sessionUpdate", "config_option_update", "configOptions", []any{O("id", "model", "currentValue", "gemini-4-neon-medium")}),
-					)))
-					child.send(O("jsonrpc", "2.0", "method", "session/update", "params", O(
-						"sessionId", "s-1",
-						"update", O("sessionUpdate", "session_info_update", "title", "Updated Title"),
-					)))
-					child.send(O("jsonrpc", "2.0", "method", "session/update", "params", O(
-						"sessionId", "s-1",
-						"update", O("sessionUpdate", "usage_update", "used", float64(0), "size", float64(1000000)),
-					)))
-					child.send(O("jsonrpc", "2.0", "method", "session/update", "params", O(
-						"sessionId", "s-1",
-						"update", O("sessionUpdate", "agent_message_chunk", "content", O("type", "text", "text", "ok")),
-					)))
-					child.send(O("jsonrpc", "2.0", "id", id, "result", O(
-						"stopReason", "end_turn",
-						"usage", O(
-							"inputTokens", float64(120),
-							"outputTokens", float64(45),
-							"cachedReadTokens", float64(80),
-							"cachedWriteTokens", float64(10),
-							"thoughtTokens", float64(15),
-							"totalTokens", float64(270),
-						),
-					)))
-					return
-				}
+	child := newFakeChild()
+	withUsage := true
+	child.setOnLine(func(msg *util.Obj) {
+		id := msg.Get("id")
+		if id == nil {
+			return
+		}
+		switch msg.Get("method") {
+		case "initialize":
+			child.send(O("jsonrpc", "2.0", "id", id, "result", O("protocolVersion", float64(1))))
+		case "session/new":
+			child.send(O("jsonrpc", "2.0", "id", id, "result", O(
+				"sessionId", "s-1",
+				"modes", O("currentModeId", "default"),
+			)))
+		case "session/prompt":
+			if withUsage {
 				child.send(O("jsonrpc", "2.0", "method", "session/update", "params", O(
 					"sessionId", "s-1",
-					"update", O("sessionUpdate", "agent_message_chunk", "content", O("type", "text", "text", "plain")),
+					"update", O("sessionUpdate", "current_mode_update", "currentModeId", "bypassPermissions"),
 				)))
-				child.send(O("jsonrpc", "2.0", "id", id, "result", O("stopReason", "end_turn")))
+				child.send(O("jsonrpc", "2.0", "method", "session/update", "params", O(
+					"sessionId", "s-1",
+					"update", O("sessionUpdate", "config_option_update", "configOptions", []any{O("id", "model", "currentValue", "gemini-4-neon-medium")}),
+				)))
+				child.send(O("jsonrpc", "2.0", "method", "session/update", "params", O(
+					"sessionId", "s-1",
+					"update", O("sessionUpdate", "session_info_update", "title", "Updated Title"),
+				)))
+				child.send(O("jsonrpc", "2.0", "method", "session/update", "params", O(
+					"sessionId", "s-1",
+					"update", O("sessionUpdate", "usage_update", "used", float64(0), "size", float64(1000000)),
+				)))
+				child.send(O("jsonrpc", "2.0", "method", "session/update", "params", O(
+					"sessionId", "s-1",
+					"update", O("sessionUpdate", "agent_message_chunk", "content", O("type", "text", "text", "ok")),
+				)))
+				child.send(O("jsonrpc", "2.0", "id", id, "result", O(
+					"stopReason", "end_turn",
+					"usage", O(
+						"inputTokens", float64(120),
+						"outputTokens", float64(45),
+						"cachedReadTokens", float64(80),
+						"cachedWriteTokens", float64(10),
+						"thoughtTokens", float64(15),
+						"totalTokens", float64(270),
+					),
+				)))
+				return
 			}
-		}
-
-		d := NewAcpDriver(AcpDriverOptions{Child: child})
-		if _, err := jsrt.Await(d.Start(clisdk.StartOptions{Cwd: "/w"})); err != nil {
-			t.Fatalf("Start: %v", err)
-		}
-		res1, err := jsrt.Await(d.Send(TurnInput{Text: "hi"}))
-		if err != nil {
-			t.Fatalf("Send 1: %v", err)
-		}
-		if d.ModeID == nil || *d.ModeID != "bypassPermissions" {
-			t.Fatalf("ModeID = %v, want bypassPermissions", d.ModeID)
-		}
-		if d.SessionTitle != "Updated Title" {
-			t.Fatalf("SessionTitle = %q, want Updated Title", d.SessionTitle)
-		}
-		if d.SessionRaw == nil || d.SessionRaw.Get("configOptions") == nil {
-			t.Fatalf("configOptions not stored in SessionRaw")
-		}
-		u := util.AsObj(res1.Get("usage"))
-		if u == nil || u.Get("inputTokens") != float64(120) || u.Get("outputTokens") != float64(45) ||
-			u.Get("cacheReadTokens") != float64(80) || u.Get("cacheWriteTokens") != float64(10) ||
-			u.Get("thoughtTokens") != float64(15) || u.Get("totalTokens") != float64(270) ||
-			u.Get("contextTokens") != float64(0) || u.Get("contextWindow") != float64(1000000) {
-			t.Fatalf("merged usage = %v", u)
-		}
-
-		// Turn without prompt usage or usage_update must omit usage key completely.
-		withUsage = false
-		res2, err := jsrt.Await(d.Send(TurnInput{Text: "hi2"}))
-		if err != nil {
-			t.Fatalf("Send 2: %v", err)
-		}
-		if res2.Has("usage") {
-			t.Fatalf("unexpected usage key when none reported: %v", res2.Get("usage"))
+			child.send(O("jsonrpc", "2.0", "method", "session/update", "params", O(
+				"sessionId", "s-1",
+				"update", O("sessionUpdate", "agent_message_chunk", "content", O("type", "text", "text", "plain")),
+			)))
+			child.send(O("jsonrpc", "2.0", "id", id, "result", O("stopReason", "end_turn")))
 		}
 	})
+
+	d := NewAcpDriver(AcpDriverOptions{Child: child})
+	if _, err := d.Start(clisdk.StartOptions{Cwd: "/w"}).Wait(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	res1, err := d.Send(TurnInput{Text: "hi"}).Wait()
+	if err != nil {
+		t.Fatalf("Send 1: %v", err)
+	}
+	if d.ModeID == nil || *d.ModeID != "bypassPermissions" {
+		t.Fatalf("ModeID = %v, want bypassPermissions", d.ModeID)
+	}
+	if d.SessionTitle != "Updated Title" {
+		t.Fatalf("SessionTitle = %q, want Updated Title", d.SessionTitle)
+	}
+	if d.SessionRaw == nil || d.SessionRaw.Get("configOptions") == nil {
+		t.Fatalf("configOptions not stored in SessionRaw")
+	}
+	u := util.AsObj(res1.Get("usage"))
+	if u == nil || u.Get("inputTokens") != float64(120) || u.Get("outputTokens") != float64(45) ||
+		u.Get("cacheReadTokens") != float64(80) || u.Get("cacheWriteTokens") != float64(10) ||
+		u.Get("thoughtTokens") != float64(15) || u.Get("totalTokens") != float64(270) ||
+		u.Get("contextTokens") != float64(0) || u.Get("contextWindow") != float64(1000000) {
+		t.Fatalf("merged usage = %v", u)
+	}
+
+	// Turn without prompt usage or usage_update must omit usage key completely.
+	withUsage = false
+	res2, err := d.Send(TurnInput{Text: "hi2"}).Wait()
+	if err != nil {
+		t.Fatalf("Send 2: %v", err)
+	}
+	if res2.Has("usage") {
+		t.Fatalf("unexpected usage key when none reported: %v", res2.Get("usage"))
+	}
 }

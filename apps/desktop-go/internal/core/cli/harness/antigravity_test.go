@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,7 +16,6 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk/drivers"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/cli"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 func TestAntigravityModelCatalogForAndSyncAcpOverrides(t *testing.T) {
@@ -114,14 +114,12 @@ rl.on('line', (line) => {
 		Ports:            nopPorts{},
 		IdleReclaimMs:    &idle,
 	})
-	defer jsrt.Run(o.Dispose)
+	defer o.Dispose()
 
 	// 1. Prefer `agy models` CLI output (returns 4 aggregated models) without spawning ACP
 	rpcLog := filepath.Join(tmp, "cat-rpc.log")
 	t.Setenv("MOCK_AGY_RPC_LOG", rpcLog)
-	cat, err := jsrt.Block(jsrt.Call(func() *jsrt.Promise[*util.Obj] {
-		return o.ModelCatalogFor("antigravity", false, "local")
-	}))
+	cat, err := o.ModelCatalogFor("antigravity", false, "local").Wait()
 	if err != nil {
 		t.Fatalf("ModelCatalogFor: %v", err)
 	}
@@ -135,9 +133,7 @@ rl.on('line', (line) => {
 
 	// 2. Fallback to ACP session/new when `agy models` fails (ACP mock returns 3 aggregated models)
 	t.Setenv("MOCK_AGY_FAIL_MODELS", "1")
-	fbCat, err := jsrt.Block(jsrt.Call(func() *jsrt.Promise[*util.Obj] {
-		return o.ModelCatalogFor("antigravity", true, "local")
-	}))
+	fbCat, err := o.ModelCatalogFor("antigravity", true, "local").Wait()
 	if err != nil {
 		t.Fatalf("ModelCatalogFor ACP fallback: %v", err)
 	}
@@ -150,6 +146,7 @@ rl.on('line', (line) => {
 	}
 
 	// Now verify syncAcpOverrides maps aggregated base + effort -> suffixed wire model ID using SessionRaw fallback when cache cleared
+	var rpcMu sync.Mutex
 	var setModels []string
 	var setConfigs []string
 	pipe := &fakeAcpPipe{}
@@ -174,55 +171,61 @@ rl.on('line', (line) => {
 			)))
 		case "session/set_model":
 			if p := util.AsObj(msg.Get("params")); p != nil {
+				rpcMu.Lock()
 				setModels = append(setModels, jsStr(p.Get("modelId")))
+				rpcMu.Unlock()
 			}
 			pipe.send(util.NewObj("jsonrpc", "2.0", "id", id, "result", util.NewObj()))
 		case "session/set_config_option":
 			if p := util.AsObj(msg.Get("params")); p != nil {
+				rpcMu.Lock()
 				setConfigs = append(setConfigs, jsStr(p.Get("configId"))+"="+jsStr(p.Get("value")))
+				rpcMu.Unlock()
 			}
 			pipe.send(util.NewObj("jsonrpc", "2.0", "id", id, "result", util.NewObj()))
 		}
 	}
 
-	jsrt.Run(func() {
-		drv := drivers.NewAcpDriver(drivers.AcpDriverOptions{Child: pipe, NewID: func() string { return "1" }})
-		if _, err := jsrt.Await(drv.Start(clisdk.StartOptions{Cwd: work})); err != nil {
-			t.Fatalf("drv.Start: %v", err)
-		}
-		o.InvalidateModelCatalog("antigravity") // force fallback to drv.SessionRaw
-
-		tab := o.CreateTab(util.NewObj("backend", "antigravity", "source", "local", "activate", false))
-		sid := "s-agy-1"
-		live := &acpLiveSession{backend: "antigravity", driver: drv, sessionID: &sid}
-
-		o.SetTabModel(str(tab, "id"), "gemini-4-neon", "local")
-		o.SetTabReasoningEffort(str(tab, "id"), "high")
-		ok, err := jsrt.Await(o.syncAcpOverrides(o.tab(str(tab, "id")), live))
-		if err != nil || !ok {
-			t.Fatalf("syncAcpOverrides 1 failed: ok=%v err=%v", ok, err)
-		}
-
-		// Changing ONLY effort on an aggregated model must re-send session/set_model with the new suffixed ID
-		o.SetTabReasoningEffort(str(tab, "id"), "xhigh")
-		ok, err = jsrt.Await(o.syncAcpOverrides(o.tab(str(tab, "id")), live))
-		if err != nil || !ok {
-			t.Fatalf("syncAcpOverrides 2 failed: ok=%v err=%v", ok, err)
-		}
-
-		// Auto model keeps wireModel="auto" and skips session/set_config_option
-		o.SetTabModel(str(tab, "id"), "auto", "local")
-		ok, err = jsrt.Await(o.syncAcpOverrides(o.tab(str(tab, "id")), live))
-		if err != nil || !ok {
-			t.Fatalf("syncAcpOverrides 3 failed: ok=%v err=%v", ok, err)
-		}
-	})
-
-	if !reflect.DeepEqual(setModels, []string{"gemini-4-neon-high", "gemini-4-neon-xhigh", "auto"}) {
-		t.Fatalf("SetSessionModel calls = %#v, want [gemini-4-neon-high gemini-4-neon-xhigh auto]", setModels)
+	drv := drivers.NewAcpDriver(drivers.AcpDriverOptions{Child: pipe, NewID: func() string { return "1" }})
+	if _, err := drv.Start(clisdk.StartOptions{Cwd: work}).Wait(); err != nil {
+		t.Fatalf("drv.Start: %v", err)
 	}
-	if len(setConfigs) != 0 {
-		t.Fatalf("unexpected SetConfigOption calls = %#v (got strings %s)", setConfigs, strings.Join(setConfigs, ","))
+	o.InvalidateModelCatalog("antigravity") // force fallback to drv.SessionRaw
+
+	tab := o.CreateTab(util.NewObj("backend", "antigravity", "source", "local", "activate", false))
+	sid := "s-agy-1"
+	live := &acpLiveSession{backend: "antigravity", driver: drv, sessionID: &sid}
+
+	o.SetTabModel(str(tab, "id"), "gemini-4-neon", "local")
+	o.SetTabReasoningEffort(str(tab, "id"), "high")
+	ok, err := o.syncAcpOverrides(o.tab(str(tab, "id")), live).Wait()
+	if err != nil || !ok {
+		t.Fatalf("syncAcpOverrides 1 failed: ok=%v err=%v", ok, err)
+	}
+
+	// Changing ONLY effort on an aggregated model must re-send session/set_model with the new suffixed ID
+	o.SetTabReasoningEffort(str(tab, "id"), "xhigh")
+	ok, err = o.syncAcpOverrides(o.tab(str(tab, "id")), live).Wait()
+	if err != nil || !ok {
+		t.Fatalf("syncAcpOverrides 2 failed: ok=%v err=%v", ok, err)
+	}
+
+	// Auto model keeps wireModel="auto" and skips session/set_config_option
+	o.SetTabModel(str(tab, "id"), "auto", "local")
+	ok, err = o.syncAcpOverrides(o.tab(str(tab, "id")), live).Wait()
+	if err != nil || !ok {
+		t.Fatalf("syncAcpOverrides 3 failed: ok=%v err=%v", ok, err)
+	}
+
+	rpcMu.Lock()
+	gotModels := append([]string{}, setModels...)
+	gotConfigs := append([]string{}, setConfigs...)
+	rpcMu.Unlock()
+	if !reflect.DeepEqual(gotModels, []string{"gemini-4-neon-high", "gemini-4-neon-xhigh", "auto"}) {
+		t.Fatalf("SetSessionModel calls = %#v, want [gemini-4-neon-high gemini-4-neon-xhigh auto]", gotModels)
+	}
+	if len(gotConfigs) != 0 {
+		t.Fatalf("unexpected SetConfigOption calls = %#v (got strings %s)", gotConfigs, strings.Join(gotConfigs, ","))
 	}
 }
 
@@ -303,15 +306,13 @@ rl.on('line', (line) => {
 		Ports:            nopPorts{},
 		IdleReclaimMs:    &idle,
 	})
-	defer jsrt.Run(o.Dispose)
+	defer o.Dispose()
 
-	tab := jsrt.Call(func() *util.Obj {
-		return o.CreateTab(util.NewObj("backend", "antigravity", "source", "local", "activate", false))
-	})
+	tab := o.CreateTab(util.NewObj("backend", "antigravity", "source", "local", "activate", false))
 	id := str(tab, "id")
 	awaitSend(t, o, id, "hello")
 
-	msgs := jsrt.Call(func() []*util.Obj { return o.TabMessages(id) })
+	msgs := o.TabMessages(id)
 	last := msgs[len(msgs)-1]
 	u := util.AsObj(last.Get("usage"))
 	if u == nil || u.Get("inputTokens") != float64(320) || u.Get("outputTokens") != float64(64) ||
@@ -409,49 +410,45 @@ rl.on('line', (line) => {
 		Ports:            nopPorts{},
 		IdleReclaimMs:    &idle,
 	})
-	defer jsrt.Run(o.Dispose)
+	defer o.Dispose()
 
-	tab := jsrt.Call(func() *util.Obj {
-		return o.CreateTab(util.NewObj("backend", "antigravity", "source", "local", "activate", false))
-	})
+	tab := o.CreateTab(util.NewObj("backend", "antigravity", "source", "local", "activate", false))
 	id := str(tab, "id")
 
 	// Turn 1: default model (auto) without preloading catalog; post-turn session_info_update updates tab title.
 	awaitSend(t, o, id, "Explain ACP protocol")
-	msgs1 := jsrt.Call(func() []*util.Obj { return o.TabMessages(id) })
+	msgs1 := o.TabMessages(id)
 	if got := msgs1[len(msgs1)-1].Get("model"); got != "auto" {
 		t.Fatalf("turn 1 model = %v, want auto", got)
 	}
 
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		curTitle := jsrt.Call(func() string { return str(o.tab(id), "title") })
+		curTitle := tabStr(o, id, "title")
 		if curTitle == "Antigravity Post-Turn Title" {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	if curTitle := jsrt.Call(func() string { return str(o.tab(id), "title") }); curTitle != "Antigravity Post-Turn Title" {
+	if curTitle := tabStr(o, id, "title"); curTitle != "Antigravity Post-Turn Title" {
 		t.Fatalf("tab title after post-turn session_info_update = %q, want Antigravity Post-Turn Title", curTitle)
 	}
 
 	// Manual rename prevents later async session_info_update from overwriting user's title.
-	jsrt.Run(func() { o.RenameTab(id, "Custom Tab Name") })
+	o.RenameTab(id, "Custom Tab Name")
 
 	// Turn 2: aggregated model + high effort resolves to gemini-4-neon-high via SessionRaw without catalog preload.
-	jsrt.Run(func() {
-		o.SetTabModel(id, "gemini-4-neon", "local")
-		o.SetTabReasoningEffort(id, "high")
-	})
+	o.SetTabModel(id, "gemini-4-neon", "local")
+	o.SetTabReasoningEffort(id, "high")
 	awaitSend(t, o, id, "Second turn")
 
-	msgs2 := jsrt.Call(func() []*util.Obj { return o.TabMessages(id) })
+	msgs2 := o.TabMessages(id)
 	if got := msgs2[len(msgs2)-1].Get("model"); got != "gemini-4-neon-high" {
 		t.Fatalf("turn 2 model = %v, want gemini-4-neon-high", got)
 	}
 
 	time.Sleep(80 * time.Millisecond)
-	if curTitle := jsrt.Call(func() string { return str(o.tab(id), "title") }); curTitle != "Custom Tab Name" {
+	if curTitle := tabStr(o, id, "title"); curTitle != "Custom Tab Name" {
 		t.Fatalf("post-turn title overwrote manual rename: got %q, want Custom Tab Name", curTitle)
 	}
 }
@@ -538,7 +535,7 @@ rl.on('line', (line) => {
 		Ports:            nopPorts{},
 		IdleReclaimMs:    &idle,
 	})
-	defer jsrt.Run(o.Dispose)
+	defer o.Dispose()
 
 	throws := func(label string, fn func()) {
 		t.Helper()
@@ -552,54 +549,42 @@ rl.on('line', (line) => {
 
 	// 1. CreateTab rejects delegation / subagentOf for antigravity
 	throws("CreateTab delegation", func() {
-		jsrt.Run(func() {
-			o.CreateTab(util.NewObj(
-				"backend", "antigravity",
-				"delegation", util.NewObj("via", "delegate"),
-				"activate", false,
-			))
-		})
+		o.CreateTab(util.NewObj(
+			"backend", "antigravity",
+			"delegation", util.NewObj("via", "delegate"),
+			"activate", false,
+		))
 	})
 	throws("CreateTab subagentOf", func() {
-		jsrt.Run(func() {
-			o.CreateTab(util.NewObj(
-				"backend", "antigravity",
-				"subagentOf", util.NewObj("parentTabId", "main"),
-				"activate", false,
-			))
-		})
+		o.CreateTab(util.NewObj(
+			"backend", "antigravity",
+			"subagentOf", util.NewObj("parentTabId", "main"),
+			"activate", false,
+		))
 	})
 	throws("CreateTab seeded messages without cliSessionId", func() {
-		jsrt.Run(func() {
-			o.CreateTab(util.NewObj(
-				"backend", "antigravity",
-				"messages", []any{util.NewObj("id", "m1", "role", "user", "content", "copied")},
-				"activate", false,
-			))
-		})
+		o.CreateTab(util.NewObj(
+			"backend", "antigravity",
+			"messages", []any{util.NewObj("id", "m1", "role", "user", "content", "copied")},
+			"activate", false,
+		))
 	})
 
 	// 2. SetTabBackend bidirectionally forbids switching into or out of antigravity
-	claudeTab := jsrt.Call(func() *util.Obj {
-		return o.CreateTab(util.NewObj("backend", "claude", "activate", false))
-	})
+	claudeTab := o.CreateTab(util.NewObj("backend", "claude", "activate", false))
 	throws("SetTabBackend claude->antigravity", func() {
-		jsrt.Run(func() { o.SetTabBackend(str(claudeTab, "id"), "antigravity") })
+		o.SetTabBackend(str(claudeTab, "id"), "antigravity")
 	})
-	agyTab := jsrt.Call(func() *util.Obj {
-		return o.CreateTab(util.NewObj("backend", "antigravity", "source", "local", "activate", false))
-	})
+	agyTab := o.CreateTab(util.NewObj("backend", "antigravity", "source", "local", "activate", false))
 	agyTabID := str(agyTab, "id")
 	if gotMode := str(agyTab, "permissionMode"); gotMode != "auto" {
 		t.Fatalf("antigravity default permissionMode = %q, want auto", gotMode)
 	}
 	throws("SeedTabMessages antigravity without cliSessionId", func() {
-		jsrt.Run(func() {
-			o.SeedTabMessages(agyTabID, []any{util.NewObj("id", "m1", "role", "user", "content", "copied")})
-		})
+		o.SeedTabMessages(agyTabID, []any{util.NewObj("id", "m1", "role", "user", "content", "copied")})
 	})
 	throws("SetTabBackend antigravity->claude", func() {
-		jsrt.Run(func() { o.SetTabBackend(agyTabID, "claude") })
+		o.SetTabBackend(agyTabID, "claude")
 	})
 
 	// 2b. prewarm must NOT spawn agy acp or send session/new before any user prompt
@@ -613,30 +598,26 @@ rl.on('line', (line) => {
 		IdleReclaimMs:    &idle,
 		PrewarmClaude:    true,
 	})
-	preTab := jsrt.Call(func() *util.Obj {
-		return oPre.CreateTab(util.NewObj("backend", "antigravity", "source", "local", "activate", true))
-	})
-	jsrt.Run(func() { oPre.prewarm(str(preTab, "id")) })
+	preTab := oPre.CreateTab(util.NewObj("backend", "antigravity", "source", "local", "activate", true))
+	oPre.prewarm(str(preTab, "id"))
 	time.Sleep(50 * time.Millisecond)
-	jsrt.Run(oPre.Dispose)
+	oPre.Dispose()
 	if rawPre, _ := os.ReadFile(rpcLog); len(rawPre) > 0 {
 		t.Fatalf("prewarm must not spawn antigravity ACP before user input, got:\n%s", string(rawPre))
 	}
 
 	// 3. Sandbox spec disabled & carried context ignored
-	jsrt.Run(func() {
-		tab := o.tab(agyTabID)
-		if spec := o.sandboxSpec(tab, work, util.NewObj()); spec != nil {
-			t.Fatalf("sandboxSpec(antigravity) = %v, want nil", spec)
-		}
-		o.setCarried(tab, []*util.Obj{util.NewObj("role", "user", "text", "prior")}, "claude")
-		if o.carriedText(agyTabID) != nil {
-			t.Fatalf("carriedText(antigravity) = %v, want nil", o.carriedText(agyTabID))
-		}
-		if o.withSandboxNote(tab, "antigravity", "exact user text") != "exact user text" {
-			t.Fatal("withSandboxNote modified antigravity prompt")
-		}
-	})
+	tab := o.tab(agyTabID)
+	if spec := o.sandboxSpec(tab, work, util.NewObj()); spec != nil {
+		t.Fatalf("sandboxSpec(antigravity) = %v, want nil", spec)
+	}
+	o.setCarried(tab, []*util.Obj{util.NewObj("role", "user", "text", "prior")}, "claude")
+	if o.carriedText(agyTabID) != nil {
+		t.Fatalf("carriedText(antigravity) = %v, want nil", o.carriedText(agyTabID))
+	}
+	if o.withSandboxNote(tab, "antigravity", "exact user text") != "exact user text" {
+		t.Fatal("withSandboxNote modified antigravity prompt")
+	}
 
 	// 4. Send verbatim prompt, check initialize clientInfo/capabilities, mcpServers:[], and auth cache
 	exactPrompt := "Please inspect main.go verbatim."
@@ -646,9 +627,7 @@ rl.on('line', (line) => {
 	}
 
 	// 5. Explicit session/close on teardownAcpLive when peer advertises sessionCapabilities.close
-	jsrt.Run(func() {
-		o.teardownAcpLive(agyTabID)
-	})
+	o.teardownAcpLive(agyTabID)
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		raw, _ := os.ReadFile(rpcLog)
@@ -799,15 +778,13 @@ rl.on('line', (line) => {
 		Ports:            nopPorts{},
 		IdleReclaimMs:    &idle,
 	})
-	defer jsrt.Run(o.Dispose)
+	defer o.Dispose()
 
-	tab := jsrt.Call(func() *util.Obj {
-		return o.CreateTab(util.NewObj("backend", "antigravity", "source", "local", "activate", false))
-	})
+	tab := o.CreateTab(util.NewObj("backend", "antigravity", "source", "local", "activate", false))
 	id := str(tab, "id")
 	awaitSend(t, o, id, "build slides")
 
-	msgs := jsrt.Call(func() []*util.Obj { return o.TabMessages(id) })
+	msgs := o.TabMessages(id)
 	last := msgs[len(msgs)-1]
 	trace := evs(last.Get("trace"))
 	if len(trace) != 2 {
@@ -903,20 +880,18 @@ rl.on('line', (line) => {
 		Ports:            nopPorts{},
 		IdleReclaimMs:    &idle,
 	})
-	defer jsrt.Run(o.Dispose)
+	defer o.Dispose()
 
-	tab := jsrt.Call(func() *util.Obj {
-		return o.CreateTab(util.NewObj("backend", "antigravity", "source", "local", "activate", false))
-	})
+	tab := o.CreateTab(util.NewObj("backend", "antigravity", "source", "local", "activate", false))
 	id := str(tab, "id")
 	awaitSend(t, o, id, "check features")
 
-	cmds := jsrt.Call(func() []any { return o.TabCommands(id) })
+	cmds := o.TabCommands(id)
 	if len(cmds) != 1 || util.AsObj(cmds[0]) == nil || util.AsObj(cmds[0]).Get("name") != "audit" || util.AsObj(cmds[0]).Get("hint") != "[path]" {
 		t.Fatalf("TabCommands = %v", cmds)
 	}
 
-	msgs := jsrt.Call(func() []*util.Obj { return o.TabMessages(id) })
+	msgs := o.TabMessages(id)
 	last := msgs[len(msgs)-1]
 	trace := evs(last.Get("trace"))
 	for _, ev := range trace {
@@ -925,9 +900,7 @@ rl.on('line', (line) => {
 		}
 	}
 
-	listed, err := jsrt.Block(jsrt.Call(func() *jsrt.Promise[*util.Obj] {
-		return o.ListAcpSessions("antigravity", work, "")
-	}))
+	listed, err := o.ListAcpSessions("antigravity", work, "").Wait()
 	if err != nil {
 		t.Fatalf("ListAcpSessions: %v", err)
 	}

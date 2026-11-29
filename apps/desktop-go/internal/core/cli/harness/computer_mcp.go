@@ -132,9 +132,11 @@ func (o *Orchestrator) acpComputerServers(tab *util.Obj) []any {
 	return out
 }
 
-// PermissionModeOf：标签此刻的权限模式（没有这个标签时 ""）；在 jsrt 里调用
+// PermissionModeOf：标签此刻的权限模式（没有这个标签时 ""）。
 func (o *Orchestrator) PermissionModeOf(id string) string {
-	t := o.tab(id)
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	t := o.tabLocked(id)
 	if t == nil {
 		return ""
 	}

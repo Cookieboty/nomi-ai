@@ -5,6 +5,7 @@ package harness
 
 import (
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/cli"
@@ -12,18 +13,17 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/i18n"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/usage"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
-// applyCliPermissionMode = applyCliPermissionMode。
-func (o *Orchestrator) applyCliPermissionMode(tabID, raw string) {
-	tab := o.tab(tabID)
+// applyCliPermissionModeLocked = applyCliPermissionMode（须持 o.mu）。
+func (o *Orchestrator) applyCliPermissionModeLocked(tabID, raw string, sbxStatus string) *changedEffect {
+	tab := o.tabLocked(tabID)
 	if tab == nil || tab.Get("backend") == "nomi" {
-		return
+		return nil
 	}
 	mapped := cli.FromCliPermissionMode(str(tab, "backend"), raw)
 	if mapped == "" || mapped == str(tab, "permissionMode") {
-		return
+		return nil
 	}
 	// 两个档位在这个 CLI 上落到同一个原生值（Kimi 的「自动」与「完全放开」都是 auto）：
 	// 回报值分不出用户选的是哪个，保持原样。
@@ -32,13 +32,13 @@ func (o *Orchestrator) applyCliPermissionMode(tabID, raw string) {
 		a, ok1 := cli.ModeIDFor(backend, cur)
 		b, ok2 := cli.ModeIDFor(backend, mapped)
 		if ok1 && ok2 && a != "" && a == b {
-			return
+			return nil
 		}
 	}
 	// 实际下发的档位跟用户选的不是一个（Claude 的「自动」在第三方端点上降级成 acceptEdits）：
 	// CLI 回报的是我们发下去的那个，不是用户改了档位。
 	if cliMode := str(tab, "permissionModeCli"); cliMode != "" && cliMode == mapped {
-		return
+		return nil
 	}
 	tab.Set("permissionMode", mapped)
 	tab.Delete("permissionModeCli")
@@ -49,18 +49,20 @@ func (o *Orchestrator) applyCliPermissionMode(tabID, raw string) {
 	if gl := o.live.acp[tabID]; gl != nil && gl.modeChange == nil {
 		gl.permissionMode = mapped
 	}
-	o.rememberSettings(tab)
-	o.changed()
+	o.rememberSettingsLocked(tab)
+	eff := o.prepareChangedLocked(sbxStatus)
+	return &eff
 }
 
 // tryWarn：`try { … } catch (e) { logger.warn(msg, e) }`。
 func (o *Orchestrator) tryWarn(msg string, fn func()) {
 	defer func() {
 		if r := recover(); r != nil {
-			if _, ok := r.(jsrt.JSThrow); !ok {
+			je, ok := asJSError(r)
+			if !ok {
 				panic(r)
 			}
-			o.d.Logger.Warn(msg, r)
+			o.d.Logger.Warn(msg, je)
 		}
 	}()
 	fn()
@@ -82,15 +84,19 @@ func (o *Orchestrator) ReplyPermissionOption(tabID, requestID string, allow bool
 		}
 	}
 	if IsExecutePlanID(requestID) {
+		sbxStatus := o.SandboxStatus()
+		o.mu.Lock()
 		// A late click after cancellation or completion must not start an untracked turn.
 		if o.pendingPerms.Get(tabID)[requestID] == nil {
+			o.mu.Unlock()
 			return false
 		}
 		task := o.taskSends[tabID]
-		if task != nil && (task.stopped || task.planID != requestID || task.plan == nil || task.plan.Settled()) {
+		if task != nil && (task.stopped || task.planID != requestID || task.plan == nil || isSettled(task.plan)) {
+			o.mu.Unlock()
 			return false
 		}
-		o.clearOnePermissionTimeout(tabID, requestID)
+		o.clearOnePermissionTimeoutLocked(tabID, requestID)
 		choice := approvePlan
 		if choice == "" {
 			choice = "deny"
@@ -105,34 +111,63 @@ func (o *Orchestrator) ReplyPermissionOption(tabID, requestID string, allow bool
 				r = "timeout"
 			}
 		}
-		o.emitEvent(tabID, util.NewObj("type", "permission-resolved", "id", requestID, "reason", r))
+		var pmEff *modeChangeActions
+		var chEff *changedEffect
+		var planToResolve *util.Future[bool]
+		var planVal bool
+		var startFollowUp bool
 		if choice != "deny" {
 			mode := ApprovePlanMode(choice)
 			if mode == "" {
 				mode = "acceptEdits"
 			}
-			o.tryWarn("harness execute-plan mode switch failed", func() { o.SetTabPermissionMode(tabID, mode, PermOpts{}) })
+			o.tryWarn("harness execute-plan mode switch failed", func() {
+				var ce changedEffect
+				ce, pmEff = o.setTabPermissionModeWithStatusLocked(tabID, mode, PermOpts{}, sbxStatus)
+				if ce.tabsSnap != nil || ce.startBroadcast {
+					chEff = &ce
+				}
+			})
 			if task != nil {
-				task.plan.Resolve(true)
-				return true
+				planToResolve = task.plan
+				planVal = true
+			} else {
+				startFollowUp = true
 			}
-			p := o.SendTab(tabID, i18n.T(ExecutePlanFollowUp), nil, false)
-			jsrt.Async(func() (struct{}, error) {
-				if _, err := jsrt.Await(p); err != nil {
+		} else {
+			if reason == "timeout" {
+				o.countDelegatedApprovalLocked(tabID, "timedOut")
+			} else if !allow {
+				o.countDelegatedApprovalLocked(tabID, "denied")
+			}
+			if task != nil {
+				planToResolve = task.plan
+				planVal = false
+			}
+		}
+		o.mu.Unlock()
+		if chEff != nil {
+			o.flushChanged(*chEff)
+		}
+		if pmEff != nil {
+			pmEff.run(o)
+		}
+		o.emitEvent(tabID, util.NewObj("type", "permission-resolved", "id", requestID, "reason", r))
+		if planToResolve != nil {
+			planToResolve.Resolve(planVal)
+			return true
+		}
+		if startFollowUp {
+			f := o.SendTab(tabID, i18n.T(ExecutePlanFollowUp), nil, false)
+			go func() {
+				if _, err := f.Wait(); err != nil {
 					o.d.Logger.Warn("harness execute-plan follow-up failed", err)
 				}
-				return struct{}{}, nil
-			})
-		} else if reason == "timeout" {
-			o.countDelegatedApproval(tabID, "timedOut")
-		} else if !allow {
-			o.countDelegatedApproval(tabID, "denied")
-		}
-		if task != nil {
-			task.plan.Resolve(false)
+			}()
 		}
 		return true
 	}
+
 	approve := func(msg string) {
 		if allow && approvePlan != "" && approvePlan != "deny" {
 			if mode := ApprovePlanMode(approvePlan); mode != "" {
@@ -140,24 +175,30 @@ func (o *Orchestrator) ReplyPermissionOption(tabID, requestID string, allow bool
 			}
 		}
 	}
+
+	o.mu.Lock()
+	var acpReply func(*bool, string)
 	if gl := o.live.acp[tabID]; gl != nil {
-		if acpReply := gl.perms[requestID]; acpReply != nil {
-			o.clearOnePermissionTimeout(tabID, requestID)
-			a := allow
-			acpReply(&a, optionID)
-			o.emitEvent(tabID, util.NewObj("type", "permission-resolved", "id", requestID, "reason", reason))
-			approve("harness approve-plan mode switch failed")
-			return true
-		}
+		acpReply = gl.perms[requestID]
 	}
-	var gemini func(*bool)
-	if cl := o.live.codex[tabID]; cl != nil {
-		gemini = cl.perms[requestID]
-	}
-	if gemini != nil {
-		o.clearOnePermissionTimeout(tabID, requestID)
+	if acpReply != nil {
+		o.clearOnePermissionTimeoutLocked(tabID, requestID)
+		o.mu.Unlock()
 		a := allow
-		gemini(&a)
+		acpReply(&a, optionID)
+		o.emitEvent(tabID, util.NewObj("type", "permission-resolved", "id", requestID, "reason", reason))
+		approve("harness approve-plan mode switch failed")
+		return true
+	}
+	var codexReply func(*bool)
+	if cl := o.live.codex[tabID]; cl != nil {
+		codexReply = cl.perms[requestID]
+	}
+	if codexReply != nil {
+		o.clearOnePermissionTimeoutLocked(tabID, requestID)
+		o.mu.Unlock()
+		a := allow
+		codexReply(&a)
 		o.emitEvent(tabID, util.NewObj("type", "permission-resolved", "id", requestID, "reason", reason))
 		approve("harness approve-plan mode switch failed")
 		return true
@@ -172,9 +213,12 @@ func (o *Orchestrator) ReplyPermissionOption(tabID, requestID string, allow bool
 		stdin = l.child.Stdin()
 	}
 	if stdin == nil || requestID == "" || !stdin.Writable() {
+		o.mu.Unlock()
 		return false
 	}
-	o.clearOnePermissionTimeout(tabID, requestID)
+	o.clearOnePermissionTimeoutLocked(tabID, requestID)
+	o.mu.Unlock()
+
 	var resp *util.Obj
 	if allow {
 		resp = util.NewObj("behavior", "allow")
@@ -203,27 +247,31 @@ func (o *Orchestrator) replyPermission(tabID, requestID string, allow bool) bool
 	return o.ReplyPermission(tabID, requestID, allow, "", "")
 }
 
-// ReplyLiveQuestion：把问题卡的结果写回 Codex / ACP 正在等的那次请求。调用方已在 jsrt 上。
+// ReplyLiveQuestion：把问题卡的结果写回 Codex / ACP 正在等的那次请求。
 // cancel 为真时 Codex 的 request_user_input 以错误结束；elicitation 的取消写在 body 里，cancel 为假。
 func (o *Orchestrator) ReplyLiveQuestion(tabID, requestID string, body *util.Obj, cancel bool) bool {
+	o.mu.Lock()
+	var fn func(*util.Obj, bool)
 	if cl := o.live.codex[tabID]; cl != nil {
-		if f := cl.questions[requestID]; f != nil {
-			f(body, cancel)
-			return true
+		fn = cl.questions[requestID]
+	}
+	if fn == nil {
+		if gl := o.live.acp[tabID]; gl != nil {
+			fn = gl.questions[requestID]
 		}
 	}
-	if gl := o.live.acp[tabID]; gl != nil {
-		if f := gl.questions[requestID]; f != nil {
-			f(body, cancel)
-			return true
-		}
+	o.mu.Unlock()
+	if fn != nil {
+		fn(body, cancel)
+		return true
 	}
 	return false
 }
 
 // ReplyClaudeQuestion：回答 Claude Code 的 AskUserQuestion。allow 时把带 answers 的 input 写回去；
-// 否则拒绝。调用方已在 jsrt 上。
+// 否则拒绝。
 func (o *Orchestrator) ReplyClaudeQuestion(tabID, requestID string, allow bool, updated *util.Obj, reason string) bool {
+	o.mu.Lock()
 	var stdin interface {
 		Writable() bool
 		Write(string) bool
@@ -233,6 +281,7 @@ func (o *Orchestrator) ReplyClaudeQuestion(tabID, requestID string, allow bool, 
 	} else if l := o.live.claude[tabID]; l != nil && l.child != nil {
 		stdin = l.child.Stdin()
 	}
+	o.mu.Unlock()
 	if stdin == nil || requestID == "" || !stdin.Writable() {
 		return false
 	}
@@ -273,16 +322,19 @@ func (o *Orchestrator) ReplyApprovePlan(tabID, requestID, choice string) bool {
 }
 
 // TrustGeminiFolder = trustGeminiFolder（async）。
-func (o *Orchestrator) TrustGeminiFolder(tabID, messageID string, confirmed bool) *jsrt.Promise[*gemini.TrustResult] {
-	return jsrt.Async(func() (*gemini.TrustResult, error) {
+func (o *Orchestrator) TrustGeminiFolder(tabID, messageID string, confirmed bool) *util.Future[*gemini.TrustResult] {
+	return util.AsyncFuture(func() (*gemini.TrustResult, error) {
 		if !confirmed {
 			throw(i18n.T("electron.common.please-confirm-before-trusting-this-folder"))
 		}
+		o.mu.Lock()
 		if !o.tabs.Has(tabID) || tabID == MainTabID {
+			o.mu.Unlock()
 			throw(i18n.T("electron.common.tab-not-found"))
 		}
 		folder := ""
-		for _, m := range o.TabMessages(tabID) {
+		msgs := o.tabMessagesLocked(tabID)
+		for _, m := range msgs {
 			if m.Get("id") == messageID {
 				if gt, _ := m.Get("geminiTrust").(*util.Obj); gt != nil {
 					folder = str(gt, "folder")
@@ -290,26 +342,25 @@ func (o *Orchestrator) TrustGeminiFolder(tabID, messageID string, confirmed bool
 				break
 			}
 		}
+		home := o.home
+		o.mu.Unlock()
 		if folder == "" {
 			throw(i18n.T("electron.common.this-message-has-no-folder-to-trust"))
 		}
 		env := usage.ProcessEnv().Clone()
-		jsrt.Await(jsrt.Resolved(struct{}{}))
-		r, err := gemini.TrustGeminiFolder(folder, o.home, env, "")
+		r, err := gemini.TrustGeminiFolder(folder, home, env, "")
 		if err != nil {
 			return nil, err
 		}
 		o.d.Logger.Info("gemini folder trusted by user", util.NewObj("folder", r.Folder, "file", r.File))
-		if o.live.acp[tabID] != nil {
-			o.teardownAcpLive(tabID)
-		}
+		o.teardownAcpLive(tabID)
 		return r, nil
 	})
 }
 
-// bypassInEffect = bypassInEffect。
-func (o *Orchestrator) bypassInEffect(tabID string) bool {
-	tab := o.tab(tabID)
+// bypassInEffectLocked = bypassInEffect（须持 o.mu）。
+func (o *Orchestrator) bypassInEffectLocked(tabID string) bool {
+	tab := o.tabLocked(tabID)
 	if tab == nil || tab.Get("permissionMode") != "bypass" {
 		return false
 	}
@@ -322,44 +373,67 @@ func (o *Orchestrator) bypassInEffect(tabID string) bool {
 	return tab.Get("backend") == "codex" && o.live.codex[tabID] != nil
 }
 
-// allowIfBypass = allowIfBypass。
+func (o *Orchestrator) bypassInEffect(tabID string) bool {
+	o.mu.Lock()
+	v := o.bypassInEffectLocked(tabID)
+	o.mu.Unlock()
+	return v
+}
+
+// allowIfBypass = allowIfBypass（须在锁外调用）。
 func (o *Orchestrator) allowIfBypass(tabID, requestID string, notify func()) {
 	if !o.bypassInEffect(tabID) {
 		notify()
 		return
 	}
-	jsrt.QueueMicrotask(func() {
-		if m := o.pendingPerms.Get(tabID); m == nil || m[requestID] == nil {
+	go func() {
+		o.mu.Lock()
+		m := o.pendingPerms.Get(tabID)
+		has := m != nil && m[requestID] != nil
+		o.mu.Unlock()
+		if !has {
 			return
 		}
 		if !o.replyPermission(tabID, requestID, true) {
 			notify()
 		}
-	})
+	}()
 }
 
-// armPermissionTimeout = armPermissionTimeout。
-func (o *Orchestrator) armPermissionTimeout(tabID, requestID string) {
+// armPermissionTimeoutLocked = armPermissionTimeout（须持 o.mu）。
+func (o *Orchestrator) armPermissionTimeoutLocked(tabID, requestID string) {
 	m := o.pendingPerms.Get(tabID)
 	if m == nil {
-		m = map[string]*jsrt.Timer{}
+		m = map[string]*permTimer{}
 		o.pendingPerms.Set(tabID, m)
 	}
 	prev := m[requestID]
 	if prev != nil {
-		jsrt.ClearTimeout(prev)
+		prev.t.Stop()
 	} else {
-		o.countDelegatedApproval(tabID, "asked")
+		o.countDelegatedApprovalLocked(tabID, "asked")
 		o.pendingPermOrder[tabID] = append(o.pendingPermOrder[tabID], requestID)
 	}
-	m[requestID] = jsrt.SetTimeout(time.Duration(o.PermissionTimeoutMs(tabID))*time.Millisecond, func() {
+	pt := &permTimer{}
+	pt.t = time.AfterFunc(time.Duration(o.permissionTimeoutMsLocked(tabID))*time.Millisecond, func() {
+		o.mu.Lock()
+		cur := o.pendingPerms.Get(tabID)
+		if cur == nil || cur[requestID] != pt {
+			o.mu.Unlock()
+			return
+		}
+		o.mu.Unlock()
 		o.ReplyPermission(tabID, requestID, false, "timeout", "")
 	})
+	m[requestID] = pt
 }
 
-// PermissionTimeoutMs：标签的审批超时（毫秒）。
-func (o *Orchestrator) PermissionTimeoutMs(tabID string) float64 {
-	if d, _ := o.tab(tabID).Get("delegation").(*util.Obj); d != nil && !truthy(d.Get("takenOver")) {
+func (o *Orchestrator) permissionTimeoutMsLocked(tabID string) float64 {
+	tab := o.tabLocked(tabID)
+	if tab == nil {
+		return PermissionTimeoutMs
+	}
+	if d, _ := tab.Get("delegation").(*util.Obj); d != nil && !truthy(d.Get("takenOver")) {
 		if truthy(d.Get("taskId")) {
 			return TaskPermissionTimeoutMs
 		}
@@ -368,94 +442,197 @@ func (o *Orchestrator) PermissionTimeoutMs(tabID string) float64 {
 	return PermissionTimeoutMs
 }
 
-// countDelegatedApproval = countDelegatedApproval。
-func (o *Orchestrator) countDelegatedApproval(tabID, k string) {
-	if d, _ := o.tab(tabID).Get("delegation").(*util.Obj); d != nil {
+// PermissionTimeoutMs：标签的审批超时（毫秒）。
+func (o *Orchestrator) PermissionTimeoutMs(tabID string) float64 {
+	o.mu.Lock()
+	v := o.permissionTimeoutMsLocked(tabID)
+	o.mu.Unlock()
+	return v
+}
+
+// countDelegatedApprovalLocked = countDelegatedApproval（须持 o.mu）。
+func (o *Orchestrator) countDelegatedApprovalLocked(tabID, k string) {
+	tab := o.tabLocked(tabID)
+	if tab == nil {
+		return
+	}
+	if d, _ := tab.Get("delegation").(*util.Obj); d != nil {
 		if a, _ := d.Get("approvals").(*util.Obj); a != nil {
 			a.Set(k, jsToNumber(a.Get(k))+1)
 		}
 	}
 }
 
-// markTakenOver = markTakenOver。
-func (o *Orchestrator) markTakenOver(id string) {
-	if d, _ := o.tab(id).Get("delegation").(*util.Obj); d != nil && !truthy(d.Get("takenOver")) {
-		d.Set("takenOver", true)
-		o.changed()
+func (o *Orchestrator) countDelegatedApproval(tabID, k string) {
+	o.mu.Lock()
+	o.countDelegatedApprovalLocked(tabID, k)
+	o.mu.Unlock()
+}
+
+// markTakenOverLocked = markTakenOver（须持 o.mu）。
+func (o *Orchestrator) markTakenOverLocked(id string, sbxStatus string) *changedEffect {
+	tab := o.tabLocked(id)
+	if tab == nil {
+		return nil
 	}
+	if d, _ := tab.Get("delegation").(*util.Obj); d != nil && !truthy(d.Get("takenOver")) {
+		d.Set("takenOver", true)
+		eff := o.prepareChangedLocked(sbxStatus)
+		return &eff
+	}
+	return nil
 }
 
 // takeOverDelegatedTab = takeOverDelegatedTab（async）。
-func (o *Orchestrator) takeOverDelegatedTab(id string) *jsrt.Promise[struct{}] {
+func (o *Orchestrator) takeOverDelegatedTab(id string) *util.Future[struct{}] {
+	o.mu.Lock()
 	if existing := o.takeoverInFlight[id]; existing != nil {
+		o.mu.Unlock()
 		return existing
 	}
-	inner := o.performTakeover(id)
-	var p *jsrt.Promise[struct{}]
-	p = jsrt.Async(func() (struct{}, error) {
-		_, err := jsrt.Await(inner)
-		if o.takeoverInFlight[id] == p {
-			delete(o.takeoverInFlight, id)
-		}
-		return struct{}{}, err
-	})
-	o.takeoverInFlight[id] = p
-	return p
+	if o.takeoverInFlight == nil {
+		o.takeoverInFlight = map[string]*util.Future[struct{}]{}
+	}
+	f := util.NewFuture[struct{}]()
+	o.takeoverInFlight[id] = f
+	o.mu.Unlock()
+
+	go func() {
+		var resErr error
+		defer func() {
+			if r := recover(); r != nil {
+				if je, ok := asJSError(r); ok {
+					resErr = je
+				} else {
+					o.mu.Lock()
+					if o.takeoverInFlight[id] == f {
+						delete(o.takeoverInFlight, id)
+					}
+					o.mu.Unlock()
+					panic(r)
+				}
+			}
+			o.mu.Lock()
+			if o.takeoverInFlight[id] == f {
+				delete(o.takeoverInFlight, id)
+			}
+			o.mu.Unlock()
+			f.Settle(struct{}{}, resErr)
+		}()
+		_, resErr = o.performTakeover(id).Wait()
+	}()
+	return f
 }
 
-func (o *Orchestrator) performTakeover(id string) *jsrt.Promise[struct{}] {
-	return jsrt.Async(func() (struct{}, error) {
-		tab := o.requireTab(id)
+func (o *Orchestrator) performTakeover(id string) *util.Future[struct{}] {
+	return util.AsyncFuture(func() (struct{}, error) {
+		sbxStatus := o.SandboxStatus()
+		o.mu.Lock()
+		tab := o.tabLocked(id)
+		if tab == nil {
+			o.mu.Unlock()
+			throw(i18n.T("electron.common.tab-not-found"))
+		}
 		d, _ := tab.Get("delegation").(*util.Obj)
 		if d == nil || truthy(d.Get("takenOver")) {
+			o.mu.Unlock()
 			return struct{}{}, nil
 		}
-		o.markTakenOver(id)
-		if s := tab.Get("status"); s == "running" || s == "queued" || o.taskSends[id] != nil {
+		eff := o.markTakenOverLocked(id, sbxStatus)
+		s := tab.Get("status")
+		needCancel := s == "running" || s == "queued" || o.taskSends[id] != nil
+		o.mu.Unlock()
+		if eff != nil {
+			o.flushChanged(*eff)
+		}
+		if needCancel {
 			if !o.CancelTab(id) {
 				throw(i18n.T("electron.common.cannot-take-over-the-previous-turn-is-still"))
 			}
-			if _, err := jsrt.Await(o.waitForTabIdle(id, 30_000)); err != nil {
+			if _, err := o.waitForTabIdle(id, 30_000).Wait(); err != nil {
 				return struct{}{}, err
 			}
 		}
-		if s := o.requireTab(id).Get("status"); s == "running" || s == "queued" {
+		o.mu.Lock()
+		tab = o.tabLocked(id)
+		if tab == nil {
+			o.mu.Unlock()
+			throw(i18n.T("electron.common.tab-not-found"))
+		}
+		s = tab.Get("status")
+		o.mu.Unlock()
+		if s == "running" || s == "queued" {
 			throw(i18n.T("electron.common.cannot-take-over-the-previous-turn-is-still"))
 		}
 		return struct{}{}, nil
 	})
 }
 
-func (o *Orchestrator) waitForTabIdle(id string, timeoutMs float64) *jsrt.Promise[struct{}] {
+func (o *Orchestrator) waitForTabIdle(id string, timeoutMs float64) *util.Future[struct{}] {
 	isIdle := func() bool {
-		s := o.tab(id).Get("status")
-		return s != "running" && s != "queued"
+		o.mu.Lock()
+		t := o.tabLocked(id)
+		var idle bool
+		if t == nil {
+			idle = true
+		} else {
+			s := t.Get("status")
+			idle = s != "running" && s != "queued"
+		}
+		o.mu.Unlock()
+		return idle
 	}
 	if isIdle() {
-		return jsrt.Resolved(struct{}{})
+		return util.ResolvedFuture(struct{}{})
 	}
-	p := jsrt.NewPromise[struct{}]()
+	f := util.NewFuture[struct{}]()
+	var once sync.Once
+	var offMu sync.Mutex
 	var off func()
-	timer := jsrt.SetTimeout(time.Duration(timeoutMs)*time.Millisecond, func() {
-		off()
-		p.Reject(fmt.Errorf("%s", i18n.T("electron.common.cannot-take-over-the-previous-turn-did-not")))
-	})
+	var timer *time.Timer
+	cleanup := func() {
+		offMu.Lock()
+		fn := off
+		tm := timer
+		offMu.Unlock()
+		if fn != nil {
+			fn()
+		}
+		if tm != nil {
+			tm.Stop()
+		}
+	}
+	offMu.Lock()
 	off = o.events.onOff("tabs", func(any) {
 		if !isIdle() {
 			return
 		}
-		off()
-		jsrt.ClearTimeout(timer)
-		p.Resolve(struct{}{})
+		once.Do(func() {
+			cleanup()
+			f.Resolve(struct{}{})
+		})
 	})
-	return p
+	timer = time.AfterFunc(time.Duration(timeoutMs)*time.Millisecond, func() {
+		once.Do(func() {
+			cleanup()
+			f.Reject(fmt.Errorf("%s", i18n.T("electron.common.cannot-take-over-the-previous-turn-did-not")))
+		})
+	})
+	offMu.Unlock()
+	if isIdle() {
+		once.Do(func() {
+			cleanup()
+			f.Resolve(struct{}{})
+		})
+	}
+	return f
 }
 
-// clearOnePermissionTimeout = clearOnePermissionTimeout。
-func (o *Orchestrator) clearOnePermissionTimeout(tabID, requestID string) {
+// clearOnePermissionTimeoutLocked = clearOnePermissionTimeout（须持 o.mu）。
+func (o *Orchestrator) clearOnePermissionTimeoutLocked(tabID, requestID string) {
 	m := o.pendingPerms.Get(tabID)
 	if t := m[requestID]; t != nil {
-		jsrt.ClearTimeout(t)
+		t.t.Stop()
 	}
 	if m == nil {
 		return
@@ -468,18 +645,28 @@ func (o *Orchestrator) clearOnePermissionTimeout(tabID, requestID string) {
 	}
 }
 
-// clearPermissionTimeouts = clearPermissionTimeouts。
-func (o *Orchestrator) clearPermissionTimeouts(tabID string) {
+// collectClearPermissionTimeoutsLocked（须持 o.mu）。
+func (o *Orchestrator) collectClearPermissionTimeoutsLocked(tabID string, act *teardownActions) {
 	if o.OnQuestionsCleared != nil {
-		o.OnQuestionsCleared(tabID)
+		act.clearQuestionTabs = append(act.clearQuestionTabs, tabID)
 	}
 	m := o.pendingPerms.Get(tabID)
 	if m == nil {
 		return
 	}
 	for _, rid := range o.pendingPermOrder[tabID] {
-		jsrt.ClearTimeout(m[rid])
+		if pt := m[rid]; pt != nil {
+			pt.t.Stop()
+		}
 	}
 	o.pendingPerms.Delete(tabID)
 	delete(o.pendingPermOrder, tabID)
+}
+
+func (o *Orchestrator) clearPermissionTimeouts(tabID string) {
+	o.mu.Lock()
+	var act teardownActions
+	o.collectClearPermissionTimeoutsLocked(tabID, &act)
+	o.mu.Unlock()
+	act.run(o)
 }

@@ -19,7 +19,6 @@ import (
 	mainchathost "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/mainchat/host"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/memory"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/hostports"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 	util "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
@@ -159,7 +158,7 @@ func wireContextMcp(userData string, d *desktop.Service, mem *memory.Service, kb
 			if o == nil {
 				return false
 			}
-			return jsrt.Call(func() bool { return o.PermissionModeOf(scopeID) == "plan" })
+			return o.PermissionModeOf(scopeID) == "plan"
 		},
 	})
 	if err := srv.Start(); err != nil {
@@ -176,27 +175,25 @@ func wireContextHarness(o *harness.Orchestrator) {
 		return
 	}
 	srv := contextMcpSrv
-	jsrt.Run(func() {
-		o.Events().On("tabs", func(any) {
-			arr, _ := o.ListTabs().Get("tabs").([]any)
-			alive := map[string]bool{}
-			for _, x := range arr {
-				t, _ := x.(*util.Obj)
-				if t == nil {
-					continue
-				}
-				id := util.JSString(t.Get("id"))
-				if id != "" {
-					alive[id] = true
-				}
+	o.Events().On("tabs", func(any) {
+		arr, _ := o.ListTabs().Get("tabs").([]any)
+		alive := map[string]bool{}
+		for _, x := range arr {
+			t, _ := x.(*util.Obj)
+			if t == nil {
+				continue
 			}
-			// Keep managed mainchat tokens intact during harness tab updates.
-			srv.RevokeWhere(func(tabID string) bool {
-				if strings.HasPrefix(tabID, "mainchat:") {
-					return false
-				}
-				return !alive[tabID]
-			})
+			id := util.JSString(t.Get("id"))
+			if id != "" {
+				alive[id] = true
+			}
+		}
+		// Keep managed mainchat tokens intact during harness tab updates.
+		srv.RevokeWhere(func(tabID string) bool {
+			if strings.HasPrefix(tabID, "mainchat:") {
+				return false
+			}
+			return !alive[tabID]
 		})
 	})
 }

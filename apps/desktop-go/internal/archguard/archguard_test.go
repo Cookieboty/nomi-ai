@@ -219,39 +219,47 @@ func TestLowerLayerDependencies(t *testing.T) {
 	})
 }
 
-// TestJsrtAllowlist 冻结全局 GIL (internal/jsrt) 的使用范围，禁止新增业务包接入。
-func TestJsrtAllowlist(t *testing.T) {
+// TestNoJsrtReintroduced 守住：全局 GIL（internal/jsrt）已彻底拆除并删除，
+// 全仓任何 Go 源码或测试一律禁止重新引入它，新模块必须使用原生并发原语（sync.Mutex / channel / context）。
+func TestNoJsrtReintroduced(t *testing.T) {
 	modRoot := modRoot(t)
 	modulePath := readModulePath(t, filepath.Join(modRoot, "go.mod"))
 	jsrtImport := modulePath + "/internal/jsrt"
 
-	allowed := map[string]bool{
-		".":                              true,
-		"internal/clisdk":                true,
-		"internal/clisdk/drivers":        true,
-		"internal/clisdk/rpc":            true,
-		"internal/core/cli":              true,
-		"internal/core/cli/harness":      true,
-		"internal/core/codinghandlers":   true,
-		"internal/core/mainchat/acprt":   true,
-		"internal/core/mainchat/claudert": true,
-		"internal/core/mainchat/codexrt": true,
-		"internal/nodeproc":              true,
-	}
-
-	walkNonTestGo(t, modRoot, func(path, relDir string) {
+	err := filepath.WalkDir(modRoot, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		name := d.Name()
+		if strings.HasPrefix(name, "_") || strings.HasPrefix(name, ".") || name == "testdata" || name == "node_modules" || name == "frontend" || name == "dist" {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() || !strings.HasSuffix(name, ".go") {
+			return nil
+		}
 		fset := token.NewFileSet()
 		file, err := parser.ParseFile(fset, path, nil, parser.ImportsOnly)
 		if err != nil {
 			t.Fatalf("parse %s: %v", path, err)
 		}
+		rel, err := filepath.Rel(modRoot, path)
+		if err != nil {
+			return err
+		}
 		for _, spec := range file.Imports {
 			imp := strings.Trim(spec.Path.Value, `"`)
-			if imp == jsrtImport && !allowed[relDir] {
-				t.Errorf("%s 导入 internal/jsrt：全局 GIL 已冻结白名单，新模块请使用原生并发原语（sync.Mutex / channel）", relDir)
+			if imp == jsrtImport || strings.HasPrefix(imp, jsrtImport+"/") {
+				t.Errorf("%s 重新导入了已废弃的 %s：禁止恢复全局 GIL", filepath.ToSlash(rel), imp)
 			}
 		}
+		return nil
 	})
+	if err != nil {
+		t.Fatalf("walk %s: %v", modRoot, err)
+	}
 }
 
 // maxLegacyUntypedContractCalls 现已清零：全仓所有契约过程必须使用强类型 CallTyped / CallTypedWithRaw / StreamTyped。
@@ -293,7 +301,7 @@ func TestNoNewUntypedContractCalls(t *testing.T) {
 			if !ok || (sel.Sel.Name != "Call" && sel.Sel.Name != "Stream") {
 				return true
 			}
-			if id, ok := sel.X.(*ast.Ident); ok && (id.Name == "jsrt" || id.Name == "llm") {
+			if id, ok := sel.X.(*ast.Ident); ok && id.Name == "llm" {
 				return true
 			}
 			count++

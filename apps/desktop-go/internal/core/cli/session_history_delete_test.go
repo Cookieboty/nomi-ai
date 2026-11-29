@@ -2,11 +2,12 @@ package cli
 
 import (
 	"errors"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
+
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 func TestHistoryDeleteWaitsForRunningSession(t *testing.T) {
@@ -20,45 +21,64 @@ func TestHistoryDeleteWaitsForRunningSession(t *testing.T) {
 			if err := os.WriteFile(file, []byte(`{"type":"user","sessionId":"running","message":{"role":"user","content":"test session"}}`+"\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			var stopped *jsrt.Promise[struct{}]
-			var removal *jsrt.Promise[*util.Obj]
-			open, deleted := true, false
-			jsrt.Run(func() {
-				stopped = jsrt.NewPromise[struct{}]()
-				service := NewSessionHistoryService(SessionHistoryDeps{
-					Home: home, HasHome: true, Env: util.NewObj(),
-					OpenKeys: func() map[string]bool { return map[string]bool{"claude:running": open} },
-					CloseSession: func(backend, id string) *jsrt.Promise[struct{}] {
-						if backend != "claude" || id != "running" {
-							t.Fatalf("wrong session %s:%s", backend, id)
-						}
-						return stopped
-					},
-					RemovePath: func(path string) *jsrt.Promise[struct{}] {
-						if open || !stopped.Settled() {
-							t.Fatal("deleted before process exit")
-						}
-						deleted = true
-						return jsrt.Async(func() (struct{}, error) { return struct{}{}, os.RemoveAll(path) })
-					},
-				})
-				removal = service.Remove("claude", "running")
-				if removal.Settled() || deleted {
-					t.Fatal("delete must await the process")
-				}
-				if fail {
-					stopped.Reject(errors.New("could not stop"))
-				} else {
-					open = false
-					stopped.Resolve(struct{}{})
-				}
+			closing := make(chan struct{})
+			release := make(chan struct{})
+			var open, deleted, settled atomic.Bool
+			open.Store(true)
+
+			service := NewSessionHistoryService(SessionHistoryDeps{
+				Home: home, HasHome: true, Env: util.NewObj(),
+				OpenKeys: func() map[string]bool { return map[string]bool{"claude:running": open.Load()} },
+				CloseSession: func(backend, id string) error {
+					if backend != "claude" || id != "running" {
+						t.Fatalf("wrong session %s:%s", backend, id)
+					}
+					close(closing)
+					<-release
+					settled.Store(true)
+					if fail {
+						return errors.New("could not stop")
+					}
+					open.Store(false)
+					return nil
+				},
+				RemovePath: func(path string) error {
+					if open.Load() || !settled.Load() {
+						t.Fatal("deleted before process exit")
+					}
+					deleted.Store(true)
+					return os.RemoveAll(path)
+				},
 			})
-			result, err := jsrt.Block(removal)
+
+			type resPair struct {
+				res *util.Obj
+				err error
+			}
+			doneCh := make(chan resPair, 1)
+			go func() {
+				r, err := service.Remove("claude", "running")
+				doneCh <- resPair{r, err}
+			}()
+
+			<-closing
+			select {
+			case <-doneCh:
+				t.Fatal("delete must await the process")
+			default:
+			}
+			if deleted.Load() {
+				t.Fatal("delete must await the process")
+			}
+			close(release)
+
+			got := <-doneCh
+			result, err := got.res, got.err
 			if err != nil {
 				t.Fatal(err)
 			}
-			if result.Get("ok") != !fail || deleted == fail {
-				t.Fatalf("result=%s deleted=%v", util.Stringify(result), deleted)
+			if result.Get("ok") != !fail || deleted.Load() == fail {
+				t.Fatalf("result=%s deleted=%v", util.Stringify(result), deleted.Load())
 			}
 			if fail {
 				if _, err := os.Stat(file); err != nil {
@@ -80,72 +100,66 @@ func TestHistoryDeleteTabUsesCurrentIdentity(t *testing.T) {
 	if err := os.WriteFile(file, []byte(`{"type":"user","sessionId":"native","message":{"role":"user","content":"test session"}}`+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	var removal *jsrt.Promise[*util.Obj]
-	jsrt.Run(func() {
-		// The UI opened its confirmation before the native identity was published.
-		current := util.NewObj("backend", "claude", "sessionId", "")
-		closed, deleted := false, false
-		service := NewSessionHistoryService(SessionHistoryDeps{
-			Home: home, HasHome: true, Env: util.NewObj(),
-			TabSession: func(id string) *util.Obj {
-				if id != "tab" {
-					t.Fatalf("wrong tab %s", id)
-				}
-				return current
-			},
-			CloseTab: func(string) *jsrt.Promise[struct{}] {
-				t.Error("native session must use the process exit barrier")
-				return jsrt.Resolved(struct{}{})
-			},
-			CloseSession: func(backend, id string) *jsrt.Promise[struct{}] {
-				if backend != "claude" || id != "native" {
-					t.Fatalf("stale session %s:%s", backend, id)
-				}
-				closed = true
-				return jsrt.Resolved(struct{}{})
-			},
-			RemovePath: func(path string) *jsrt.Promise[struct{}] {
-				if !closed {
-					t.Error("deleted before closing current session")
-				}
-				deleted = true
-				return jsrt.Resolved(struct{}{})
-			},
-		})
-		current.Set("sessionId", "native") // Arrives while the confirmation dialog is open.
-		removal = service.RemoveTab("tab")
-		result, err := jsrt.Await(removal)
-		if err != nil || result.Get("ok") != true || !deleted {
-			t.Fatalf("result=%v err=%v deleted=%v", result, err, deleted)
-		}
+	// The UI opened its confirmation before the native identity was published.
+	current := util.NewObj("backend", "claude", "sessionId", "")
+	closed, deleted := false, false
+	service := NewSessionHistoryService(SessionHistoryDeps{
+		Home: home, HasHome: true, Env: util.NewObj(),
+		TabSession: func(id string) *util.Obj {
+			if id != "tab" {
+				t.Fatalf("wrong tab %s", id)
+			}
+			return current
+		},
+		CloseTab: func(string) error {
+			t.Error("native session must use the process exit barrier")
+			return nil
+		},
+		CloseSession: func(backend, id string) error {
+			if backend != "claude" || id != "native" {
+				t.Fatalf("stale session %s:%s", backend, id)
+			}
+			closed = true
+			return nil
+		},
+		RemovePath: func(path string) error {
+			if !closed {
+				t.Error("deleted before closing current session")
+			}
+			deleted = true
+			return nil
+		},
 	})
+	current.Set("sessionId", "native") // Arrives while the confirmation dialog is open.
+	result, err := service.RemoveTab("tab")
+	if err != nil || result.Get("ok") != true || !deleted {
+		t.Fatalf("result=%v err=%v deleted=%v", result, err, deleted)
+	}
 }
 
 func TestHistoryDeleteTabWithoutNativeSession(t *testing.T) {
 	for _, exists := range []bool{false, true} {
-		jsrt.Run(func() {
-			closed := false
-			service := NewSessionHistoryService(SessionHistoryDeps{
-				TabSession: func(id string) *util.Obj {
-					if !exists {
-						return nil
-					}
-					return util.NewObj("backend", "claude", "sessionId", "")
-				},
-				CloseTab: func(id string) *jsrt.Promise[struct{}] {
-					if id != "tab" {
-						t.Fatalf("wrong tab %s", id)
-					}
-					closed = true
-					return jsrt.Resolved(struct{}{})
-				},
-				CloseSession: func(string, string) *jsrt.Promise[struct{}] { t.Fatal("no native session to delete"); return nil },
-			})
-			result, err := jsrt.Await(service.RemoveTab("tab"))
-			if err != nil || result.Get("ok") != exists || closed != exists {
-				t.Fatalf("result=%v err=%v closed=%v", result, err, closed)
-			}
+		closed := false
+		service := NewSessionHistoryService(SessionHistoryDeps{
+			TabSession: func(id string) *util.Obj {
+				if !exists {
+					return nil
+				}
+				return util.NewObj("backend", "claude", "sessionId", "")
+			},
+			CloseTab: func(id string) error {
+				if id != "tab" {
+					t.Fatalf("wrong tab %s", id)
+				}
+				closed = true
+				return nil
+			},
+			CloseSession: func(string, string) error { t.Fatal("no native session to delete"); return nil },
 		})
+		result, err := service.RemoveTab("tab")
+		if err != nil || result.Get("ok") != exists || closed != exists {
+			t.Fatalf("result=%v err=%v closed=%v", result, err, closed)
+		}
 	}
 }
 
@@ -165,29 +179,27 @@ func TestHistoryPermanentDeleteRemovesRecordAndAttachments(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	jsrt.Run(func() {
-		service := NewSessionHistoryService(SessionHistoryDeps{
-			Home: home, HasHome: true, Env: util.NewObj(),
-			RemovePath: func(path string) *jsrt.Promise[struct{}] {
-				return jsrt.Async(func() (struct{}, error) { return struct{}{}, os.RemoveAll(path) })
-			},
-		})
-		result, err := jsrt.Await(service.Remove("claude", "native"))
-		if err != nil || result.Get("ok") != true {
-			t.Fatalf("result=%v err=%v", result, err)
-		}
-		for _, path := range []string{file, attachments} {
-			if _, err := os.Stat(path); !os.IsNotExist(err) {
-				t.Errorf("permanent deletion left %s: %v", path, err)
-			}
-		}
-		if _, err := os.Stat(filepath.Join(dir, "unrelated.jsonl")); err != nil {
-			t.Fatal("unrelated history was deleted", err)
-		}
-		for _, f := range service.sessionFiles("claude", "claude:native") {
-			t.Errorf("deleted session still listed: %s", f.Path)
-		}
+	service := NewSessionHistoryService(SessionHistoryDeps{
+		Home: home, HasHome: true, Env: util.NewObj(),
+		RemovePath: func(path string) error {
+			return os.RemoveAll(path)
+		},
 	})
+	result, err := service.Remove("claude", "native")
+	if err != nil || result.Get("ok") != true {
+		t.Fatalf("result=%v err=%v", result, err)
+	}
+	for _, path := range []string{file, attachments} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Errorf("permanent deletion left %s: %v", path, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, "unrelated.jsonl")); err != nil {
+		t.Fatal("unrelated history was deleted", err)
+	}
+	for _, f := range service.sessionFiles("claude", "claude:native") {
+		t.Errorf("deleted session still listed: %s", f.Path)
+	}
 }
 
 func TestHistoryDiscoversAndDeletesFromCustomLauncherClaudeDirs(t *testing.T) {
@@ -200,28 +212,26 @@ func TestHistoryDiscoversAndDeletesFromCustomLauncherClaudeDirs(t *testing.T) {
 	if err := os.WriteFile(customFile, []byte(`{"type":"user","sessionId":"custom-sess","message":{"role":"user","content":"from custom launcher"}}`+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	jsrt.Run(func() {
-		service := NewSessionHistoryService(SessionHistoryDeps{
-			Home: home, HasHome: true, Env: util.NewObj(),
-			ClaudeConfigDirs: func() []string { return []string{customConfig} },
-			RemovePath: func(path string) *jsrt.Promise[struct{}] {
-				return jsrt.Async(func() (struct{}, error) { return struct{}{}, os.RemoveAll(path) })
-			},
-		})
-		listRes, err := jsrt.Await(service.List("claude", HistoryPageOpts{}))
-		if err != nil {
-			t.Fatal(err)
-		}
-		items, _ := listRes.Get("items").([]any)
-		if len(items) != 1 || items[0].(*util.Obj).Get("sessionId") != "custom-sess" {
-			t.Fatalf("expected custom launcher history session, got: %s", util.Stringify(listRes))
-		}
-		delRes, err := jsrt.Await(service.Remove("claude", "custom-sess"))
-		if err != nil || delRes.Get("ok") != true {
-			t.Fatalf("delete custom launcher history failed: res=%v err=%v", delRes, err)
-		}
-		if _, err := os.Stat(customFile); !os.IsNotExist(err) {
-			t.Fatalf("custom launcher session file still exists: %v", err)
-		}
+	service := NewSessionHistoryService(SessionHistoryDeps{
+		Home: home, HasHome: true, Env: util.NewObj(),
+		ClaudeConfigDirs: func() []string { return []string{customConfig} },
+		RemovePath: func(path string) error {
+			return os.RemoveAll(path)
+		},
 	})
+	listRes, err := service.List("claude", HistoryPageOpts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	items, _ := listRes.Get("items").([]any)
+	if len(items) != 1 || items[0].(*util.Obj).Get("sessionId") != "custom-sess" {
+		t.Fatalf("expected custom launcher history session, got: %s", util.Stringify(listRes))
+	}
+	delRes, err := service.Remove("claude", "custom-sess")
+	if err != nil || delRes.Get("ok") != true {
+		t.Fatalf("delete custom launcher history failed: res=%v err=%v", delRes, err)
+	}
+	if _, err := os.Stat(customFile); !os.IsNotExist(err) {
+		t.Fatalf("custom launcher session file still exists: %v", err)
+	}
 }

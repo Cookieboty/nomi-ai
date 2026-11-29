@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 // gitDiff 带上仓库根：项目里同一个仓库的两个文件夹在右栏合成一段
@@ -24,9 +23,8 @@ func TestGitDiffReportsGitRoot(t *testing.T) {
 		t.Fatal(string(out))
 	}
 	real, _ := filepath.EvalSymlinks(repo)
-	diff := func(dir string) (r *util.Obj) {
-		jsrt.Run(func() { r = GitDiff(dir) })
-		return r
+	diff := func(dir string) *util.Obj {
+		return GitDiff(dir)
 	}
 	for _, dir := range []string{repo, sub} {
 		r := diff(dir)
@@ -69,8 +67,7 @@ func TestGitSummaryMatchesDiff(t *testing.T) {
 	write("a.txt", "1\nx\n3\n4\n") // +2 -1
 	write("new.txt", "n\n")        // 未跟踪：只计数
 
-	var s, d *util.Obj
-	jsrt.Run(func() { s, d = GitSummary(repo), GitDiff(repo) })
+	s, d := GitSummary(repo), GitDiff(repo)
 	if s.Get("ok") != true {
 		t.Fatalf("summary: %v", s.Get("error"))
 	}
@@ -88,7 +85,7 @@ func TestGitSummaryMatchesDiff(t *testing.T) {
 		t.Fatalf("diff fields missing: %v", d)
 	}
 
-	if r := func() (r *util.Obj) { jsrt.Run(func() { r = GitSummary(t.TempDir()) }); return }(); r.Get("ok") != false {
+	if r := GitSummary(t.TempDir()); r.Get("ok") != false {
 		t.Fatal("not a repo: ok=false")
 	}
 }

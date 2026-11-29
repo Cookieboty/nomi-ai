@@ -11,7 +11,6 @@ import (
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/usage"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 const (
@@ -81,7 +80,8 @@ func readLoginShellPath(shell string, args []string, timeoutMs int) string {
 
 var (
 	shellMu    sync.Mutex
-	shellReady *jsrt.Promise[struct{}]
+	pathEnvMu  sync.Mutex
+	shellReady *util.Future[struct{}]
 )
 
 // LoadLoginShellPathOpts：测试注入。
@@ -90,15 +90,15 @@ type LoadLoginShellPathOpts struct {
 	TimeoutMs int
 }
 
-// LoadLoginShellPath = loadLoginShellPath（幂等；返回的 Promise 不会 reject）。
-func LoadLoginShellPath(onMerged func(added []string), opts LoadLoginShellPathOpts) *jsrt.Promise[struct{}] {
+// LoadLoginShellPath = loadLoginShellPath（幂等；返回的 Future 不会 reject）。
+func LoadLoginShellPath(onMerged func(added []string), opts LoadLoginShellPathOpts) *util.Future[struct{}] {
 	shellMu.Lock()
 	defer shellMu.Unlock()
 	if shellReady != nil {
 		return shellReady
 	}
 	if usage.Platform() == "win32" {
-		shellReady = jsrt.Resolved(struct{}{})
+		shellReady = util.ResolvedFuture(struct{}{})
 		return shellReady
 	}
 	shell := util.JSTrim(os.Getenv("SHELL"))
@@ -114,44 +114,45 @@ func LoadLoginShellPath(onMerged func(added []string), opts LoadLoginShellPathOp
 		to := opts.TimeoutMs
 		run = func(sh string, args []string) string { return readLoginShellPath(sh, args, to) }
 	}
-	p := jsrt.NewPromise[struct{}]()
+	p := util.NewFuture[struct{}]()
 	shellReady = p
 	go func() {
+		defer p.Resolve(struct{}{})
+		defer func() { _ = recover() }()
 		raw := ""
 		func() { defer func() { _ = recover() }(); raw = run(shell, LoginShellArgs) }()
 		value := ParseShellPath(raw)
 		SetShellProxy(ParseShellEnv(raw))
-		jsrt.Run(func() {
-			defer p.Resolve(struct{}{})
-			defer func() { _ = recover() }()
-			if value == "" {
-				return
-			}
-			before := os.Getenv("PATH")
-			merged := MergePath(before, value, "")
-			if merged == before {
-				return
-			}
+		if value == "" {
+			return
+		}
+		var added []string
+		changed := false
+		pathEnvMu.Lock()
+		before := os.Getenv("PATH")
+		merged := MergePath(before, value, "")
+		if merged != before {
+			changed = true
 			had := map[string]bool{}
 			for _, d := range filepath.SplitList(before) {
 				had[d] = true
 			}
 			_ = os.Setenv("PATH", merged)
-			if onMerged != nil {
-				added := []string{}
-				for _, d := range strings.Split(merged, string(os.PathListSeparator)) {
-					if !had[d] {
-						added = append(added, d)
-					}
+			for _, d := range strings.Split(merged, string(os.PathListSeparator)) {
+				if !had[d] {
+					added = append(added, d)
 				}
-				onMerged(added)
 			}
-		})
+		}
+		pathEnvMu.Unlock()
+		if changed && onMerged != nil {
+			onMerged(added)
+		}
 	}()
 	return p
 }
 
-// WaitForShellPath = waitForShellPath（ms 0 = TIMEOUT_MS + 500）。须在 jsrt 线程内调用。
+// WaitForShellPath = waitForShellPath（ms 0 = TIMEOUT_MS + 500）。
 func WaitForShellPath(ms int) {
 	shellMu.Lock()
 	r := shellReady
@@ -162,36 +163,18 @@ func WaitForShellPath(ms int) {
 	if ms == 0 {
 		ms = shellTimeoutMs + 500
 	}
-	race := jsrt.NewPromise[struct{}]()
-	t := jsrt.SetTimeout(time.Duration(ms)*time.Millisecond, func() { race.Resolve(struct{}{}) })
-	go func() {
-		select {
-		case <-r.Done():
-			jsrt.Run(func() { race.Resolve(struct{}{}) })
-		case <-race.Done():
-		}
-	}()
-	_, _ = jsrt.Await(race)
-	jsrt.ClearTimeout(t)
+	t := time.NewTimer(time.Duration(ms) * time.Millisecond)
+	defer t.Stop()
+	select {
+	case <-r.Done():
+	case <-t.C:
+	}
 }
 
 // WaitForShellPathOffThread waits for the login-shell PATH merge without
-// taking or requiring the GIL. Use this from inspect/probe workers so a
-// long GIL hold cannot stall detection.
+// taking or requiring a global lock (alias of WaitForShellPath).
 func WaitForShellPathOffThread(ms int) {
-	shellMu.Lock()
-	r := shellReady
-	shellMu.Unlock()
-	if r == nil {
-		return
-	}
-	if ms == 0 {
-		ms = shellTimeoutMs + 500
-	}
-	select {
-	case <-r.Done():
-	case <-time.After(time.Duration(ms) * time.Millisecond):
-	}
+	WaitForShellPath(ms)
 }
 
 // ResetShellPathForTest = resetShellPathForTest。

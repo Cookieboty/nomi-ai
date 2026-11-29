@@ -22,7 +22,6 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/cli"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/usage"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 // maxAppendedTrace：空闲时往一条消息里追加子代理轨迹的上限（超过不再追加，落盘轨迹另有总上限）
@@ -37,10 +36,13 @@ func (o *Orchestrator) onCodexChildEvent(tabID string, live *codexLiveSession, r
 	if ev.Get("type") == "agent" && ev.Get("op") == "end" {
 		o.cleanupChildStage(tabID, str(ev, "id"))
 	}
-	if live.turn != nil && o.partial[tabID] != nil {
-		if clisdk.IsTraceEvent(ev) {
-			live.turn.events = append(live.turn.events, ev)
-		}
+	o.mu.Lock()
+	inTurn := live.turn != nil && o.partial[tabID] != nil
+	if inTurn && clisdk.IsTraceEvent(ev) {
+		live.turn.events = append(live.turn.events, ev)
+	}
+	o.mu.Unlock()
+	if inTurn {
 		o.emitEvent(tabID, ev)
 		return
 	}
@@ -50,7 +52,10 @@ func (o *Orchestrator) onCodexChildEvent(tabID string, live *codexLiveSession, r
 // emitDetached：来源标签空闲时的子代理事件：轨迹事件写进派出它的消息；全部带 detached 推给界面
 // （界面放进单独的子代理实时状态，不当成主列的这一轮）。
 func (o *Orchestrator) emitDetached(tabID string, ev *util.Obj) {
-	if o.tab(tabID) == nil {
+	o.mu.Lock()
+	has := o.tabLocked(tabID) != nil
+	o.mu.Unlock()
+	if !has {
 		return
 	}
 	if clisdk.IsTraceEvent(ev) {
@@ -61,7 +66,17 @@ func (o *Orchestrator) emitDetached(tabID string, ev *util.Obj) {
 	b.Set("detached", true)
 	o.eventBatcher.Push(b)
 	if ev.Get("type") == "agent" {
-		o.trackBackgroundAgent(tabID, ev)
+		sbxStatus := o.SandboxStatus()
+		o.mu.Lock()
+		var eff *changedEffect
+		if o.trackBackgroundAgentLocked(tabID, ev) {
+			ce := o.prepareChangedLocked(sbxStatus)
+			eff = &ce
+		}
+		o.mu.Unlock()
+		if eff != nil {
+			o.flushChanged(*eff)
+		}
 	}
 }
 
@@ -89,7 +104,12 @@ func (o *Orchestrator) appendAgentTrace(tabID string, ev *util.Obj) {
 		return
 	}
 	parent := str(ev, "parentId")
-	list := o.TabMessages(tabID)
+	o.mu.Lock()
+	if o.tabLocked(tabID) == nil {
+		o.mu.Unlock()
+		return
+	}
+	list := o.tabMessagesLocked(tabID)
 	idx := -1
 	for i := len(list) - 1; i >= 0; i-- {
 		m := list[i]
@@ -105,11 +125,13 @@ func (o *Orchestrator) appendAgentTrace(tabID string, ev *util.Obj) {
 		}
 	}
 	if idx < 0 {
+		o.mu.Unlock()
 		return
 	}
 	msg := list[idx]
 	tr, _ := msg.Get("trace").([]any)
 	if len(tr) >= maxAppendedTrace+clisdk.MaxTraceEvents {
+		o.mu.Unlock()
 		return
 	}
 	add := ev.Clone()
@@ -117,15 +139,22 @@ func (o *Orchestrator) appendAgentTrace(tabID string, ev *util.Obj) {
 	add.Delete("detached")
 	add.Delete("itemId")
 	msg.Set("trace", append(append([]any{}, tr...), add))
-	o.persistMessages(tabID)
-	o.post("harness.tabMessage", util.NewObj("tabId", tabID, "message", msg, "updated", true))
+	o.persistMessagesLocked(tabID)
+	postPayload := util.NewObj("tabId", tabID, "message", msg.Clone(), "updated", true)
+	o.mu.Unlock()
+	o.post("harness.tabMessage", postPayload)
 }
 
 func (o *Orchestrator) cleanupChildStage(tabID, threadID string) {
 	key := tabID + "\x00" + threadID
-	if dir := o.childStage[key]; dir != "" {
-		cli.CleanupStagedDir(dir)
+	o.mu.Lock()
+	dir := o.childStage[key]
+	if dir != "" {
 		delete(o.childStage, key)
+	}
+	o.mu.Unlock()
+	if dir != "" {
+		cli.CleanupStagedDir(dir)
 	}
 }
 
@@ -134,9 +163,11 @@ func (o *Orchestrator) cleanupChildStage(tabID, threadID string) {
 // 结果：{ ok, via: steer | start | fork | resume, tabId? }；不行时 { ok: false, reason }：
 // busy（在跑，稍后再发）/ running（Claude 子代理还在跑，结束后才能接着说）/ unsupported（这个 CLI 没有直接通道）/
 // not_found（找不到这个子代理的会话记录）/ error（message 里是原因）。
-func (o *Orchestrator) MessageAgent(tabID, callID, agentID, text string, images []any, mode string) *jsrt.Promise[*util.Obj] {
-	return jsrt.Async(func() (*util.Obj, error) {
-		tab := o.requireTab(tabID)
+func (o *Orchestrator) MessageAgent(tabID, callID, agentID, text string, images []any, mode string) *util.Future[*util.Obj] {
+	return util.AsyncFuture(func() (*util.Obj, error) {
+		o.mu.Lock()
+		tab := o.requireTabLocked(tabID).Clone()
+		o.mu.Unlock()
 		body := clisdk.Slice0(text, 100_000)
 		normalized, rejected := cli.InspectImages(images, 8)
 		if len(rejected) > 0 {
@@ -188,7 +219,7 @@ func (o *Orchestrator) messageCodexAgent(tab *util.Obj, callID, threadID, text s
 	if threadID == "" || !o.usesCodexApp() {
 		return fail("unsupported"), nil
 	}
-	live, err := jsrt.Await(o.ensureCodexLive(tab, jsrt.NewAbortController().Signal))
+	live, err := o.ensureCodexLive(tab, util.NewAbortController().Signal).Wait()
 	if err != nil {
 		return util.NewObj("ok", false, "reason", "error", "message", err.Error()), nil
 	}
@@ -214,9 +245,19 @@ func (o *Orchestrator) messageCodexAgent(tab *util.Obj, callID, threadID, text s
 	} else {
 		input = []any{util.NewObj("type", "text", "text", text, "text_elements", []any{})}
 	}
-	params := util.NewObj("cwd", str(tab, "cwd"))
-	params.Assign(drivers.CodexTurnPolicy(str(tab, "permissionMode"), o.codexNetwork, live.sandboxed, o.extraDirs(tab)))
-	via, err := jsrt.Await(live.driver.SendToThread(threadID, input, params, steer))
+	o.mu.Lock()
+	curTab := o.tabLocked(id)
+	if curTab == nil {
+		curTab = tab
+	} else {
+		curTab = curTab.Clone()
+	}
+	codexNet := o.codexNetwork
+	o.mu.Unlock()
+
+	params := util.NewObj("cwd", str(curTab, "cwd"))
+	params.Assign(drivers.CodexTurnPolicy(str(curTab, "permissionMode"), codexNet, live.sandboxed, o.extraDirs(curTab)))
+	via, err := live.driver.SendToThread(threadID, input, params, steer).Wait()
 	if err != nil || via == "busy" {
 		if stageDir != "" {
 			cli.CleanupStagedDir(stageDir)
@@ -235,26 +276,34 @@ func (o *Orchestrator) messageCodexAgent(tab *util.Obj, callID, threadID, text s
 	target := threadID
 	if f := live.driver.ForkOf(threadID); f != "" {
 		target = f
-		o.rememberCodexFork(tab, threadID, f)
+		o.rememberCodexFork(id, threadID, f)
 	}
+	o.mu.Lock()
 	if stageDir != "" {
 		o.childStage[id+"\x00"+target] = stageDir
 	}
+	inTurn := live.turn != nil
+	live.lastActivityAt = nowMs()
+	o.mu.Unlock()
 	key := callID
 	if key == "" {
 		key = threadID
 	}
-	o.recordAgentInput(id, live.turn != nil, agentInput(key, text, normalized))
-	live.lastActivityAt = nowMs()
+	o.recordAgentInput(id, inTurn, agentInput(key, text, normalized))
 	return util.NewObj("ok", true, "via", via), nil
 }
 
 // recordAgentInput：来源标签这一轮在跑 → 并进这一轮；否则写进派出它的消息。
 func (o *Orchestrator) recordAgentInput(tabID string, inTurn bool, ev *util.Obj) {
-	if inTurn && o.partial[tabID] != nil {
+	o.mu.Lock()
+	active := inTurn && o.partial[tabID] != nil
+	if active {
 		if live := o.live.codex[tabID]; live != nil && live.turn != nil {
 			live.turn.events = append(live.turn.events, ev)
 		}
+	}
+	o.mu.Unlock()
+	if active {
 		o.emitEvent(tabID, ev)
 		return
 	}
@@ -262,33 +311,51 @@ func (o *Orchestrator) recordAgentInput(tabID string, inTurn bool, ev *util.Obj)
 }
 
 // rememberCodexFork / restoreCodexForks：fork 过的 v2 子代理记在标签上（进程重启后仍发给同一个副本）。
-func (o *Orchestrator) rememberCodexFork(tab *util.Obj, threadID, fork string) {
+func (o *Orchestrator) rememberCodexFork(tabID, threadID, fork string) {
+	sbxStatus := o.SandboxStatus()
+	o.mu.Lock()
+	tab := o.tabLocked(tabID)
+	if tab == nil {
+		o.mu.Unlock()
+		return
+	}
 	m, _ := tab.Get("agentForks").(*util.Obj)
 	if m == nil {
 		m = util.NewObj()
 	}
 	if m.Get(threadID) == fork {
+		o.mu.Unlock()
 		return
 	}
 	m.Set(threadID, fork)
 	tab.Set("agentForks", m)
-	o.changed()
+	eff := o.prepareChangedLocked(sbxStatus)
+	o.mu.Unlock()
+	o.flushChanged(eff)
 }
 
 func (o *Orchestrator) restoreCodexForks(tab *util.Obj, live *codexLiveSession) {
+	o.mu.Lock()
 	m, _ := tab.Get("agentForks").(*util.Obj)
-	if m == nil {
-		return
+	var forks map[string]string
+	if m != nil {
+		forks = map[string]string{}
+		for _, k := range m.Keys() {
+			if f, ok := m.Get(k).(string); ok {
+				forks[k] = f
+			}
+		}
 	}
-	for _, k := range m.Keys() {
-		if f, ok := m.Get(k).(string); ok && live.driver.ForkOf(k) == "" {
+	o.mu.Unlock()
+	for k, f := range forks {
+		if live.driver.ForkOf(k) == "" {
 			live.driver.SetFork(k, f)
 		}
 	}
 }
 
-// claudeAgentRunning：Claude 子代理还在跑（后台任务没结束，或者来源这一轮还在跑）。
-func (o *Orchestrator) claudeAgentRunning(tab *util.Obj, agentID string) bool {
+// claudeAgentRunningLocked：Claude 子代理还在跑（须持 o.mu）。
+func (o *Orchestrator) claudeAgentRunningLocked(tab *util.Obj, agentID string) bool {
 	id := str(tab, "id")
 	if l := o.live.claude[id]; l != nil && l.bgTasks[agentID] {
 		return true
@@ -301,10 +368,10 @@ func (o *Orchestrator) claudeAgentRunning(tab *util.Obj, agentID string) bool {
 	return tab.Get("status") == "running" || tab.Get("status") == "queued"
 }
 
-// subagentTab：之前为这个子代理开的关联标签。
-func (o *Orchestrator) subagentTab(parentID, callID, agentID string) *util.Obj {
+// subagentTabLocked：之前为这个子代理开的关联标签（须持 o.mu）。
+func (o *Orchestrator) subagentTabLocked(parentID, callID, agentID string) *util.Obj {
 	for _, k := range o.tabs.Keys() {
-		t := o.tab(k)
+		t := o.tabLocked(k)
 		s, _ := t.Get("subagentOf").(*util.Obj)
 		if s == nil || s.Get("tabId") != parentID {
 			continue
@@ -318,23 +385,52 @@ func (o *Orchestrator) subagentTab(parentID, callID, agentID string) *util.Obj {
 
 func (o *Orchestrator) messageClaudeAgent(tab *util.Obj, callID, agentID, text string, images []any) (*util.Obj, error) {
 	id := str(tab, "id")
-	if existing := o.subagentTab(id, callID, agentID); existing != nil {
+	o.mu.Lock()
+	if existing := o.subagentTabLocked(id, callID, agentID); existing != nil {
 		if existing.Get("status") == "running" || existing.Get("status") == "queued" {
+			o.mu.Unlock()
 			return fail("busy"), nil
 		}
 		fid := str(existing, "id")
-		jsrt.Go(func() { _, _ = jsrt.Await(o.SendTab(fid, text, images, true)) })
+		o.mu.Unlock()
+		go func() { _, _ = o.SendTab(fid, text, images, true).Wait() }()
 		return util.NewObj("ok", true, "via", "resume", "tabId", fid), nil
 	}
-	sid, _ := tab.Get("cliSessionId").(string)
+	cur := o.tabLocked(id)
+	if cur == nil {
+		cur = tab
+	}
+	sid, _ := cur.Get("cliSessionId").(string)
 	if agentID == "" || sid == "" {
+		o.mu.Unlock()
 		return fail("unsupported"), nil
 	}
-	if o.claudeAgentRunning(tab, agentID) {
+	if o.claudeAgentRunningLocked(cur, agentID) {
+		o.mu.Unlock()
 		return fail("running"), nil
 	}
-	configDir := usage.ClaudeConfigDir(o.home, usage.ProcessEnv())
-	cwd := str(tab, "cwd")
+	home := o.home
+	cwd := str(cur, "cwd")
+	label := ""
+	if m := o.bgAgents[id]; m != nil {
+		if a, ok := m.m[agentID]; ok && a.label != nil {
+			label = *a.label
+		}
+	}
+	opts := util.NewObj("backend", "claude", "cwd", cwd, "cliSessionId", "", "activate", false,
+		"permissionMode", cur.Get("permissionMode"),
+		"subagentOf", util.NewObj("tabId", id, "callId", callID, "agentId", agentID))
+	if label != "" {
+		opts.Set("title", label)
+	}
+	for _, k := range []string{"accountId", "source", "projectId", "modelOverride", "reasoningEffort"} {
+		if v := cur.Get(k); truthy(v) {
+			opts.Set(k, v)
+		}
+	}
+	o.mu.Unlock()
+
+	configDir := usage.ClaudeConfigDir(home, usage.ProcessEnv())
 	src := findClaudeAgentTranscript(configDir, cwd, sid, agentID)
 	if src == "" {
 		return fail("not_found"), nil
@@ -344,26 +440,10 @@ func (o *Orchestrator) messageClaudeAgent(tab *util.Obj, callID, agentID, text s
 	if err := forkClaudeTranscript(src, filepath.Join(claudeProjectOf(src, sid), newID+".jsonl"), newID); err != nil {
 		return util.NewObj("ok", false, "reason", "error", "message", err.Error()), nil
 	}
-	label := ""
-	if m := o.bgAgents[id]; m != nil {
-		if a, ok := m.m[agentID]; ok && a.label != nil {
-			label = *a.label
-		}
-	}
-	opts := util.NewObj("backend", "claude", "cwd", cwd, "cliSessionId", newID, "activate", false,
-		"permissionMode", tab.Get("permissionMode"),
-		"subagentOf", util.NewObj("tabId", id, "callId", callID, "agentId", agentID))
-	if label != "" {
-		opts.Set("title", label)
-	}
-	for _, k := range []string{"accountId", "source", "projectId", "modelOverride", "reasoningEffort"} {
-		if v := tab.Get(k); truthy(v) {
-			opts.Set(k, v)
-		}
-	}
+	opts.Set("cliSessionId", newID)
 	created := o.CreateTab(opts)
 	fid := str(created, "id")
-	jsrt.Go(func() { _, _ = jsrt.Await(o.SendTab(fid, text, images, true)) })
+	go func() { _, _ = o.SendTab(fid, text, images, true).Wait() }()
 	return util.NewObj("ok", true, "via", "fork", "tabId", fid), nil
 }
 

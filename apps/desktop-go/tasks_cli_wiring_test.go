@@ -9,7 +9,6 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/cli/harness"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/tasks"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/repotest"
 )
 
@@ -42,7 +41,7 @@ func TestTaskCLIPlanLifecycle(t *testing.T) {
 				Logger: taskHarnessTestLog{}, Ports: taskHarnessTestPorts{}, IdleReclaimMs: &idle})
 			previous := harnessOrch
 			harnessOrch = o
-			defer func() { jsrt.Run(o.Dispose); harnessOrch = previous }()
+			defer func() { o.Dispose(); harnessOrch = previous }()
 			ex := tasks.NewCliExecutor(tasks.CliDeps{Harness: taskCliHarness{},
 				DirOk: func(string) bool { return true }, GitChanged: func(string) []string { return nil },
 				BuildPrompt: func(string, string, string, string) string { return "make a plan" },
@@ -74,18 +73,18 @@ func TestTaskCLIPlanLifecycle(t *testing.T) {
 					t.Fatal(r)
 				}
 			case "pane-approve":
-				jsrt.Run(func() { o.ReplyApprovePlan(tab, request, "acceptEdits") })
+				o.ReplyApprovePlan(tab, request, "acceptEdits")
 			case "pane-deny":
-				jsrt.Run(func() { o.ReplyApprovePlan(tab, request, "deny") })
+				o.ReplyApprovePlan(tab, request, "deny")
 			case "cancel":
 				rt.Command(id, tasks.Command{Type: "cancel"})
 			case "close":
-				jsrt.Run(func() { o.CloseTab(tab) })
+				o.CloseTab(tab)
 			case "followup-cancel":
-				jsrt.Run(func() { o.ReplyApprovePlan(tab, request, "acceptEdits") })
+				o.ReplyApprovePlan(tab, request, "acceptEdits")
 				waitTaskStatus(t, rt, id, "running")
 				deadline := time.Now().Add(5 * time.Second)
-				for jsrt.Call(func() int { return len(o.TabMessages(tab)) }) < 3 {
+				for len(o.TabMessages(tab)) < 3 {
 					if time.Now().After(deadline) {
 						t.Fatal("follow-up did not start")
 					}
@@ -102,7 +101,7 @@ func TestTaskCLIPlanLifecycle(t *testing.T) {
 			}
 			waitTaskStatus(t, rt, id, want)
 			deadline := time.Now().Add(5 * time.Second)
-			for jsrt.Call(func() int { return o.Events().ListenerCount("event") }) != 0 {
+			for o.Events().ListenerCount("event") != 0 {
 				if time.Now().After(deadline) {
 					t.Fatal("task listener leaked")
 				}
@@ -111,17 +110,15 @@ func TestTaskCLIPlanLifecycle(t *testing.T) {
 			if tokens := rt.Get(id).Attempts[0].Usage; tokens.InputTokens+tokens.OutputTokens < planTokens {
 				t.Fatal("plan usage lost")
 			}
-			jsrt.Run(func() {
-				if o.ReplyApprovePlan(tab, request, "acceptEdits") {
-					t.Fatal("stale approval accepted")
-				}
-			})
+			if o.ReplyApprovePlan(tab, request, "acceptEdits") {
+				t.Fatal("stale approval accepted")
+			}
 			if action != "cancel" && action != "close" && action != "followup-cancel" {
 				wantMsgs := 4
 				if action == "pane-deny" {
 					wantMsgs = 2
 				}
-				messages := jsrt.Call(func() []*util.Obj { return o.TabMessages(tab) })
+				messages := o.TabMessages(tab)
 				if len(messages) != wantMsgs {
 					t.Fatalf("messages=%d want %d", len(messages), wantMsgs)
 				}

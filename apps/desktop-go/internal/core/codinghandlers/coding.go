@@ -12,7 +12,6 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract/gen"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/cli"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/cli/delegate"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
@@ -23,9 +22,9 @@ type Plugins interface {
 
 // Updates = CliUpdateService 的公开面
 type Updates interface {
-	Inspect(refresh bool) *jsrt.Promise[[]*util.Obj]
-	PreviewUpdate(kind, scope string) *jsrt.Promise[*util.Obj]
-	Run(kind, scope string) *jsrt.Promise[*util.Obj]
+	Inspect(refresh bool) ([]*util.Obj, error)
+	PreviewUpdate(kind, scope string) (*util.Obj, error)
+	Run(kind, scope string) (*util.Obj, error)
 	Job(kind string) *util.Obj
 	BusyKinds() []string
 	DismissJob(kind string) bool
@@ -44,19 +43,19 @@ type Delegate interface {
 
 // History = SessionHistoryService 的公开面
 type History interface {
-	List(backend string, o cli.HistoryPageOpts) *jsrt.Promise[*util.Obj]
-	Index(backend string, o cli.HistoryPageOpts) *jsrt.Promise[*util.Obj]
-	Open(backend, sessionID string) *jsrt.Promise[*util.Obj]
-	Remove(backend, sessionID string) *jsrt.Promise[*util.Obj]
-	RemoveTab(id string) *jsrt.Promise[*util.Obj]
+	List(backend string, o cli.HistoryPageOpts) (*util.Obj, error)
+	Index(backend string, o cli.HistoryPageOpts) (*util.Obj, error)
+	Open(backend, sessionID string) (*util.Obj, error)
+	Remove(backend, sessionID string) (*util.Obj, error)
+	RemoveTab(id string) (*util.Obj, error)
 }
 
 // LocalAuth = LocalAuthService 的公开面（仅管理支持本机官方登录的 localOnly CLI）
 type LocalAuth interface {
-	Status(kind string, probe bool) *jsrt.Promise[*util.Obj]
-	StartLogin(kind string) *jsrt.Promise[*util.Obj]
+	Status(kind string, probe bool) (*util.Obj, error)
+	StartLogin(kind string) (*util.Obj, error)
 	CancelLogin(id string) bool
-	Logout(kind string) *jsrt.Promise[*util.Obj]
+	Logout(kind string) (*util.Obj, error)
 }
 
 var (
@@ -88,46 +87,23 @@ func need[T any](get func() T, name string) T {
 	return v
 }
 
-func runInGIL[Out any](f func() (Out, error)) (Out, error) {
-	var zero Out
-	var cerr error
-	p := jsrt.Call(func() *jsrt.Promise[Out] {
-		return jsrt.Async(func() (v Out, e error) {
-			defer func() {
-				if x := recover(); x != nil {
-					if ce, ok := x.(*contract.Error); ok {
-						cerr = ce
-						return
-					}
-					panic(x)
-				}
-			}()
-			return f()
-		})
-	})
-	v, err := jsrt.Block(p)
-	if cerr != nil {
-		return zero, cerr
-	}
-	return v, err
-}
-
-// gilFn：将强类型回调包装为在 jsrt.Async 帧内执行、由 jsrt.Block 等待结果的处理函数。
-func gilFn[In, Out any](f func(in In) (Out, error)) func(context.Context, contract.Caller, In) (Out, error) {
-	return func(_ context.Context, _ contract.Caller, in In) (Out, error) {
-		return runInGIL(func() (Out, error) { return f(in) })
+func recoverHandlerErr(x any) error {
+	switch e := x.(type) {
+	case *contract.Error:
+		return e
+	case util.JSError:
+		return errors.New(e.Message)
+	case *util.JSError:
+		if e != nil {
+			return errors.New(e.Message)
+		}
+		return errors.New("js error")
+	default:
+		return nil
 	}
 }
 
-// gilRawFn：同 gilFn，额外透传原始 JSON 供需要区分键是否显式出现的接口使用。
-func gilRawFn[In, Out any](f func(in In, raw json.RawMessage) (Out, error)) func(context.Context, contract.Caller, In, json.RawMessage) (Out, error) {
-	return func(_ context.Context, _ contract.Caller, in In, raw json.RawMessage) (Out, error) {
-		return runInGIL(func() (Out, error) { return f(in, raw) })
-	}
-}
-
-// plainFn：不进 GIL 直接调用（DelegateService 是 goroutine + 锁实现；
-// 它回调编排器时自己 jsrt.Call，若在 GIL 帧里调用会自锁）。panic(JSThrow) = 抛错。
+// plainFn：将强类型回调包装为直接执行的处理函数。panic(util.JSError) = 抛错。
 func plainFn[In, Out any](f func(in In) (Out, error)) func(context.Context, contract.Caller, In) (Out, error) {
 	return plainCtxFn(func(_ context.Context, in In) (Out, error) { return f(in) })
 }
@@ -137,26 +113,32 @@ func plainCtxFn[In, Out any](f func(ctx context.Context, in In) (Out, error)) fu
 	return func(ctx context.Context, _ contract.Caller, in In) (v Out, err error) {
 		defer func() {
 			if x := recover(); x != nil {
-				var zero Out
-				switch e := x.(type) {
-				case *contract.Error:
-					v, err = zero, e
-				case jsrt.JSThrow:
-					v, err = zero, errors.New(e.Message)
-				case util.JSError:
-					v, err = zero, errors.New(e.Message)
-				case *util.JSError:
-					if e != nil {
-						v, err = zero, errors.New(e.Message)
-					} else {
-						v, err = zero, errors.New("js error")
-					}
-				default:
-					panic(x)
+				if re := recoverHandlerErr(x); re != nil {
+					var zero Out
+					v, err = zero, re
+					return
 				}
+				panic(x)
 			}
 		}()
 		return f(ctx, in)
+	}
+}
+
+// plainRawFn：同 plainFn，额外透传原始 JSON 供需要区分键是否显式出现的接口使用。
+func plainRawFn[In, Out any](f func(in In, raw json.RawMessage) (Out, error)) func(context.Context, contract.Caller, In, json.RawMessage) (Out, error) {
+	return func(_ context.Context, _ contract.Caller, in In, raw json.RawMessage) (v Out, err error) {
+		defer func() {
+			if x := recover(); x != nil {
+				if re := recoverHandlerErr(x); re != nil {
+					var zero Out
+					v, err = zero, re
+					return
+				}
+				panic(x)
+			}
+		}()
+		return f(in, raw)
 	}
 }
 
@@ -239,13 +221,13 @@ func RegisterCoding(r *contract.Router, s CodingServices) {
 	localAuth := func() LocalAuth { return need(s.LocalAuth, "cliLocalAuth") }
 
 	// ── cli：插件注册表 ──
-	contract.CallTyped(r, gen.ProcCliRegistry, gilFn(func(gen.CliRegistryInputT) (gen.CliRegistryOutputT, error) {
+	contract.CallTyped(r, gen.ProcCliRegistry, plainFn(func(gen.CliRegistryInputT) (gen.CliRegistryOutputT, error) {
 		return contract.Transcode[gen.CliRegistryOutputT](plugins().Snapshot())
 	}))
-	contract.CallTyped(r, gen.ProcCliLauncherGet, gilFn(func(gen.CliLauncherGetInputT) (gen.CliLauncherGetOutputT, error) {
+	contract.CallTyped(r, gen.ProcCliLauncherGet, plainFn(func(gen.CliLauncherGetInputT) (gen.CliLauncherGetOutputT, error) {
 		return contract.Transcode[gen.CliLauncherGetOutputT](cli.LaunchersView())
 	}))
-	contract.CallTyped(r, gen.ProcCliLauncherSet, gilFn(func(in gen.CliLauncherSetInputT) (gen.CliLauncherSetOutputT, error) {
+	contract.CallTyped(r, gen.ProcCliLauncherSet, plainFn(func(in gen.CliLauncherSetInputT) (gen.CliLauncherSetOutputT, error) {
 		prev := cli.LauncherFor(in.Kind)
 		throwIf(cli.SaveLauncher(in.Kind, cli.LauncherSettings{
 			Enabled:       in.Settings.Enabled,
@@ -266,24 +248,28 @@ func RegisterCoding(r *contract.Router, s CodingServices) {
 		throwIf(err)
 		return gen.CliLauncherTestOutput{Version: version}, nil
 	}))
-	contract.CallTyped(r, gen.ProcCliLocalAuthStatus, gilFn(func(in gen.CliLocalAuthStatusInputT) (gen.CliLocalAuthStatusOutputT, error) {
-		return contract.Transcode[gen.CliLocalAuthStatusOutputT](await(localAuth().Status(in.Kind, derefBool(in.Probe))))
+	contract.CallTyped(r, gen.ProcCliLocalAuthStatus, plainFn(func(in gen.CliLocalAuthStatusInputT) (gen.CliLocalAuthStatusOutputT, error) {
+		v, err := localAuth().Status(in.Kind, derefBool(in.Probe))
+		throwIf(err)
+		return contract.Transcode[gen.CliLocalAuthStatusOutputT](v)
 	}))
-	contract.CallTyped(r, gen.ProcCliLocalAuthLoginStart, gilFn(func(in gen.CliLocalAuthLoginStartInputT) (gen.CliLocalAuthLoginStartOutputT, error) {
-		return contract.Transcode[gen.CliLocalAuthLoginStartOutputT](await(localAuth().StartLogin(in.Kind)))
+	contract.CallTyped(r, gen.ProcCliLocalAuthLoginStart, plainFn(func(in gen.CliLocalAuthLoginStartInputT) (gen.CliLocalAuthLoginStartOutputT, error) {
+		v, err := localAuth().StartLogin(in.Kind)
+		throwIf(err)
+		return contract.Transcode[gen.CliLocalAuthLoginStartOutputT](v)
 	}))
-	contract.CallTyped(r, gen.ProcCliLocalAuthLoginCancel, gilFn(func(in gen.CliLocalAuthLoginCancelInputT) (gen.CliLocalAuthLoginCancelOutputT, error) {
+	contract.CallTyped(r, gen.ProcCliLocalAuthLoginCancel, plainFn(func(in gen.CliLocalAuthLoginCancelInputT) (gen.CliLocalAuthLoginCancelOutputT, error) {
 		return localAuth().CancelLogin(in.Id), nil
 	}))
-	contract.CallTyped(r, gen.ProcCliLocalAuthLogout, gilFn(func(in gen.CliLocalAuthLogoutInputT) (gen.CliLocalAuthLogoutOutputT, error) {
-		return contract.Transcode[gen.CliLocalAuthLogoutOutputT](await(localAuth().Logout(in.Kind)))
+	contract.CallTyped(r, gen.ProcCliLocalAuthLogout, plainFn(func(in gen.CliLocalAuthLogoutInputT) (gen.CliLocalAuthLogoutOutputT, error) {
+		v, err := localAuth().Logout(in.Kind)
+		throwIf(err)
+		return contract.Transcode[gen.CliLocalAuthLogoutOutputT](v)
 	}))
 
 	// ── cliUpdate：安装 / 更新 ──
-	// inspect 的探测在独立 goroutine 里跑，IPC 用 Block 等结果，不经过
-	// jsrt.Go / Await 回等 GIL。启动阶段若有其它工作占着锁，检测仍能在超时前完成。
 	contract.CallTyped(r, gen.ProcCliUpdateInspect, plainFn(func(in gen.CliUpdateInspectInputT) (gen.CliUpdateInspectOutputT, error) {
-		v, err := jsrt.Block(updates().Inspect(derefBool(in.Refresh)))
+		v, err := updates().Inspect(derefBool(in.Refresh))
 		throwIf(err)
 		out, err := contract.Transcode[gen.CliUpdateInspectOutputT](v)
 		if err != nil {
@@ -291,30 +277,34 @@ func RegisterCoding(r *contract.Router, s CodingServices) {
 		}
 		return contract.NonNilSlice(out), nil
 	}))
-	contract.CallTyped(r, gen.ProcCliUpdatePreview, gilFn(func(in gen.CliUpdatePreviewInputT) (gen.CliUpdatePreviewOutputT, error) {
+	contract.CallTyped(r, gen.ProcCliUpdatePreview, plainFn(func(in gen.CliUpdatePreviewInputT) (gen.CliUpdatePreviewOutputT, error) {
 		var scope any
 		if in.Scope != nil {
 			scope = *in.Scope
 		}
-		return contract.Transcode[gen.CliUpdatePreviewOutputT](await(updates().PreviewUpdate(cli.ToUpdatable(in.Kind), cli.ToScope(scope))))
+		v, err := updates().PreviewUpdate(cli.ToUpdatable(in.Kind), cli.ToScope(scope))
+		throwIf(err)
+		return contract.Transcode[gen.CliUpdatePreviewOutputT](v)
 	}))
-	contract.CallTyped(r, gen.ProcCliUpdateRun, gilFn(func(in gen.CliUpdateRunInputT) (gen.CliUpdateRunOutputT, error) {
+	contract.CallTyped(r, gen.ProcCliUpdateRun, plainFn(func(in gen.CliUpdateRunInputT) (gen.CliUpdateRunOutputT, error) {
 		var scope any
 		if in.Scope != nil {
 			scope = *in.Scope
 		}
-		return contract.Transcode[gen.CliUpdateRunOutputT](await(updates().Run(cli.ToUpdatable(in.Kind), cli.ToScope(scope))))
+		v, err := updates().Run(cli.ToUpdatable(in.Kind), cli.ToScope(scope))
+		throwIf(err)
+		return contract.Transcode[gen.CliUpdateRunOutputT](v)
 	}))
-	contract.CallTyped(r, gen.ProcCliUpdateJob, gilFn(func(in gen.CliUpdateJobInputT) (gen.CliUpdateJobOutputT, error) {
+	contract.CallTyped(r, gen.ProcCliUpdateJob, plainFn(func(in gen.CliUpdateJobInputT) (gen.CliUpdateJobOutputT, error) {
 		return transcodeNullable[gen.CliUpdateJobOutput](updates().Job(cli.ToUpdatable(in.Kind)))
 	}))
-	contract.CallTyped(r, gen.ProcCliUpdateBusy, gilFn(func(gen.CliUpdateBusyInputT) (gen.CliUpdateBusyOutputT, error) {
+	contract.CallTyped(r, gen.ProcCliUpdateBusy, plainFn(func(gen.CliUpdateBusyInputT) (gen.CliUpdateBusyOutputT, error) {
 		return contract.NonNilSlice(updates().BusyKinds()), nil
 	}))
-	contract.CallTyped(r, gen.ProcCliUpdateEnvironment, gilFn(func(gen.CliUpdateEnvironmentInputT) (gen.CliUpdateEnvironmentOutputT, error) {
+	contract.CallTyped(r, gen.ProcCliUpdateEnvironment, plainFn(func(gen.CliUpdateEnvironmentInputT) (gen.CliUpdateEnvironmentOutputT, error) {
 		return contract.Transcode[gen.CliUpdateEnvironmentOutputT](updates().Environment())
 	}))
-	contract.CallTyped(r, gen.ProcCliUpdateDismiss, gilFn(func(in gen.CliUpdateDismissInputT) (gen.CliUpdateDismissOutputT, error) {
+	contract.CallTyped(r, gen.ProcCliUpdateDismiss, plainFn(func(in gen.CliUpdateDismissInputT) (gen.CliUpdateDismissOutputT, error) {
 		return updates().DismissJob(cli.ToUpdatable(in.Kind)), nil
 	}))
 
@@ -372,27 +362,37 @@ func RegisterCoding(r *contract.Router, s CodingServices) {
 	}))
 
 	// ── history：CLI 会话记录 ──
-	contract.CallTyped(r, gen.ProcHistoryList, gilFn(func(in gen.HistoryListInputT) (gen.HistoryListOutputT, error) {
+	contract.CallTyped(r, gen.ProcHistoryList, plainFn(func(in gen.HistoryListInputT) (gen.HistoryListOutputT, error) {
 		var opts cli.HistoryPageOpts
 		if in.Options != nil {
 			opts = toHistoryPageOpts(in.Options.Offset, in.Options.Limit, in.Options.Force)
 		}
-		return contract.Transcode[gen.HistoryListOutputT](await(history().List(in.Backend, opts)))
+		v, err := history().List(in.Backend, opts)
+		throwIf(err)
+		return contract.Transcode[gen.HistoryListOutputT](v)
 	}))
-	contract.CallTyped(r, gen.ProcHistoryIndex, gilFn(func(in gen.HistoryIndexInputT) (gen.HistoryIndexOutputT, error) {
+	contract.CallTyped(r, gen.ProcHistoryIndex, plainFn(func(in gen.HistoryIndexInputT) (gen.HistoryIndexOutputT, error) {
 		var opts cli.HistoryPageOpts
 		if in.Options != nil {
 			opts = toHistoryPageOpts(in.Options.Offset, in.Options.Limit, in.Options.Force)
 		}
-		return contract.Transcode[gen.HistoryIndexOutputT](await(history().Index(in.Backend, opts)))
+		v, err := history().Index(in.Backend, opts)
+		throwIf(err)
+		return contract.Transcode[gen.HistoryIndexOutputT](v)
 	}))
-	contract.CallTyped(r, gen.ProcHistoryOpen, gilFn(func(in gen.HistoryOpenInputT) (gen.HistoryOpenOutputT, error) {
-		return contract.Transcode[gen.HistoryOpenOutputT](await(history().Open(in.Backend, in.SessionId)))
+	contract.CallTyped(r, gen.ProcHistoryOpen, plainFn(func(in gen.HistoryOpenInputT) (gen.HistoryOpenOutputT, error) {
+		v, err := history().Open(in.Backend, in.SessionId)
+		throwIf(err)
+		return contract.Transcode[gen.HistoryOpenOutputT](v)
 	}))
-	contract.CallTyped(r, gen.ProcHistoryDeleteTab, gilFn(func(in gen.HistoryDeleteTabInputT) (gen.HistoryDeleteTabOutputT, error) {
-		return contract.Transcode[gen.HistoryDeleteTabOutputT](await(history().RemoveTab(in.Id)))
+	contract.CallTyped(r, gen.ProcHistoryDeleteTab, plainFn(func(in gen.HistoryDeleteTabInputT) (gen.HistoryDeleteTabOutputT, error) {
+		v, err := history().RemoveTab(in.Id)
+		throwIf(err)
+		return contract.Transcode[gen.HistoryDeleteTabOutputT](v)
 	}))
-	contract.CallTyped(r, gen.ProcHistoryDelete, gilFn(func(in gen.HistoryDeleteInputT) (gen.HistoryDeleteOutputT, error) {
-		return contract.Transcode[gen.HistoryDeleteOutputT](await(history().Remove(in.Backend, in.SessionId)))
+	contract.CallTyped(r, gen.ProcHistoryDelete, plainFn(func(in gen.HistoryDeleteInputT) (gen.HistoryDeleteOutputT, error) {
+		v, err := history().Remove(in.Backend, in.SessionId)
+		throwIf(err)
+		return contract.Transcode[gen.HistoryDeleteOutputT](v)
 	}))
 }

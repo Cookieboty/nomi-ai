@@ -4,10 +4,11 @@ package harness
 
 import (
 	"errors"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/builtin"
 	"path/filepath"
 	"strings"
+	"sync"
 
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/builtin"
 	dshp "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/dsh"
 	grokp "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/grok"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk"
@@ -15,7 +16,6 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/cli"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/i18n"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 // execRules：插件的 execRules（Session.Exec）
@@ -45,8 +45,8 @@ func leadSpace(p string) string {
 	return p
 }
 
-func (o *Orchestrator) runDsh(tab *util.Obj, prompt string) *jsrt.Promise[*util.Obj] {
-	return jsrt.Async(func() (*util.Obj, error) {
+func (o *Orchestrator) runDsh(tab *util.Obj, prompt string) *util.Future[*util.Obj] {
+	return util.AsyncFuture(func() (*util.Obj, error) {
 		bin := ResolveHarnessBin("dsh")
 		if bin == "" {
 			return nil, errors.New(i18n.T("electron.common.dsh-not-found-set-nomi-use-mock-cli"))
@@ -70,18 +70,18 @@ func (o *Orchestrator) runDsh(tab *util.Obj, prompt string) *jsrt.Promise[*util.
 		if useNode {
 			cmd, args = nodeExecPath(), append([]string{bin}, argv...)
 		}
-		return jsrt.Await(o.spawnCollect(tab, collectOpts{
+		return o.spawnCollect(tab, collectOpts{
 			cmd: cmd, argv: args, parseLine: dshp.NewParser(), kind: "dsh",
 			env:    cli.PermissionLaunchFor("dsh", str(tab, "permissionMode"), nil).Env,
 			launch: launch, asNode: useNode,
-		}))
+		}).Wait()
 	})
 }
 
-func (o *Orchestrator) runGrokTurn(tab *util.Obj, prompt string, signal *jsrt.AbortSignal, images []cli.NormalizedImage) *jsrt.Promise[*util.Obj] {
-	return jsrt.Async(func() (*util.Obj, error) {
-		if o.d.GrokAcp && !o.live.grokAcpUnavailable {
-			r, err := jsrt.Await(o.runAcp(tab, prompt, signal, images))
+func (o *Orchestrator) runGrokTurn(tab *util.Obj, prompt string, signal *util.AbortSignal, images []cli.NormalizedImage) *util.Future[*util.Obj] {
+	return util.AsyncFuture(func() (*util.Obj, error) {
+		if o.usesGrokAcp() {
+			r, err := o.runAcp(tab, prompt, signal, images).Wait()
 			if err == nil {
 				return r, nil
 			}
@@ -89,10 +89,12 @@ func (o *Orchestrator) runGrokTurn(tab *util.Obj, prompt string, signal *jsrt.Ab
 			if !ok || ua == nil || signal.Aborted() {
 				return nil, err
 			}
+			o.mu.Lock()
 			o.live.grokAcpUnavailable = true
+			o.mu.Unlock()
 			o.d.Logger.Warn("harness grok ACP unavailable, falling back to grok -p", err)
 		}
-		return jsrt.Await(o.runGrok(tab, prompt, images))
+		return o.runGrok(tab, prompt, images).Wait()
 	})
 }
 
@@ -101,8 +103,8 @@ func (o *Orchestrator) promptImageDir(tabID string) string {
 	return filepath.Join(o.d.Root, "prompt-images", nonWordDash.ReplaceAllString(tabID, "_"))
 }
 
-func (o *Orchestrator) runGrok(tab *util.Obj, prompt string, images []cli.NormalizedImage) *jsrt.Promise[*util.Obj] {
-	return jsrt.Async(func() (*util.Obj, error) {
+func (o *Orchestrator) runGrok(tab *util.Obj, prompt string, images []cli.NormalizedImage) *util.Future[*util.Obj] {
+	return util.AsyncFuture(func() (*util.Obj, error) {
 		launch := o.launchFor(tab)
 		bin, prefix := resolveSessionBin("grok", launch.official)
 		if bin == "" {
@@ -135,13 +137,14 @@ func (o *Orchestrator) runGrok(tab *util.Obj, prompt string, images []cli.Normal
 		if useNode {
 			cmd, args = nodeExecPath(), append([]string{bin}, args...)
 		}
-		return jsrt.Await(o.spawnCollect(tab, collectOpts{cmd: cmd, argv: args, parseLine: grokp.NewParser(), kind: "grok", launch: launch, asNode: useNode}))
+		return o.spawnCollect(tab, collectOpts{cmd: cmd, argv: args, parseLine: grokp.NewParser(), kind: "grok", launch: launch, asNode: useNode}).Wait()
 	})
 }
 
-func (o *Orchestrator) spawnCollect(tab *util.Obj, opts collectOpts) *jsrt.Promise[*util.Obj] {
-	return jsrt.Async(func() (*util.Obj, error) {
+func (o *Orchestrator) spawnCollect(tab *util.Obj, opts collectOpts) *util.Future[*util.Obj] {
+	return util.AsyncFuture(func() (*util.Obj, error) {
 		id := str(tab, "id")
+		var stateMu sync.Mutex
 		events := []*util.Obj{}
 		text := ""
 		breaks := []float64{}
@@ -156,10 +159,11 @@ func (o *Orchestrator) spawnCollect(tab *util.Obj, opts collectOpts) *jsrt.Promi
 		if base == nil {
 			base = officialLaunch
 		}
-		if err := o.cwdErr(str(tab, "cwd")); err != nil {
+		cwd := str(tab, "cwd")
+		if err := o.cwdErr(cwd); err != nil {
 			return nil, err
 		}
-		launch, err := jsrt.Await(o.bindTabLaunch(tab, base))
+		launch, err := o.bindTabLaunch(tab, base).Wait()
 		if err != nil {
 			return nil, err
 		}
@@ -169,20 +173,22 @@ func (o *Orchestrator) spawnCollect(tab *util.Obj, opts collectOpts) *jsrt.Promi
 		}
 		aborted := i18n.T("electron.common.aborted")
 		do := drivers.ExecDriverOptions{
-			Spawn: func(cmd string, argv []string, cwd string) clisdk.ChildLike {
-				child := o.spawnCLI(tab, cmd, argv, cwd, o.taskEnv(tab, o.childEnv(opts.asNode, launch, opts.env)))
+			Spawn: func(cmd string, argv []string, spawnCwd string) clisdk.ChildLike {
+				child := o.spawnCLI(tab, cmd, argv, spawnCwd, o.taskEnv(tab, o.childEnv(opts.asNode, launch, opts.env)))
 				o.watchTabRelease(tab, child)
+				o.mu.Lock()
 				o.children.Set(id, child)
+				o.mu.Unlock()
 				return child
 			},
 			Command:        opts.cmd,
-			Cwd:            str(tab, "cwd"),
+			Cwd:            cwd,
 			Args:           func(clisdk.TurnInput, *string) []string { return opts.argv },
 			Parser:         func() func(string) []clisdk.Ev { return opts.parseLine },
 			ResumeID:       resume,
 			KeepStdin:      opts.keepStdin,
 			Completes:      rules.Completes,
-			StopRequested:  func() bool { return o.stopRequested[id] },
+			StopRequested:  func() bool { o.mu.Lock(); v := o.stopRequested[id]; o.mu.Unlock(); return v },
 			AbortedMessage: &aborted,
 			ExitMessage:    func(code *int) string { return i18n.T("electron.common.exit-code", opts.kind, intOrNull(code)) },
 			OnStderr:       func(c string) { o.d.Logger.Warn("harness "+opts.kind+" stderr", clisdk.Slice0(c, 500)) },
@@ -200,7 +206,10 @@ func (o *Orchestrator) spawnCollect(tab *util.Obj, opts collectOpts) *jsrt.Promi
 		}
 		driver := drivers.NewExecDriver(do)
 		take := func(rawEv *util.Obj, live bool) {
-			if o.tab(id) != tab {
+			o.mu.Lock()
+			tabExists := o.tabLocked(id) != nil
+			o.mu.Unlock()
+			if !tabExists {
 				return
 			}
 			if sid := str(rawEv, "sessionId"); sid != "" {
@@ -221,6 +230,7 @@ func (o *Orchestrator) spawnCollect(tab *util.Obj, opts collectOpts) *jsrt.Promi
 				return
 			}
 			ev := o.normalizeImageEvent(id, rawEv)
+			stateMu.Lock()
 			if ev.Get("type") == "tool" && truthy(ev.Get("output")) {
 				MaterializeGeneratedImages(jsStr(ev.Get("output")), o.home, chatRoot, imageAliases)
 				text = RewriteGeneratedImageLinks(text, imageAliases)
@@ -237,6 +247,11 @@ func (o *Orchestrator) spawnCollect(tab *util.Obj, opts collectOpts) *jsrt.Promi
 			if ev.Get("type") != "text-delta" {
 				events = append(events, ev)
 			}
+			if ev.Get("type") == "done" && truthy(ev.Get("sessionId")) {
+				sessionID = ev.Get("sessionId")
+			}
+			stateMu.Unlock()
+
 			if ev.Get("type") == "permission" {
 				ev = MarkApprovePlanIfExit(ev)
 			}
@@ -244,21 +259,32 @@ func (o *Orchestrator) spawnCollect(tab *util.Obj, opts collectOpts) *jsrt.Promi
 				o.emitEvent(id, ev)
 			}
 			if ev.Get("type") == "permission" {
-				o.armPermissionTimeout(id, jsStr(ev.Get("id")))
+				reqID := jsStr(ev.Get("id"))
+				o.mu.Lock()
+				o.armPermissionTimeoutLocked(id, reqID)
+				curTab := o.tabLocked(id)
+				var tabTitle, tabBackend any
+				if curTab != nil {
+					tabTitle = curTab.Get("title")
+					tabBackend = curTab.Get("backend")
+				} else {
+					tabTitle = tab.Get("title")
+					tabBackend = tab.Get("backend")
+				}
+				active := o.activeTabID
+				o.mu.Unlock()
+
 				pev := ev
 				notify := func() {
 					o.events.Emit("permission-needed", util.NewObj(
-						"tabId", id, "title", tab.Get("title"), "backend", tab.Get("backend"), "summary", pev.Get("summary"),
-						"background", o.activeTabID != id || !o.appFocused()))
+						"tabId", id, "title", tabTitle, "backend", tabBackend, "summary", pev.Get("summary"),
+						"background", active != id || !o.appFocused()))
 				}
 				if pev.Get("kind") == "approve-plan" {
 					notify()
 				} else {
-					o.allowIfBypass(id, jsStr(pev.Get("id")), notify)
+					o.allowIfBypass(id, reqID, notify)
 				}
-			}
-			if ev.Get("type") == "done" && truthy(ev.Get("sessionId")) {
-				sessionID = ev.Get("sessionId")
 			}
 		}
 		driver.On(func(se clisdk.SessionEvent) {
@@ -266,13 +292,18 @@ func (o *Orchestrator) spawnCollect(tab *util.Obj, opts collectOpts) *jsrt.Promi
 				take(util.AsObj(se.Get("event")), !truthy(se.Get("tail")))
 			}
 		})
-		_, sendErr := jsrt.Await(driver.Send(clisdk.TurnInput{Text: ""}))
+		_, sendErr := driver.Send(clisdk.TurnInput{Text: ""}).Wait()
+		o.mu.Lock()
 		o.children.Delete(id)
-		o.clearPermissionTimeouts(id)
+		var act teardownActions
+		o.collectClearPermissionTimeoutsLocked(id, &act)
+		o.mu.Unlock()
+		act.run(o)
 		driver.Close()
 		if sendErr != nil {
 			return nil, sendErr
 		}
+		stateMu.Lock()
 		out := RewriteGeneratedImageLinks(text, imageAliases)
 		if out == "" {
 			out = i18n.T("electron.common.no-text-output")
@@ -281,6 +312,7 @@ func (o *Orchestrator) spawnCollect(tab *util.Obj, opts collectOpts) *jsrt.Promi
 		if len(breaks) > 0 {
 			res.Set("textBreaks", breaksAny(breaks))
 		}
+		stateMu.Unlock()
 		return res, nil
 	})
 }

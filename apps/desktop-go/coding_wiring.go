@@ -21,7 +21,6 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/desktop"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/gwstore"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/tasks"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
@@ -29,47 +28,47 @@ type historyLog struct{}
 
 func (historyLog) Warn(m string, d ...any) { log.Println(append([]any{"[history] WARN", m}, d...)...) }
 
-// delegateHarness：delegate.Harness ← HarnessOrchestrator。DelegateService 跑在自己的 goroutine 上，
-// 每次进编排器都拿 GIL；SendTab 的 Promise 在锁外等。
+// delegateHarness：delegate.Harness ← HarnessOrchestrator。
 type delegateHarness struct{ o *harness.Orchestrator }
 
-func gilErr[T any](fn func() T) (T, error) {
-	type res struct {
-		v   T
-		err error
-	}
-	r := jsrt.Call(func() (r res) {
-		defer func() {
-			if x := recover(); x != nil {
-				if t, ok := x.(jsrt.JSThrow); ok {
-					r.err = t
-					return
+func catchErr[T any](fn func() T) (v T, err error) {
+	defer func() {
+		if x := recover(); x != nil {
+			var zero T
+			switch e := x.(type) {
+			case util.JSError:
+				v, err = zero, e
+			case *util.JSError:
+				if e != nil {
+					v, err = zero, *e
+				} else {
+					v, err = zero, errors.New("js error")
 				}
+			default:
 				panic(x)
 			}
-		}()
-		return res{v: fn()}
-	})
-	return r.v, r.err
+		}
+	}()
+	return fn(), nil
 }
 
-func (h delegateHarness) State() *util.Obj         { return jsrt.Call(h.o.State) }
-func (h delegateHarness) ListTabs() *util.Obj      { return jsrt.Call(h.o.ListTabs) }
-func (h delegateHarness) RecentCwds() []string     { return jsrt.Call(h.o.RecentCwds) }
-func (h delegateHarness) AutoApproveEnabled() bool { return jsrt.Call(h.o.AutoApproveEnabled) }
+func (h delegateHarness) State() *util.Obj         { return h.o.State() }
+func (h delegateHarness) ListTabs() *util.Obj      { return h.o.ListTabs() }
+func (h delegateHarness) RecentCwds() []string     { return h.o.RecentCwds() }
+func (h delegateHarness) AutoApproveEnabled() bool { return h.o.AutoApproveEnabled() }
 func (h delegateHarness) CreateTab(opts *util.Obj) (*util.Obj, error) {
-	return gilErr(func() *util.Obj { return h.o.CreateTab(opts) })
+	return catchErr(func() *util.Obj { return h.o.CreateTab(opts) })
 }
 func (h delegateHarness) SendTab(id, prompt string) (*util.Obj, error) {
-	p, err := gilErr(func() *jsrt.Promise[*util.Obj] { return h.o.SendTab(id, prompt, nil, false) })
+	f, err := catchErr(func() *util.Future[*util.Obj] { return h.o.SendTab(id, prompt, nil, false) })
 	if err != nil {
 		return nil, err
 	}
-	return jsrt.Block(p)
+	return f.Wait()
 }
-func (h delegateHarness) CancelTab(id string) { jsrt.Run(func() { h.o.CancelTab(id) }) }
+func (h delegateHarness) CancelTab(id string) { h.o.CancelTab(id) }
 func (h delegateHarness) RebindDelegation(id string, del *util.Obj) error {
-	ok, err := gilErr(func() bool { return h.o.RebindDelegation(id, del) })
+	ok, err := catchErr(func() bool { return h.o.RebindDelegation(id, del) })
 	if err != nil {
 		return err
 	}
@@ -79,11 +78,11 @@ func (h delegateHarness) RebindDelegation(id string, del *util.Obj) error {
 	return nil
 }
 func (h delegateHarness) CloseTab(id string) error {
-	_, err := gilErr(func() *util.Obj { return h.o.CloseTab(id) })
+	_, err := catchErr(func() *util.Obj { return h.o.CloseTab(id) })
 	return err
 }
 func (h delegateHarness) RecoverTab(id string, dropSession bool) {
-	_, _ = gilErr(func() bool { return h.o.RecoverDelegatedTab(id, dropSession) })
+	_, _ = catchErr(func() bool { return h.o.RecoverDelegatedTab(id, dropSession) })
 }
 
 // delegateDesktop：delegate.Desktop ← DesktopService（broker / audit / receiversFor）
@@ -161,26 +160,22 @@ func wireCoding(router *contract.Router, userData string, plugins *cli.CliPlugin
 	if len(onCliUpdated) > 0 {
 		refreshManaged = onCliUpdated[0]
 	}
-	jsrt.Run(func() {
-		updates, err = cli.NewCliUpdateService(cli.CliUpdateOptions{
-			Root: filepath.Join(userData, "cli-update"), Logger: stdLogger{}, Events: hostEvents{router},
-			// Windows 上先排空（拆空闲进程，最多等 30 秒让进行中的轮次结束）
-			Drain: func(kind string) *jsrt.Promise[int] {
-				return jsrt.Async(func() (int, error) {
-					o.RestartForUpgrade(kind)
-					for i := 0; i < 60 && o.BusyTurns(kind) > 0; i++ {
-						jsrt.Sleep(500 * time.Millisecond)
-					}
-					return o.BusyTurns(kind), nil
-				})
-			},
-			OnUpdated: func(kind, _ string) {
-				plugins.RefreshVersions()
-				if refreshManaged != nil {
-					refreshManaged(kind)
-				}
-			},
-		})
+	updates, err = cli.NewCliUpdateService(cli.CliUpdateOptions{
+		Root: filepath.Join(userData, "cli-update"), Logger: stdLogger{}, Events: hostEvents{router},
+		// Windows 上先排空（拆空闲进程，最多等 30 秒让进行中的轮次结束）
+		Drain: func(kind string) int {
+			o.RestartForUpgrade(kind)
+			for i := 0; i < 60 && o.BusyTurns(kind) > 0; i++ {
+				time.Sleep(500 * time.Millisecond)
+			}
+			return o.BusyTurns(kind)
+		},
+		OnUpdated: func(kind, _ string) {
+			plugins.RefreshVersions()
+			if refreshManaged != nil {
+				refreshManaged(kind)
+			}
+		},
 	})
 	if err != nil {
 		log.Printf("[desktop-go] cliUpdate: %v", err)
@@ -220,7 +215,7 @@ func wireCoding(router *contract.Router, userData string, plugins *cli.CliPlugin
 		if o == nil {
 			return nil
 		}
-		return jsrt.Call(func() []string { return o.CachedModelIDs(k, src) })
+		return o.CachedModelIDs(k, src)
 	}
 	dd := delegate.Deps{
 		Root: filepath.Join(userData, "delegate"), Harness: delegateHarness{o}, Desktop: delegateDesktop{d},
@@ -237,7 +232,7 @@ func wireCoding(router *contract.Router, userData string, plugins *cli.CliPlugin
 		OfficialModels:           officialModels,
 		SandboxStatus: func() string {
 			if harnessOrch != nil {
-				return jsrt.Call(harnessOrch.SandboxStatus)
+				return harnessOrch.SandboxStatus()
 			}
 			if !sandbox.Supported() {
 				return "unsupported"
@@ -281,22 +276,20 @@ func wireCoding(router *contract.Router, userData string, plugins *cli.CliPlugin
 	}
 	// 委派之后在子任务里接着跑的轮次（用户对话、沙箱授权后继续）也回报到来源对话
 	if harnessOrch != nil {
-		jsrt.Run(func() {
-			harnessOrch.Events().On("tab-finished", func(v any) {
-				e, ok := v.(harness.TabFinished)
-				if !ok {
-					return
-				}
-				// 只回报用户自己发的、沙箱授权后续跑的轮次；委派 / 任务自己的轮次由 finalize 回报
-				if e.Origin != "user" && e.Origin != "sandbox" {
-					return
-				}
-				taskID := delegate.NomiTaskOf(harnessOrch.ListTabs(), e.TabID)
-				if taskID == "" {
-					return
-				}
-				go dlg.ReportFollowUp(taskID, e.TabID, e.Ok, e.Text, e.Error, e.DurationMs)
-			})
+		harnessOrch.Events().On("tab-finished", func(v any) {
+			e, ok := v.(harness.TabFinished)
+			if !ok {
+				return
+			}
+			// 只回报用户自己发的、沙箱授权后续跑的轮次；委派 / 任务自己的轮次由 finalize 回报
+			if e.Origin != "user" && e.Origin != "sandbox" {
+				return
+			}
+			taskID := delegate.NomiTaskOf(harnessOrch.ListTabs(), e.TabID)
+			if taskID == "" {
+				return
+			}
+			go dlg.ReportFollowUp(taskID, e.TabID, e.Ok, e.Text, e.Error, e.DurationMs)
 		})
 	}
 	// 提示词与工具门控按「现在有没有能委派的 agent」走（没有时 Nomi 自己写代码、跑命令）
@@ -307,67 +300,69 @@ func wireCoding(router *contract.Router, userData string, plugins *cli.CliPlugin
 			reg.Register(igtools.WithGate(def))
 		}
 	}
-	history := jsrt.Call(func() *cli.SessionHistoryService {
-		return cli.NewSessionHistoryService(cli.SessionHistoryDeps{
-			ImageStore:     &cli.MessageImageStore{ChatRoot: filepath.Join(userData, "chat"), DirOK: cliImageDirectoryAllowed},
-			Logger:         historyLog{},
-			GatewaySession: gatewaySession,
-			RemovePath: func(p string) *jsrt.Promise[struct{}] {
-				return jsrt.Async(func() (struct{}, error) { return struct{}{}, os.RemoveAll(p) })
-			},
-			OpenKeys: func() map[string]bool {
-				m := map[string]bool{}
-				for _, k := range o.OpenSessionKeys() {
-					m[k] = true
-				}
-				return m
-			},
-			CloseSession: o.CloseHistorySession,
-			TabSession:   o.HistoryTabSession,
-			CloseTab:     o.CloseTabAndWait,
-			OpenTitle:    func(b, id, title string) { o.SyncOpenSessionTitle(b, id, title) },
-			Hidden:       o.IsDelegatedSession,
-			OpenTab: func(x *util.Obj) cli.HistoryOpenTabResult {
-				r := o.OpenHistorySession(x)
-				return cli.HistoryOpenTabResult{Tab: r.Get("tab"), Reused: r.Get("reused") == true}
-			},
-			AccountLabel: func(b, id string) string {
-				if acc == nil {
-					return ""
-				}
-				v, err := acc.HistoryAccountLabel(b, id)
-				if err != nil {
-					panic(rethrow(err))
-				}
-				l, _ := v.(string)
-				return l
-			},
-			SessionAccount: func(b, id string) *cli.HistoryAccount {
-				if acc == nil {
-					return nil
-				}
-				a, err := acc.HistorySessionAccount(b, id)
-				if err != nil {
-					panic(rethrow(err))
-				}
-				if a == nil {
-					return nil
-				}
-				id2, _ := a.Get("id").(string)
-				l, _ := a.Get("label").(string)
-				return &cli.HistoryAccount{ID: id2, Label: l}
-			},
-			SessionModel: func(b, id string) string {
-				m, _ := o.SessionModel(b, id)
-				return m
-			},
-			ClaudeConfigDirs: func() []string {
-				if s := usageRef.Load(); s != nil {
-					return s.ClaudeConfigDirs()
-				}
+	history := cli.NewSessionHistoryService(cli.SessionHistoryDeps{
+		ImageStore:     &cli.MessageImageStore{ChatRoot: filepath.Join(userData, "chat"), DirOK: cliImageDirectoryAllowed},
+		Logger:         historyLog{},
+		GatewaySession: gatewaySession,
+		RemovePath:     os.RemoveAll,
+		OpenKeys: func() map[string]bool {
+			m := map[string]bool{}
+			for _, k := range o.OpenSessionKeys() {
+				m[k] = true
+			}
+			return m
+		},
+		CloseSession: func(backend, sessionID string) error {
+			_, err := o.CloseHistorySession(backend, sessionID).Wait()
+			return err
+		},
+		TabSession: o.HistoryTabSession,
+		CloseTab: func(id string) error {
+			_, err := o.CloseTabAndWait(id).Wait()
+			return err
+		},
+		OpenTitle: func(b, id, title string) { o.SyncOpenSessionTitle(b, id, title) },
+		Hidden:    o.IsDelegatedSession,
+		OpenTab: func(x *util.Obj) cli.HistoryOpenTabResult {
+			r := o.OpenHistorySession(x)
+			return cli.HistoryOpenTabResult{Tab: r.Get("tab"), Reused: r.Get("reused") == true}
+		},
+		AccountLabel: func(b, id string) string {
+			if acc == nil {
+				return ""
+			}
+			v, err := acc.HistoryAccountLabel(b, id)
+			if err != nil {
+				panic(rethrow(err))
+			}
+			l, _ := v.(string)
+			return l
+		},
+		SessionAccount: func(b, id string) *cli.HistoryAccount {
+			if acc == nil {
 				return nil
-			},
-		})
+			}
+			a, err := acc.HistorySessionAccount(b, id)
+			if err != nil {
+				panic(rethrow(err))
+			}
+			if a == nil {
+				return nil
+			}
+			id2, _ := a.Get("id").(string)
+			l, _ := a.Get("label").(string)
+			return &cli.HistoryAccount{ID: id2, Label: l}
+		},
+		SessionModel: func(b, id string) string {
+			m, _ := o.SessionModel(b, id)
+			return m
+		},
+		ClaudeConfigDirs: func() []string {
+			if s := usageRef.Load(); s != nil {
+				return s.ClaudeConfigDirs()
+			}
+			return nil
+		},
 	})
 	localAuth := cli.NewLocalAuthService(cli.LocalAuthDeps{
 		ResolveBin: harness.ResolveEffectiveHarnessBin,
@@ -400,15 +395,16 @@ func wireCoding(router *contract.Router, userData string, plugins *cli.CliPlugin
 		},
 	}
 	codinghandlers.RegisterCoding(router, svc)
-	return func() {
-		jsrt.Run(localAuth.Dispose)
-	}
+	return localAuth.Dispose
 }
 
 // rethrow：账号服务的 JS 异常原样抛回
 func rethrow(err error) any {
-	if t, ok := err.(jsrt.JSThrow); ok {
+	if t, ok := err.(util.JSError); ok {
 		return t
 	}
-	return jsrt.JSThrow{Name: "Error", Message: err.Error()}
+	if t, ok := err.(*util.JSError); ok && t != nil {
+		return *t
+	}
+	return util.JSError{Name: "Error", Message: err.Error()}
 }

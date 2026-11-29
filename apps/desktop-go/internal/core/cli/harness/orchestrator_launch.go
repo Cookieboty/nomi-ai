@@ -5,17 +5,17 @@ package harness
 
 import (
 	"errors"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/builtin"
 	"os"
 	"path/filepath"
 	"regexp"
+	"sync/atomic"
 
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/builtin"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/cli"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/cli/ports"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/i18n"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 // tabLaunch = TabLaunch（一次启动的来源注入，见 launchFor）。
@@ -54,7 +54,7 @@ func derefStr(p *string) string {
 	return *p
 }
 
-// launchFor 可能 throw。
+// launchFor 可能 throw；不得在持有 o.mu 时调用。
 func (o *Orchestrator) launchFor(tab *util.Obj) *tabLaunch {
 	src := o.sourceOf(tab)
 	if src == "local" {
@@ -81,13 +81,18 @@ func (o *Orchestrator) launchFor(tab *util.Obj) *tabLaunch {
 	if l == nil {
 		throw(i18n.T("electron.common.the-model-gateway-isn-t-running-so-third"))
 	}
-	var bound *tabBinding
+	var boundCopy *tabBinding
 	if o.needsTabBinding(tab) {
-		bound = o.tabBindings[str(tab, "id")]
+		o.mu.Lock()
+		if b := o.tabBindings[str(tab, "id")]; b != nil {
+			bc := *b
+			boundCopy = &bc
+		}
+		o.mu.Unlock()
 	}
 	var modelInConfig bool
-	if bound != nil && bound.modelInConfig != nil {
-		modelInConfig = *bound.modelInConfig
+	if boundCopy != nil && boundCopy.modelInConfig != nil {
+		modelInConfig = *boundCopy.modelInConfig
 	} else {
 		modelInConfig = l.ModelInConfig != nil && *l.ModelInConfig
 	}
@@ -125,25 +130,30 @@ func (o *Orchestrator) needsTabBinding(tab *util.Obj) bool {
 }
 
 // bindTabLaunch = bindTabLaunch（async）。
-func (o *Orchestrator) bindTabLaunch(tab *util.Obj, launch *tabLaunch) *jsrt.Promise[*tabLaunch] {
-	return jsrt.Async(func() (*tabLaunch, error) {
+func (o *Orchestrator) bindTabLaunch(tab *util.Obj, launch *tabLaunch) *util.Future[*tabLaunch] {
+	return util.AsyncFuture(func() (*tabLaunch, error) {
 		if launch.official || !o.needsTabBinding(tab) {
 			return launch, nil
 		}
-		m := o.effectiveOverrides(tab).model
+		ov := o.effectiveOverrides(tab)
+		m := ov.model
 		if m == nil || *m == "" {
 			throw(i18n.T("electron.common.this-tab-has-no-third-party-model-yet"))
 		}
 		model := *m
-		effort := o.effectiveOverrides(tab).bindEffort
-		r, err := o.gatewayTabs().LaunchForTab(str(tab, "backend"), str(tab, "id"), model, effort, o.longContextOf(tab, model))
+		effort := ov.bindEffort
+		id := str(tab, "id")
+		backend := str(tab, "backend")
+		r, err := o.gatewayTabs().LaunchForTab(backend, id, model, effort, o.longContextOf(tab, model))
 		if err != nil {
 			return nil, err
 		}
 		if r == nil {
 			throw(i18n.T("electron.common.the-model-gateway-isn-t-running-so-third"))
 		}
-		o.tabBindings[str(tab, "id")] = &tabBinding{generation: r.Generation, model: model, effort: derefStr(effort), modelInConfig: r.ModelInConfig}
+		o.mu.Lock()
+		o.tabBindings[id] = &tabBinding{generation: r.Generation, model: model, effort: derefStr(effort), modelInConfig: r.ModelInConfig}
+		o.mu.Unlock()
 		next := *o.launchFor(tab)
 		next.env = r.Env
 		return &next, nil
@@ -153,47 +163,66 @@ func (o *Orchestrator) bindTabLaunch(tab *util.Obj, launch *tabLaunch) *jsrt.Pro
 // watchTabRelease = watchTabRelease。
 func (o *Orchestrator) watchTabRelease(tab *util.Obj, child clisdk.ChildLike) {
 	id := str(tab, "id")
+	backend := str(tab, "backend")
+	o.mu.Lock()
 	bound := o.tabBindings[id]
 	if bound == nil {
+		o.mu.Unlock()
 		return
 	}
 	generation := bound.generation
-	once := false
+	o.mu.Unlock()
+	var once atomic.Bool
 	child.OnClose(func(*int, string) {
-		if once {
+		if !once.CompareAndSwap(false, true) {
 			return
 		}
-		once = true
-		if b := o.tabBindings[id]; b == nil || b.generation != generation {
+		o.mu.Lock()
+		b := o.tabBindings[id]
+		if b == nil || b.generation != generation {
+			o.mu.Unlock()
 			return
 		}
 		delete(o.tabBindings, id)
+		o.mu.Unlock()
 		if gt := o.gatewayTabs(); gt != nil {
-			gt.ReleaseTab(str(tab, "backend"), id, &generation)
+			gt.ReleaseTab(backend, id, &generation)
 		}
 	})
 }
 
 // syncTabBinding = syncTabBinding（async）。
-func (o *Orchestrator) syncTabBinding(tab *util.Obj) *jsrt.Promise[struct{}] {
-	return jsrt.Async(func() (struct{}, error) {
-		bound := o.tabBindings[str(tab, "id")]
-		if bound == nil || !o.needsTabBinding(tab) {
+func (o *Orchestrator) syncTabBinding(tab *util.Obj) *util.Future[struct{}] {
+	return util.AsyncFuture(func() (struct{}, error) {
+		id := str(tab, "id")
+		backend := str(tab, "backend")
+		if !o.needsTabBinding(tab) {
 			return struct{}{}, nil
 		}
 		ov := o.effectiveOverrides(tab)
+		o.mu.Lock()
+		bound := o.tabBindings[id]
+		if bound == nil {
+			o.mu.Unlock()
+			return struct{}{}, nil
+		}
 		// 模型或思考深度变了都要更新绑定：档位在网关这边生效，不用重启 CLI
 		if ov.model == nil || *ov.model == "" || (*ov.model == bound.model && derefStr(ov.bindEffort) == bound.effort) {
+			o.mu.Unlock()
 			return struct{}{}, nil
 		}
 		// 先记下要登记的值（连着改两次档位时，第二次比较的是第一次要写的值），没写成再退回
 		prevModel, prevEffort := bound.model, bound.effort
-		bound.model, bound.effort = *ov.model, derefStr(ov.bindEffort)
-		ok, err := o.gatewayTabs().UpdateTab(str(tab, "backend"), str(tab, "id"), *ov.model, ov.bindEffort)
+		nextModel, nextEffort := *ov.model, derefStr(ov.bindEffort)
+		bound.model, bound.effort = nextModel, nextEffort
+		o.mu.Unlock()
+		ok, err := o.gatewayTabs().UpdateTab(backend, id, nextModel, ov.bindEffort)
 		if err != nil || !ok {
-			if bound.model == *ov.model && bound.effort == derefStr(ov.bindEffort) {
-				bound.model, bound.effort = prevModel, prevEffort
+			o.mu.Lock()
+			if cur := o.tabBindings[id]; cur != nil && cur.model == nextModel && cur.effort == nextEffort {
+				cur.model, cur.effort = prevModel, prevEffort
 			}
+			o.mu.Unlock()
 		}
 		if err != nil {
 			return struct{}{}, err
@@ -202,15 +231,26 @@ func (o *Orchestrator) syncTabBinding(tab *util.Obj) *jsrt.Promise[struct{}] {
 	})
 }
 
-// dropTabBinding = dropTabBinding。
-func (o *Orchestrator) dropTabBinding(tab *util.Obj) {
+// dropTabBindingLocked = dropTabBinding（须持 o.mu）；返回需锁外释放的回调。
+func (o *Orchestrator) dropTabBindingLocked(tab *util.Obj) func() {
 	id := str(tab, "id")
 	if _, ok := o.tabBindings[id]; !ok {
-		return
+		return nil
 	}
 	delete(o.tabBindings, id)
+	backend := str(tab, "backend")
 	if gt := o.gatewayTabs(); gt != nil {
-		gt.ReleaseTab(str(tab, "backend"), id, nil)
+		return func() { gt.ReleaseTab(backend, id, nil) }
+	}
+	return nil
+}
+
+func (o *Orchestrator) dropTabBinding(tab *util.Obj) {
+	o.mu.Lock()
+	rel := o.dropTabBindingLocked(tab)
+	o.mu.Unlock()
+	if rel != nil {
+		rel()
 	}
 }
 
@@ -219,12 +259,22 @@ func (o *Orchestrator) noteServed(tab *util.Obj, ref string) {
 	if o.sourceOf(tab) != "thirdParty" {
 		return
 	}
+	sbxStatus := o.SandboxStatus()
+	o.mu.Lock()
+	var eff *changedEffect
 	if tab.Get("lastServedRef") != ref {
 		tab.Set("lastServedRef", ref)
-		o.changed()
+		ce := o.prepareChangedLocked(sbxStatus)
+		eff = &ce
 	}
-	if sid, _ := tab.Get("cliSessionId").(string); sid != "" {
-		o.sessionModels.Note(str(tab, "backend"), sid, ref)
+	sid, _ := tab.Get("cliSessionId").(string)
+	backend := str(tab, "backend")
+	o.mu.Unlock()
+	if eff != nil {
+		o.flushChanged(*eff)
+	}
+	if sid != "" {
+		o.sessionModels.Note(backend, sid, ref)
 	}
 }
 
@@ -237,27 +287,49 @@ func (o *Orchestrator) SessionModel(backend, sessionID string) (string, bool) {
 // Late callbacks from a closed/replaced tab cannot bind or resurrect a session.
 // 同一个标签对象仍在（没被关掉重建）才记，其余判断与 noteLiveSession 一致。
 func (o *Orchestrator) bindRunningSession(tab *util.Obj, sessionID string) {
-	if tab == nil || o.tab(str(tab, "id")) != tab {
+	if tab == nil {
 		return
 	}
-	o.noteLiveSession(str(tab, "id"), str(tab, "backend"), str(tab, "cwd"), sessionID)
+	id := str(tab, "id")
+	o.mu.Lock()
+	cur := o.tabLocked(id)
+	if cur == nil {
+		o.mu.Unlock()
+		return
+	}
+	backend := str(cur, "backend")
+	cwd := str(cur, "cwd")
+	o.mu.Unlock()
+	o.noteLiveSession(id, backend, cwd, sessionID)
 }
 
-// bindCliSession = bindCliSession。
-func (o *Orchestrator) bindCliSession(tab *util.Obj, sessionID string) {
+// bindCliSessionLocked = bindCliSession（须持 o.mu）；返回需要锁外通知的账户会话记录回调。
+func (o *Orchestrator) bindCliSessionLocked(tab *util.Obj, sessionID string) func() {
 	changed := tab.Get("cliSessionId") != sessionID
 	tab.Set("cliSessionId", sessionID)
+	backend := str(tab, "backend")
 	if d, _ := tab.Get("delegation").(*util.Obj); d != nil && d.Get("by") == "nomi" {
-		o.noteDelegatedSession(str(tab, "backend"), sessionID)
+		o.noteDelegatedSessionLocked(backend, sessionID)
 	}
-	if !changed || o.sourceOf(tab) != "official" || !isAccountBackend(str(tab, "backend")) || cli.LauncherManagesLogin(str(tab, "backend")) {
-		return
+	if !changed || o.sourceOf(tab) != "official" || !isAccountBackend(backend) || cli.LauncherManagesLogin(backend) {
+		return nil
 	}
 	if n, ok := o.d.Accounts.(ports.AccountSessionNoter); ok && o.d.Accounts != nil {
-		func() {
+		accID := strP(tab, "accountId")
+		return func() {
 			defer func() { _ = recover() }() // 记录失败只影响历史标注
-			n.NoteSession(str(tab, "backend"), sessionID, strP(tab, "accountId"))
-		}()
+			n.NoteSession(backend, sessionID, accID)
+		}
+	}
+	return nil
+}
+
+func (o *Orchestrator) bindCliSession(tab *util.Obj, sessionID string) {
+	o.mu.Lock()
+	noteFn := o.bindCliSessionLocked(tab, sessionID)
+	o.mu.Unlock()
+	if noteFn != nil {
+		noteFn()
 	}
 }
 
@@ -339,13 +411,18 @@ var taskGhDirRe = regexp.MustCompile(`[^\w.-]`)
 
 // RouteModels = routeModels（插入序去重）。
 func (o *Orchestrator) RouteModels(backend string) []string {
+	o.mu.Lock()
+	var tabs []*util.Obj
+	for _, k := range o.tabs.Keys() {
+		t := o.tabLocked(k)
+		if str(t, "backend") == backend {
+			tabs = append(tabs, t.Clone())
+		}
+	}
+	o.mu.Unlock()
 	out := []string{}
 	seen := map[string]bool{}
-	for _, k := range o.tabs.Keys() {
-		tab := o.tab(k)
-		if str(tab, "backend") != backend {
-			continue
-		}
+	for _, tab := range tabs {
 		if m := o.effectiveOverrides(tab).model; m != nil && *m != "" && !seen[*m] {
 			seen[*m] = true
 			out = append(out, *m)
@@ -420,8 +497,8 @@ func (o *Orchestrator) isTabReady(tab *util.Obj) bool {
 	return o.tabPreflightError(tab) == ""
 }
 
-// inheritSettings = inheritSettings。
-func (o *Orchestrator) inheritSettings(tab *util.Obj, explicitMode bool) {
+// inheritSettingsLocked = inheritSettings（须持 o.mu）。
+func (o *Orchestrator) inheritSettingsLocked(tab *util.Obj, explicitMode bool) {
 	tab.Set("modelScope", anyOf(o.scopeOf(tab)))
 	s, _ := o.lastSettings.Get(str(tab, "backend")).(*util.Obj)
 	if s == nil {
@@ -449,64 +526,85 @@ func (o *Orchestrator) prewarm(id string) {
 	if !o.d.PrewarmClaude {
 		return
 	}
-	tab := o.tab(id)
-	if tab == nil || tab.Get("status") == "running" || tab.Get("status") == "queued" || !o.isTabReady(tab) {
+	o.mu.Lock()
+	tab := o.tabLocked(id)
+	if tab == nil || tab.Get("status") == "running" || tab.Get("status") == "queued" {
+		o.mu.Unlock()
 		return
 	}
-	backend := str(tab, "backend")
-	if builtin.InteractiveOnly(backend) {
+	tabSnap := tab.Clone()
+	backend := str(tabSnap, "backend")
+	hasClaude := o.live.claude[id] != nil
+	hasCodex := o.live.codex[id] != nil
+	hasAcp := o.live.acp[id] != nil
+	usesCodexApp := o.usesCodexAppLocked()
+	usesGrokAcp := o.usesGrokAcpLocked()
+	o.mu.Unlock()
+
+	if builtin.InteractiveOnly(backend) || !o.isTabReady(tabSnap) {
 		return
 	}
 	switch {
-	case backend == "claude" && o.live.claude[id] == nil:
-		if o.needsTabBinding(tab) {
-			p := o.ensureClaudeLiveBound(tab)
-			jsrt.Async(func() (struct{}, error) {
-				live, err := jsrt.Await(p)
+	case backend == "claude" && !hasClaude:
+		if o.needsTabBinding(tabSnap) {
+			f := o.ensureClaudeLiveBound(tabSnap)
+			go func() {
+				live, err := f.Wait()
 				if err != nil {
 					o.d.Logger.Warn("harness claude prewarm failed", err)
-				} else if live.turn == nil {
+					return
+				}
+				o.mu.Lock()
+				if o.live.claude[id] == live && live.turn == nil {
 					live.prewarmed = true
 				}
-				return struct{}{}, nil
-			})
+				o.mu.Unlock()
+			}()
 		} else {
 			func() {
 				defer func() {
 					if r := recover(); r != nil {
-						if _, ok := r.(jsrt.JSThrow); !ok {
-							panic(r)
+						if je, ok := asJSError(r); ok {
+							o.d.Logger.Warn("harness claude prewarm failed", je)
+							return
 						}
-						o.d.Logger.Warn("harness claude prewarm failed", r)
+						panic(r)
 					}
 				}()
-				o.ensureClaudeLive(tab, nil).prewarmed = true
+				live := o.ensureClaudeLive(tabSnap, nil)
+				o.mu.Lock()
+				if o.live.claude[id] == live {
+					live.prewarmed = true
+				}
+				o.mu.Unlock()
 			}()
 		}
-	case backend == "codex" && o.usesCodexApp() && o.live.codex[id] == nil:
-		p := o.ensureCodexLive(tab, nil)
-		jsrt.Async(func() (struct{}, error) {
-			if _, err := jsrt.Await(p); err != nil {
+	case backend == "codex" && usesCodexApp && !hasCodex:
+		f := o.ensureCodexLive(tabSnap, nil)
+		go func() {
+			if _, err := f.Wait(); err != nil {
 				var ua *acpUnavailableError
 				if errors.As(err, &ua) {
+					o.mu.Lock()
 					o.live.codexAppUnavailable = true
+					o.mu.Unlock()
 				}
 				o.d.Logger.Info("harness codex prewarm skipped", util.NewObj("error", jsErrString(err)))
 			}
-			return struct{}{}, nil
-		})
-	case builtin.UsesAcp(backend) && (backend != "grok" || o.usesGrokAcp()) && o.live.acp[id] == nil:
-		p := o.ensureAcpLive(tab, nil)
-		jsrt.Async(func() (struct{}, error) {
-			if _, err := jsrt.Await(p); err != nil {
+		}()
+	case builtin.UsesAcp(backend) && (backend != "grok" || usesGrokAcp) && !hasAcp:
+		f := o.ensureAcpLive(tabSnap, nil)
+		go func() {
+			if _, err := f.Wait(); err != nil {
 				var ua *acpUnavailableError
 				if errors.As(err, &ua) {
+					o.mu.Lock()
 					o.live.grokAcpUnavailable = true
+					o.mu.Unlock()
 				}
 				o.d.Logger.Info("harness acp prewarm skipped", util.NewObj("backend", backend, "error", jsErrString(err)))
 			}
-			return struct{}{}, nil
-		})
+		}()
 	}
 }
 
@@ -516,124 +614,216 @@ func jsErrString(err error) string { return "Error: " + errMsg(err) }
 // SteerTab = steerTab：一轮进行中插入一条用户消息（工作台 Enter 插入，docs/development/coding-agents.md），交给长驻进程，
 // CLI 在下一个工具 / 模型步骤取走，这一轮不中断。成功后在这一轮的轨迹里记一条 interject（落盘、实时显示）。
 // 没有进行中的轮次、后端不支持（Gemini / dsh / exec 退路）或 CLI 拒绝时 false，视图改为排队。
-func (o *Orchestrator) SteerTab(id, text string) *jsrt.Promise[bool] {
+func (o *Orchestrator) SteerTab(id, text string) *util.Future[bool] {
 	o.thawIfFrozen(id)
-	return jsrt.Async(func() (bool, error) {
-		tab := o.tab(id)
+	return util.AsyncFuture(func() (bool, error) {
 		body := util.JSTrim(text)
-		if tab == nil || body == "" || tab.Get("status") != "running" {
+		if body == "" {
 			return false, nil
 		}
-		// 这一轮的轨迹（各后端轮次结构不同，取其 events / text / breaks；text 在 await 之后再读）
-		var turn func() (*[]*util.Obj, string, []float64)
-		ok := false
+		o.mu.Lock()
+		tab := o.tabLocked(id)
+		if tab == nil || tab.Get("status") != "running" {
+			o.mu.Unlock()
+			return false, nil
+		}
+		var steerFn func() *util.Future[bool]
+		var kind string
 		claude := o.live.claude[id]
 		codex := o.live.codex[id]
 		acp := o.live.acp[id]
 		if claude != nil && claude.turn != nil && !claude.turn.settled {
-			t := claude.turn
-			turn = func() (*[]*util.Obj, string, []float64) { return &t.events, t.text, t.breaks }
-			ok, _ = jsrt.Await(claude.driver.Steer(body))
+			kind = "claude"
+			drv := claude.driver
+			steerFn = func() *util.Future[bool] { return drv.Steer(body) }
 		} else if codex != nil && codex.turn != nil && !codex.turn.settled {
-			t := codex.turn
-			turn = func() (*[]*util.Obj, string, []float64) { return &t.events, t.text, t.breaks }
-			ok, _ = jsrt.Await(codex.driver.Steer(body))
+			kind = "codex"
+			drv := codex.driver
+			steerFn = func() *util.Future[bool] { return drv.Steer(body) }
 		} else if acp != nil && acp.turn != nil {
-			t := acp.turn
-			turn = func() (*[]*util.Obj, string, []float64) { return &t.events, t.text, t.breaks }
-			ok, _ = jsrt.Await(acp.driver.Steer(body))
+			kind = "acp"
+			drv := acp.driver
+			steerFn = func() *util.Future[bool] { return drv.Steer(body) }
 		}
-		if !ok || turn == nil {
+		o.mu.Unlock()
+		if steerFn == nil {
 			return false, nil
 		}
-		events, prev, breaks := turn()
-		_, _, ev := cli.FoldAssistantEvent(prev, breaks, util.NewObj("type", "interject", "text", body, "at", nowMs()))
-		*events = append(*events, ev)
-		o.emitEvent(id, ev)
+		ok, _ := steerFn().Wait()
+		if !ok {
+			return false, nil
+		}
+		o.mu.Lock()
+		var ev *util.Obj
+		switch kind {
+		case "claude":
+			if o.live.claude[id] == claude && claude.turn != nil && !claude.turn.settled {
+				_, _, ev = cli.FoldAssistantEvent(claude.turn.text, claude.turn.breaks, util.NewObj("type", "interject", "text", body, "at", nowMs()))
+				claude.turn.events = append(claude.turn.events, ev)
+			}
+		case "codex":
+			if o.live.codex[id] == codex && codex.turn != nil && !codex.turn.settled {
+				_, _, ev = cli.FoldAssistantEvent(codex.turn.text, codex.turn.breaks, util.NewObj("type", "interject", "text", body, "at", nowMs()))
+				codex.turn.events = append(codex.turn.events, ev)
+			}
+		case "acp":
+			if o.live.acp[id] == acp && acp.turn != nil {
+				_, _, ev = cli.FoldAssistantEvent(acp.turn.text, acp.turn.breaks, util.NewObj("type", "interject", "text", body, "at", nowMs()))
+				acp.turn.events = append(acp.turn.events, ev)
+			}
+		}
+		o.mu.Unlock()
+		if ev != nil {
+			o.emitEvent(id, ev)
+		}
 		return true, nil
 	})
 }
 
 // CancelTab = cancelTab。
 func (o *Orchestrator) CancelTab(id string) bool {
-	taskStopped := o.stopTaskSend(id)
 	o.thawIfFrozen(id)
+	sbxStatus := o.SandboxStatus()
+	o.mu.Lock()
+	taskStopped, taskEff := o.stopTaskSendLocked(id)
 	if o.delegatedUnsent[id] && o.tabs.Has(id) {
 		o.stopBeforeStart[id] = true
+		o.mu.Unlock()
+		if taskEff != nil {
+			taskEff.run(o)
+		}
 		return true
 	}
-	queued := o.tab(id) != nil && o.tab(id).Get("status") == "queued"
+	tab := o.tabLocked(id)
+	queued := tab != nil && tab.Get("status") == "queued"
 	if queued {
 		o.stopRequested[id] = true
 	}
 	hasChild := o.children.Has(id)
+	liveClaude := o.live.claude[id]
+	liveAcp := o.live.acp[id]
+	liveCodex := o.live.codex[id]
 	if send := o.sendAborts[id]; send != nil && !send.Signal.Aborted() &&
-		(o.live.claude[id] == nil || o.live.claude[id].turn == nil) &&
-		(o.live.acp[id] == nil || o.live.acp[id].turn == nil) &&
-		(o.live.codex[id] == nil || o.live.codex[id].turn == nil) && !hasChild {
+		(liveClaude == nil || liveClaude.turn == nil) &&
+		(liveAcp == nil || liveAcp.turn == nil) &&
+		(liveCodex == nil || liveCodex.turn == nil) && !hasChild {
 		o.stopRequested[id] = true
+		var act teardownActions
+		o.collectTeardownClaudeLiveLocked(id, &act, sbxStatus)
+		o.mu.Unlock()
+		if taskEff != nil {
+			taskEff.run(o)
+		}
 		send.Abort()
-		o.teardownClaudeLive(id)
+		act.run(o)
 		return true
 	}
-	live := o.live.claude[id]
-	if live != nil && live.turn != nil && !live.turn.settled {
+	if liveClaude != nil && liveClaude.turn != nil && !liveClaude.turn.settled {
 		o.stopRequested[id] = true
-		o.interruptClaudeTurn(id, live, live.turn)
+		turn := liveClaude.turn
+		o.mu.Unlock()
+		if taskEff != nil {
+			taskEff.run(o)
+		}
+		o.interruptClaudeTurn(id, liveClaude, turn)
 		return true
 	}
-	if gl := o.live.acp[id]; gl != nil && gl.turn != nil {
+	if liveAcp != nil && liveAcp.turn != nil {
 		o.stopRequested[id] = true
-		o.cancelAcpTurn(gl)
+		o.mu.Unlock()
+		if taskEff != nil {
+			taskEff.run(o)
+		}
+		o.cancelAcpTurn(liveAcp)
 		return true
 	}
-	if cl := o.live.codex[id]; cl != nil && cl.turn != nil && !cl.turn.settled {
+	if liveCodex != nil && liveCodex.turn != nil && !liveCodex.turn.settled {
 		o.stopRequested[id] = true
-		o.interruptCodexTurn(id, cl, cl.turn)
+		turn := liveCodex.turn
+		o.mu.Unlock()
+		if taskEff != nil {
+			taskEff.run(o)
+		}
+		o.interruptCodexTurn(id, liveCodex, turn)
 		return true
 	}
-	if !hasChild && live == nil {
+	if !hasChild && liveClaude == nil {
 		if queued {
+			o.mu.Unlock()
+			if taskEff != nil {
+				taskEff.run(o)
+			}
 			return true
 		}
 		delete(o.stopRequested, id)
+		o.mu.Unlock()
+		if taskEff != nil {
+			taskEff.run(o)
+		}
 		return taskStopped
 	}
 	o.stopRequested[id] = true
-	o.teardownClaudeLive(id)
+	var act teardownActions
+	o.collectTeardownClaudeLiveLocked(id, &act, sbxStatus)
 	if child := o.children.Get(id); child != nil {
-		killTree(child)
+		act.extraChildren = append(act.extraChildren, child)
 		o.children.Delete(id)
-		o.clearPermissionTimeouts(id)
+		o.collectClearPermissionTimeoutsLocked(id, &act)
 	}
+	o.mu.Unlock()
+	if taskEff != nil {
+		taskEff.run(o)
+	}
+	act.run(o)
 	return true
 }
 
 // Dispose = dispose。
 func (o *Orchestrator) Dispose() {
-	for id := range o.taskSends {
-		o.stopTaskSend(id)
-	}
-	o.thawAll()
+	sbxStatus := o.SandboxStatus()
+	o.mu.Lock()
 	o.disposed = true
-	o.disposeSandbox()
-	o.writer.Dispose()
-	o.stopIdleSweep()
-	o.eventBatcher.Dispose()
+	o.stopIdleSweepLocked()
+	var taskEffs []*taskStopEffect
+	for id := range o.taskSends {
+		if _, eff := o.stopTaskSendLocked(id); eff != nil {
+			taskEffs = append(taskEffs, eff)
+		}
+	}
+	var frozenIDs []string
+	for id := range o.frozen {
+		frozenIDs = append(frozenIDs, id)
+	}
+	sbxMonitor := o.sbx.monitor
+	var act teardownActions
 	for _, id := range append([]string{}, o.live.claudeOrder...) {
-		o.teardownClaudeLive(id)
+		o.collectTeardownClaudeLiveLocked(id, &act, sbxStatus)
 	}
 	for _, id := range append([]string{}, o.live.acpOrder...) {
-		o.teardownAcpLive(id)
+		o.collectTeardownAcpLiveLocked(id, &act)
 	}
 	for _, id := range append([]string{}, o.live.codexOrder...) {
-		o.teardownCodexLive(id)
+		o.collectTeardownCodexLiveLocked(id, &act)
 	}
 	for _, id := range o.children.Keys() {
-		killTree(o.children.Get(id))
+		act.extraChildren = append(act.extraChildren, o.children.Get(id))
 		o.children.Delete(id)
 	}
 	for _, id := range o.pendingPerms.Keys() {
-		o.clearPermissionTimeouts(id)
+		o.collectClearPermissionTimeoutsLocked(id, &act)
 	}
+	o.mu.Unlock()
+
+	for _, eff := range taskEffs {
+		eff.run(o)
+	}
+	for _, id := range frozenIDs {
+		o.ThawTab(id)
+	}
+	if sbxMonitor != nil {
+		sbxMonitor.Stop()
+	}
+	o.writer.Dispose()
+	o.eventBatcher.Dispose()
+	act.run(o)
 }

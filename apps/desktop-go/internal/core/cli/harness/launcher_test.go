@@ -9,7 +9,6 @@ import (
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/cli"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 func TestExternalLauncherDoesNotRequireOrInjectNomiAccount(t *testing.T) {
@@ -19,66 +18,62 @@ func TestExternalLauncherDoesNotRequireOrInjectNomiAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	o := noLocalOrch(t, filepath.Join(t.TempDir(), "harness"), map[string]bool{})
-	defer jsrt.Run(o.Dispose)
-	jsrt.Run(func() {
-		created := o.CreateTab(util.NewObj("backend", "claude", "source", "official", "accountId", "old-nomi-account", "activate", false))
-		if created.Has("accountId") {
-			t.Fatal("external login inherited a Nomi account association")
-		}
-		if !o.hasOfficialAccount("claude") || o.hasOfficialAccount("codex") {
-			t.Fatal("account availability override is not scoped")
-		}
-		if got := o.defaultSource("claude", "official"); got != "official" {
-			t.Fatalf("source = %s", got)
-		}
-		tab := util.NewObj("backend", "claude", "source", "official", "accountId", "old-nomi-account")
-		launch := o.launchFor(tab)
-		if !launch.official || len(launch.env.Keys()) != 0 || len(launch.strip) != 0 {
-			t.Fatal("Nomi account configuration was injected")
-		}
-		before := launch.sig
-		if err := cli.SaveLauncher("claude", cli.LauncherSettings{Enabled: true, Command: "other-launcher cli", AccountSource: "local"}); err != nil {
-			t.Fatal(err)
-		}
-		if o.launchFor(tab).sig == before {
-			t.Fatal("changed command reused the old launch signature")
-		}
-		if err := cli.SaveLauncher("claude", cli.LauncherSettings{Enabled: true, Command: "other-launcher cli", AccountSource: "nomi"}); err != nil {
-			t.Fatal(err)
-		}
-		func() {
-			defer func() {
-				if recover() == nil {
-					t.Fatal("Nomi account check was bypassed without manageLogin")
-				}
-			}()
-			o.officialLaunchFor("claude", nil)
+	defer o.Dispose()
+	created := o.CreateTab(util.NewObj("backend", "claude", "source", "official", "accountId", "old-nomi-account", "activate", false))
+	if created.Has("accountId") {
+		t.Fatal("external login inherited a Nomi account association")
+	}
+	if !o.hasOfficialAccount("claude") || o.hasOfficialAccount("codex") {
+		t.Fatal("account availability override is not scoped")
+	}
+	if got := o.defaultSource("claude", "official"); got != "official" {
+		t.Fatalf("source = %s", got)
+	}
+	tab := util.NewObj("backend", "claude", "source", "official", "accountId", "old-nomi-account")
+	launch := o.launchFor(tab)
+	if !launch.official || len(launch.env.Keys()) != 0 || len(launch.strip) != 0 {
+		t.Fatal("Nomi account configuration was injected")
+	}
+	before := launch.sig
+	if err := cli.SaveLauncher("claude", cli.LauncherSettings{Enabled: true, Command: "other-launcher cli", AccountSource: "local"}); err != nil {
+		t.Fatal(err)
+	}
+	if o.launchFor(tab).sig == before {
+		t.Fatal("changed command reused the old launch signature")
+	}
+	if err := cli.SaveLauncher("claude", cli.LauncherSettings{Enabled: true, Command: "other-launcher cli", AccountSource: "nomi"}); err != nil {
+		t.Fatal(err)
+	}
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("Nomi account check was bypassed without manageLogin")
+			}
 		}()
-	})
+		o.officialLaunchFor("claude", nil)
+	}()
 }
 
 func TestLocalLoginForAccountBackendsNeedsNeitherNomiAccountNorCustomCommand(t *testing.T) {
 	cli.ConfigureLaunchers(t.TempDir())
 	t.Cleanup(func() { cli.ConfigureLaunchers("") })
 	o := noLocalOrch(t, filepath.Join(t.TempDir(), "harness"), map[string]bool{})
-	defer jsrt.Run(o.Dispose)
+	defer o.Dispose()
 	for _, kind := range []string{"claude", "codex", "grok", "kimi", "minimax"} {
 		if err := cli.SaveLauncher(kind, cli.LauncherSettings{AccountSource: "local"}); err != nil {
 			t.Fatal(err)
 		}
-		jsrt.Run(func() {
-			tab := o.CreateTab(util.NewObj("backend", kind, "source", "official", "accountId", "old-account", "activate", false))
-			if tab.Get("source") != "official" || tab.Has("accountId") {
-				t.Fatalf("%s retained Nomi account requirement", kind)
-			}
-			l := o.launchFor(tab)
-			if len(l.env.Keys()) != 0 || len(l.args) != 0 || len(l.strip) != 0 {
-				t.Fatalf("%s received Nomi account config", kind)
-			}
-			if o.defaultSource(kind, "thirdParty") != "thirdParty" {
-				t.Fatal("local login replaced explicit third-party source")
-			}
-		})
+		tab := o.CreateTab(util.NewObj("backend", kind, "source", "official", "accountId", "old-account", "activate", false))
+		if tab.Get("source") != "official" || tab.Has("accountId") {
+			t.Fatalf("%s retained Nomi account requirement", kind)
+		}
+		l := o.launchFor(tab)
+		if len(l.env.Keys()) != 0 || len(l.args) != 0 || len(l.strip) != 0 {
+			t.Fatalf("%s received Nomi account config", kind)
+		}
+		if o.defaultSource(kind, "thirdParty") != "thirdParty" {
+			t.Fatal("local login replaced explicit third-party source")
+		}
 	}
 }
 
@@ -98,45 +93,51 @@ func TestLauncherChangedRecyclesCatalogAndCarriesIdleTabs(t *testing.T) {
 	cli.ConfigureLaunchers(t.TempDir())
 	t.Cleanup(func() { cli.ConfigureLaunchers("") })
 	o := noLocalOrch(t, filepath.Join(t.TempDir(), "harness"), map[string]bool{})
-	defer jsrt.Run(o.Dispose)
+	defer o.Dispose()
 
-	jsrt.Run(func() {
-		tab := o.CreateTab(util.NewObj(
-			"backend", "claude",
-			"source", "official",
-			"cliSessionId", "sess-old-nomi",
-			"activate", false,
-		))
-		id := str(tab, "id")
-		o.tab(id).Set("accountId", "nomi-acct-1")
-		o.SeedTabMessages(id, []any{util.NewObj("id", "m1", "role", "user", "content", "hi", "timestamp", float64(1))})
-		o.modelCatalogs["claude"] = catalogEntry{at: nowMs(), catalog: util.NewObj("backend", "claude")}
-		prevGen := o.modelCatalogGen["claude"]
+	tab := o.CreateTab(util.NewObj(
+		"backend", "claude",
+		"source", "official",
+		"cliSessionId", "sess-old-nomi",
+		"activate", false,
+	))
+	id := str(tab, "id")
+	o.mu.Lock()
+	o.tabLocked(id).Set("accountId", "nomi-acct-1")
+	o.mu.Unlock()
+	o.SeedTabMessages(id, []any{util.NewObj("id", "m1", "role", "user", "content", "hi", "timestamp", float64(1))})
+	o.mu.Lock()
+	o.modelCatalogs["claude"] = catalogEntry{at: nowMs(), catalog: util.NewObj("backend", "claude")}
+	prevGen := o.modelCatalogGen["claude"]
+	o.mu.Unlock()
 
-		prev := cli.LauncherFor("claude")
-		next := cli.LauncherSettings{AccountSource: "local"}
-		if err := cli.SaveLauncher("claude", next); err != nil {
-			t.Fatal(err)
-		}
-		o.LauncherChanged("claude", prev, next)
+	prev := cli.LauncherFor("claude")
+	next := cli.LauncherSettings{AccountSource: "local"}
+	if err := cli.SaveLauncher("claude", next); err != nil {
+		t.Fatal(err)
+	}
+	o.LauncherChanged("claude", prev, next)
 
-		if _, cached := o.modelCatalogs["claude"]; cached {
-			t.Fatal("model catalog cache was not invalidated")
-		}
-		if o.modelCatalogGen["claude"] <= prevGen {
-			t.Fatal("model catalog generation did not advance")
-		}
-		cur := o.tab(id)
-		if cur.Has("accountId") {
-			t.Fatalf("accountId remained after switching to local: %v", cur.Get("accountId"))
-		}
-		if truthy(cur.Get("cliSessionId")) {
-			t.Fatalf("stale cliSessionId remained after switching account source: %v", cur.Get("cliSessionId"))
-		}
-		if !truthy(cur.Get("carriedMessages")) {
-			t.Fatal("idle tab did not retain carriedMessages across account source switch")
-		}
-	})
+	o.mu.Lock()
+	_, cached := o.modelCatalogs["claude"]
+	curGen := o.modelCatalogGen["claude"]
+	cur := o.tabLocked(id).Clone()
+	o.mu.Unlock()
+	if cached {
+		t.Fatal("model catalog cache was not invalidated")
+	}
+	if curGen <= prevGen {
+		t.Fatal("model catalog generation did not advance")
+	}
+	if cur.Has("accountId") {
+		t.Fatalf("accountId remained after switching to local: %v", cur.Get("accountId"))
+	}
+	if truthy(cur.Get("cliSessionId")) {
+		t.Fatalf("stale cliSessionId remained after switching account source: %v", cur.Get("cliSessionId"))
+	}
+	if !truthy(cur.Get("carriedMessages")) {
+		t.Fatal("idle tab did not retain carriedMessages across account source switch")
+	}
 }
 
 func TestStateReportsEnabledCustomLauncherBin(t *testing.T) {
@@ -180,11 +181,9 @@ func TestStateReportsEnabledCustomLauncherBin(t *testing.T) {
 	}
 
 	o := noLocalOrch(t, filepath.Join(t.TempDir(), "harness"), map[string]bool{})
-	defer jsrt.Run(o.Dispose)
-	jsrt.Run(func() {
-		bins, _ := o.State().Get("bins").(*util.Obj)
-		if bins == nil || bins.Get(targetKind) != wrapper {
-			t.Fatalf("State().bins[%s] = %v, want %s", targetKind, bins.Get(targetKind), wrapper)
-		}
-	})
+	defer o.Dispose()
+	bins, _ := o.State().Get("bins").(*util.Obj)
+	if bins == nil || bins.Get(targetKind) != wrapper {
+		t.Fatalf("State().bins[%s] = %v, want %s", targetKind, bins.Get(targetKind), wrapper)
+	}
 }

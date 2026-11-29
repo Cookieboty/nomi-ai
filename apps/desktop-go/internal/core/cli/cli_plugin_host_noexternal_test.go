@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 type quietHostLogger struct{}
@@ -24,14 +23,14 @@ func TestLegacyExternalCliSpecsAreDropped(t *testing.T) {
 	}
 	home := t.TempDir()
 	h := NewCliPluginHost(CliPluginHostDeps{Logger: quietHostLogger{}, Root: root, Home: &home})
-	if _, err := jsrt.Block(jsrt.Call(h.Start)); err != nil {
+	if err := h.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer jsrt.Run(h.Stop)
+	defer h.Stop()
 	if _, err := os.Stat(ext); !os.IsNotExist(err) {
 		t.Fatalf("legacy external CLI specs must be removed (err=%v)", err)
 	}
-	snap := jsrt.Call(h.Snapshot)
+	snap := h.Snapshot()
 	for _, p := range snap.Get("plugins").([]any) {
 		e := util.AsObj(p)
 		if e.Get("builtin") != true || e.Has("external") || e.Get("id") == "my-agent" {

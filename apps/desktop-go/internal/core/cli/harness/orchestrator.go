@@ -2,7 +2,7 @@ package harness
 
 // Orchestrator：agent 标签的编排器（HarnessOrchestrator）。
 // 本文件是状态、构造、持久化、工作目录与 git / 工作区 / 斜杠命令的转发；
-// 标签管理、各后端会话、权限队列在 orchestrator_*.go。所有方法须在 jsrt 线程上调用（单线程语义）。
+// 标签管理、各后端会话、权限队列在 orchestrator_*.go。所有方法基于局部互斥锁与 Future/goroutine 并发安全运行。
 // 标签元数据、消息都用 *util.Obj：键序固定，落盘 JSON 逐字节稳定。
 
 import (
@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/builtin"
@@ -24,7 +25,6 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/resourcepreview"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/utils"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 // Logger：编排器日志。
@@ -45,7 +45,7 @@ type AppEvents interface {
 }
 
 // CompleteFn = d.complete（tab nil = 缺省；model nil = null）。错误带 Code() == "no-model" / TimeoutError 名时分别处理。
-type CompleteFn func(messages []cli.CommitMessageMsg, signal *jsrt.AbortSignal, tab *util.Obj) (string, error)
+type CompleteFn func(messages []cli.CommitMessageMsg, signal *util.AbortSignal, tab *util.Obj) (string, error)
 
 // QualitySink = d.quality。
 type QualitySink interface{ AddCli(record *util.Obj) }
@@ -206,7 +206,9 @@ type tabBinding struct {
 
 // Orchestrator = HarnessOrchestrator。
 type Orchestrator struct {
-	d Deps
+	mu   sync.Mutex
+	ioMu sync.Mutex
+	d    Deps
 
 	// taskSends keeps task-owned plan approvals attached to their original execution.
 	taskSends map[string]*taskSend
@@ -214,29 +216,31 @@ type Orchestrator struct {
 	tabs     *util.Obj // id → HarnessTabMeta（Map 插入序）
 	messages map[string][]*util.Obj
 	// msgLRU：messages 里各标签最近一次被读的先后（最近的在末尾）；msgEvictArmed：已排了一次回收
-	msgLRU        []string
-	msgEvictArmed bool
-	children      *ordMap[clisdk.ChildLike]
-	progress      map[string][2]string // kind, value
-	partial       map[string]*partialTurn
+	msgLRU          []string
+	msgEvictArmed   bool
+	msgSaveGen      map[string]uint64
+	persistFlushing int
+	children        *ordMap[clisdk.ChildLike]
+	progress        map[string][2]string // kind, value
+	partial         map[string]*partialTurn
 
 	turnExits        map[string]bool
 	stopRequested    map[string]bool
 	delegatedUnsent  map[string]bool
 	autoTitlePending map[string]struct{}
 	stopBeforeStart  map[string]bool
-	sendAborts       map[string]*jsrt.AbortController
-	takeoverInFlight map[string]*jsrt.Promise[struct{}]
+	sendAborts       map[string]*util.AbortController
+	takeoverInFlight map[string]*util.Future[struct{}]
 	// delegatedSessions：Nomi 委派用过的 agent 会话（backend:sessionId）：不出现在 agent 的历史里（orchestrator_delegated.go）
 	delegatedSessions map[string]bool
 	eventBatcher      *cli.EventBatcher
 	childStage        map[string]string // 直接发给 Codex 子代理的图片暂存目录（标签 + 线程 → 目录），子代理这一轮结束时清掉
-	pendingPerms      *ordMap[map[string]*jsrt.Timer]
+	pendingPerms      *ordMap[map[string]*permTimer]
 	pendingPermOrder  map[string][]string
 	// QuestionHook：Claude Code 的 AskUserQuestion（type=question）。设了就不要再当普通权限发出去。
 	QuestionHook func(tabID string, ev *util.Obj)
 	// OnQuestionsCleared：标签的权限计时清掉或这一轮被打断时，取消还在等的问题卡。
-	// 调用方已在 jsrt 上；实现应同步写回子进程，不要再 jsrt.Call。
+	// 调用方在 Orchestrator.mu 锁外触发；实现应同步写回子进程。
 	OnQuestionsCleared func(tabID string)
 	// permDetail：还在等的权限请求的详情（pending_perms.go，灵动岛列出用）
 	permDetail map[string]PendingPerm
@@ -254,7 +258,7 @@ type Orchestrator struct {
 	projectPending map[string]bool
 
 	idleReclaimMs   float64
-	idleTimer       *jsrt.Timer
+	idleTimer       *time.Timer
 	running         int
 	activeTabID     string
 	defaultPermMode string
@@ -267,9 +271,9 @@ type Orchestrator struct {
 	codexNetwork    bool
 
 	home, statePath, tabsPath, tabsDir, recentPath, catalogCachePath string
-	recent                                         []string
-	writer                                         *utils.FileWriter
-	sessionModels                                  *cli.SessionModelTable
+	recent                                                           []string
+	writer                                                           *utils.FileWriter
+	sessionModels                                                    *cli.SessionModelTable
 	// autoMode：哪些端点 + 模型上「自动」档实测跑不通（cli.AutoModeTable）
 	autoMode        *cli.AutoModeTable
 	tabFileBytes    map[string]int
@@ -280,7 +284,7 @@ type Orchestrator struct {
 	turnOrigin, nextOrigin map[string]string
 	events                 *emitter
 	modelCatalogs          map[string]catalogEntry
-	modelCatalogInflight   map[string]*jsrt.Promise[*util.Obj]
+	modelCatalogInflight   map[string]*util.Future[*util.Obj]
 	modelCatalogGen        map[string]float64
 	worktreeDirs           []string
 	appEvents              AppEvents
@@ -303,8 +307,11 @@ func (a *orderedAgents) size() int {
 	return len(a.ids)
 }
 
-// emitter = EventEmitter 的最小子集（'tabs' / 'finished' 等）。
-type emitter struct{ ls map[string][]*func(any) }
+// emitter = EventEmitter 的最小子集（'tabs' / 'finished' 等）。并发安全，Emit 在锁外回调。
+type emitter struct {
+	mu sync.Mutex
+	ls map[string][]*func(any)
+}
 
 func (e *emitter) On(ev string, fn func(any)) { e.onOff(ev, fn) }
 
@@ -313,12 +320,16 @@ func (e *emitter) OnOff(ev string, fn func(any)) func() { return e.onOff(ev, fn)
 
 // onOff = on，返回对应的 off。
 func (e *emitter) onOff(ev string, fn func(any)) func() {
+	e.mu.Lock()
 	if e.ls == nil {
 		e.ls = map[string][]*func(any){}
 	}
 	p := &fn
 	e.ls[ev] = append(e.ls[ev], p)
+	e.mu.Unlock()
 	return func() {
+		e.mu.Lock()
+		defer e.mu.Unlock()
 		ls := e.ls[ev]
 		for i, q := range ls {
 			if q == p {
@@ -328,9 +339,17 @@ func (e *emitter) onOff(ev string, fn func(any)) func() {
 		}
 	}
 }
-func (e *emitter) ListenerCount(ev string) int { return len(e.ls[ev]) }
+func (e *emitter) ListenerCount(ev string) int {
+	e.mu.Lock()
+	n := len(e.ls[ev])
+	e.mu.Unlock()
+	return n
+}
 func (e *emitter) Emit(ev string, v any) {
-	for _, fn := range append([]*func(any){}, e.ls[ev]...) {
+	e.mu.Lock()
+	ls := append([]*func(any){}, e.ls[ev]...)
+	e.mu.Unlock()
+	for _, fn := range ls {
 		(*fn)(v)
 	}
 }
@@ -359,12 +378,12 @@ func New(d Deps) *Orchestrator {
 		d: d, tabs: util.NewObj(), messages: map[string][]*util.Obj{}, children: newOrdMap[clisdk.ChildLike](),
 		progress: map[string][2]string{}, partial: map[string]*partialTurn{}, turnExits: map[string]bool{},
 		stopRequested: map[string]bool{}, delegatedUnsent: map[string]bool{}, autoTitlePending: map[string]struct{}{}, stopBeforeStart: map[string]bool{},
-		sendAborts: map[string]*jsrt.AbortController{}, takeoverInFlight: map[string]*jsrt.Promise[struct{}]{},
-		pendingPerms: newOrdMap[map[string]*jsrt.Timer](), pendingPermOrder: map[string][]string{},
+		sendAborts: map[string]*util.AbortController{}, takeoverInFlight: map[string]*util.Future[struct{}]{},
+		pendingPerms: newOrdMap[map[string]*permTimer](), pendingPermOrder: map[string][]string{},
 		migratedImgTabs: map[string]bool{}, tabBindings: map[string]*tabBinding{}, bgAgents: map[string]*orderedAgents{},
 		dormant: map[string]bool{}, projectPending: map[string]bool{}, activeTabID: MainTabID, defaultPermMode: cli.DefaultPermissionMode,
 		autoApprove: true, lastSettings: util.NewObj(), codexNetwork: false, tabFileBytes: map[string]int{},
-		events: &emitter{}, modelCatalogs: map[string]catalogEntry{}, modelCatalogInflight: map[string]*jsrt.Promise[*util.Obj]{},
+		events: &emitter{}, modelCatalogs: map[string]catalogEntry{}, modelCatalogInflight: map[string]*util.Future[*util.Obj]{},
 		modelCatalogGen: map[string]float64{},
 	}
 	o.live.init()
@@ -385,7 +404,6 @@ func New(d Deps) *Orchestrator {
 	o.writer = utils.NewFileWriter(persistDebounceMs, func(file string, e error) {
 		d.Logger.Warn("harness persist failed", util.NewObj("file", filepath.Base(file), "e", errString(e)))
 	})
-	o.writer.SetDispatch(jsrt.Run)
 	utils.FlushPendingWritesSync(d.Root)
 	_ = os.MkdirAll(o.tabsDir, 0o777)
 	now := nowMs()
@@ -424,8 +442,15 @@ func errString(e error) any {
 	return e.Error()
 }
 
-func (o *Orchestrator) tab(id string) *util.Obj {
+func (o *Orchestrator) tabLocked(id string) *util.Obj {
 	t, _ := o.tabs.Get(id).(*util.Obj)
+	return t
+}
+
+func (o *Orchestrator) tab(id string) *util.Obj {
+	o.mu.Lock()
+	t := o.tabLocked(id)
+	o.mu.Unlock()
 	return t
 }
 
@@ -435,8 +460,11 @@ func str(o *util.Obj, k string) string { s, _ := o.Get(k).(string); return s }
 
 // RecentCwds = recentCwds()。
 func (o *Orchestrator) RecentCwds() []string {
+	o.mu.Lock()
+	recent := append([]string{}, o.recent...)
+	o.mu.Unlock()
 	out := []string{}
-	for _, p := range o.recent {
+	for _, p := range recent {
 		if st, err := os.Stat(p); err == nil && st.IsDir() {
 			out = append(out, p)
 		}
@@ -452,7 +480,7 @@ func winKey(p string) string {
 	return r
 }
 
-// KnownDir：校验 cwd 是已知目录；不认时 panic(jsrt.JSThrow)。
+// KnownDir：校验 cwd 是已知目录；不认时 panic(util.JSError)。
 func (o *Orchestrator) KnownDir(cwd any) string {
 	s := ""
 	if cwd != nil {
@@ -460,32 +488,46 @@ func (o *Orchestrator) KnownDir(cwd any) string {
 	}
 	abs := validDir(o.EnsureDefaultDir(s))
 	want := winKey(abs)
+	o.mu.Lock()
+	known := false
 	for _, k := range o.tabs.Keys() {
-		if winKey(str(o.tab(k), "cwd")) == want {
-			return abs
+		if winKey(str(o.tabLocked(k), "cwd")) == want {
+			known = true
+			break
 		}
 	}
-	for _, p := range o.recent {
-		if winKey(p) == want {
-			return abs
+	if !known {
+		for _, p := range o.recent {
+			if winKey(p) == want {
+				known = true
+				break
+			}
 		}
 	}
-	if o.d.DefaultCwd != "" && winKey(o.d.DefaultCwd) == want {
+	if !known && o.d.DefaultCwd != "" && winKey(o.d.DefaultCwd) == want {
+		known = true
+	}
+	if !known {
+		for _, p := range o.worktreeDirs {
+			if winKey(p) == want {
+				known = true
+				break
+			}
+		}
+	}
+	inProject := o.d.InProject
+	o.mu.Unlock()
+	if known {
 		return abs
 	}
-	for _, p := range o.worktreeDirs {
-		if winKey(p) == want {
-			return abs
-		}
-	}
-	if o.d.InProject != nil && o.d.InProject(abs) {
+	if inProject != nil && inProject(abs) {
 		return abs
 	}
 	throw(i18n.T("electron.common.invalid-working-directory"))
 	return ""
 }
 
-func throw(msg string) { panic(jsrt.JSThrow{Message: msg}) }
+func throw(msg string) { panic(util.JSError{Message: msg}) }
 
 // SuggestCommitMessage = suggestCommitMessage(cwd, paths)。
 func (o *Orchestrator) SuggestCommitMessage(cwd, paths any) *util.Obj {
@@ -500,10 +542,13 @@ func (o *Orchestrator) SuggestCommitMessage(cwd, paths any) *util.Obj {
 	if util.JSTrim(ctx.Diff) == "" && util.JSTrim(ctx.Stat) == "" {
 		return util.NewObj("ok", false, "code", "nothing")
 	}
-	ac := jsrt.NewAbortController()
-	tm := jsrt.SetTimeout(90*time.Second, func() { ac.AbortWith(timeoutError{}) }) // AbortSignal.timeout(90_000)：reason = TimeoutError
-	defer jsrt.ClearTimeout(tm)
-	raw, err := o.d.Complete(cli.CommitMessagePrompt(*ctx), ac.Signal, o.helperTab(dir))
+	ac := util.NewAbortController()
+	tm := time.AfterFunc(90*time.Second, func() { ac.AbortWith(timeoutError{}) }) // AbortSignal.timeout(90_000)：reason = TimeoutError
+	defer tm.Stop()
+	o.mu.Lock()
+	ht := o.helperTabLocked(dir)
+	o.mu.Unlock()
+	raw, err := o.d.Complete(cli.CommitMessagePrompt(*ctx), ac.Signal, ht)
 	if err == nil {
 		msg := cli.CleanCommitMessage(raw)
 		if msg != "" {
@@ -528,10 +573,10 @@ type timeoutError struct{}
 func (timeoutError) Error() string { return "The operation was aborted due to timeout" }
 func (timeoutError) Name() string  { return "TimeoutError" }
 
-func (o *Orchestrator) helperTab(dir string) *util.Obj {
+func (o *Orchestrator) helperTabLocked(dir string) *util.Obj {
 	var third []*util.Obj
 	for _, k := range o.tabs.Keys() {
-		t := o.tab(k)
+		t := o.tabLocked(k)
 		if t.Get("source") == "thirdParty" && builtin.IsBuiltinCliID(t.Get("backend")) {
 			third = append(third, t)
 		}
@@ -568,13 +613,18 @@ func (o *Orchestrator) ListWorktrees(cwd any) *util.Obj {
 	if r != nil {
 		wts = util.AsArr(r.Get("worktrees"))
 	}
-	for _, p := range cli.OwnedWorktrees(dir, wts) {
-		o.rememberWorktree(p)
+	owned := cli.OwnedWorktrees(dir, wts)
+	if len(owned) > 0 {
+		o.mu.Lock()
+		for _, p := range owned {
+			o.rememberWorktreeLocked(p)
+		}
+		o.mu.Unlock()
 	}
 	return r
 }
 
-func (o *Orchestrator) rememberWorktree(p string) {
+func (o *Orchestrator) rememberWorktreeLocked(p string) {
 	abs := realDir(p)
 	o.worktreeDirs = append(removeS(o.worktreeDirs, abs), abs)
 	for len(o.worktreeDirs) > 200 {
@@ -592,7 +642,7 @@ func removeS(xs []string, s string) []string {
 	return out
 }
 
-func (o *Orchestrator) newTabMode() string {
+func (o *Orchestrator) newTabModeLocked() string {
 	if o.autoApprove {
 		return "bypass"
 	}
@@ -600,17 +650,32 @@ func (o *Orchestrator) newTabMode() string {
 }
 
 // AutoApproveEnabled = autoApproveEnabled()。
-func (o *Orchestrator) AutoApproveEnabled() bool { return o.autoApprove }
+func (o *Orchestrator) AutoApproveEnabled() bool {
+	o.mu.Lock()
+	v := o.autoApprove
+	o.mu.Unlock()
+	return v
+}
 
 // AiReviewEnabled = aiReviewEnabled()：命令自动审核是否开着
-func (o *Orchestrator) AiReviewEnabled() bool { return !o.aiReviewOff }
+func (o *Orchestrator) AiReviewEnabled() bool {
+	o.mu.Lock()
+	v := !o.aiReviewOff
+	o.mu.Unlock()
+	return v
+}
 
 // NomiAutoApproveEnabled = nomiAutoApproveEnabled()：没单独设过时跟随「全部自动」
 func (o *Orchestrator) NomiAutoApproveEnabled() bool {
+	o.mu.Lock()
+	var v bool
 	if o.nomiAutoApprove != nil {
-		return *o.nomiAutoApprove
+		v = *o.nomiAutoApprove
+	} else {
+		v = o.autoApprove
 	}
-	return o.autoApprove
+	o.mu.Unlock()
+	return v
 }
 
 // EnsureDefaultDir = ensureDefaultDir(dir)。
@@ -624,7 +689,7 @@ func (o *Orchestrator) EnsureDefaultDir(dir string) string {
 	return dir
 }
 
-func (o *Orchestrator) rememberCwd(abs string) {
+func (o *Orchestrator) rememberCwdLocked(abs string) string {
 	next := []string{abs}
 	for _, p := range o.recent {
 		if !samePath(p, abs) {
@@ -635,9 +700,22 @@ func (o *Orchestrator) rememberCwd(abs string) {
 		next = next[:maxRecentCwds]
 	}
 	o.recent = next
-	if err := os.WriteFile(o.recentPath, []byte(util.Stringify(anyStrings(o.recent))), 0o666); err != nil {
+	return util.Stringify(anyStrings(o.recent))
+}
+
+func (o *Orchestrator) writeRecentFile(payload string) {
+	o.ioMu.Lock()
+	defer o.ioMu.Unlock()
+	if err := os.WriteFile(o.recentPath, []byte(payload), 0o666); err != nil {
 		o.d.Logger.Warn("harness recent cwd write failed", err)
 	}
+}
+
+func (o *Orchestrator) rememberCwd(abs string) {
+	o.mu.Lock()
+	payload := o.rememberCwdLocked(abs)
+	o.mu.Unlock()
+	o.writeRecentFile(payload)
 }
 
 func anyStrings(xs []string) []any {
@@ -654,19 +732,16 @@ func (o *Orchestrator) PickDirectory(defaultPath string) *string {
 }
 
 func (o *Orchestrator) showDirectoryPicker(defaultPath string) *string {
-	var r *string
-	jsrt.Leave()
-	func() {
-		defer jsrt.Enter()
-		r = o.d.Ports.PickDirectory(i18n.T("electron.common.choose-coding-assistant-working-directory"), true, defaultPath)
-	}()
-	return r
+	return o.d.Ports.PickDirectory(i18n.T("electron.common.choose-coding-assistant-working-directory"), true, defaultPath)
 }
 
 // ForegroundTab：用户正看着的标签（应用窗口在前台时的当前标签）；窗口不在前台返回 ""
 func (o *Orchestrator) ForegroundTab() string {
-	if o.activeTabID != "" && o.appFocused() {
-		return o.activeTabID
+	o.mu.Lock()
+	active := o.activeTabID
+	o.mu.Unlock()
+	if active != "" && o.appFocused() {
+		return active
 	}
 	return ""
 }
@@ -682,7 +757,8 @@ func (o *Orchestrator) appFocused() (f bool) {
 
 // ───────────────────────── 持久化 ─────────────────────────
 
-func (o *Orchestrator) main() *util.Obj { return o.tab(MainTabID) }
+func (o *Orchestrator) mainLocked() *util.Obj { return o.tabLocked(MainTabID) }
+func (o *Orchestrator) main() *util.Obj       { return o.tab(MainTabID) }
 
 func readJSONFile(p string) (any, bool) {
 	b, err := os.ReadFile(p)
@@ -698,7 +774,7 @@ func (o *Orchestrator) load() {
 	migrateAuto, migrated := false, false
 	if v, ok := readJSONFile(o.statePath); ok {
 		if raw, ok := v.(*util.Obj); ok {
-			m := o.main()
+			m := o.mainLocked()
 			m.Set("backend", "nomi")
 			if s, ok := raw.Get("cwd").(string); ok && s != "" {
 				m.Set("cwd", s)
@@ -781,7 +857,7 @@ func (o *Orchestrator) load() {
 				if _, has := tab.Lookup("permissionMode"); !has {
 					pm = util.Undefined
 				}
-				restored.Set("permissionMode", o.restoredMode(be.(string), pm))
+				restored.Set("permissionMode", o.restoredModeLocked(be.(string), pm))
 				if migrateAuto && o.autoApprove && tab.Get("permissionMode") == o.defaultPermMode && !truthy(tab.Get("delegation")) && !builtin.InteractiveOnly(be.(string)) {
 					m, _ := cli.EffectiveMode(be.(string), "bypass")
 					restored.Set("permissionMode", m)
@@ -799,20 +875,24 @@ func (o *Orchestrator) load() {
 			}
 		}
 	}
-	o.main().Set("permissionMode", o.restoredMode(str(o.main(), "backend"), mainMode))
+	o.mainLocked().Set("permissionMode", o.restoredModeLocked(str(o.mainLocked(), "backend"), mainMode))
 	// 旧版本的「本机登录」：标签改为跟随默认官方账号，dsh / Gemini 改为第三方来源；
 	// 尚未说话的空标签同步纠偏不可用来源或已失效的模型覆盖。
 	for _, k := range o.tabs.Keys() {
-		tab := o.tab(k)
+		tab := o.tabLocked(k)
 		if o.migrateLocalSignIn(tab) {
 			migrated = true
 		}
-		if o.reconcileEmptyTabSource(tab) {
-			migrated = true
+		if p := o.computeReconcileEmptyTab(tab); p != nil {
+			var td teardownActions
+			if ch, drop := o.applyReconcileEmptyTabLocked(k, p, &td, ""); ch {
+				migrated = true
+				_ = drop
+			}
 		}
 	}
 	if migrated || migrateAuto {
-		o.persist()
+		o.persistLocked()
 	}
 }
 
@@ -846,7 +926,7 @@ func (o *Orchestrator) loadModelCatalogs() {
 	}
 }
 
-func (o *Orchestrator) saveModelCatalogs() {
+func (o *Orchestrator) saveModelCatalogsLocked() {
 	if o.catalogCachePath == "" || o.writer == nil {
 		return
 	}
@@ -863,6 +943,12 @@ func (o *Orchestrator) saveModelCatalogs() {
 	}
 	payload := util.Stringify(out)
 	o.writer.Schedule(o.catalogCachePath, func() (string, error) { return payload, nil })
+}
+
+func (o *Orchestrator) saveModelCatalogs() {
+	o.mu.Lock()
+	o.saveModelCatalogsLocked()
+	o.mu.Unlock()
 }
 
 // dropLegacyExternalTab：旧版本「外部 CLI」标签留下的消息与续接文件（标签本身不再恢复）。
@@ -901,23 +987,84 @@ func truthy(v any) bool {
 	return true
 }
 
-func (o *Orchestrator) persist() {
-	o.writer.Schedule(o.statePath, func() (string, error) { return util.Stringify(o.sessionSnapshot()), nil })
-	o.writer.Schedule(o.tabsPath, func() (string, error) { return util.Stringify(o.tabsSnapshot()), nil })
+func (o *Orchestrator) persistLocked() {
+	o.writer.Schedule(o.statePath, func() (string, error) {
+		o.mu.Lock()
+		snap := o.sessionSnapshotLocked()
+		o.mu.Unlock()
+		return util.Stringify(snap), nil
+	})
+	o.writer.Schedule(o.tabsPath, func() (string, error) {
+		return util.Stringify(o.tabsSnapshot()), nil
+	})
 }
 
-// FlushPersist = flushPersist()。
-func (o *Orchestrator) FlushPersist() { o.writer.FlushSync() }
+func (o *Orchestrator) tabsSnapshot() *util.Obj {
+	o.mu.Lock()
+	snap, checkTransient := o.tabsSnapshotLocked()
+	o.mu.Unlock()
+	if len(checkTransient) > 0 {
+		var keep []any
+		rawTabs, _ := snap.Get("tabs").([]any)
+		activeID, _ := snap.Get("activeTabId").(string)
+		for _, x := range rawTabs {
+			tab, _ := x.(*util.Obj)
+			tid := str(tab, "id")
+			if checkTransient[tid] && o.isTransientDiskEmpty(tid) {
+				if activeID == tid {
+					activeID = MainTabID
+				}
+				continue
+			}
+			keep = append(keep, tab)
+		}
+		if keep == nil {
+			keep = []any{}
+		}
+		snap.Set("activeTabId", activeID)
+		snap.Set("tabs", keep)
+	}
+	return snap
+}
 
-func (o *Orchestrator) busy(t *util.Obj) bool {
+func (o *Orchestrator) persist() {
+	o.mu.Lock()
+	o.persistLocked()
+	o.mu.Unlock()
+}
+
+// FlushPersist = flushPersist()。不得持有 o.mu 调用。
+func (o *Orchestrator) FlushPersist() {
+	o.mu.Lock()
+	o.persistFlushing++
+	o.mu.Unlock()
+	defer func() {
+		o.mu.Lock()
+		o.persistFlushing--
+		rearm := o.persistFlushing == 0 && !o.disposed && len(o.messages) > MaxCachedTabMessages && !o.msgEvictArmed
+		if rearm {
+			o.msgEvictArmed = true
+		}
+		o.mu.Unlock()
+		if rearm {
+			time.AfterFunc(0, o.evictTabMessages)
+		}
+	}()
+	o.writer.FlushSync()
+}
+
+func (o *Orchestrator) busyLocked(t *util.Obj) bool {
+	if t == nil {
+		return false
+	}
 	s := t.Get("status")
 	return s == "running" || s == "queued"
 }
 
-func (o *Orchestrator) sessionSnapshot() *util.Obj {
-	m := o.main()
+func (o *Orchestrator) sessionSnapshotLocked() *util.Obj {
+	m := o.mainLocked()
 	s := util.NewObj("backend", m.Get("backend"), "cwd", m.Get("cwd"), "cliSessionId", m.Get("cliSessionId"),
-		"busy", o.busy(m), "title", m.Get("title"), "permissionMode", m.Get("permissionMode"))
+		"busy", o.busyLocked(m), "title", m.Get("title"), "permissionMode", m.Get("permissionMode"))
 	for _, k := range []string{"modelOverride", "reasoningEffort", "longContext"} {
 		if truthy(m.Get(k)) {
 			s.Set(k, m.Get(k))
@@ -926,21 +1073,26 @@ func (o *Orchestrator) sessionSnapshot() *util.Obj {
 	return s
 }
 
-func (o *Orchestrator) tabsSnapshot() *util.Obj {
+func (o *Orchestrator) tabsSnapshotLocked() (*util.Obj, map[string]bool) {
 	tabs := []any{}
+	checkTransient := map[string]bool{}
 	activeID := o.activeTabID
 	for _, k := range o.tabs.Keys() {
 		if k == MainTabID {
 			continue
 		}
-		tab := o.tab(k)
-		if o.isTransientEmptyTab(tab) {
+		tab := o.tabLocked(k)
+		tr, needDisk := o.isTransientEmptyMemLocked(tab)
+		if tr {
 			if activeID == k {
 				activeID = MainTabID
 			}
 			continue
 		}
-		tabs = append(tabs, tab)
+		if needDisk {
+			checkTransient[k] = true
+		}
+		tabs = append(tabs, tab.Clone())
 	}
 	snap := util.NewObj("activeTabId", activeID, "defaultPermissionMode", o.defaultPermMode,
 		"codexNetworkAllowed", o.codexNetwork, "autoApprove", o.autoApprove)
@@ -950,9 +1102,19 @@ func (o *Orchestrator) tabsSnapshot() *util.Obj {
 	if o.nomiAutoApprove != nil {
 		snap.Set("nomiAutoApprove", *o.nomiAutoApprove)
 	}
-	snap.Set("lastSettings", o.lastSettings)
+	snap.Set("lastSettings", o.lastSettings.Clone())
 	snap.Set("tabs", tabs)
-	return snap
+	return snap, checkTransient
+}
+
+func (o *Orchestrator) isTransientDiskEmpty(id string) bool {
+	if len(o.readMessagesFile(id)) > 0 {
+		return false
+	}
+	if _, err := os.Stat(o.carryPath(id)); err == nil {
+		return false
+	}
+	return true
 }
 
 func msgsAsEv(list []*util.Obj) []clisdk.Ev {
@@ -971,23 +1133,54 @@ func msgsAny(list []*util.Obj) []any {
 	return out
 }
 
-func (o *Orchestrator) persistMessages(id string) {
+func (o *Orchestrator) persistMessagesLocked(id string) {
+	if o.msgSaveGen == nil {
+		o.msgSaveGen = map[string]uint64{}
+	}
+	o.msgSaveGen[id]++
+	wantGen := o.msgSaveGen[id]
 	o.writer.Schedule(o.messagesPath(id), func() (string, error) {
-		list, ok := o.messages[id]
+		o.mu.Lock()
+		if o.msgSaveGen[id] == wantGen {
+			delete(o.msgSaveGen, id)
+		}
+		rawList, ok := o.messages[id]
+		var list []*util.Obj
+		if ok {
+			list = make([]*util.Obj, len(rawList))
+			for i, m := range rawList {
+				if m != nil {
+					list[i] = m.Clone()
+				}
+			}
+		}
+		prevBytes := o.tabFileBytes[id]
+		o.mu.Unlock()
 		if !ok {
 			// 已被回收（内存里的就是写过盘的那份）：照文件原样写回，不能写成空列表
 			list = o.readMessagesFile(id)
 		}
-		if float64(o.tabFileBytes[id]) > clisdk.MaxTabFileBytes*0.9 {
+		if float64(prevBytes) > clisdk.MaxTabFileBytes*0.9 {
 			clisdk.CompactOldTraces(msgsAsEv(list), clisdk.KeepFullTraceMessages)
 		}
 		j := util.Stringify(msgsAny(list))
 		if util.UTF16Len(j) > clisdk.MaxTabFileBytes && clisdk.CompactOldTraces(msgsAsEv(list), clisdk.KeepFullTraceMessages) {
 			j = util.Stringify(msgsAny(list))
 		}
-		o.tabFileBytes[id] = util.UTF16Len(j)
+		nBytes := util.UTF16Len(j)
+		o.mu.Lock()
+		if o.tabs.Has(id) {
+			o.tabFileBytes[id] = nBytes
+		}
+		o.mu.Unlock()
 		return j, nil
 	})
+}
+
+func (o *Orchestrator) persistMessages(id string) {
+	o.mu.Lock()
+	o.persistMessagesLocked(id)
+	o.mu.Unlock()
 }
 
 var nonWordDash = regexp.MustCompile(`[^\w-]`)
@@ -1018,11 +1211,15 @@ func (o *Orchestrator) carryPath(id string) string {
 }
 
 func (o *Orchestrator) carriedText(id string) *string {
-	t := o.tab(id)
-	if t == nil || builtin.InteractiveOnly(str(t, "backend")) || !truthy(t.Get("carriedMessages")) {
+	o.mu.Lock()
+	t := o.tabLocked(id)
+	ok := t != nil && !builtin.InteractiveOnly(str(t, "backend")) && truthy(t.Get("carriedMessages"))
+	carryP := o.carryPath(id)
+	o.mu.Unlock()
+	if !ok {
 		return nil
 	}
-	b, err := os.ReadFile(o.carryPath(id))
+	b, err := os.ReadFile(carryP)
 	if err != nil {
 		return nil
 	}
@@ -1033,7 +1230,7 @@ func (o *Orchestrator) carriedText(id string) *string {
 	return &s
 }
 
-func (o *Orchestrator) setCarried(tab *util.Obj, messages []*util.Obj, from string) {
+func (o *Orchestrator) setCarriedLocked(tab *util.Obj, messages []*util.Obj, from string) {
 	if tab != nil && builtin.InteractiveOnly(str(tab, "backend")) {
 		messages = nil
 	}
@@ -1045,6 +1242,17 @@ func (o *Orchestrator) setCarried(tab *util.Obj, messages []*util.Obj, from stri
 		carried = cli.BuildCarriedContext(messages, from)
 	}
 	id := str(tab, "id")
+	o.writeCarryFile(id, carried)
+	if carried != nil {
+		tab.Set("carriedMessages", float64(carried.Messages))
+	} else {
+		tab.Delete("carriedMessages")
+	}
+}
+
+func (o *Orchestrator) writeCarryFile(id string, carried *cli.CarriedContext) {
+	o.ioMu.Lock()
+	defer o.ioMu.Unlock()
 	var err error
 	if carried != nil {
 		err = utils.WritePrivateFileAtomic(o.carryPath(id), []byte(carried.Text))
@@ -1054,27 +1262,34 @@ func (o *Orchestrator) setCarried(tab *util.Obj, messages []*util.Obj, from stri
 	if err != nil {
 		o.d.Logger.Warn("harness carry write failed", err)
 	}
-	if carried != nil {
-		tab.Set("carriedMessages", float64(carried.Messages))
-	} else {
-		tab.Delete("carriedMessages")
-	}
 }
 
-func (o *Orchestrator) clearTabMessages(id string) {
+func (o *Orchestrator) setCarried(tab *util.Obj, messages []*util.Obj, from string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.setCarriedLocked(tab, messages, from)
+}
+
+func (o *Orchestrator) clearTabMessagesLocked(id string) {
 	if id == MainTabID {
 		return
 	}
-	if len(o.TabMessages(id)) == 0 {
+	if len(o.tabMessagesLocked(id)) == 0 {
 		return
 	}
 	o.messages[id] = []*util.Obj{}
-	o.persistMessages(id)
+	o.persistMessagesLocked(id)
 }
 
 // TabMessages = tabMessages(id)。
 func (o *Orchestrator) TabMessages(id string) []*util.Obj {
-	o.requireTab(id)
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return append([]*util.Obj{}, o.tabMessagesLocked(id)...)
+}
+
+func (o *Orchestrator) tabMessagesLocked(id string) []*util.Obj {
+	o.requireTabLocked(id)
 	if id == MainTabID {
 		return []*util.Obj{}
 	}
@@ -1083,12 +1298,12 @@ func (o *Orchestrator) TabMessages(id string) []*util.Obj {
 		list = o.readMessagesFile(id)
 		o.messages[id] = list
 	}
-	o.touchMessages(id)
+	o.touchMessagesLocked(id)
 	if !o.migratedImgTabs[id] {
-		o.migrateStoredImageLinks(id, list)
+		o.migrateStoredImageLinksLocked(id, list)
 		// 被回收的标签再读时会重跑这里：没改动就不重写整份消息文件
-		if o.d.ImageStore != nil && o.imageStoreFor(id).Messages(list, str(o.tab(id), "backend")) {
-			o.persistMessages(id)
+		if o.d.ImageStore != nil && o.imageStoreForLocked(id).Messages(list, str(o.tabLocked(id), "backend")) {
+			o.persistMessagesLocked(id)
 		}
 		o.migratedImgTabs[id] = true
 	}
@@ -1112,7 +1327,7 @@ func (o *Orchestrator) readMessagesFile(id string) []*util.Obj {
 // 多出来的按最近读取先后回收：在跑 / 排队的、还有没写完盘的（含正在写和写失败还留着的快照）、当前标签不回收；回收后再读从文件加载。
 const MaxCachedTabMessages = 6
 
-func (o *Orchestrator) touchMessages(id string) {
+func (o *Orchestrator) touchMessagesLocked(id string) {
 	for i, k := range o.msgLRU {
 		if k == id {
 			o.msgLRU = append(o.msgLRU[:i], o.msgLRU[i+1:]...)
@@ -1126,11 +1341,16 @@ func (o *Orchestrator) touchMessages(id string) {
 	}
 	// 不在这里就地回收：调用方可能还拿着别的标签的列表、随后要写盘。等这一段同步操作做完再收
 	o.msgEvictArmed = true
-	jsrt.SetTimeout(0, o.evictTabMessages)
+	time.AfterFunc(0, o.evictTabMessages)
 }
 
 func (o *Orchestrator) evictTabMessages() {
+	o.mu.Lock()
+	defer o.mu.Unlock()
 	o.msgEvictArmed = false
+	if o.disposed || o.persistFlushing > 0 {
+		return
+	}
 	kept := o.msgLRU[:0:0]
 	for i, id := range o.msgLRU {
 		if _, ok := o.messages[id]; !ok {
@@ -1138,9 +1358,10 @@ func (o *Orchestrator) evictTabMessages() {
 		}
 		over := len(o.messages) > MaxCachedTabMessages
 		recent := i >= len(o.msgLRU)-MaxCachedTabMessages
-		t := o.tab(id)
+		t := o.tabLocked(id)
+		_, savePending := o.msgSaveGen[id]
 		// Has 只看还没开始写的队列。正在 rename 的快照不在里面，这时回收会让重读拿到旧文件。
-		if !over || recent || id == o.activeTabID || t == nil || o.busy(t) || o.writer.HasUncommitted(o.messagesPath(id)) {
+		if !over || recent || id == o.activeTabID || t == nil || o.busyLocked(t) || savePending || o.writer.HasUncommitted(o.messagesPath(id)) {
 			kept = append(kept, id)
 			continue
 		}
@@ -1151,7 +1372,7 @@ func (o *Orchestrator) evictTabMessages() {
 	o.msgLRU = kept
 }
 
-func (o *Orchestrator) migrateStoredImageLinks(id string, list []*util.Obj) {
+func (o *Orchestrator) migrateStoredImageLinksLocked(id string, list []*util.Obj) {
 	chatRoot := filepath.Join(filepath.Dir(o.d.Root), "chat")
 	aliases := LoadImageAliases(chatRoot)
 	changed := false
@@ -1175,37 +1396,54 @@ func (o *Orchestrator) migrateStoredImageLinks(id string, list []*util.Obj) {
 		}
 	}
 	if changed {
-		o.persistMessages(id)
+		o.persistMessagesLocked(id)
 	}
 }
 
-func (o *Orchestrator) appendMessage(id string, msg *util.Obj) {
+func (o *Orchestrator) appendMessageLocked(id string, msg *util.Obj) *util.Obj {
 	if o.d.ImageStore != nil {
-		if tab := o.tab(id); tab != nil {
-			o.imageStoreFor(id).Messages([]*util.Obj{msg}, str(tab, "backend"))
+		if tab := o.tabLocked(id); tab != nil {
+			o.imageStoreForLocked(id).Messages([]*util.Obj{msg}, str(tab, "backend"))
 		}
 	}
-	if t := o.tab(id); t != nil {
+	if t := o.tabLocked(id); t != nil {
 		t.Set("updatedAt", msg.Get("timestamp"))
 	}
 	if id == MainTabID {
-		return
+		return nil
 	}
-	list := append(o.TabMessages(id), msg)
+	list := append(o.tabMessagesLocked(id), msg)
 	if len(list) > maxTabMessages {
 		list = append([]*util.Obj{}, list[len(list)-maxTabMessages:]...)
 	}
 	o.messages[id] = list
-	o.persistMessages(id)
-	o.post("harness.tabMessage", util.NewObj("tabId", id, "message", msg))
+	o.persistMessagesLocked(id)
+	return util.NewObj("tabId", id, "message", msg.Clone())
+}
+
+func (o *Orchestrator) appendMessage(id string, msg *util.Obj) {
+	o.mu.Lock()
+	payload := o.appendMessageLocked(id, msg)
+	o.mu.Unlock()
+	if payload != nil {
+		o.post("harness.tabMessage", payload)
+	}
 }
 
 // MainPermissionMode = mainPermissionMode()。
-func (o *Orchestrator) MainPermissionMode() string { return str(o.main(), "permissionMode") }
+func (o *Orchestrator) MainPermissionMode() string {
+	o.mu.Lock()
+	m := str(o.mainLocked(), "permissionMode")
+	o.mu.Unlock()
+	return m
+}
 
 // State = state()。
 func (o *Orchestrator) State() *util.Obj {
-	m := o.main()
+	o.mu.Lock()
+	m := o.mainLocked().Clone()
+	busy := o.busyLocked(m)
+	o.mu.Unlock()
 	// bins 现查（命中走缓存；没找到的 10 秒后重查）：装完 CLI 后侧栏再取一次就能看到，不用重启
 	bins := util.NewObj()
 	for _, b := range builtin.Ordered {
@@ -1216,7 +1454,7 @@ func (o *Orchestrator) State() *util.Obj {
 		}
 	}
 	return util.NewObj("backend", m.Get("backend"), "cwd", m.Get("cwd"), "cliSessionId", m.Get("cliSessionId"),
-		"busy", o.busy(m), "toolsDisabled", m.Get("backend") != "nomi", "permissionMode", m.Get("permissionMode"), "bins", bins)
+		"busy", busy, "toolsDisabled", m.Get("backend") != "nomi", "permissionMode", m.Get("permissionMode"), "bins", bins)
 }
 
 func (o *Orchestrator) refreshBins() {
@@ -1233,7 +1471,7 @@ func (o *Orchestrator) refreshBins() {
 		return
 	}
 	for _, b := range stale {
-		_, _ = jsrt.Await(cli.RefreshCliBin(b))
+		_ = cli.RefreshCliBin(b)
 	}
 	o.post("harness.changed", o.State())
 }
@@ -1247,12 +1485,18 @@ func (o *Orchestrator) StateFresh() *util.Obj {
 	return o.State()
 }
 
-func (o *Orchestrator) requireTab(id string) *util.Obj {
-	t := o.tab(id)
+func (o *Orchestrator) requireTabLocked(id string) *util.Obj {
+	t := o.tabLocked(id)
 	if t == nil {
 		throw(i18n.T("electron.common.tab-not-found"))
 	}
 	return t
+}
+
+func (o *Orchestrator) requireTab(id string) *util.Obj {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.requireTabLocked(id)
 }
 
 // ───────────────────────── 事件 ─────────────────────────
@@ -1263,13 +1507,21 @@ func (o *Orchestrator) post(channel string, payload any) {
 }
 
 func (o *Orchestrator) broadcast(channel string, payload any) {
-	if o.appEvents != nil {
-		o.appEvents.Publish(channel, payload, "chat")
+	o.mu.Lock()
+	ae := o.appEvents
+	disposed := o.disposed
+	o.mu.Unlock()
+	if !disposed && ae != nil {
+		ae.Publish(channel, payload, "chat")
 	}
 }
 
 // AttachEvents = attachEvents(events)。
-func (o *Orchestrator) AttachEvents(ev AppEvents) { o.appEvents = ev }
+func (o *Orchestrator) AttachEvents(ev AppEvents) {
+	o.mu.Lock()
+	o.appEvents = ev
+	o.mu.Unlock()
+}
 
 // ───────────────────────── 工作区 / git / 斜杠命令转发 ─────────────────────────
 

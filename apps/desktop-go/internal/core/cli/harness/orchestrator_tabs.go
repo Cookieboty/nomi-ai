@@ -4,7 +4,6 @@ import (
 	"math"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
 // jsToNumber = Number(v)。
@@ -34,12 +33,11 @@ func jsToNumber(v any) float64 {
 	return math.NaN()
 }
 
-// ListTabs = listTabs()。
-func (o *Orchestrator) ListTabs() *util.Obj {
+func (o *Orchestrator) listTabsLocked(sbxStatus string) *util.Obj {
 	tabs := []any{}
 	running, queued := 0.0, 0.0
 	for _, id := range o.tabs.Keys() {
-		x := o.tab(id)
+		x := o.tabLocked(id)
 		switch x.Get("status") {
 		case "running":
 			running++
@@ -74,14 +72,14 @@ func (o *Orchestrator) ListTabs() *util.Obj {
 			}
 			e.Set("backgroundAgents", list)
 		}
-		if p := o.sandboxPendingOf(id); p != nil {
+		if p := o.sandboxPendingOfLocked(id); p != nil {
 			e.Set("sandboxPending", p)
 		}
 		tabs = append(tabs, e)
 	}
 	st := util.NewObj("tabs", tabs, "activeTabId", o.activeTabID, "running", running, "queued", queued,
 		"defaultPermissionMode", o.defaultPermMode, "codexNetwork", o.codexNetwork, "autoApprove", o.autoApprove,
-		"sandbox", o.SandboxStatus())
+		"sandbox", sbxStatus)
 	if o.aiReviewOff {
 		st.Set("aiReview", false)
 	}
@@ -91,22 +89,60 @@ func (o *Orchestrator) ListTabs() *util.Obj {
 	return st
 }
 
-// changed = changed()：落盘 + 'tabs' 事件 + 微任务里广播一次。
-func (o *Orchestrator) changed() {
-	o.persist()
+// ListTabs = listTabs()。
+func (o *Orchestrator) ListTabs() *util.Obj {
+	sbxStatus := o.SandboxStatus()
+	o.mu.Lock()
+	st := o.listTabsLocked(sbxStatus)
+	o.mu.Unlock()
+	return st
+}
+
+type changedEffect struct {
+	tabsSnap       *util.Obj
+	startBroadcast bool
+}
+
+func (o *Orchestrator) prepareChangedLocked(sbxStatus string) changedEffect {
+	if o.disposed {
+		return changedEffect{}
+	}
+	o.persistLocked()
+	var eff changedEffect
 	if o.events.ListenerCount("tabs") > 0 {
-		o.events.Emit("tabs", o.ListTabs())
+		eff.tabsSnap = o.listTabsLocked(sbxStatus)
 	}
-	if o.broadcastQueued {
-		return
+	if !o.broadcastQueued {
+		o.broadcastQueued = true
+		eff.startBroadcast = true
 	}
-	o.broadcastQueued = true
-	jsrt.QueueMicrotask(func() {
-		o.broadcastQueued = false
-		if o.disposed {
-			return
-		}
-		o.post("harness.changed", o.State())
-		o.post("harness.tabsChanged", o.ListTabs())
-	})
+	return eff
+}
+
+func (o *Orchestrator) flushChanged(eff changedEffect) {
+	if eff.tabsSnap != nil {
+		o.events.Emit("tabs", eff.tabsSnap)
+	}
+	if eff.startBroadcast {
+		go func() {
+			o.mu.Lock()
+			o.broadcastQueued = false
+			disposed := o.disposed
+			o.mu.Unlock()
+			if disposed {
+				return
+			}
+			o.post("harness.changed", o.State())
+			o.post("harness.tabsChanged", o.ListTabs())
+		}()
+	}
+}
+
+// changed = changed()：落盘 + 'tabs' 事件 + 异步广播一次（锁外触发事件）。
+func (o *Orchestrator) changed() {
+	sbxStatus := o.SandboxStatus()
+	o.mu.Lock()
+	eff := o.prepareChangedLocked(sbxStatus)
+	o.mu.Unlock()
+	o.flushChanged(eff)
 }

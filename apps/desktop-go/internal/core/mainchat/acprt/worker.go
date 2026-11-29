@@ -22,6 +22,7 @@ import (
 var CliTrap func(child clisdk.ChildLike, command string, args []string, tabID string)
 
 type worker struct {
+	mu                   sync.Mutex
 	last                 *turn
 	notify               func(cr.Event) error
 	onTitle              func(string)
@@ -117,7 +118,10 @@ func officialEnv(cfg Config) []string {
 }
 
 func (r *Runtime) spawn() *worker {
+	r.mu.Lock()
 	cfg := r.config
+	convID := r.token.ConversationID
+	r.mu.Unlock()
 	args := officialArgs(cfg)
 	env := officialEnv(cfg)
 	w := &worker{
@@ -129,65 +133,84 @@ func (r *Runtime) spawn() *worker {
 		backendID:        cfg.BackendID,
 		unsupportedModes: map[string]bool{},
 	}
-	w.child = nodeproc.Spawn(cfg.Executable, args, nodeproc.Options{Cwd: cfg.Cwd, Env: env, Detached: true})
-	w.child.OnStderr(func(chunk string) {
-		if len(w.stderr)+len(chunk) > 8192 {
-			w.stderr = "[truncated]"
-			return
-		}
-		w.stderr += chunk
-	})
-	w.child.OnClose(func(*int, string) { w.closeOnce.Do(func() { close(w.closed) }) })
-	child := clisdk.ProcChild{Child: w.child}
-	if CliTrap != nil {
-		tab := "managed:" + cfg.BackendID
-		if r.token.ConversationID != "" {
-			tab = "managed:" + r.token.ConversationID
-		}
-		CliTrap(child, cfg.Executable, args, tab)
-	}
-	driverOpts := drivers.AcpDriverOptions{
-		Child:              child,
-		Kill:               func(clisdk.ChildLike) { killGroup(w.child.Pid) },
-		NewID:              func() string { return uuid.NewString() },
-		RPC:                rpc.ConnectionOptions{TimeoutMessage: cli.AcpTimeoutMessageFor(cfg.BackendID)},
-		DisableElicitation: cfg.OnQuestion == nil,
-	}
-	cli.ApplyAcpCapability(&driverOpts, cfg.BackendID)
-	if cfg.OnQuestion == nil {
-		driverOpts.DisableElicitation = true
-	}
-	w.driver = drivers.NewAcpDriver(driverOpts)
-	w.driver.On(func(ev clisdk.SessionEvent) {
-		if ev == nil || w.failure != "" {
-			return
-		}
-		kind, _ := ev.Get("kind").(string)
-		switch kind {
-		case "harness":
-			w.parsed(util.AsObj(ev.Get("event")))
-		case "commands":
-			if w.onCommands != nil {
-				w.onCommands(parseSlashCommands(ev.Get("commands")))
+	nodeproc.Spawn(cfg.Executable, args, nodeproc.Options{
+		Cwd:      cfg.Cwd,
+		Env:      env,
+		Detached: true,
+		Setup: func(c *nodeproc.Child) {
+			w.mu.Lock()
+			w.child = c
+			w.mu.Unlock()
+			c.OnStderr(func(chunk string) {
+				w.mu.Lock()
+				if len(w.stderr)+len(chunk) > 8192 {
+					w.stderr = "[truncated]"
+				} else {
+					w.stderr += chunk
+				}
+				w.mu.Unlock()
+			})
+			c.OnClose(func(*int, string) { w.closeOnce.Do(func() { close(w.closed) }) })
+			child := clisdk.ProcChild{Child: c}
+			if CliTrap != nil {
+				tab := "managed:" + cfg.BackendID
+				if convID != "" {
+					tab = "managed:" + convID
+				}
+				CliTrap(child, cfg.Executable, args, tab)
 			}
-		case "permission":
-			w.onPermission(ev)
-		case "question":
-			qid := util.Str(ev.Get("id"))
-			if cfg.OnQuestion != nil && qid != "" {
-				params := util.AsObj(ev.Get("params"))
-				cfg.OnQuestion(qid, params, func(body *util.Obj, cancel bool) {
-					if w.driver != nil {
-						w.driver.RespondQuestion(qid, body, cancel)
+			driverOpts := drivers.AcpDriverOptions{
+				Child:              child,
+				Kill:               func(clisdk.ChildLike) { killGroup(c.Pid) },
+				NewID:              func() string { return uuid.NewString() },
+				RPC:                rpc.ConnectionOptions{TimeoutMessage: cli.AcpTimeoutMessageFor(cfg.BackendID)},
+				DisableElicitation: cfg.OnQuestion == nil,
+			}
+			cli.ApplyAcpCapability(&driverOpts, cfg.BackendID)
+			if cfg.OnQuestion == nil {
+				driverOpts.DisableElicitation = true
+			}
+			drv := drivers.NewAcpDriver(driverOpts)
+			drv.On(func(ev clisdk.SessionEvent) {
+				if ev == nil {
+					return
+				}
+				w.mu.Lock()
+				failed := w.failure != ""
+				onCommands := w.onCommands
+				w.mu.Unlock()
+				if failed {
+					return
+				}
+				kind, _ := ev.Get("kind").(string)
+				switch kind {
+				case "harness":
+					w.parsed(util.AsObj(ev.Get("event")))
+				case "commands":
+					if onCommands != nil {
+						onCommands(parseSlashCommands(ev.Get("commands")))
 					}
-				})
-				return
-			}
-			if qid != "" && w.driver != nil {
-				w.driver.RespondQuestion(qid, nil, true)
-			}
-			w.fail("unsupported native question/elicitation")
-		}
+				case "permission":
+					w.onPermission(ev)
+				case "question":
+					qid := util.Str(ev.Get("id"))
+					if cfg.OnQuestion != nil && qid != "" {
+						params := util.AsObj(ev.Get("params"))
+						cfg.OnQuestion(qid, params, func(body *util.Obj, cancel bool) {
+							drv.RespondQuestion(qid, body, cancel)
+						})
+						return
+					}
+					if qid != "" {
+						drv.RespondQuestion(qid, nil, true)
+					}
+					w.fail("unsupported native question/elicitation")
+				}
+			})
+			w.mu.Lock()
+			w.driver = drv
+			w.mu.Unlock()
+		},
 	})
 	return w
 }
@@ -236,19 +259,25 @@ func briefApprovalTitle(kind, summary string) string {
 }
 
 func (w *worker) onPermission(se clisdk.SessionEvent) {
+	w.mu.Lock()
+	failDetail := w.onPermissionLocked(se)
+	w.mu.Unlock()
+	if failDetail != "" {
+		w.fail(failDetail)
+	}
+}
+
+func (w *worker) onPermissionLocked(se clisdk.SessionEvent) string {
 	t := w.active
 	if t == nil {
-		w.fail("unsolicited native permission outside active turn")
-		return
+		return "unsolicited native permission outside active turn"
 	}
 	id := util.Str(se.Get("id"))
 	if id == "" {
-		w.fail("native permission missing id")
-		return
+		return "native permission missing id"
 	}
 	if _, exists := t.approvals[id]; exists {
-		w.fail("duplicate native approval")
-		return
+		return "duplicate native approval"
 	}
 	req := util.AsObj(se.Get("request"))
 	summary := util.Str(req.Get("summary"))
@@ -299,24 +328,70 @@ func (w *worker) onPermission(se clisdk.SessionEvent) {
 		Risk:        "high",
 		Options:     opts,
 	}
-	w.queue(e)
+	return w.queueLocked(e)
+}
+
+type parsedEffects struct {
+	title      string
+	onTitle    func(string)
+	mode       string
+	onMode     func(string)
+	model      string
+	effort     string
+	onModel    func(string, string)
+	failDetail string
+}
+
+func (w *worker) clearTurnThinkingLocked(t *turn) {
+	if t == nil {
+		return
+	}
+	t.clearThinking()
+	t.thinkID = ""
+	t.thinkText = ""
+	t.thinkStart = 0
+	t.thinkTextAt = 0
 }
 
 func (w *worker) parsed(ev *util.Obj) {
-	if ev == nil || w.failure != "" {
+	if ev == nil {
 		return
+	}
+	w.mu.Lock()
+	eff := w.parsedLocked(ev)
+	w.mu.Unlock()
+	if eff.title != "" && eff.onTitle != nil {
+		eff.onTitle(eff.title)
+	}
+	if eff.mode != "" && eff.onMode != nil {
+		eff.onMode(eff.mode)
+	}
+	if (eff.model != "" || eff.effort != "") && eff.onModel != nil {
+		eff.onModel(eff.model, eff.effort)
+	}
+	if eff.failDetail != "" {
+		w.fail(eff.failDetail)
+	}
+}
+
+func (w *worker) parsedLocked(ev *util.Obj) parsedEffects {
+	var eff parsedEffects
+	if ev == nil || w.failure != "" {
+		return eff
 	}
 	typ := util.Str(ev.Get("type"))
 	if typ == "session-info" {
 		if title := strings.TrimSpace(util.Str(ev.Get("title"))); title != "" && w.onTitle != nil {
-			w.onTitle(title)
+			eff.title = title
+			eff.onTitle = w.onTitle
 		}
-		return
+		return eff
 	}
 	if typ == "status" {
 		if pm := strings.TrimSpace(util.Str(ev.Get("permissionMode"))); pm != "" && w.onMode != nil && w.modeSyncReady {
 			if mapped := toManagedPermissionMode(cli.FromCliPermissionMode(w.backendID, pm)); mapped != "" {
-				w.onMode(mapped)
+				eff.mode = mapped
+				eff.onMode = w.onMode
 			}
 		}
 	}
@@ -330,30 +405,32 @@ func (w *worker) parsed(ev *util.Obj) {
 			w.appliedEffort = ef
 		}
 		if (m != "" || ef != "") && w.onModel != nil {
-			w.onModel(m, ef)
+			eff.model = m
+			eff.effort = ef
+			eff.onModel = w.onModel
 		}
-		return
+		return eff
 	}
 	t := w.active
 	if t == nil {
 		if w.completed && typ != "" && typ != "context" && typ != "thinking" && typ != "done" && typ != "status" && typ != "session-info" && typ != "plan" && typ != "plan-removed" && typ != "config-update" && typ != "notice" && typ != "agent-state" && typ != "agent" && typ != "agent-text" && typ != "agent-text-delta" {
-			w.fail("unsolicited native output after completion")
+			eff.failDetail = "unsolicited native output after completion"
 		}
-		return
+		return eff
 	}
 	if t.terminal {
-		return
+		return eff
 	}
 	switch typ {
 	case "text", "text-delta":
 		prevLen := len(t.text)
 		t.text = clisdk.AppendText(t.text, ev)
 		if len(t.text) > 2<<20 {
-			w.fail("native assistant output exceeds limit")
-			return
+			eff.failDetail = "native assistant output exceeds limit"
+			return eff
 		}
 		if len(t.text) > prevLen {
-			t.clearThinking()
+			w.clearTurnThinkingLocked(t)
 			t.pushStream(t.text[prevLen:], "", false)
 		}
 	case "thinking":
@@ -382,7 +459,7 @@ func (w *worker) parsed(ev *util.Obj) {
 				EndedAt: now,
 				TextAt:  &textAt,
 			}
-			w.queue(te)
+			eff.failDetail = w.queueLocked(te)
 		}
 	case "context":
 		var tokPtr, winPtr *int64
@@ -407,7 +484,7 @@ func (w *worker) parsed(ev *util.Obj) {
 			ce.ContextTokens = tokPtr
 			ce.ContextWindow = winPtr
 			ce.CostUsd = costPtr
-			w.queue(ce)
+			eff.failDetail = w.queueLocked(ce)
 		}
 	case "status":
 		stKind := strings.TrimSpace(util.Str(ev.Get("kind")))
@@ -417,7 +494,7 @@ func (w *worker) parsed(ev *util.Obj) {
 				Kind: stKind,
 				Text: strings.TrimSpace(util.Str(ev.Get("text"))),
 			}
-			w.queue(me)
+			eff.failDetail = w.queueLocked(me)
 		}
 	case "notice":
 		if txt := strings.TrimSpace(util.Str(ev.Get("text"))); txt != "" {
@@ -431,11 +508,11 @@ func (w *worker) parsed(ev *util.Obj) {
 				Text: txt,
 				At:   time.Now().UnixMilli(),
 			}
-			w.queue(me)
+			eff.failDetail = w.queueLocked(me)
 		}
 	case "session-info", "agent-state", "agent-text", "agent-text-delta":
 	case "plan":
-		t.clearThinking()
+		w.clearTurnThinkingLocked(t)
 		planID := strings.TrimSpace(util.Str(ev.Get("planId")))
 		id := "plan:default"
 		if planID != "" {
@@ -465,7 +542,7 @@ func (w *worker) parsed(ev *util.Obj) {
 			At:     time.Now().UnixMilli(),
 			TextAt: &textAt,
 		}
-		w.queue(te)
+		eff.failDetail = w.queueLocked(te)
 	case "plan-removed":
 		planID := strings.TrimSpace(util.Str(ev.Get("planId")))
 		id := "plan:default"
@@ -478,9 +555,9 @@ func (w *worker) parsed(ev *util.Obj) {
 			Kind: "plan-removed",
 			At:   time.Now().UnixMilli(),
 		}
-		w.queue(te)
+		eff.failDetail = w.queueLocked(te)
 	case "agent":
-		t.clearThinking()
+		w.clearTurnThinkingLocked(t)
 		aid := strings.TrimSpace(util.Str(ev.Get("id")))
 		if aid != "" {
 			st := strings.TrimSpace(util.Str(ev.Get("status")))
@@ -507,10 +584,10 @@ func (w *worker) parsed(ev *util.Obj) {
 				At:      time.Now().UnixMilli(),
 				TextAt:  &textAt,
 			}
-			w.queue(te)
+			eff.failDetail = w.queueLocked(te)
 		}
 	case "tool":
-		t.clearThinking()
+		w.clearTurnThinkingLocked(t)
 		id := util.Str(ev.Get("detail"))
 		name := util.Str(ev.Get("name"))
 		status := util.Str(ev.Get("status"))
@@ -535,41 +612,48 @@ func (w *worker) parsed(ev *util.Obj) {
 				At:      time.Now().UnixMilli(),
 				TextAt:  &textAt,
 			}
-			w.queue(te)
+			eff.failDetail = w.queueLocked(te)
 		}
 	case "done":
-		t.clearThinking()
+		w.clearTurnThinkingLocked(t)
 		t.terminal = true
 		if t.text == "" {
 			t.text = util.Str(ev.Get("text"))
 		}
 	case "error":
-		w.fail("native error or unsupported background capability")
+		eff.failDetail = "native error or unsupported background capability"
 	}
+	return eff
 }
 
-func (w *worker) queue(e cr.Event) {
+func (w *worker) queueLocked(e cr.Event) string {
 	t := w.active
 	if t == nil {
-		return
+		return ""
 	}
 	select {
 	case t.events <- e:
+		return ""
 	default:
-		w.fail("native event queue exceeds limit")
+		return "native event queue exceeds limit"
 	}
 }
 
 func (w *worker) kill() {
-	if w.child.ExitCode() == nil && (w.driver == nil || !w.driver.Closed()) {
-		killGroup(w.child.Pid)
+	w.mu.Lock()
+	child := w.child
+	drv := w.driver
+	w.mu.Unlock()
+	if child != nil && child.ExitCode() == nil && (drv == nil || !drv.Closed()) {
+		killGroup(child.Pid)
 	}
-	if w.driver != nil {
-		w.driver.Close()
+	if drv != nil {
+		drv.Close()
 	}
 }
 
 func (w *worker) fail(detail string) {
+	w.mu.Lock()
 	if w.failure == "" {
 		w.failure = detail
 		if w.completed && w.active == nil && w.last != nil && w.notify != nil {
@@ -583,5 +667,6 @@ func (w *worker) fail(detail string) {
 		}
 	}
 	w.completed = false
+	w.mu.Unlock()
 	w.kill()
 }

@@ -13,7 +13,6 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/desktop"
 	mainchathost "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/mainchat/host"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/shadowgit"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 	util "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
@@ -54,7 +53,7 @@ func resolveCheckpointDir(d *desktop.Service, convs *convstore.Store, scopeID, c
 	}
 	if strings.HasPrefix(scopeID, "tab:") && cwd == "" && harnessOrch != nil {
 		tabID := strings.TrimPrefix(scopeID, "tab:")
-		tabs, _ := jsrt.Call(harnessOrch.ListTabs).Get("tabs").([]any)
+		tabs, _ := harnessOrch.ListTabs().Get("tabs").([]any)
 		for _, item := range tabs {
 			if x, ok := item.(*util.Obj); ok && x != nil && util.Str(x.Get("id")) == tabID {
 				cwd = util.Str(x.Get("cwd"))
