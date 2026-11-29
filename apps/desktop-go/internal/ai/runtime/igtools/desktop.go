@@ -4,9 +4,9 @@ import (
 	"context"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/ai/bundleigbase/tools"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/deps"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/foundation/deps"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/i18n"
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // KBHit：knowledge 检索命中（Page nil = undefined）

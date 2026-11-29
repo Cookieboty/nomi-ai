@@ -6,7 +6,7 @@ import (
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract/gen"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/voice"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/media/voice"
 )
 
 // 所有 voice.* / tts.* 契约过程都已注册（不落到 UNAVAILABLE 桩），且没有契约外的名字

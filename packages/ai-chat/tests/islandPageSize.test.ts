@@ -4,7 +4,10 @@ import { repoPath } from '@nomi-ai/repo-paths';
 import { Window } from 'happy-dom';
 import { describe, expect, it } from 'vitest';
 
-const source = readFileSync(repoPath('apps/desktop-go/internal/core/island/island.html'), 'utf8');
+const source = readFileSync(
+  repoPath('apps/desktop-go/internal/core/companion/island/island.html'),
+  'utf8',
+);
 const values: Record<string, string | number> = {
   mode: 'pill',
   preset: 'large',

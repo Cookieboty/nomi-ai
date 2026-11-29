@@ -15,7 +15,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/providers"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/request"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/route"
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 var reV1 = regexp.MustCompile(`/v1$`)

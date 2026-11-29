@@ -38,7 +38,7 @@ export function createApiMock(state: ApiMockState) {
   });
   const server = createInProcessServer();
   server.serve(router as unknown as Router);
-  const api = createClient(appContract, server.connect(), {
+  const api = createClient(appContract, server.connect({ surface: 'chat', trusted: true }), {
     handshake: 'off',
     validate: { output: false, events: false },
   });

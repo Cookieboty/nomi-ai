@@ -9,7 +9,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/cand"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/models"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/route"
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // LearnEvent is LearnEvent; Obj gives the JS object (key order as emitted).

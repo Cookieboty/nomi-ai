@@ -17,6 +17,7 @@ import type { AiChatState } from '../contexts/AiChatContext';
 import {
   selectBusyHere,
   selectFirstMessageId,
+  selectViewConvoId,
   useAiChatActions,
   useAiChatSelector,
 } from '../contexts/aiChatStore';
@@ -24,6 +25,7 @@ import { useHarnessLive, type HarnessTabsCore } from '../contexts/HarnessTabsCon
 import { useManagedRuntime } from '../contexts/ManagedRuntimeContext';
 import { useLiveWithGatewayRetry } from '../hooks/useGatewayRetry';
 import { useTranscriptView } from '../hooks/useTranscriptView';
+import { confirmRestoreCheckpoint } from '../services/checkpointRestoreFlow';
 import {
   CONVERSATION_NAV_DEMO_EVENT,
   conversationNavDemoMessages,
@@ -75,10 +77,14 @@ export function useNomiModelSwitchTip(messages: readonly ConvMessage[]) {
 export const NomiConversation: React.FC<
   Omit<React.ComponentProps<typeof ConversationView>, 'live'>
 > = (props) => {
+  const managed = useManagedRuntime();
   // 网关在重连 / 换供应商时，等待态显示原因
   const live = useLiveWithGatewayRetry(useAiChatSelector(selectNomiLive, sameLive));
   const modelSwitchTip = useNomiModelSwitchTip(props.messages);
-  return <ConversationView {...props} live={live} modelSwitchTip={modelSwitchTip} />;
+  const backend = props.backend ?? (managed?.isCliBackend ? managed.view?.backend : 'nomi');
+  return (
+    <ConversationView {...props} backend={backend} live={live} modelSwitchTip={modelSwitchTip} />
+  );
 };
 
 /** 重新生成 / 重试：找到这条助手消息之前的用户消息，从那里重发 */
@@ -138,6 +144,8 @@ export const CliBody: React.FC<{
   return (
     <CliConversation
       scopeId={tabId}
+      cwd={cwd}
+      backend={tabBackend}
       messages={messages}
       transcriptView={transcriptView}
       phase={tab.status === 'running' ? 'running' : tab.status === 'queued' ? 'queued' : 'idle'}
@@ -165,10 +173,12 @@ export const ChatBody: React.FC<{
   isDev: boolean;
   /** 当前会话的键（tab:… / nomi:…）；隔离滚动状态并按会话保存 Transcript view */
   sessionKey: string | null;
+  /** 关联的项目主工作目录（非空时启用每轮工作区检查点恢复入口） */
+  workspaceCwd?: string | null;
   cliMessages: ConvMessage[];
   nomiMessages: ConvMessage[];
   slash: SlashHook;
-}> = ({ tabs, isDev, sessionKey, cliMessages, nomiMessages, slash }) => {
+}> = ({ tabs, isDev, sessionKey, workspaceCwd, cliMessages, nomiMessages, slash }) => {
   const [navDemoSessionKey, setNavDemoSessionKey] = useState<string | null | undefined>(undefined);
   useEffect(() => {
     if (!isDev) return;
@@ -199,6 +209,13 @@ export const ChatBody: React.FC<{
   const { actions, store: chatStore } = useAiChatActions();
   const busyHere = useAiChatSelector(selectBusyHere);
   const firstMessageId = useAiChatSelector(selectFirstMessageId);
+  const viewConvoId = useAiChatSelector(selectViewConvoId);
+  const onRestoreCheckpoint = useMemo(() => {
+    if (!viewConvoId || !workspaceCwd) return undefined;
+    return (messageId: string) => {
+      void confirmRestoreCheckpoint({ scopeId: `conv:${viewConvoId}`, turnId: messageId });
+    };
+  }, [viewConvoId, workspaceCwd]);
   const onRetry = useCallback(
     (id: string) => {
       const u = precedingUser(chatStore.get().messages, id);
@@ -229,6 +246,7 @@ export const ChatBody: React.FC<{
       phase={busyHere ? 'running' : 'idle'}
       onRetry={onRetry}
       onEdit={onEdit}
+      onRestoreCheckpoint={onRestoreCheckpoint}
       slots={isDev ? nomiTraceSlots : nomiSlots}
       cards={slash.cards}
       onDismissCard={slash.dismissCard}

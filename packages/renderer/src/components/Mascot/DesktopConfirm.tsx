@@ -75,7 +75,9 @@ const DELEGATE_SANDBOX: Record<DelegateMeta['sandboxStatus'], string> = {
 
 const DelegateNote: React.FC<{ meta: DelegateMeta }> = ({ meta }) => {
   const mode = DELEGATE_MODE[meta.permissionMode] ?? DELEGATE_MODE.manual;
-  const protections: string[] = [tr(DELEGATE_SANDBOX[meta.sandboxStatus] ?? DELEGATE_SANDBOX.unsupported)];
+  const protections: string[] = [
+    tr(DELEGATE_SANDBOX[meta.sandboxStatus] ?? DELEGATE_SANDBOX.unsupported),
+  ];
   if (meta.workspaceGuard || meta.envScrub) {
     protections.push(tr('ui.chat-settings.delegate-protection-workspace-env'));
   }

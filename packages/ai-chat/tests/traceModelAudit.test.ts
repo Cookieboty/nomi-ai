@@ -336,15 +336,21 @@ describe('Issue 416：区分精确匹配、供应商别名、同系列与未知'
     // 合法供应商别名：无日期系列名 vs 该系列自己的日期快照 / latest
     expect(classifyModelNameMatch('gpt-4o', 'gpt-4o-2024-11-20')).toBe('alias');
     expect(classifyModelNameMatch('claude-sonnet-4-5', 'claude-sonnet-4-5-20250929')).toBe('alias');
-    expect(classifyModelNameMatch('claude-sonnet-4-5-latest', 'claude-sonnet-4-5-20250929')).toBe('alias');
+    expect(classifyModelNameMatch('claude-sonnet-4-5-latest', 'claude-sonnet-4-5-20250929')).toBe(
+      'alias',
+    );
     expect(classifyModelNameMatch('gpt-4o-2024-11-20', 'gpt-4o-latest')).toBe('alias');
     // 两个不同的显式日期版不是版本一致
     expect(classifyModelNameMatch('gpt-4o-2024-08-06', 'gpt-4o-2024-11-20')).toBe('family');
-    expect(classifyModelNameMatch('claude-3-5-sonnet-20240620', 'claude-sonnet-4-5-20250929')).toBe('unknown');
+    expect(classifyModelNameMatch('claude-3-5-sonnet-20240620', 'claude-sonnet-4-5-20250929')).toBe(
+      'unknown',
+    );
     // 同系列（不同显式版本号 / 相邻代）
     expect(classifyModelNameMatch('gpt-4o', 'gpt-4o-mini')).toBe('family');
     expect(classifyModelNameMatch('claude-sonnet-4-5', 'claude-sonnet-4-6')).toBe('family');
-    expect(classifyModelNameMatch('claude-3-7-sonnet-20250219', 'claude-3-7-sonnet-20241022')).toBe('family');
+    expect(classifyModelNameMatch('claude-3-7-sonnet-20250219', 'claude-3-7-sonnet-20241022')).toBe(
+      'family',
+    );
     expect(classifyModelNameMatch('gemini-2.5-pro', 'gemini-2.5-flash')).toBe('unknown');
     expect(classifyModelNameMatch('gemini-2.5-pro', 'gemini-2.5-pro-20250903')).toBe('alias');
     // 未知（同厂不同系列 / 无厂商信息）
@@ -353,7 +359,9 @@ describe('Issue 416：区分精确匹配、供应商别名、同系列与未知'
     expect(classifyModelNameMatch('', 'gpt-4o')).toBe('unknown');
     // 固定 ID 原样保留，不建立历史映射
     expect(explicitModelId('openai/GPT-4o-2024-11-20')).toBe('gpt-4o-2024-11-20');
-    expect(explicitModelId('anthropic/claude_sonnet_4_5@20250929')).toBe('claude-sonnet-4-5@20250929');
+    expect(explicitModelId('anthropic/claude_sonnet_4_5@20250929')).toBe(
+      'claude-sonnet-4-5@20250929',
+    );
   });
 
   it('请求路径：相同显式版本判定为 verified / model-match pass', () => {
@@ -440,9 +448,9 @@ describe('Issue 416：区分精确匹配、供应商别名、同系列与未知'
       }),
     );
     expect(otherDate.verdict).toBe('mismatch');
-    expect(otherDate.evidences.some((e) => e.id === 'hdr-model-x-upstream-model' && e.status === 'fail')).toBe(
-      true,
-    );
+    expect(
+      otherDate.evidences.some((e) => e.id === 'hdr-model-x-upstream-model' && e.status === 'fail'),
+    ).toBe(true);
 
     const unknown = auditQualityRequest(
       makeReq({
@@ -452,9 +460,9 @@ describe('Issue 416：区分精确匹配、供应商别名、同系列与未知'
       }),
     );
     expect(unknown.verdict).toBe('mismatch');
-    expect(unknown.evidences.some((e) => e.id === 'hdr-model-x-upstream-model' && e.status === 'fail')).toBe(
-      true,
-    );
+    expect(
+      unknown.evidences.some((e) => e.id === 'hdr-model-x-upstream-model' && e.status === 'fail'),
+    ).toBe(true);
 
     const fixedId = auditQualityRequest(
       makeReq({
@@ -640,7 +648,9 @@ describe('Issue 417：总览纳入未被请求覆盖的历史回合', () => {
       ],
     );
     expect(b.requestAudits[0]!.verdict).toBe('unverified');
-    const bTurn = Object.values(b.turnAuditsByTurnId).find((tItem) => tItem.turnId === b.requestAudits[0]!.turnId)!;
+    const bTurn = Object.values(b.turnAuditsByTurnId).find(
+      (tItem) => tItem.turnId === b.requestAudits[0]!.turnId,
+    )!;
     expect(bTurn.verdict).toBe('unverified');
     expect(bTurn.historyVerdict).toBe('mismatch');
     expect(b.summary.mismatchCount).toBe(1);

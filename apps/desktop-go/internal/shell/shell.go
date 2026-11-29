@@ -1,6 +1,12 @@
 // Package shell 定义外壳层接口：核心只认这几个窗口 / 托盘能力，Wails v3 与 MyGo 各写一个实现即可替换。
 package shell
 
+import (
+	"io/fs"
+	"net/http"
+	"net/url"
+)
+
 type WindowKind string
 
 const (
@@ -75,4 +81,96 @@ type MenuItem struct {
 	Disabled  bool
 	Click     func()
 	Submenu   []MenuItem
+}
+
+// FileFilter：文件对话框筛选条件 { Name, Extensions }
+type FileFilter struct {
+	Name       string
+	Extensions []string
+}
+
+// Dialogs：原生文件与目录选择对话框能力
+type Dialogs interface {
+	PickDirectory(title, buttonLabel, defaultPath string, createDirectory bool) (string, error)
+	PickFiles(title string, filters []FileFilter) ([]string, error)
+	SaveFile(title, defaultPath string, filters []FileFilter) (string, error)
+}
+
+// HostEnv：系统打开、剪贴板、深浅色与主屏查询能力
+type HostEnv interface {
+	OpenPath(path string) string
+	OpenExternal(url string) error
+	ShowItemInFolder(path string)
+	ClipboardText() string
+	ClipboardSetText(text string) bool
+	IsDarkMode() bool
+	PrimaryDisplay() (bounds, work Rect, ok bool)
+}
+
+// Notifications：系统原生通知能力
+type Notifications interface {
+	NotifySupported() bool
+	ShowNotification(title, body string, onClick func())
+}
+
+// IconWindow：支持动态设置图标的原生窗口
+type IconWindow interface {
+	IsDestroyed() bool
+	SetIcon(pngPath string)
+	SetAppDetails(appID, iconPath string, index int)
+}
+
+// AppIcons：应用 Dock / 托盘与窗口图标设置能力
+type AppIcons interface {
+	SetDockIcon(pngPath string)
+	SetTrayIcon(pngPath string)
+	IconWindows() []IconWindow
+	OnWindowCreated(fn func(IconWindow))
+}
+
+// WindowFocus：应用窗口焦点查询能力
+type WindowFocus interface {
+	AnyFocused() bool
+}
+
+// Config：外壳初始化配置，由组合根（internal/bootstrap）组装后经外壳工厂构造实例。
+type Config struct {
+	Assets fs.FS
+	// Fragment：新建（含重建）k 窗口时附在页面地址后的片段（WS 地址与这个窗口独有的 token，片段不发给服务器）；
+	// release 在这个窗口关闭 / 销毁时调用（撤销它的 token），可为 nil
+	Fragment func(k WindowKind) (frag url.Values, release func())
+	// Pages：各窗口的页面路径（资产服务器上，如 /mascot/index.html）
+	Pages map[WindowKind]string
+	// OnFilesDropped：从系统拖到桌面角色 / 对话窗口（data-file-drop-target 元素）上的文件路径
+	OnFilesDropped func(k WindowKind, paths []string)
+	// MascotSize 返回桌面角色窗口初始大小（按保存的缩放，夹到主屏工作区 = maxScaleForArea）；nil 时用 330×355
+	MascotSize func(work *Rect) (int, int)
+	// MascotPos 返回保存的桌面角色窗口位置（config.windowPosition）；无效时按 2.0.4 放到主屏工作区右下角
+	MascotPos func() (int, int)
+	// ChatBounds：对话窗口这次打开用的位置大小（= restoreChatBounds，workAreas[0] 是主屏）；nil 时居中默认尺寸
+	ChatBounds func(workAreas []Rect) SavedChatBounds
+	// SaveChatBounds：对话窗口移动 / 缩放（防抖）与关闭时记下非最大化时的位置大小（config.chatWindowBounds）
+	SaveChatBounds func(b SavedChatBounds)
+	// OnWindow：窗口生命周期（"created" 新建或重建完成且原生窗口已就位 / "closed" 当前窗口关闭 /
+	// "user-closed" 用户关掉了当前窗口（紧跟 closed） / "shown" show·restore / "moved" 窗口移动过）
+	OnWindow func(k WindowKind, event string)
+	// OnReactivate：重新激活（mac 点 Dock 图标 = app 'activate'；第二次启动 = 'second-instance'）；nil 时打开对话窗口
+	OnReactivate func()
+	// OnSystemThemeChanged：系统外观（深浅色）变化（= nativeTheme 'updated'）
+	OnSystemThemeChanged func()
+	// OnURL：收到 nomi:// 链接（macOS 的 open-url、Windows / Linux 冷启动的 argv、第二实例的 argv）；
+	// 白名单与解析在内核（providerlink），这里原样转交，不记原文（链接里可能有 Key）
+	OnURL func(url string)
+	// OnPageMessage：页面经 Wails 消息通道发来的 nomi:* 信号（first-paint 与开发态日志除外）
+	OnPageMessage func(msg string)
+	// Middleware 挂在资产服务器上（chat-asset:// / character-pack:// 网关，见 assetproto）
+	Middleware func(http.Handler) http.Handler
+	// IslandLayout：灵动岛窗口矩形（islandWindowRect(g, g.height)，屏幕绝对坐标）与页面地址；nil/false 用占位页
+	IslandLayout func() (rect Rect, page string, ok bool)
+	// TrayMenu：托盘菜单（core/tray.Menu）；nil 时只有「退出」
+	TrayMenu func() []MenuItem
+	// OnTrayActivate：Windows 左键点托盘图标（= TrayManager onActivate：默认界面是主界面时打开主界面）
+	OnTrayActivate func()
+	// OnShutdown：应用退出、关窗之前（所有退出路径：托盘、⌘Q、系统注销）；在主线程上跑，须自己限时
+	OnShutdown func()
 }

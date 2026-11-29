@@ -27,4 +27,4 @@
 - 数据保存在 `userData/memory/`（`memory.json`、`settings.json`、`persona.md`），不上传。
 - 召回为 BM25 + 可选向量（复用知识库「向量与重排」的服务配置，受同样的云端同意与「仅本地」限制）。
 - AI 工具：`memory_search`、`memory_remember`；写入记入本地审计日志。
-- 内核：`apps/desktop-go/internal/core/memory`；视图：`packages/ai-chat/src/components/MemoryPanel`。
+- 内核：`apps/desktop-go/internal/core/intelligence/memory`；视图：`packages/ai-chat/src/components/MemoryPanel`。

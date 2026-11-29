@@ -8,6 +8,7 @@ import {
   COMPOSER_MIN_HEIGHT_PX,
   MessageInput,
 } from '../src/components/MessageInput';
+import { withInterruptedReply } from '../src/contexts/chatTurn';
 
 import { NomiConversation } from './nomiRender';
 
@@ -59,6 +60,18 @@ describe('停止生成按钮', () => {
       />,
     );
     expect(getByTestId('stopped-note').textContent).toBe('已停止生成');
+  });
+
+  it('0 输出被停止的消息在末尾时不会被误判为「重启打断」而补错误卡片', () => {
+    const history = [
+      { id: 'u1', role: 'user' as const, content: '分析三个课程', timestamp: 1 },
+      { id: 'reply_a1', role: 'assistant' as const, content: '', timestamp: 1, stopped: true },
+    ];
+    const recovered = withInterruptedReply(history);
+    expect(recovered).toEqual(history);
+    const { getByTestId, queryByTestId } = render(<NomiConversation messages={recovered} />);
+    expect(getByTestId('stopped-note').textContent).toBe('已停止生成');
+    expect(queryByTestId('conv-error-card')).toBeNull();
   });
 });
 

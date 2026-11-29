@@ -4,11 +4,11 @@ package codinghandlers
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"strings"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract/gen"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/i18n"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/projects"
 )
@@ -31,57 +31,82 @@ func projectErr(err error) error {
 	return err
 }
 
+func projectFoldersOrEmpty(folders []string) []string {
+	if folders == nil {
+		return []string{}
+	}
+	return folders
+}
+
+func toProjectListItem(v projects.View) gen.ProjectListOutputItem {
+	return gen.ProjectListOutputItem{
+		Id:        v.ID,
+		Name:      v.Name,
+		Primary:   v.Primary,
+		Folders:   projectFoldersOrEmpty(v.Folders),
+		Missing:   v.Missing,
+		CreatedAt: float64(v.CreatedAt),
+		UpdatedAt: float64(v.UpdatedAt),
+	}
+}
+
+func toProjectCreateOutput(v projects.View) gen.ProjectCreateOutput {
+	return gen.ProjectCreateOutput{
+		Id:        v.ID,
+		Name:      v.Name,
+		Primary:   v.Primary,
+		Folders:   projectFoldersOrEmpty(v.Folders),
+		Missing:   v.Missing,
+		CreatedAt: float64(v.CreatedAt),
+		UpdatedAt: float64(v.UpdatedAt),
+	}
+}
+
+func toProjectUpdateOutput(v projects.View) gen.ProjectUpdateOutput {
+	return gen.ProjectUpdateOutput{
+		Id:        v.ID,
+		Name:      v.Name,
+		Primary:   v.Primary,
+		Folders:   projectFoldersOrEmpty(v.Folders),
+		Missing:   v.Missing,
+		CreatedAt: float64(v.CreatedAt),
+		UpdatedAt: float64(v.UpdatedAt),
+	}
+}
+
 // RegisterProjects：s 为 nil 时不注册（过程由 procs 补成 UNAVAILABLE）
 func RegisterProjects(r *contract.Router, s *projects.Store) {
 	if s == nil {
 		return
 	}
-	r.Call("project.list", func(context.Context, contract.Caller, json.RawMessage) (any, error) {
-		return s.List(), nil
+	contract.CallTyped(r, gen.ProcProjectList, func(context.Context, contract.Caller, gen.ProjectListInputT) (gen.ProjectListOutputT, error) {
+		views := s.List()
+		out := make([]gen.ProjectListOutputItem, 0, len(views))
+		for _, v := range views {
+			out = append(out, toProjectListItem(v))
+		}
+		return out, nil
 	})
-	r.Call("project.create", func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
-		var in struct {
-			Name    string   `json:"name"`
-			Primary string   `json:"primary"`
-			Folders []string `json:"folders"`
+	contract.CallTyped(r, gen.ProcProjectCreate, func(_ context.Context, _ contract.Caller, in gen.ProjectCreateInput) (gen.ProjectCreateOutput, error) {
+		name := ""
+		if in.Name != nil {
+			name = *in.Name
 		}
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, err
-		}
-		v, err := s.Create(in.Name, in.Primary, in.Folders)
+		v, err := s.Create(name, in.Primary, in.Folders)
 		if err != nil {
-			return nil, projectErr(err)
+			return gen.ProjectCreateOutput{}, projectErr(err)
 		}
-		return v, nil
+		return toProjectCreateOutput(v), nil
 	})
-	r.Call("project.update", func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
-		var in struct {
-			ID      string    `json:"id"`
-			Name    *string   `json:"name"`
-			Primary *string   `json:"primary"`
-			Folders *[]string `json:"folders"`
-		}
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, err
-		}
-		var folders []string
-		if in.Folders != nil {
-			folders = *in.Folders
-		}
-		v, err := s.Update(in.ID, in.Name, in.Primary, folders, in.Folders != nil)
+	contract.CallTyped(r, gen.ProcProjectUpdate, func(_ context.Context, _ contract.Caller, in gen.ProjectUpdateInput) (gen.ProjectUpdateOutput, error) {
+		v, err := s.Update(in.Id, in.Name, in.Primary, in.Folders, in.Folders != nil)
 		if err != nil {
-			return nil, projectErr(err)
+			return gen.ProjectUpdateOutput{}, projectErr(err)
 		}
-		return v, nil
+		return toProjectUpdateOutput(v), nil
 	})
-	r.Call("project.remove", func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
-		var in struct {
-			ID string `json:"id"`
-		}
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, err
-		}
-		if err := s.Remove(in.ID); err != nil {
+	contract.CallTyped(r, gen.ProcProjectRemove, func(_ context.Context, _ contract.Caller, in gen.ProjectRemoveInput) (gen.ProjectRemoveOutputT, error) {
+		if err := s.Remove(in.Id); err != nil {
 			return nil, projectErr(err)
 		}
 		return nil, nil

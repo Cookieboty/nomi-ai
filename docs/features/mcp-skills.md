@@ -23,7 +23,7 @@
 
 ## 实现
 
-- 内核：`apps/desktop-go/internal/core/extensions`（`mcpconfig.go`、`service.go`、`migrate.go`，OAuth 在 `oauth*.go`）。
+- 内核：`apps/desktop-go/internal/core/intelligence/extensions`（`mcpconfig.go`、`service.go`、`migrate.go`，OAuth 在 `oauth*.go`）。
 - OAuth 凭据按服务器加密保存在 `userData/extensions/oauth/`，系统安全存储不可用时不授权、不降级为明文。授权端点只接受公网 HTTPS（服务器本身在 `127.0.0.1` 时例外），解析出的每个地址都要求非内网，不跟随重定向；令牌只发给配置的服务器地址；浏览器回调只监听 `127.0.0.1`，校验 `state` 与 `iss`，只认一次，等待 180 秒。
 - 配置保存在 `userData/extensions/mcp.json`；名称含 key / token / secret / password / auth / cookie / credential 的环境变量与请求头用系统安全存储加密，界面里打码显示，系统安全存储不可用时拒绝保存。
 - 破坏性判断不完全相信服务器自报：本地命令服务器的非只读工具一律按破坏性处理，远程工具按危险命名（exec / delete / write / shell 等）推断。

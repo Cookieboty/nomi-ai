@@ -6,7 +6,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/models"
 	mreq "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/models/rules/request"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/providers"
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // IsAnthropicOfficial is isAnthropicOfficial.

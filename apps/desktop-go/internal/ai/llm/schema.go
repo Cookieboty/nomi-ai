@@ -6,7 +6,7 @@ import (
 	"math"
 	"strings"
 
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // A tiny zod/v4 subset used to transcribe the SDK's response / chunk schemas

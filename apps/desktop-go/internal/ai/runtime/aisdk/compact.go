@@ -8,7 +8,7 @@ package aisdk
 import (
 	"fmt"
 
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // compactKeepRecent：换轮时保留全文的最近几条工具消息（每条 = 一步里的全部工具结果）

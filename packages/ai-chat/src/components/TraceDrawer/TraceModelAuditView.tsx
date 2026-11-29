@@ -267,7 +267,9 @@ export const TraceModelAuditView: React.FC<TraceModelAuditViewProps> = ({
                       <span className={styles.metricVal}>{formatMs(m.avgTtftMs)}</span>
                     </div>
                     <div className={styles.metricCell}>
-                      <span className={styles.metricLabel}>{t('ui.model-quality.output-speed')}</span>
+                      <span className={styles.metricLabel}>
+                        {t('ui.model-quality.output-speed')}
+                      </span>
                       <span className={styles.metricVal}>
                         {m.avgTps !== undefined ? `${m.avgTps.toFixed(1)} t/s` : '—'}
                       </span>
@@ -328,7 +330,9 @@ export const TraceModelAuditView: React.FC<TraceModelAuditViewProps> = ({
                     >
                       <Icon icon={expanded ? ChevronDown : ChevronRight} size={14} />
                       <BrandIcon
-                        brand={vendorToBrand(a.expectedVendor ?? inferModelVendor(a.requestedModel))}
+                        brand={vendorToBrand(
+                          a.expectedVendor ?? inferModelVendor(a.requestedModel),
+                        )}
                         name={a.requestedModel}
                         size={14}
                       />
@@ -400,11 +404,7 @@ export const TraceModelAuditView: React.FC<TraceModelAuditViewProps> = ({
                       {a.evidences.length > 0 && (
                         <ul className={styles.evidenceList}>
                           {a.evidences.map((ev) => (
-                            <li
-                              key={ev.id}
-                              className={styles.evidenceRow}
-                              data-status={ev.status}
-                            >
+                            <li key={ev.id} className={styles.evidenceRow} data-status={ev.status}>
                               <Icon icon={evidenceIcon(ev.status)} size={13} />
                               <span>{ev.message}</span>
                             </li>

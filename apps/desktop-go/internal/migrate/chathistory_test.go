@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/security"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/foundation/security"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/hostports"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/migrate"
 	"github.com/syndtr/goleveldb/leveldb"

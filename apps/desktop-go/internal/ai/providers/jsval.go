@@ -7,9 +7,8 @@ package providers
 import (
 	"fmt"
 	"math"
-	"strings"
 
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // undef：undefined 的统一表示（入参缺省、对象里的 undefined 槽位）
@@ -118,18 +117,6 @@ func callTrim(v any, expr string) (string, error) {
 	return "", fmt.Errorf("%s.trim is not a function", expr)
 }
 
-// optTrim：`v?.trim()`；undefined / null → (undefined, nil)
-func optTrim(v any, expr string) (any, error) {
-	if nullish(v) {
-		return undef, nil
-	}
-	s, err := callTrim(v, expr+"?")
-	if err != nil {
-		return nil, err
-	}
-	return s, nil
-}
-
 // spreadInto：`{ ...dst, ...v }`（对象 / 数组索引 / 字符串逐 UTF-16 单元；其余无键）
 func spreadInto(dst *u.Obj, v any) *u.Obj {
 	switch x := v.(type) {
@@ -146,22 +133,4 @@ func spreadInto(dst *u.Obj, v any) *u.Obj {
 		}
 	}
 	return dst
-}
-
-// hasJSWhitespace：/\s/.test(s)
-func hasJSWhitespace(s string) bool {
-	return strings.IndexFunc(s, func(r rune) bool { return u.JSTrim(string(r)) == "" }) >= 0
-}
-
-// jsonClone：JSON.parse(JSON.stringify(v))
-func jsonClone(v any) any {
-	s := u.Stringify(v)
-	if s == "" {
-		return undef
-	}
-	out, err := u.ParseString(s)
-	if err != nil {
-		return undef
-	}
-	return out
 }

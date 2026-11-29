@@ -7,7 +7,7 @@ import (
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/ir"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/models/rules/response"
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 /* ------------------------------ 公共 ------------------------------ */

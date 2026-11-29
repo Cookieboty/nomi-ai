@@ -9,9 +9,9 @@ import (
 	"testing"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/aichat"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/gwstore"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/security"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/settings"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/provider/gwstore"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/foundation/security"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/app/settings"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/hostports"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/migrate"
 	"github.com/syndtr/goleveldb/leveldb"

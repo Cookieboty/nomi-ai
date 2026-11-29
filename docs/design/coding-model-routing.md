@@ -9,12 +9,12 @@
 结合现有实现，当前在模型与 Agents配置上存在四处结构性割裂：
 
 1. **三类来源散落三处且数据层互斥清空**：
-   - **本机登录**在 `packages/ai-chat/src/components/ProvidersPage/CliLauncherCard.tsx` 与 `apps/desktop-go/internal/core/cli/launcher.go` 中以整个 CLI 为粒度保存 `accountSource: 'local' | 'nomi'`。一旦切到 `'local'`，不但会隐藏 `OfficialAccounts` 列表，还会触发 `Orchestrator.LauncherChanged`（`apps/desktop-go/internal/core/cli/harness/orchestrator_idle.go`）刷掉该 CLI 全部官方标签的账号绑定。
+   - **本机登录**在 `packages/ai-chat/src/components/ProvidersPage/CliLauncherCard.tsx` 与 `apps/desktop-go/internal/core/coding/cli/launcher.go` 中以整个 CLI 为粒度保存 `accountSource: 'local' | 'nomi'`。一旦切到 `'local'`，不但会隐藏 `OfficialAccounts` 列表，还会触发 `Orchestrator.LauncherChanged`（`apps/desktop-go/internal/core/coding/cli/harness/orchestrator_idle.go`）刷掉该 CLI 全部官方标签的账号绑定。
    - **Nomi 托管官方账号与新会话默认**在 `ProvidersPage/OfficialAccounts.tsx` 与 `ProvidersPage/NewTabSourceRow.tsx`，选第三方时只能选到供应商粒度（`provider:<id>`），选择具体模型必须跨区跳到「模型与供应商」页。
-   - **第三方模型分配**在 `ModelsPage/index.tsx`（`CliRow`）：给 CLI 选第三方主模型时会强行将 `newTabSource` 改为 `'thirdParty'`；而在 `services/cliSource.ts`（`newTabPatch`）把新会话默认切回官方账号时，又会清空 `models: { main: null }`。更进一步，**后端 `apps/desktop-go/internal/core/gwstore/service_write.go` 的 `normalizeAssignmentPatch` 也在做同样的双向强覆盖与清空**——设置 `models.main` 时强制改写 `newTabSource = "thirdParty"`，而设置 `newTabSource == "official"` 时调用 `withMainCleared()` 抹掉 `models.main`。前后端共同导致单个 CLI 无法同时保留「官方可用配置」与「第三方可用配置」。
+   - **第三方模型分配**在 `ModelsPage/index.tsx`（`CliRow`）：给 CLI 选第三方主模型时会强行将 `newTabSource` 改为 `'thirdParty'`；而在 `services/cliSource.ts`（`newTabPatch`）把新会话默认切回官方账号时，又会清空 `models: { main: null }`。更进一步，**后端 `apps/desktop-go/internal/core/provider/gwstore/service_write.go` 的 `normalizeAssignmentPatch` 也在做同样的双向强覆盖与清空**——设置 `models.main` 时强制改写 `newTabSource = "thirdParty"`，而设置 `newTabSource == "official"` 时调用 `withMainCleared()` 抹掉 `models.main`。前后端共同导致单个 CLI 无法同时保留「官方可用配置」与「第三方可用配置」。
 2. **任务委派与模型脱节、绑死全局默认来源**：
    - `设置 → Nomi → 权限与委派`（`ProvidersPage/DelegateSettings.tsx`）中，左侧按任务类型（`coding / prd / review / research`）只能选 CLI，不能选模型；右侧 `cheapModel` 是手填 `provider/model` 的裸文本输入框。
-   - 后端 `apps/desktop-go/internal/core/cli/delegate/service.go`（`overridesFor` / `preselectedModel`）校验第三方模型时直接读取 `Gateway.Defaults(cli)` 的全局 `source`：当某 CLI 日常默认走官方账号时，委派低成本子任务无法单次走 Nomi 网关调第三方模型（无法做到日常高级开发 `Claude Code + 官方 Opus`、低级调研 `Claude Code + DeepSeek`）。
+   - 后端 `apps/desktop-go/internal/core/coding/cli/delegate/service.go`（`overridesFor` / `preselectedModel`）校验第三方模型时直接读取 `Gateway.Defaults(cli)` 的全局 `source`：当某 CLI 日常默认走官方账号时，委派低成本子任务无法单次走 Nomi 网关调第三方模型（无法做到日常高级开发 `Claude Code + 官方 Opus`、低级调研 `Claude Code + DeepSeek`）。
 3. **持续任务与定时巡检无法控本**：
    - `packages/ai-chat/src/components/Tasks/TaskForm.tsx` 与 `tasks.ExecutorSpec` 选择 `cli` 执行者时只能指定 CLI 名称，不能绑定成本档位或来源通道，高频定时巡检任务会消耗昂贵的官方订阅额度。
 4. **后台辅助小请求配置深藏**：
@@ -125,7 +125,7 @@ export interface TaskRoutingSettings {
 
 为避免在派发任务前多发一次 LLM 请求造成延迟，复杂度评估直接随 Nomi 主对话模型调用 `delegate_to_cli` 的同一次推理完成：
 
-1. **工具入参扩展**（`apps/desktop-go/internal/core/cli/delegate/schema.go`）：
+1. **工具入参扩展**（`apps/desktop-go/internal/core/coding/cli/delegate/schema.go`）：
    - 在 `delegateInputSchema` 中新增可选字段 `complexity`：`enum: ["simple", "standard", "complex"]`，描述为「仅按任务本身的工作量与风险评估：simple 改文案/小修/单点查询，standard 常规开发与单模块修改，complex 跨多文件重构/架构设计/疑难排查」。
    - 同时保留 `preset`（兼容旧 `profile`）、`model`、`cli`、`reasoning_effort` 字段。
 2. **运行时解析优先级**（从高到低）：
@@ -143,7 +143,7 @@ export interface TaskRoutingSettings {
 
 用户可在路由页一键设置全局 `helperModel`（例如 `deepseek/deepseek-chat`），统一剥离后台高频杂活的成本，同时保留细粒度覆盖优先权：
 
-- **Nomi 后台请求**（会话自动摘要、素材库自动分类、命令风险审核，均经 `apps/desktop-go/internal/core/gwstore/service_runtime.go` 的 `nomiPick("summary")` / `NomiRoute("summary")`）：`clients.nomi.models.summary`（显式指定） > 全局 `helperModel` > `clients.nomi.models.main`。
+- **Nomi 后台请求**（会话自动摘要、素材库自动分类、命令风险审核，均经 `apps/desktop-go/internal/core/provider/gwstore/service_runtime.go` 的 `nomiPick("summary")` / `NomiRoute("summary")`）：`clients.nomi.models.summary`（显式指定） > 全局 `helperModel` > `clients.nomi.models.main`。
 - **主进程替 CLI 生成智能会话标题**（`gwstore/service_helper.go` 的 `HelperRoute`）：`summary` / `tiers.haiku` / `small` > 全局 `helperModel` > 当前标签或默认主模型。
 - **第三方 agent 会话内辅助请求**（如 Claude Code `haiku` 档 / `small` / `summary`）涉及两条生效链路，需同步接入回退：
   1. 子进程启动环境变量注入：`gwstore/agents/agents.go`（`claudeTier`）写入 `ANTHROPIC_SMALL_FAST_MODEL` 与 `ANTHROPIC_DEFAULT_HAIKU_MODEL`；
@@ -166,7 +166,7 @@ export interface TaskRoutingSettings {
 
 #### macOS 系统沙箱与既有安全守卫约束
 
-1. **系统沙箱天然兼容三源并发**：经核查，`apps/desktop-go/internal/core/cli/sandbox/sandbox.go` 的 `writableHome` / `writableHomeRegex` 已放行本机默认配置与缓存位置（如 `~/.claude`、`~/.claude.json` 等）；`apps/desktop-go/internal/core/cli/harness/sandbox.go` 的 `buildSandboxSpec` 已按标签分别放行 `cliHomeEnvs`（独立官方账号目录）与 `GatewayAgentDir`（第三方标签私有目录）。三类来源在同一机器上并发运行时，沙箱规则互不阻断、也无需关闭隔离。
+1. **系统沙箱天然兼容三源并发**：经核查，`apps/desktop-go/internal/core/coding/cli/sandbox/sandbox.go` 的 `writableHome` / `writableHomeRegex` 已放行本机默认配置与缓存位置（如 `~/.claude`、`~/.claude.json` 等）；`apps/desktop-go/internal/core/coding/cli/harness/sandbox.go` 的 `buildSandboxSpec` 已按标签分别放行 `cliHomeEnvs`（独立官方账号目录）与 `GatewayAgentDir`（第三方标签私有目录）。三类来源在同一机器上并发运行时，沙箱规则互不阻断、也无需关闭隔离。
 2. **与三处 `nolocal_test.go` 安全不变量对齐**（`accounts/nolocal_test.go`、`harness/nolocal_test.go`、`gwstore/nolocal_test.go`）：
    - `AccountService` 仍严格**不恢复** `local-<kind>` 伪账号；
    - `source: "official"` 且没有 Nomi 托管官方账号时仍必须明确报 `no-account`，**绝不静默退回本机登录目录**；
@@ -313,12 +313,12 @@ export interface TaskRoutingSettings {
 1. **`cli-launcher.json` 迁移**：
    - 保留 `LauncherSettings` 的 `enabled` 与 `command` 用于自定义启动器前缀解析；
    - 若旧配置中某 CLI 的 `accountSource === 'local'` 且对应网关 `clients[kind].newTabSource` 仍为默认值 `'official'`（未曾设为 `'thirdParty'`），首次启动时将该 CLI 在网关里的 `newTabSource` 迁为 `'local'`，同时不再阻断该 CLI 使用 Nomi 官方账号或第三方网关。
-2. **`delegate` 委派配置迁移（`apps/desktop-go/internal/core/cli/delegate/core.go`）**：
+2. **`delegate` 委派配置迁移（`apps/desktop-go/internal/core/coding/cli/delegate/core.go`）**：
    - 读取旧字段 `{ enabled, defaults, defaultProfileId, profiles, cheapModel }` 时：
      - 若配置中尚未存在新版 `presets` / `routes`，自动生成迁移视图：
        - 若旧 `cheapModel` 非空（例如 `"deepseek/deepseek-chat"`），自动写入内置 `low` 档位的 `model`（若含 `/` 则 `source: 'thirdParty'`）；
        - 若旧 `defaults[kind]` 为某 CLI（如 `review: "codex"`），则将 `routes[kind]` 迁为 `{ mode: 'custom', spec: { cli: "codex", source: 当前该CLI默认来源, ... } }`；未指定的任务类型按默认场景基准映射；
-     - 在兼容期内保持 `SanitizeDelegateSettings` 对旧版入参（仅传 `defaults / defaultProfileId / cheapModel`）的容错；**特别注意**：`apps/desktop-go/internal/core/cli/delegate/testdata/b7s2-delegate.json` 对 `SanitizeDelegateSettings` 返回的 `*util.Obj` 有逐字键序快照断言，因此持久化层对仅含旧字段的输入必须保持原有键序与字段集，仅当输入携带新版字段（`autoComplexity / presets / routes / helperModel`）时按固定键序追加落盘；而在 `Settings()` 视图返回与运行时路由解析中统一合并生成完整的 `TaskRoutingSettings`。
+     - 在兼容期内保持 `SanitizeDelegateSettings` 对旧版入参（仅传 `defaults / defaultProfileId / cheapModel`）的容错；**特别注意**：`apps/desktop-go/internal/core/coding/cli/delegate/testdata/b7s2-delegate.json` 对 `SanitizeDelegateSettings` 返回的 `*util.Obj` 有逐字键序快照断言，因此持久化层对仅含旧字段的输入必须保持原有键序与字段集，仅当输入携带新版字段（`autoComplexity / presets / routes / helperModel`）时按固定键序追加落盘；而在 `Settings()` 视图返回与运行时路由解析中统一合并生成完整的 `TaskRoutingSettings`。
 3. **`gateway/store.json` 迁移**：
    - `clients[kind].newTabSource` 扩展支持 `'local' | 'official' | 'thirdParty'`；
    - 读写 `clients[kind]` 时，`models.main`、`tiers`、`newTabAccountId` 各自独立持久化，移除任何切回官方/本机时清空 `models.main` 的清理逻辑。
@@ -338,20 +338,20 @@ export interface TaskRoutingSettings {
   - `packages/contract/src/app/knowledge/taskSchemas.ts`：`TaskExecutorSpec` 的 `kind: 'cli'` 分支增加可选 `source`、`accountId`、`presetId`、`reasoningEffort`。
   - `apps/desktop-go/internal/contract/gen/`：运行 `pnpm --filter @nomi-ai/contract build && node scripts/go-contract/gen.mjs` 重新生成 Go 契约绑定。
 - **Go 内核 CLI 启动与账号解耦**
-  - `apps/desktop-go/internal/core/cli/launcher.go`：保留 `Enabled` / `Command` 启动前缀能力，解绑 `LauncherManagesLogin` 对整个 CLI 官方账号系统的全局互斥锁；新增 `HasLocalLogin(kind)` 探测本机默认目录凭据状态。
-  - `apps/desktop-go/internal/core/cli/harness/orchestrator_launch.go`：新增标签级 `localLaunchFor(backend)`（不注入独立账号目录，剥离网关残留变量并应用自定义启动命令与模型参数），替换原先全局读取 `LauncherManagesLogin` 的判断。
-  - `apps/desktop-go/internal/core/cli/harness/orchestrator_tabops.go` & `orchestrator_idle.go`：`CreateTab`、`SetTabSource` 支持 `'local'`（严格保持 `officialAccount: false` 的 CLI 拒绝 `'local'` 与 `'official'`，保持 `official` 无账号报 `no-account` 的安全守卫）；`SetTabSource` 在跨源切换且有历史消息时统一走 `setCarried` 带摘要重开；`LauncherChanged` 仅更新自定义命令行覆盖，不再批量抹除已有标签的 `accountId`。
+  - `apps/desktop-go/internal/core/coding/cli/launcher.go`：保留 `Enabled` / `Command` 启动前缀能力，解绑 `LauncherManagesLogin` 对整个 CLI 官方账号系统的全局互斥锁；新增 `HasLocalLogin(kind)` 探测本机默认目录凭据状态。
+  - `apps/desktop-go/internal/core/coding/cli/harness/orchestrator_launch.go`：新增标签级 `localLaunchFor(backend)`（不注入独立账号目录，剥离网关残留变量并应用自定义启动命令与模型参数），替换原先全局读取 `LauncherManagesLogin` 的判断。
+  - `apps/desktop-go/internal/core/coding/cli/harness/orchestrator_tabops.go` & `orchestrator_idle.go`：`CreateTab`、`SetTabSource` 支持 `'local'`（严格保持 `officialAccount: false` 的 CLI 拒绝 `'local'` 与 `'official'`，保持 `official` 无账号报 `no-account` 的安全守卫）；`SetTabSource` 在跨源切换且有历史消息时统一走 `setCarried` 带摘要重开；`LauncherChanged` 仅更新自定义命令行覆盖，不再批量抹除已有标签的 `accountId`。
 - **Go 网关与辅助模型回退**
-  - `apps/desktop-go/internal/core/gwstore/service_write.go`：解除 `normalizeAssignmentPatch` 对 `newTabSource` 与 `models.main` 的双向覆盖与 `withMainCleared()` 清空逻辑，支持 `'local' | 'official' | 'thirdParty'` 且保留独立配置的第三方模型。
-  - `apps/desktop-go/internal/core/gwstore/service_cli.go` & `apps/desktop-go/harness_gateway.go`：`CliDefaults(kind)` 支持返回 `'local'`，且保留第三方 `models` 配置；`CliLaunchForTab` 与 `UpdateTab` 在写入标签绑定 `ClientModels` 时接入全局 `helperModel` 回退。
-  - `apps/desktop-go/internal/core/gwstore/service_helper.go`、`service_runtime.go` & `agents/agents.go`：`HelperRoute`（CLI 标题）、`nomiPick("summary")` / `NomiRoute("summary")`（Nomi 摘要/分类/命令审核）以及 `claudeTier`（Claude `haiku` 环境变量注入）同步接入 `helperModel` 回退链。
+  - `apps/desktop-go/internal/core/provider/gwstore/service_write.go`：解除 `normalizeAssignmentPatch` 对 `newTabSource` 与 `models.main` 的双向覆盖与 `withMainCleared()` 清空逻辑，支持 `'local' | 'official' | 'thirdParty'` 且保留独立配置的第三方模型。
+  - `apps/desktop-go/internal/core/provider/gwstore/service_cli.go` & `apps/desktop-go/harness_gateway.go`：`CliDefaults(kind)` 支持返回 `'local'`，且保留第三方 `models` 配置；`CliLaunchForTab` 与 `UpdateTab` 在写入标签绑定 `ClientModels` 时接入全局 `helperModel` 回退。
+  - `apps/desktop-go/internal/core/provider/gwstore/service_helper.go`、`service_runtime.go` & `agents/agents.go`：`HelperRoute`（CLI 标题）、`nomiPick("summary")` / `NomiRoute("summary")`（Nomi 摘要/分类/命令审核）以及 `claudeTier`（Claude `haiku` 环境变量注入）同步接入 `helperModel` 回退链。
 - **Go 委派路由引擎、接线层与持续任务**
   - `apps/desktop-go/coding_wiring.go`：扩展 `delegate.Deps` 接线，除现有 `Gateway` 外补齐官方账号端口（`Accounts`，供账号列表与存在性校验）及已安装 `Bins` 读取端口，支撑 Smart Fallback 与多账号校验。
   - `apps/desktop-go/tasks_cli_wiring.go`：`taskCliHarness.CreateTab` 将 `tasks.CliCreateTab` 新增的 `Source`、`AccountID` 传入 `o.CreateTab(opts)`，确保后台/持续任务不再落回全局默认来源；同步更新任务侧会话复用键包含 `source` 与 `accountId`。
-  - `apps/desktop-go/internal/core/cli/delegate/schema.go`：`delegateInputSchema` 新增可选 `complexity`（`simple | standard | complex`）与 `preset` 字段。
-  - `apps/desktop-go/internal/core/cli/delegate/core.go` & `reuse.go`：实现 `RunnerPreset` / `TaskRoutingSettings` 清洗（兼容 `b7s2-delegate.json` 旧键序测试）、旧配置迁移、Smart Fallback 推导，以及 `ResolveRouteTarget` 解析逻辑；`ReuseKey` 增加 `source` 与 `accountId` 维度，防止同 CLI 不同来源/账号的委派会话错误复用。
-  - `apps/desktop-go/internal/core/cli/delegate/service.go`：`overridesFor` 与 `delegateAsTask` 按解析出的完整 `RunnerSpec`（含 `cli / source / accountId / model / reasoningEffort`）独立校验并下发给后台标签，不再依赖 `Gateway.Defaults(cli).source`；`Pin` 支持绑定预设或完整规格。
-  - `apps/desktop-go/internal/core/tasks/types.go` & `executor_cli.go`：`ExecutorSpec` 与 `CliCreateTab` 持久化并透传 `Source`、`AccountID`、`PresetID`、`ReasoningEffort`；若配置了 `PresetID`，在每次触发执行前实时读取最新档位规格。
+  - `apps/desktop-go/internal/core/coding/cli/delegate/schema.go`：`delegateInputSchema` 新增可选 `complexity`（`simple | standard | complex`）与 `preset` 字段。
+  - `apps/desktop-go/internal/core/coding/cli/delegate/core.go` & `reuse.go`：实现 `RunnerPreset` / `TaskRoutingSettings` 清洗（兼容 `b7s2-delegate.json` 旧键序测试）、旧配置迁移、Smart Fallback 推导，以及 `ResolveRouteTarget` 解析逻辑；`ReuseKey` 增加 `source` 与 `accountId` 维度，防止同 CLI 不同来源/账号的委派会话错误复用。
+  - `apps/desktop-go/internal/core/coding/cli/delegate/service.go`：`overridesFor` 与 `delegateAsTask` 按解析出的完整 `RunnerSpec`（含 `cli / source / accountId / model / reasoningEffort`）独立校验并下发给后台标签，不再依赖 `Gateway.Defaults(cli).source`；`Pin` 支持绑定预设或完整规格。
+  - `apps/desktop-go/internal/core/intelligence/tasks/types.go` & `executor_cli.go`：`ExecutorSpec` 与 `CliCreateTab` 持久化并透传 `Source`、`AccountID`、`PresetID`、`ReasoningEffort`；若配置了 `PresetID`，在每次触发执行前实时读取最新档位规格。
 
 ### 阶段二：设置页「模型与 Agents」三标签合并与复合选择器
 

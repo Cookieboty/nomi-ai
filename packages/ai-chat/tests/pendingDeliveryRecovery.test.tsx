@@ -478,9 +478,7 @@ describe('#395 / #396 / #406 队列持久化、晚到回调与会话隔离回归
     await act(async () => {
       ref2.current!.sendPendingTextOnly('a', head.id);
     });
-    await waitFor(() =>
-      expect(ipc2.sent.map((s) => s.text)).toEqual(['带图看问题', '紧随其后']),
-    );
+    await waitFor(() => expect(ipc2.sent.map((s) => s.text)).toEqual(['带图看问题', '紧随其后']));
     await waitFor(() => expect(ref2.current!.queues.a ?? []).toHaveLength(0));
   });
 
@@ -520,7 +518,10 @@ describe('#395 / #396 / #406 队列持久化、晚到回调与会话隔离回归
 
     // 切为空闲开始自动派发「要被删的」，它在 customInvoke 里等待 firstHold
     await act(async () => {
-      await customFake.emit('harness.tabsChanged', stateOf([tab({ id: 'a', status: 'idle' })], 'a'));
+      await customFake.emit(
+        'harness.tabsChanged',
+        stateOf([tab({ id: 'a', status: 'idle' })], 'a'),
+      );
     });
     await waitFor(() => expect(ref.current!.inFlight.a).toBe(firstId));
 
@@ -541,7 +542,9 @@ describe('#395 / #396 / #406 队列持久化、晚到回调与会话隔离回归
   });
 
   it('#406：新建 CLI 标签首条入队立即持久化；同 id 更换工作目录或会话身份时隔离清空', async () => {
-    const ipc = mockIpc(stateOf([tab({ id: 'a', status: 'running', cwd: '/w1', createdAt: 1 })], 'a'));
+    const ipc = mockIpc(
+      stateOf([tab({ id: 'a', status: 'running', cwd: '/w1', createdAt: 1 })], 'a'),
+    );
     const ref = mount();
     await waitFor(() => expect(ref.current!.state?.tabs).toHaveLength(2));
     await act(async () => {

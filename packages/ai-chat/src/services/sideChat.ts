@@ -398,7 +398,9 @@ async function runTurn(id: string, user: ConvMessage, history: ConvMessage[]): P
   aborts.set(id, ctrl);
   const patchLive = (fn: (l: ConvLive) => ConvLive) =>
     set(id, (s) =>
-      s.running?.reqId === reqId ? { ...s, running: { ...s.running, live: fn(s.running.live) } } : s,
+      s.running?.reqId === reqId
+        ? { ...s, running: { ...s.running, live: fn(s.running.live) } }
+        : s,
     );
   const finish = (patch: Partial<ConvMessage>) => {
     if (aborts.get(id) !== ctrl) return;
@@ -635,7 +637,9 @@ export function exportSideChat(
   });
   const draft = opts?.draft ?? sideChatDrafts.read(sideChatDraftKey(id));
   const queued = [...chat.queued];
-  const queuedImages = (queuedImagesMap.get(id) ?? []).map((imgs) => imgs.map((img) => ({ ...img })));
+  const queuedImages = (queuedImagesMap.get(id) ?? []).map((imgs) =>
+    imgs.map((img) => ({ ...img })),
+  );
   return JSON.stringify({
     v: 1,
     chat: { ...chat, messages, queued, running: null, fill: null },

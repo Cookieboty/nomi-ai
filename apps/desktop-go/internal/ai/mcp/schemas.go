@@ -4,7 +4,7 @@ import (
 	"math"
 	"regexp"
 
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // zod v4 子集：只实现 MCP types 与 JSON-RPC 消息 schema 用到的构件，输出与 zod 解析结果逐键一致：

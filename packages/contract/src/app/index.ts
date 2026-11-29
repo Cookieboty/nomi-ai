@@ -187,7 +187,7 @@ export function toHostGatewayUrl(raw: string): string {
 /**
  * Go 宿主下 `chat-asset://` / `character-pack://` 的换址：Wails 只接管硬编码的 `wails` scheme，自定义协议
  * 改走资产服务器网关（见 docs D-B10-5）。其它地址（http / data / blob / 相对路径）原样返回。
- * 与 Go `assetproto.GatewayURL` 共用 `apps/desktop-go/internal/core/assetproto/testdata/gateway_urls.json`。
+ * 与 Go `assetproto.GatewayURL` 共用 `apps/desktop-go/internal/core/foundation/assetproto/testdata/gateway_urls.json`。
  */
 export function resolveHostAssetUrl(raw: string): string {
   const m = /^([a-zA-Z][a-zA-Z0-9+.-]*):\/\//.exec(raw.trim());

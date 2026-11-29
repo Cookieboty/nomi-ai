@@ -7,10 +7,35 @@ import (
 	"errors"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
-	cr "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/conversationruntime"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/convstore"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/mainchat"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract/gen"
+	cr "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/conversationruntime"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/convstore"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/mainchat"
 )
+
+func boolVal(p *bool) bool {
+	return p != nil && *p
+}
+
+func toUint64Ptr(p *int64) (*uint64, error) {
+	if p == nil {
+		return nil, nil
+	}
+	if *p < 0 {
+		return nil, errors.New("generation must be non-negative")
+	}
+	v := uint64(*p)
+	return &v, nil
+}
+
+func runtimeViewAs[Out any](r *mainchat.Registry, id string) (Out, error) {
+	var zero Out
+	view, err := RuntimeView(r, id)
+	if err != nil {
+		return zero, err
+	}
+	return contract.Transcode[Out](view)
+}
 
 func runtimeFail(err error) error {
 	if err == nil {
@@ -85,6 +110,21 @@ func RuntimeView(r *mainchat.Registry, id string) (any, error) {
 	if s.ThinkingActive {
 		out["thinkingActive"] = true
 	}
+	if s.ContextTokens != nil {
+		out["contextTokens"] = *s.ContextTokens
+	}
+	if s.ContextWindow != nil {
+		out["contextWindow"] = *s.ContextWindow
+	}
+	if s.Status != nil {
+		out["status"] = s.Status
+	}
+	if s.Notice != nil {
+		out["notice"] = s.Notice
+	}
+	if len(s.Commands) > 0 {
+		out["commands"] = s.Commands
+	}
 	if s.FailedRequest != nil {
 		fr := map[string]any{"messageId": s.FailedRequest.MessageID, "turnId": s.FailedRequest.TurnID, "text": s.FailedRequest.Text}
 		if len(s.FailedRequest.Images) > 0 {
@@ -151,18 +191,12 @@ func InstallConversationRuntime(router *contract.Router, s *convstore.Store) *ma
 			router.EmitTo("conversations.runtimeChanged", view, "chat")
 		}
 	})
-	router.Call("conversations.runtimeCapabilities", func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
-		var in struct{ ID string }
-		if len(bytes.TrimSpace(raw)) > 0 && string(raw) != "null" {
-			if err := json.Unmarshal(raw, &in); err != nil {
-				return nil, badInput(err)
-			}
-		}
+	contract.CallTyped(router, gen.ProcConversationsRuntimeCapabilities, func(_ context.Context, _ contract.Caller, in gen.ConversationsRuntimeCapabilitiesInputT) (gen.ConversationsRuntimeCapabilitiesOutputT, error) {
 		detail := "Experimental explicit opt-in; API mode supports Nomi tools and approvals with a configured provider; installed CLI backends have unverified login and declared capability limits"
 		if !convstore.ManagedSupported() {
 			detail = "Managed runtime persistence is unsupported on this platform; existing API conversations remain available"
 		}
-		choices := registry.Choices(in.ID)
+		choices := registry.Choices(strVal(in.Id))
 		if choices == nil {
 			choices = []mainchat.RuntimeChoice{}
 		}
@@ -190,115 +224,155 @@ func InstallConversationRuntime(router *contract.Router, s *convstore.Store) *ma
 			}
 			out = append(out, item)
 		}
-		return map[string]any{"supported": convstore.ManagedSupported(), "backends": registry.Available(), "detail": detail, "choices": out}, nil
-	})
-	for _, name := range []string{"State", "Adopt", "Select", "Switch", "Send", "Cancel", "Approve", "Edit", "Release", "Resolve"} {
-		op := name
-		router.Call("conversations.runtime"+op, func(ctx context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
-			var in struct {
-				ID, Backend, MessageID, TurnID, Text, ApprovalID, Decision    string
-				Source, Model, Effort, PermissionMode, AccountID, LongContext string
-				Images                                                        []string
-				ExpectedGeneration                                            *uint64
-				BeforeGeneration                                              *uint64
-				Confirm, ConfirmUnsafe, Retry, Allow                          bool
-				Token                                                         struct {
-					ConversationID, AttemptID string
-					Generation                uint64
-				}
-			}
-			if err := json.Unmarshal(raw, &in); err != nil {
-				return nil, badInput(err)
-			}
-			var err error
-			switch op {
-			case "Adopt":
-				err = registry.AdoptWithOptions(in.ID, in.Backend, in.Confirm, mainchat.SwitchOptions{
-					Source:         in.Source,
-					Model:          in.Model,
-					Effort:         in.Effort,
-					PermissionMode: in.PermissionMode,
-					AccountID:      in.AccountID,
-					LongContext:    in.LongContext,
-				})
-			case "Select":
-				err = registry.Select(in.ID, in.Backend)
-			case "Switch":
-				_, err = registry.Switch(ctx, in.ID, mainchat.SwitchOptions{
-					Backend:            in.Backend,
-					Source:             in.Source,
-					Model:              in.Model,
-					Effort:             in.Effort,
-					PermissionMode:     in.PermissionMode,
-					AccountID:          in.AccountID,
-					LongContext:        in.LongContext,
-					Confirm:            in.Confirm,
-					ConfirmUnsafe:      in.ConfirmUnsafe,
-					ExpectedGeneration: in.ExpectedGeneration,
-				})
-			case "Send":
-				var expected uint64
-				if in.ExpectedGeneration != nil {
-					expected = *in.ExpectedGeneration
-				}
-				var token cr.AttemptToken
-				token, err = registry.Send(ctx, in.ID, cr.Request{MessageID: in.MessageID, TurnID: in.TurnID, Text: in.Text, Images: in.Images, Retry: in.Retry}, expected)
-				if err != nil {
-					return nil, runtimeFail(err)
-				}
-				return runtimeToken(token), nil
-			case "Cancel":
-				if in.BeforeGeneration != nil {
-					if in.TurnID == "" {
-						return nil, badInput(errors.New("turnId required"))
-					}
-					_, err = registry.CancelTurn(ctx, in.ID, in.TurnID, *in.BeforeGeneration)
-				} else {
-					_, err = registry.Cancel(ctx, in.ID)
-				}
-			case "Approve":
-				err = registry.Approve(ctx, in.ID, cr.AttemptToken{ConversationID: in.Token.ConversationID, AttemptID: in.Token.AttemptID, Generation: in.Token.Generation}, in.ApprovalID, in.Allow)
-			case "Edit":
-				err = registry.Edit(in.ID, in.MessageID, in.Text)
-			case "Release":
-				return nil, registry.Release(in.ID)
-			case "Resolve":
-				if in.ExpectedGeneration == nil {
-					return nil, badInput(errors.New("expectedGeneration required"))
-				}
-				err = registry.Resolve(in.ID, in.Decision, in.Confirm, in.ExpectedGeneration)
-			}
-			if err != nil {
-				return nil, runtimeFail(err)
-			}
-			return RuntimeView(registry, in.ID)
+		res, err := contract.Transcode[gen.ConversationsRuntimeCapabilitiesOutputT](map[string]any{
+			"supported": convstore.ManagedSupported(),
+			"backends":  registry.Available(),
+			"detail":    detail,
+			"choices":   out,
 		})
-	}
-	router.Call("conversations.runtimeRewind", func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
-		var in struct {
-			ID                 string  `json:"id"`
-			MessageID          string  `json:"messageId"`
+		if err != nil {
+			return gen.ConversationsRuntimeCapabilitiesOutputT{}, err
+		}
+		res.Backends = contract.NonNilSlice(res.Backends)
+		res.Choices = contract.NonNilSlice(res.Choices)
+		return res, nil
+	})
+	contract.CallTyped(router, gen.ProcConversationsRuntimeState, func(_ context.Context, _ contract.Caller, in gen.ConversationsRuntimeStateInputT) (gen.ConversationsRuntimeStateOutputT, error) {
+		return runtimeViewAs[gen.ConversationsRuntimeStateOutputT](registry, in.Id)
+	})
+	contract.CallTyped(router, gen.ProcConversationsRuntimeAdopt, func(_ context.Context, _ contract.Caller, in gen.ConversationsRuntimeAdoptInputT) (gen.ConversationsRuntimeAdoptOutputT, error) {
+		err := registry.AdoptWithOptions(in.Id, in.Backend, in.Confirm, mainchat.SwitchOptions{
+			Source:         strVal(in.Source),
+			Model:          strVal(in.Model),
+			Effort:         strVal(in.Effort),
+			PermissionMode: strVal(in.PermissionMode),
+			AccountID:      strVal(in.AccountId),
+			LongContext:    strVal(in.LongContext),
+		})
+		if err != nil {
+			return gen.ConversationsRuntimeAdoptOutputT{}, runtimeFail(err)
+		}
+		return runtimeViewAs[gen.ConversationsRuntimeAdoptOutputT](registry, in.Id)
+	})
+	contract.CallTyped(router, gen.ProcConversationsRuntimeSelect, func(_ context.Context, _ contract.Caller, in gen.ConversationsRuntimeSelectInputT) (gen.ConversationsRuntimeSelectOutputT, error) {
+		if err := registry.Select(in.Id, in.Backend); err != nil {
+			return gen.ConversationsRuntimeSelectOutputT{}, runtimeFail(err)
+		}
+		return runtimeViewAs[gen.ConversationsRuntimeSelectOutputT](registry, in.Id)
+	})
+	contract.CallTyped(router, gen.ProcConversationsRuntimeSwitch, func(ctx context.Context, _ contract.Caller, in gen.ConversationsRuntimeSwitchInputT) (gen.ConversationsRuntimeSwitchOutputT, error) {
+		expectedGen, err := toUint64Ptr(in.ExpectedGeneration)
+		if err != nil {
+			return gen.ConversationsRuntimeSwitchOutputT{}, badInput(err)
+		}
+		_, err = registry.Switch(ctx, in.Id, mainchat.SwitchOptions{
+			Backend:            in.Backend,
+			Source:             strVal(in.Source),
+			Model:              strVal(in.Model),
+			Effort:             strVal(in.Effort),
+			PermissionMode:     strVal(in.PermissionMode),
+			AccountID:          strVal(in.AccountId),
+			LongContext:        strVal(in.LongContext),
+			Confirm:            in.Confirm,
+			ConfirmUnsafe:      boolVal(in.ConfirmUnsafe),
+			ExpectedGeneration: expectedGen,
+		})
+		if err != nil {
+			return gen.ConversationsRuntimeSwitchOutputT{}, runtimeFail(err)
+		}
+		return runtimeViewAs[gen.ConversationsRuntimeSwitchOutputT](registry, in.Id)
+	})
+	contract.CallTyped(router, gen.ProcConversationsRuntimeSend, func(ctx context.Context, _ contract.Caller, in gen.ConversationsRuntimeSendInputT) (gen.ConversationsRuntimeSendOutputT, error) {
+		if in.ExpectedGeneration < 0 {
+			return gen.ConversationsRuntimeSendOutputT{}, badInput(errors.New("generation must be non-negative"))
+		}
+		token, err := registry.Send(ctx, in.Id, cr.Request{
+			MessageID: in.MessageId,
+			TurnID:    in.TurnId,
+			Text:      in.Text,
+			Images:    in.Images,
+			Retry:     boolVal(in.Retry),
+		}, uint64(in.ExpectedGeneration))
+		if err != nil {
+			return gen.ConversationsRuntimeSendOutputT{}, runtimeFail(err)
+		}
+		return contract.Transcode[gen.ConversationsRuntimeSendOutputT](runtimeToken(token))
+	})
+	contract.CallTyped(router, gen.ProcConversationsRuntimeCancel, func(ctx context.Context, _ contract.Caller, in gen.ConversationsRuntimeCancelInputT) (gen.ConversationsRuntimeCancelOutputT, error) {
+		beforeGen, err := toUint64Ptr(in.BeforeGeneration)
+		if err != nil {
+			return gen.ConversationsRuntimeCancelOutputT{}, badInput(err)
+		}
+		if beforeGen != nil {
+			turnID := strVal(in.TurnId)
+			if turnID == "" {
+				return gen.ConversationsRuntimeCancelOutputT{}, badInput(errors.New("turnId required"))
+			}
+			_, err = registry.CancelTurn(ctx, in.Id, turnID, *beforeGen)
+		} else {
+			_, err = registry.Cancel(ctx, in.Id)
+		}
+		if err != nil {
+			return gen.ConversationsRuntimeCancelOutputT{}, runtimeFail(err)
+		}
+		return runtimeViewAs[gen.ConversationsRuntimeCancelOutputT](registry, in.Id)
+	})
+	contract.CallTyped(router, gen.ProcConversationsRuntimeApprove, func(ctx context.Context, _ contract.Caller, in gen.ConversationsRuntimeApproveInputT) (gen.ConversationsRuntimeApproveOutputT, error) {
+		if in.Token.Generation < 0 {
+			return gen.ConversationsRuntimeApproveOutputT{}, badInput(errors.New("generation must be non-negative"))
+		}
+		err := registry.ApproveOption(ctx, in.Id, cr.AttemptToken{
+			ConversationID: in.Token.ConversationId,
+			AttemptID:      in.Token.AttemptId,
+			Generation:     uint64(in.Token.Generation),
+		}, in.ApprovalId, in.Allow, strVal(in.OptionId))
+		if err != nil {
+			return gen.ConversationsRuntimeApproveOutputT{}, runtimeFail(err)
+		}
+		return runtimeViewAs[gen.ConversationsRuntimeApproveOutputT](registry, in.Id)
+	})
+	contract.CallTyped(router, gen.ProcConversationsRuntimeEdit, func(_ context.Context, _ contract.Caller, in gen.ConversationsRuntimeEditInputT) (gen.ConversationsRuntimeEditOutputT, error) {
+		if err := registry.Edit(in.Id, in.MessageId, in.Text); err != nil {
+			return gen.ConversationsRuntimeEditOutputT{}, runtimeFail(err)
+		}
+		return runtimeViewAs[gen.ConversationsRuntimeEditOutputT](registry, in.Id)
+	})
+	contract.CallTyped(router, gen.ProcConversationsRuntimeRelease, func(_ context.Context, _ contract.Caller, in gen.ConversationsRuntimeReleaseInputT) (gen.ConversationsRuntimeReleaseOutputT, error) {
+		return nil, registry.Release(in.Id)
+	})
+	contract.CallTypedWithRaw(router, gen.ProcConversationsRuntimeResolve, func(_ context.Context, _ contract.Caller, in gen.ConversationsRuntimeResolveInputT, raw json.RawMessage) (gen.ConversationsRuntimeResolveOutputT, error) {
+		var check struct {
 			ExpectedGeneration *uint64 `json:"expectedGeneration"`
 		}
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, badInput(err)
+		if err := json.Unmarshal(raw, &check); err != nil {
+			return gen.ConversationsRuntimeResolveOutputT{}, badInput(err)
 		}
-		if err := registry.Rewind(in.ID, in.MessageID, in.ExpectedGeneration); err != nil {
-			return nil, runtimeFail(err)
+		if check.ExpectedGeneration == nil {
+			return gen.ConversationsRuntimeResolveOutputT{}, badInput(errors.New("expectedGeneration required"))
 		}
-		return RuntimeView(registry, in.ID)
+		if err := registry.Resolve(in.Id, in.Decision, in.Confirm, check.ExpectedGeneration); err != nil {
+			return gen.ConversationsRuntimeResolveOutputT{}, runtimeFail(err)
+		}
+		return runtimeViewAs[gen.ConversationsRuntimeResolveOutputT](registry, in.Id)
 	})
-	router.Call("conversations.runtimeUpdateMeta", func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
-		var in struct {
-			ID              string          `json:"id"`
-			Name            *string         `json:"name"`
-			AutoTitle       bool            `json:"autoTitle"`
+	contract.CallTyped(router, gen.ProcConversationsRuntimeRewind, func(_ context.Context, _ contract.Caller, in gen.ConversationsRuntimeRewindInputT) (gen.ConversationsRuntimeRewindOutputT, error) {
+		expectedGen, err := toUint64Ptr(in.ExpectedGeneration)
+		if err != nil {
+			return gen.ConversationsRuntimeRewindOutputT{}, badInput(err)
+		}
+		if err := registry.Rewind(in.Id, in.MessageId, expectedGen); err != nil {
+			return gen.ConversationsRuntimeRewindOutputT{}, runtimeFail(err)
+		}
+		return runtimeViewAs[gen.ConversationsRuntimeRewindOutputT](registry, in.Id)
+	})
+	contract.CallTypedWithRaw(router, gen.ProcConversationsRuntimeUpdateMeta, func(_ context.Context, _ contract.Caller, in gen.ConversationsRuntimeUpdateMetaInputT, raw json.RawMessage) (gen.ConversationsRuntimeUpdateMetaOutputT, error) {
+		var optFields struct {
 			PinnedAt        json.RawMessage `json:"pinnedAt"`
 			ArchivedAt      json.RawMessage `json:"archivedAt"`
 			ReasoningEffort json.RawMessage `json:"reasoningEffort"`
 			LongContext     json.RawMessage `json:"longContext"`
 		}
-		if err := json.Unmarshal(raw, &in); err != nil {
+		if err := json.Unmarshal(raw, &optFields); err != nil {
 			return nil, badInput(err)
 		}
 		parseOptTimestamp := func(field json.RawMessage) (set bool, val *int64, err error) {
@@ -346,25 +420,25 @@ func InstallConversationRuntime(router *contract.Router, s *convstore.Store) *ma
 			}
 			return true, &mainchat.ManagedLongContext{Model: *obj.Model, On: *obj.On}, nil
 		}
-		pinSet, pinVal, err := parseOptTimestamp(in.PinnedAt)
+		pinSet, pinVal, err := parseOptTimestamp(optFields.PinnedAt)
 		if err != nil {
 			return nil, badInput(err)
 		}
-		archSet, archVal, err := parseOptTimestamp(in.ArchivedAt)
+		archSet, archVal, err := parseOptTimestamp(optFields.ArchivedAt)
 		if err != nil {
 			return nil, badInput(err)
 		}
-		effortSet, effortVal, err := parseOptString(in.ReasoningEffort)
+		effortSet, effortVal, err := parseOptString(optFields.ReasoningEffort)
 		if err != nil {
 			return nil, badInput(err)
 		}
-		longSet, longVal, err := parseOptLongContext(in.LongContext)
+		longSet, longVal, err := parseOptLongContext(optFields.LongContext)
 		if err != nil {
 			return nil, badInput(err)
 		}
-		err = registry.UpdateMeta(in.ID, mainchat.ManagedMetaPatch{
+		err = registry.UpdateMeta(in.Id, mainchat.ManagedMetaPatch{
 			Name:               in.Name,
-			AutoTitle:          in.AutoTitle,
+			AutoTitle:          boolVal(in.AutoTitle),
 			PinnedAtSet:        pinSet,
 			PinnedAt:           pinVal,
 			ArchivedAtSet:      archSet,

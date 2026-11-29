@@ -556,3 +556,26 @@ export const HistoryPage = loose({
 
 export const HistoryOpenResult = loose({ ok: z.boolean() });
 export const HistoryDeleteResult = loose({ ok: z.boolean() });
+
+// ---------------------------------------------------------------------------
+// workspace：Shadow Git 非侵入式工作区检查点
+// ---------------------------------------------------------------------------
+
+export const WorkspaceCheckpointInput = z.object({
+  scopeId: z.string(),
+  turnId: z.string(),
+  cwd: z.string().optional(),
+  projectId: z.string().optional(),
+});
+
+export const WorkspaceCheckpointStatus = z.object({
+  available: z.boolean(),
+  changedCount: z.number(),
+  files: z.array(z.string()),
+});
+
+export const WorkspaceCheckpointRestoreResult = z.object({
+  ok: z.boolean(),
+  restoredCount: z.number(),
+  error: z.string().optional(),
+});

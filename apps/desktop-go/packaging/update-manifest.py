@@ -10,7 +10,7 @@ base64、size），2.0.4 据此下载 Go 版安装包（Windows 跑 NSIS 安装�
 Squirrel.Mac 替换 Nomi.app，要求与 2.0.4 同一签名身份；Linux 替换 AppImage）。不出 blockmap：electron-updater
 取不到 blockmap 时整包下载（Electron 与 Go 的包也没有可复用的块）。2.0.5+ 的 Go 版更新检查读取
 https://github.com/<repo>/releases/latest/download/latest-go.json，比较 version，按当前平台挑出
-platforms[<os>-<arch>] 下载、校验 sha256 后安装（apps/desktop-go/internal/core/updates/github.go）。
+platforms[<os>-<arch>] 下载、校验 sha256 后安装（apps/desktop-go/internal/core/app/updates/github.go）。
 mac 条目的 update 是应用内原地替换用的 -mac.zip（2.2.0 起）；file / url 仍是 dmg，≤ 2.1.2 只认它们（打开 dmg 让用户拖拽）。
 schema（schemaVersion=1）：
   {schemaVersion, version, tag, releaseDate, releaseUrl, releaseNotes?（--notes 文件原文，2.0.8 起；

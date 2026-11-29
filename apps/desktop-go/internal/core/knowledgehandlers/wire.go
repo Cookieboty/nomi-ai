@@ -7,16 +7,16 @@ import (
 	"time"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/connections"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/deps"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/extensions"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/intelligence/connections"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/foundation/deps"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/intelligence/extensions"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/i18n"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/knowledge"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/local"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/memory"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/schedule"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/security"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/tasks"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/intelligence/knowledge"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/intelligence/local"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/intelligence/memory"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/intelligence/schedule"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/foundation/security"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/intelligence/tasks"
 )
 
 // asLocalDesktop：真实 DesktopAdapter 自带 say / setLocalOnly；测试用的 Noop 走 localDesktop 兜底

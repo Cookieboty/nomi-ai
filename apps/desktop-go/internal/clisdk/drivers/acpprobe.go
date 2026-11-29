@@ -5,8 +5,7 @@ import (
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk/rpc"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // probeStr：trim 后取前 120 个 UTF-16 单元。
@@ -22,8 +21,8 @@ func probeStr(v any) (string, bool) {
 func ProbeAcp(child clisdk.ChildLike, timeoutMs *int, kill clisdk.KillFn) (*util.Obj, error) {
 	conn := rpc.NewConnection(child, rpc.Handlers{
 		OnNotification: func(string, rpc.Json) {},
-		OnRequest: func(string, rpc.Json) *jsrt.Promise[any] {
-			return jsrt.Rejected[any](errors.New("not supported during probe"))
+		OnRequest: func(string, rpc.Json) *util.Future[any] {
+			return util.RejectedFuture[any](errors.New("not supported during probe"))
 		},
 	}, rpc.ConnectionOptions{})
 	defer clisdk.EndChild(child, kill)
@@ -31,8 +30,8 @@ func ProbeAcp(child clisdk.ChildLike, timeoutMs *int, kill clisdk.KillFn) (*util
 	if timeoutMs != nil {
 		t = *timeoutMs
 	}
-	v, err := jsrt.Await(conn.Request("initialize", O("protocolVersion", float64(1),
-		"clientCapabilities", O("fs", O("readTextFile", false, "writeTextFile", false))), rpc.RequestOptions{TimeoutMs: &t}))
+	v, err := conn.Request("initialize", O("protocolVersion", float64(1),
+		"clientCapabilities", O("fs", O("readTextFile", false, "writeTextFile", false))), rpc.RequestOptions{TimeoutMs: &t}).Wait()
 	if err != nil {
 		return nil, err
 	}

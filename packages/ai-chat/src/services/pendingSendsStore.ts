@@ -259,9 +259,7 @@ export interface PendingSendStore {
 const asPending = (s: readonly StoredPendingSend[]): PendingSend[] =>
   s.map(({ sent: _sent, ...rest }) => rest);
 
-export type OpenPendingTarget =
-  | string
-  | { nomiConvoId?: string; tabIdentity?: PendingTabIdentity };
+export type OpenPendingTarget = string | { nomiConvoId?: string; tabIdentity?: PendingTabIdentity };
 
 /**
  * 维护一组待发列表的那份（一次界面生命周期一个：打开会话 / 标签时建组，换到另一个时先 persist('read')）。

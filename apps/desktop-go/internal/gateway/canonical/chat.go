@@ -5,7 +5,7 @@ package canonical
 import (
 	"math"
 
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 func flatten(c []any) (text, think string) {

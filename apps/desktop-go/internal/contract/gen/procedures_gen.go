@@ -13,11 +13,11 @@ type Procedure struct {
 	Surfaces  []string
 }
 
-// 合计 521：mutation 374 / query 142 / stream 5
+// 合计 523：mutation 373 / query 145 / stream 5
 var Procedures = []Procedure{
-	{Name: "agents.scan", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "agents.setSettings", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "agents.state", Kind: "query", Dangerous: false, Surfaces: nil},
+	{Name: "agents.scan", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat", "settings"}},
+	{Name: "agents.setSettings", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat", "settings"}},
+	{Name: "agents.state", Kind: "query", Dangerous: false, Surfaces: []string{"chat", "settings"}},
 	{Name: "ai.asr.list", Kind: "query", Dangerous: false, Surfaces: nil},
 	{Name: "ai.asr.transcribe", Kind: "mutation", Dangerous: false, Surfaces: nil},
 	{Name: "ai.avatar.activity", Kind: "mutation", Dangerous: false, Surfaces: nil},
@@ -96,25 +96,25 @@ var Procedures = []Procedure{
 	{Name: "cli.localAuthLoginStart", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat", "settings"}},
 	{Name: "cli.localAuthLogout", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat", "settings"}},
 	{Name: "cli.localAuthStatus", Kind: "query", Dangerous: false, Surfaces: []string{"chat", "settings"}},
-	{Name: "cli.registry", Kind: "query", Dangerous: false, Surfaces: nil},
-	{Name: "cliAccount.list", Kind: "query", Dangerous: false, Surfaces: nil},
-	{Name: "cliAccount.loginCancel", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "cliAccount.loginInput", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "cliAccount.loginStart", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "cliAccount.networkGet", Kind: "query", Dangerous: false, Surfaces: nil},
-	{Name: "cliAccount.networkSet", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "cliAccount.openUrl", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "cliAccount.refresh", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "cliAccount.remove", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "cliAccount.rename", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "cliAccount.setDefault", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "cliUpdate.busy", Kind: "query", Dangerous: false, Surfaces: nil},
-	{Name: "cliUpdate.dismiss", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "cliUpdate.environment", Kind: "query", Dangerous: false, Surfaces: nil},
-	{Name: "cliUpdate.inspect", Kind: "query", Dangerous: false, Surfaces: nil},
-	{Name: "cliUpdate.job", Kind: "query", Dangerous: false, Surfaces: nil},
-	{Name: "cliUpdate.preview", Kind: "query", Dangerous: false, Surfaces: nil},
-	{Name: "cliUpdate.run", Kind: "mutation", Dangerous: false, Surfaces: nil},
+	{Name: "cli.registry", Kind: "query", Dangerous: false, Surfaces: []string{"chat", "settings"}},
+	{Name: "cliAccount.list", Kind: "query", Dangerous: false, Surfaces: []string{"chat", "settings"}},
+	{Name: "cliAccount.loginCancel", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat", "settings"}},
+	{Name: "cliAccount.loginInput", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat", "settings"}},
+	{Name: "cliAccount.loginStart", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat", "settings"}},
+	{Name: "cliAccount.networkGet", Kind: "query", Dangerous: false, Surfaces: []string{"chat", "settings"}},
+	{Name: "cliAccount.networkSet", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat", "settings"}},
+	{Name: "cliAccount.openUrl", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat", "settings"}},
+	{Name: "cliAccount.refresh", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat", "settings"}},
+	{Name: "cliAccount.remove", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat", "settings"}},
+	{Name: "cliAccount.rename", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat", "settings"}},
+	{Name: "cliAccount.setDefault", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat", "settings"}},
+	{Name: "cliUpdate.busy", Kind: "query", Dangerous: false, Surfaces: []string{"chat", "settings"}},
+	{Name: "cliUpdate.dismiss", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat", "settings"}},
+	{Name: "cliUpdate.environment", Kind: "query", Dangerous: false, Surfaces: []string{"chat", "settings"}},
+	{Name: "cliUpdate.inspect", Kind: "query", Dangerous: false, Surfaces: []string{"chat", "settings"}},
+	{Name: "cliUpdate.job", Kind: "query", Dangerous: false, Surfaces: []string{"chat", "settings"}},
+	{Name: "cliUpdate.preview", Kind: "query", Dangerous: false, Surfaces: []string{"chat", "settings"}},
+	{Name: "cliUpdate.run", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat", "settings"}},
 	{Name: "computer.active", Kind: "query", Dangerous: false, Surfaces: []string{"chat", "settings"}},
 	{Name: "computer.install", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat", "settings"}},
 	{Name: "computer.openGuide", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat", "settings"}},
@@ -150,12 +150,12 @@ var Procedures = []Procedure{
 	{Name: "conversations.runtimeUpdateMeta", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat"}},
 	{Name: "conversations.setPointers", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat"}},
 	{Name: "conversations.state", Kind: "query", Dangerous: false, Surfaces: []string{"chat"}},
-	{Name: "delegate.clearPin", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "delegate.dispatch", Kind: "mutation", Dangerous: true, Surfaces: nil},
-	{Name: "delegate.pin", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "delegate.setSettings", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "delegate.settings", Kind: "query", Dangerous: false, Surfaces: nil},
-	{Name: "delegate.status", Kind: "query", Dangerous: false, Surfaces: nil},
+	{Name: "delegate.clearPin", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat"}},
+	{Name: "delegate.dispatch", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
+	{Name: "delegate.pin", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat"}},
+	{Name: "delegate.setSettings", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat", "settings"}},
+	{Name: "delegate.settings", Kind: "query", Dangerous: false, Surfaces: []string{"chat", "settings"}},
+	{Name: "delegate.status", Kind: "query", Dangerous: false, Surfaces: []string{"chat"}},
 	{Name: "desktop.audit", Kind: "query", Dangerous: false, Surfaces: nil},
 	{Name: "desktop.auditClear", Kind: "mutation", Dangerous: false, Surfaces: nil},
 	{Name: "desktop.confirmAnswer", Kind: "mutation", Dangerous: true, Surfaces: []string{"mascot", "chat"}},
@@ -207,13 +207,13 @@ var Procedures = []Procedure{
 	{Name: "ext.skillToggle", Kind: "mutation", Dangerous: false, Surfaces: nil},
 	{Name: "ext.skillsContext", Kind: "query", Dangerous: false, Surfaces: nil},
 	{Name: "ext.skillsList", Kind: "query", Dangerous: false, Surfaces: nil},
-	{Name: "fleet.archive", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "fleet.closeIdle", Kind: "mutation", Dangerous: true, Surfaces: nil},
-	{Name: "fleet.pause", Kind: "mutation", Dangerous: true, Surfaces: nil},
-	{Name: "fleet.resume", Kind: "mutation", Dangerous: true, Surfaces: nil},
-	{Name: "fleet.setAutoPause", Kind: "mutation", Dangerous: true, Surfaces: nil},
-	{Name: "fleet.setPolicy", Kind: "mutation", Dangerous: true, Surfaces: nil},
-	{Name: "fleet.state", Kind: "query", Dangerous: false, Surfaces: nil},
+	{Name: "fleet.archive", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat"}},
+	{Name: "fleet.closeIdle", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
+	{Name: "fleet.pause", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
+	{Name: "fleet.resume", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
+	{Name: "fleet.setAutoPause", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
+	{Name: "fleet.setPolicy", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
+	{Name: "fleet.state", Kind: "query", Dangerous: false, Surfaces: []string{"chat"}},
 	{Name: "gateway.catalogModels", Kind: "query", Dangerous: false, Surfaces: nil},
 	{Name: "gateway.clearLearned", Kind: "mutation", Dangerous: false, Surfaces: nil},
 	{Name: "gateway.confirmPrivateHost", Kind: "mutation", Dangerous: true, Surfaces: nil},
@@ -238,29 +238,30 @@ var Procedures = []Procedure{
 	{Name: "gateway.terminalSet", Kind: "mutation", Dangerous: false, Surfaces: nil},
 	{Name: "gateway.terminalState", Kind: "query", Dangerous: false, Surfaces: nil},
 	{Name: "gateway.upsertProvider", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "harness.geminiTrustFolder", Kind: "mutation", Dangerous: true, Surfaces: nil},
-	{Name: "harness.gitBranch", Kind: "query", Dangerous: false, Surfaces: nil},
-	{Name: "harness.gitBranches", Kind: "query", Dangerous: false, Surfaces: nil},
-	{Name: "harness.gitCheckout", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "harness.gitCommit", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "harness.gitCommitUndo", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "harness.gitDiff", Kind: "query", Dangerous: false, Surfaces: nil},
-	{Name: "harness.gitDiscard", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "harness.gitDiscardUndo", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "harness.gitFetch", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "harness.gitPull", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "harness.gitPush", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "harness.gitStage", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "harness.gitSuggestMessage", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "harness.gitSummary", Kind: "query", Dangerous: false, Surfaces: nil},
-	{Name: "harness.gitSyncStatus", Kind: "query", Dangerous: false, Surfaces: nil},
-	{Name: "harness.gitUnstage", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "harness.gitWorktrees", Kind: "mutation", Dangerous: false, Surfaces: nil},
+	{Name: "harness.geminiTrustFolder", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
+	{Name: "harness.gitBranch", Kind: "query", Dangerous: false, Surfaces: []string{"chat"}},
+	{Name: "harness.gitBranches", Kind: "query", Dangerous: false, Surfaces: []string{"chat"}},
+	{Name: "harness.gitCheckout", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
+	{Name: "harness.gitCommit", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
+	{Name: "harness.gitCommitUndo", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
+	{Name: "harness.gitDiff", Kind: "query", Dangerous: false, Surfaces: []string{"chat"}},
+	{Name: "harness.gitDiscard", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
+	{Name: "harness.gitDiscardUndo", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
+	{Name: "harness.gitFetch", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
+	{Name: "harness.gitPull", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
+	{Name: "harness.gitPush", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
+	{Name: "harness.gitStage", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
+	{Name: "harness.gitSuggestMessage", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat"}},
+	{Name: "harness.gitSummary", Kind: "query", Dangerous: false, Surfaces: []string{"chat"}},
+	{Name: "harness.gitSyncStatus", Kind: "query", Dangerous: false, Surfaces: []string{"chat"}},
+	{Name: "harness.gitUnstage", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
+	{Name: "harness.gitWorktrees", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
+	{Name: "harness.listAcpSessions", Kind: "query", Dangerous: false, Surfaces: []string{"chat"}},
 	{Name: "harness.messageAgent", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
-	{Name: "harness.modelCatalog", Kind: "query", Dangerous: false, Surfaces: nil},
-	{Name: "harness.openTerminal", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "harness.permissionDefaults", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "harness.pickDir", Kind: "mutation", Dangerous: false, Surfaces: nil},
+	{Name: "harness.modelCatalog", Kind: "query", Dangerous: false, Surfaces: []string{"chat", "settings"}},
+	{Name: "harness.openTerminal", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
+	{Name: "harness.permissionDefaults", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat", "settings"}},
+	{Name: "harness.pickDir", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
 	{Name: "harness.previewClose", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat"}},
 	{Name: "harness.previewExternal", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
 	{Name: "harness.previewListDirectory", Kind: "query", Dangerous: true, Surfaces: []string{"chat"}},
@@ -268,48 +269,47 @@ var Procedures = []Procedure{
 	{Name: "harness.previewRenew", Kind: "query", Dangerous: true, Surfaces: []string{"chat"}},
 	{Name: "harness.previewSave", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
 	{Name: "harness.previewWeb", Kind: "query", Dangerous: false, Surfaces: []string{"chat"}},
-	{Name: "harness.recentCwds", Kind: "query", Dangerous: false, Surfaces: nil},
-	{Name: "harness.replyApprovePlan", Kind: "mutation", Dangerous: true, Surfaces: nil},
-	{Name: "harness.replyPermission", Kind: "mutation", Dangerous: true, Surfaces: nil},
-	{Name: "harness.sandboxReply", Kind: "mutation", Dangerous: true, Surfaces: nil},
-	{Name: "harness.send", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "harness.setBackend", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "harness.slashDiscover", Kind: "query", Dangerous: false, Surfaces: nil},
-	{Name: "harness.slashExpand", Kind: "query", Dangerous: false, Surfaces: nil},
-	{Name: "harness.state", Kind: "query", Dangerous: false, Surfaces: nil},
-	{Name: "harness.stopAgent", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "harness.tabAccount", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "harness.tabActivate", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "harness.tabApplyAutoTitle", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "harness.tabBackend", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "harness.tabCancel", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "harness.tabCarryClear", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "harness.tabClose", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "harness.tabContext", Kind: "query", Dangerous: false, Surfaces: nil},
-	{Name: "harness.tabCreate", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "harness.tabEffort", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "harness.tabLongContext", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "harness.tabMessages", Kind: "query", Dangerous: false, Surfaces: nil},
-	{Name: "harness.tabModel", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "harness.tabPermissionMode", Kind: "mutation", Dangerous: true, Surfaces: nil},
-	{Name: "harness.tabProject", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "harness.tabRename", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "harness.tabRewind", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "harness.tabSeed", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "harness.tabSend", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "harness.tabSource", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "harness.tabSteer", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "harness.tabs", Kind: "query", Dangerous: false, Surfaces: nil},
-	{Name: "harness.workspaceDelete", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "harness.workspaceGitCheckout", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "harness.workspaceList", Kind: "query", Dangerous: false, Surfaces: nil},
-	{Name: "harness.workspaceRead", Kind: "query", Dangerous: false, Surfaces: nil},
-	{Name: "harness.workspaceWrite", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "history.delete", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "history.deleteTab", Kind: "mutation", Dangerous: true, Surfaces: nil},
-	{Name: "history.index", Kind: "query", Dangerous: false, Surfaces: nil},
-	{Name: "history.list", Kind: "query", Dangerous: false, Surfaces: nil},
-	{Name: "history.open", Kind: "mutation", Dangerous: false, Surfaces: nil},
+	{Name: "harness.recentCwds", Kind: "query", Dangerous: false, Surfaces: []string{"chat"}},
+	{Name: "harness.replyApprovePlan", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
+	{Name: "harness.replyPermission", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
+	{Name: "harness.sandboxReply", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
+	{Name: "harness.slashDiscover", Kind: "query", Dangerous: false, Surfaces: []string{"chat"}},
+	{Name: "harness.slashExpand", Kind: "query", Dangerous: false, Surfaces: []string{"chat"}},
+	{Name: "harness.state", Kind: "query", Dangerous: false, Surfaces: []string{"chat", "settings"}},
+	{Name: "harness.stopAgent", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat"}},
+	{Name: "harness.tabAccount", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat"}},
+	{Name: "harness.tabActivate", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat"}},
+	{Name: "harness.tabApplyAutoTitle", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat"}},
+	{Name: "harness.tabBackend", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
+	{Name: "harness.tabCancel", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat"}},
+	{Name: "harness.tabCarryClear", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat"}},
+	{Name: "harness.tabClose", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat"}},
+	{Name: "harness.tabCommands", Kind: "query", Dangerous: false, Surfaces: []string{"chat"}},
+	{Name: "harness.tabContext", Kind: "query", Dangerous: false, Surfaces: []string{"chat"}},
+	{Name: "harness.tabCreate", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
+	{Name: "harness.tabEffort", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat"}},
+	{Name: "harness.tabLongContext", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat"}},
+	{Name: "harness.tabMessages", Kind: "query", Dangerous: false, Surfaces: []string{"chat"}},
+	{Name: "harness.tabModel", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat"}},
+	{Name: "harness.tabPermissionMode", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
+	{Name: "harness.tabProject", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
+	{Name: "harness.tabRename", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat"}},
+	{Name: "harness.tabRewind", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
+	{Name: "harness.tabSeed", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
+	{Name: "harness.tabSend", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
+	{Name: "harness.tabSource", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat"}},
+	{Name: "harness.tabSteer", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
+	{Name: "harness.tabs", Kind: "query", Dangerous: false, Surfaces: []string{"chat", "settings"}},
+	{Name: "harness.workspaceDelete", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
+	{Name: "harness.workspaceGitCheckout", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
+	{Name: "harness.workspaceList", Kind: "query", Dangerous: false, Surfaces: []string{"chat"}},
+	{Name: "harness.workspaceRead", Kind: "query", Dangerous: false, Surfaces: []string{"chat"}},
+	{Name: "harness.workspaceWrite", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
+	{Name: "history.delete", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
+	{Name: "history.deleteTab", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
+	{Name: "history.index", Kind: "query", Dangerous: false, Surfaces: []string{"chat"}},
+	{Name: "history.list", Kind: "query", Dangerous: false, Surfaces: []string{"chat"}},
+	{Name: "history.open", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat"}},
 	{Name: "hub.export", Kind: "mutation", Dangerous: false, Surfaces: nil},
 	{Name: "island.debug", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat"}},
 	{Name: "island.get", Kind: "query", Dangerous: false, Surfaces: []string{"chat"}},
@@ -394,10 +394,10 @@ var Procedures = []Procedure{
 	{Name: "onboarding.setProfile", Kind: "mutation", Dangerous: false, Surfaces: nil},
 	{Name: "persona.get", Kind: "query", Dangerous: false, Surfaces: nil},
 	{Name: "persona.systemPrompt", Kind: "query", Dangerous: false, Surfaces: []string{"chat"}},
-	{Name: "project.create", Kind: "mutation", Dangerous: true, Surfaces: nil},
-	{Name: "project.list", Kind: "query", Dangerous: false, Surfaces: nil},
-	{Name: "project.remove", Kind: "mutation", Dangerous: false, Surfaces: nil},
-	{Name: "project.update", Kind: "mutation", Dangerous: true, Surfaces: nil},
+	{Name: "project.create", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
+	{Name: "project.list", Kind: "query", Dangerous: false, Surfaces: []string{"chat"}},
+	{Name: "project.remove", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
+	{Name: "project.update", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
 	{Name: "providerLink.accept", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat"}},
 	{Name: "providerLink.connect", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat"}},
 	{Name: "providerLink.list", Kind: "query", Dangerous: false, Surfaces: []string{"chat"}},
@@ -536,6 +536,8 @@ var Procedures = []Procedure{
 	{Name: "window.quit", Kind: "mutation", Dangerous: false, Surfaces: []string{"mascot"}},
 	{Name: "window.setAlwaysOnTop", Kind: "mutation", Dangerous: false, Surfaces: []string{"mascot"}},
 	{Name: "window.setPosition", Kind: "mutation", Dangerous: false, Surfaces: []string{"mascot"}},
+	{Name: "workspace.checkpointRestore", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
+	{Name: "workspace.checkpointStatus", Kind: "query", Dangerous: false, Surfaces: []string{"chat"}},
 }
 
 // Events 是契约里的事件名
@@ -640,4 +642,1059 @@ var Events = []string{
 }
 
 // Errors 是契约声明的业务错误码
-var Errors = []string{"UNAVAILABLE", "CONVERSATION_MANAGED", "RUNTIME_UNAVAILABLE", "RUNTIME_BUSY", "RUNTIME_STALE", "RUNTIME_REQUEST_TOO_LARGE", "RUNTIME_FAILED", "PROVIDER_LINK_FAILED", "CONVERSATION_NOT_FOUND", "ACCOUNT_NOT_FOUND", "ACCOUNT_IN_USE", "ACCOUNT_UNSUPPORTED", "ACCOUNT_UNKNOWN_LIVE", "ACCOUNT_EXTERNAL_BUSY", "PROJECT_NOT_FOUND", "PROJECT_FOLDER_DENIED", "FLEET_NOT_IDLE", "TERMINAL_CWD_DENIED", "TERMINAL_NOT_FOUND", "FLEET_CLOSE_DENIED", "FLEET_CLOSE_FAILED", "FLEET_CLOSE_UNVERIFIED", "FLEET_NOT_PAUSABLE", "KB_DENIED", "KB_EMPTY", "KB_LOCAL_ONLY", "KB_USER_DENIED", "KB_OCR_MISSING", "MEM_BAD_SUMMARY", "MEM_SUMMARIZE_FAILED", "MEM_NOT_FOUND", "MEM_EMPTY", "SCHED_INVALID", "SCHED_NOT_FOUND", "SCHED_BUSY", "SCHED_EMPTY", "TASKS_NOT_FOUND", "TASKS_BAD_TRIGGER", "TASKS_BAD_GRANT", "TASKS_STORAGE_ERROR", "TASKS_IMAGE_UNAVAILABLE", "CONNECTIONS_NOT_FOUND", "CONNECTIONS_NEEDS_LOGIN", "CONNECTIONS_UNAVAILABLE", "CONNECTIONS_BAD_PARAMS", "CONNECTIONS_FAILED", "CONNECTIONS_DUPLICATE", "CHAT_BG_TOO_LARGE", "CHAT_BG_UNSUPPORTED", "ASSET_NOT_FOUND"}
+var Errors = []string{"UNAVAILABLE", "CONVERSATION_MANAGED", "RUNTIME_UNAVAILABLE", "RUNTIME_BUSY", "RUNTIME_STALE", "RUNTIME_REQUEST_TOO_LARGE", "RUNTIME_FAILED", "PROVIDER_LINK_FAILED", "CONVERSATION_NOT_FOUND", "ACCOUNT_NOT_FOUND", "ACCOUNT_IN_USE", "ACCOUNT_UNSUPPORTED", "ACCOUNT_UNKNOWN_LIVE", "ACCOUNT_EXTERNAL_BUSY", "PROJECT_NOT_FOUND", "PROJECT_FOLDER_DENIED", "FLEET_NOT_IDLE", "TERMINAL_CWD_DENIED", "TERMINAL_NOT_FOUND", "FLEET_CLOSE_DENIED", "FLEET_CLOSE_FAILED", "FLEET_CLOSE_UNVERIFIED", "FLEET_NOT_PAUSABLE", "CHECKPOINT_CWD_DENIED", "KB_DENIED", "KB_EMPTY", "KB_LOCAL_ONLY", "KB_USER_DENIED", "KB_OCR_MISSING", "MEM_BAD_SUMMARY", "MEM_SUMMARIZE_FAILED", "MEM_NOT_FOUND", "MEM_EMPTY", "SCHED_INVALID", "SCHED_NOT_FOUND", "SCHED_BUSY", "SCHED_EMPTY", "TASKS_NOT_FOUND", "TASKS_BAD_TRIGGER", "TASKS_BAD_GRANT", "TASKS_STORAGE_ERROR", "TASKS_IMAGE_UNAVAILABLE", "CONNECTIONS_NOT_FOUND", "CONNECTIONS_NEEDS_LOGIN", "CONNECTIONS_UNAVAILABLE", "CONNECTIONS_BAD_PARAMS", "CONNECTIONS_FAILED", "CONNECTIONS_DUPLICATE", "CHAT_BG_TOO_LARGE", "CHAT_BG_UNSUPPORTED", "ASSET_NOT_FOUND"}
+
+// CallSpec 与 StreamSpec 将契约过程名与生成的输入/输出类型在编译期绑定
+type CallSpec[In, Out any] struct{ Name string }
+type StreamSpec[In, Chunk, Out any] struct{ Name string }
+
+var ProcAgentsScan = CallSpec[AgentsScanInputT, AgentsScanOutputT]{Name: "agents.scan"}
+var ProcAgentsSetSettings = CallSpec[AgentsSetSettingsInputT, AgentsSetSettingsOutputT]{Name: "agents.setSettings"}
+var ProcAgentsState = CallSpec[AgentsStateInputT, AgentsStateOutputT]{Name: "agents.state"}
+var ProcAiAsrList = CallSpec[AiAsrListInputT, AiAsrListOutputT]{Name: "ai.asr.list"}
+var ProcAiAsrTranscribe = CallSpec[AiAsrTranscribeInputT, AiAsrTranscribeOutputT]{Name: "ai.asr.transcribe"}
+var ProcAiAvatarActivity = CallSpec[AiAvatarActivityInputT, AiAvatarActivityOutputT]{Name: "ai.avatar.activity"}
+var ProcAiAvatarEmotion = CallSpec[AiAvatarEmotionInputT, AiAvatarEmotionOutputT]{Name: "ai.avatar.emotion"}
+var ProcAiAvatarGesture = CallSpec[AiAvatarGestureInputT, AiAvatarGestureOutputT]{Name: "ai.avatar.gesture"}
+var ProcAiAvatarIsAvailable = CallSpec[AiAvatarIsAvailableInputT, AiAvatarIsAvailableOutputT]{Name: "ai.avatar.isAvailable"}
+var ProcAiAvatarReport = CallSpec[AiAvatarReportInputT, AiAvatarReportOutputT]{Name: "ai.avatar.report"}
+var ProcAiAvatarSpeaking = CallSpec[AiAvatarSpeakingInputT, AiAvatarSpeakingOutputT]{Name: "ai.avatar.speaking"}
+var ProcAiChatAbort = CallSpec[AiChatAbortInputT, AiChatAbortOutputT]{Name: "ai.chat.abort"}
+var ProcAiChatAgentStream = StreamSpec[AiChatAgentStreamInputT, AiChatAgentStreamChunkT, any]{Name: "ai.chat.agentStream"}
+var ProcAiChatRegenerate = StreamSpec[AiChatRegenerateInputT, AiChatRegenerateChunkT, any]{Name: "ai.chat.regenerate"}
+var ProcAiChatSendMessage = CallSpec[AiChatSendMessageInputT, AiChatSendMessageOutputT]{Name: "ai.chat.sendMessage"}
+var ProcAiChatSteer = CallSpec[AiChatSteerInputT, AiChatSteerOutputT]{Name: "ai.chat.steer"}
+var ProcAiChatStream = StreamSpec[AiChatStreamInputT, AiChatStreamChunkT, any]{Name: "ai.chat.stream"}
+var ProcAiMemoryFactsDelete = CallSpec[AiMemoryFactsDeleteInputT, AiMemoryFactsDeleteOutputT]{Name: "ai.memory.facts.delete"}
+var ProcAiMemoryFactsList = CallSpec[AiMemoryFactsListInputT, AiMemoryFactsListOutputT]{Name: "ai.memory.facts.list"}
+var ProcAiMemoryFactsPut = CallSpec[AiMemoryFactsPutInputT, AiMemoryFactsPutOutputT]{Name: "ai.memory.facts.put"}
+var ProcAiMemorySummariesGet = CallSpec[AiMemorySummariesGetInputT, AiMemorySummariesGetOutputT]{Name: "ai.memory.summaries.get"}
+var ProcAiMemorySummariesPut = CallSpec[AiMemorySummariesPutInputT, AiMemorySummariesPutOutputT]{Name: "ai.memory.summaries.put"}
+var ProcAiMemoryUserProfileExport = CallSpec[AiMemoryUserProfileExportInputT, AiMemoryUserProfileExportOutputT]{Name: "ai.memory.userProfile.export"}
+var ProcAiMemoryUserProfileGet = CallSpec[AiMemoryUserProfileGetInputT, AiMemoryUserProfileGetOutputT]{Name: "ai.memory.userProfile.get"}
+var ProcAiMemoryUserProfileImport = CallSpec[AiMemoryUserProfileImportInputT, AiMemoryUserProfileImportOutputT]{Name: "ai.memory.userProfile.import"}
+var ProcAiMemoryUserProfileReset = CallSpec[AiMemoryUserProfileResetInputT, AiMemoryUserProfileResetOutputT]{Name: "ai.memory.userProfile.reset"}
+var ProcAiMemoryUserProfileSet = CallSpec[AiMemoryUserProfileSetInputT, AiMemoryUserProfileSetOutputT]{Name: "ai.memory.userProfile.set"}
+var ProcAiSessionsCreate = CallSpec[AiSessionsCreateInputT, AiSessionsCreateOutputT]{Name: "ai.sessions.create"}
+var ProcAiSessionsDelete = CallSpec[AiSessionsDeleteInputT, AiSessionsDeleteOutputT]{Name: "ai.sessions.delete"}
+var ProcAiSessionsFork = CallSpec[AiSessionsForkInputT, AiSessionsForkOutputT]{Name: "ai.sessions.fork"}
+var ProcAiSessionsGet = CallSpec[AiSessionsGetInputT, AiSessionsGetOutputT]{Name: "ai.sessions.get"}
+var ProcAiSessionsList = CallSpec[AiSessionsListInputT, AiSessionsListOutputT]{Name: "ai.sessions.list"}
+var ProcAiSessionsRename = CallSpec[AiSessionsRenameInputT, AiSessionsRenameOutputT]{Name: "ai.sessions.rename"}
+var ProcAiToolsConfirm = CallSpec[AiToolsConfirmInputT, AiToolsConfirmOutputT]{Name: "ai.tools.confirm"}
+var ProcAiToolsList = CallSpec[AiToolsListInputT, AiToolsListOutputT]{Name: "ai.tools.list"}
+var ProcAiToolsSetEnabled = CallSpec[AiToolsSetEnabledInputT, AiToolsSetEnabledOutputT]{Name: "ai.tools.setEnabled"}
+var ProcAiTtsList = CallSpec[AiTtsListInputT, AiTtsListOutputT]{Name: "ai.tts.list"}
+var ProcAiTtsListVoices = CallSpec[AiTtsListVoicesInputT, AiTtsListVoicesOutputT]{Name: "ai.tts.listVoices"}
+var ProcAiTtsStop = CallSpec[AiTtsStopInputT, AiTtsStopOutputT]{Name: "ai.tts.stop"}
+var ProcAiTtsStream = StreamSpec[AiTtsStreamInputT, AiTtsStreamChunkT, any]{Name: "ai.tts.stream"}
+var ProcAiTtsSynth = CallSpec[AiTtsSynthInputT, AiTtsSynthOutputT]{Name: "ai.tts.synth"}
+var ProcAiUserQuestionAnswer = CallSpec[AiUserQuestionAnswerInputT, AiUserQuestionAnswerOutputT]{Name: "ai.userQuestion.answer"}
+var ProcAiUserQuestionPending = CallSpec[AiUserQuestionPendingInputT, AiUserQuestionPendingOutputT]{Name: "ai.userQuestion.pending"}
+var ProcAppIconGet = CallSpec[AppIconGetInputT, AppIconGetOutputT]{Name: "appIcon.get"}
+var ProcAppIconSet = CallSpec[AppIconSetInputT, AppIconSetOutputT]{Name: "appIcon.set"}
+var ProcBrowserWindowClose = CallSpec[BrowserWindowCloseInputT, BrowserWindowCloseOutputT]{Name: "browserWindow.close"}
+var ProcBrowserWindowCloseAll = CallSpec[BrowserWindowCloseAllInputT, BrowserWindowCloseAllOutputT]{Name: "browserWindow.closeAll"}
+var ProcBrowserWindowNavigate = CallSpec[BrowserWindowNavigateInputT, BrowserWindowNavigateOutputT]{Name: "browserWindow.navigate"}
+var ProcBrowserWindowReload = CallSpec[BrowserWindowReloadInputT, BrowserWindowReloadOutputT]{Name: "browserWindow.reload"}
+var ProcBrowserWindowSetRegion = CallSpec[BrowserWindowSetRegionInputT, BrowserWindowSetRegionOutputT]{Name: "browserWindow.setRegion"}
+var ProcBrowserWindowShow = CallSpec[BrowserWindowShowInputT, BrowserWindowShowOutputT]{Name: "browserWindow.show"}
+var ProcBrowserWindowSync = CallSpec[BrowserWindowSyncInputT, BrowserWindowSyncOutputT]{Name: "browserWindow.sync"}
+var ProcCharacterAssets = CallSpec[CharacterAssetsInputT, CharacterAssetsOutputT]{Name: "character.assets"}
+var ProcCharacterEnsureAssets = CallSpec[CharacterEnsureAssetsInputT, CharacterEnsureAssetsOutputT]{Name: "character.ensureAssets"}
+var ProcCharacterGetActivePack = CallSpec[CharacterGetActivePackInputT, CharacterGetActivePackOutputT]{Name: "character.getActivePack"}
+var ProcChatAssetsImport = CallSpec[ChatAssetsImportInputT, ChatAssetsImportOutputT]{Name: "chatAssets.import"}
+var ProcChatAssetsList = CallSpec[ChatAssetsListInputT, ChatAssetsListOutputT]{Name: "chatAssets.list"}
+var ProcChatAssetsLocalImage = CallSpec[ChatAssetsLocalImageInputT, ChatAssetsLocalImageOutputT]{Name: "chatAssets.localImage"}
+var ProcChatAssetsRegenerate = CallSpec[ChatAssetsRegenerateInputT, ChatAssetsRegenerateOutputT]{Name: "chatAssets.regenerate"}
+var ProcChatAssetsRemove = CallSpec[ChatAssetsRemoveInputT, ChatAssetsRemoveOutputT]{Name: "chatAssets.remove"}
+var ProcChatAssetsReveal = CallSpec[ChatAssetsRevealInputT, ChatAssetsRevealOutputT]{Name: "chatAssets.reveal"}
+var ProcChatAssetsSaveAs = CallSpec[ChatAssetsSaveAsInputT, ChatAssetsSaveAsOutputT]{Name: "chatAssets.saveAs"}
+var ProcChatAssetsUpdate = CallSpec[ChatAssetsUpdateInputT, ChatAssetsUpdateOutputT]{Name: "chatAssets.update"}
+var ProcChatBgGet = CallSpec[ChatBgGetInputT, ChatBgGetOutputT]{Name: "chatBg.get"}
+var ProcChatBgPickImage = CallSpec[ChatBgPickImageInputT, ChatBgPickImageOutputT]{Name: "chatBg.pickImage"}
+var ProcChatBgReset = CallSpec[ChatBgResetInputT, ChatBgResetOutputT]{Name: "chatBg.reset"}
+var ProcChatBgSet = CallSpec[ChatBgSetInputT, ChatBgSetOutputT]{Name: "chatBg.set"}
+var ProcChatWindowDetachTab = CallSpec[ChatWindowDetachTabInputT, ChatWindowDetachTabOutputT]{Name: "chatWindow.detachTab"}
+var ProcChatWindowDetachedTabs = CallSpec[ChatWindowDetachedTabsInputT, ChatWindowDetachedTabsOutputT]{Name: "chatWindow.detachedTabs"}
+var ProcChatWindowDockAck = CallSpec[ChatWindowDockAckInputT, ChatWindowDockAckOutputT]{Name: "chatWindow.dockAck"}
+var ProcChatWindowDockTab = CallSpec[ChatWindowDockTabInputT, ChatWindowDockTabOutputT]{Name: "chatWindow.dockTab"}
+var ProcChatWindowHandoffPut = CallSpec[ChatWindowHandoffPutInputT, ChatWindowHandoffPutOutputT]{Name: "chatWindow.handoffPut"}
+var ProcChatWindowHandoffTake = CallSpec[ChatWindowHandoffTakeInputT, ChatWindowHandoffTakeOutputT]{Name: "chatWindow.handoffTake"}
+var ProcChatWindowRegisterHost = CallSpec[ChatWindowRegisterHostInputT, ChatWindowRegisterHostOutputT]{Name: "chatWindow.registerHost"}
+var ProcCliLauncherGet = CallSpec[CliLauncherGetInputT, CliLauncherGetOutputT]{Name: "cli.launcherGet"}
+var ProcCliLauncherSet = CallSpec[CliLauncherSetInputT, CliLauncherSetOutputT]{Name: "cli.launcherSet"}
+var ProcCliLauncherTest = CallSpec[CliLauncherTestInputT, CliLauncherTestOutputT]{Name: "cli.launcherTest"}
+var ProcCliLocalAuthLoginCancel = CallSpec[CliLocalAuthLoginCancelInputT, CliLocalAuthLoginCancelOutputT]{Name: "cli.localAuthLoginCancel"}
+var ProcCliLocalAuthLoginStart = CallSpec[CliLocalAuthLoginStartInputT, CliLocalAuthLoginStartOutputT]{Name: "cli.localAuthLoginStart"}
+var ProcCliLocalAuthLogout = CallSpec[CliLocalAuthLogoutInputT, CliLocalAuthLogoutOutputT]{Name: "cli.localAuthLogout"}
+var ProcCliLocalAuthStatus = CallSpec[CliLocalAuthStatusInputT, CliLocalAuthStatusOutputT]{Name: "cli.localAuthStatus"}
+var ProcCliRegistry = CallSpec[CliRegistryInputT, CliRegistryOutputT]{Name: "cli.registry"}
+var ProcCliAccountList = CallSpec[CliAccountListInputT, CliAccountListOutputT]{Name: "cliAccount.list"}
+var ProcCliAccountLoginCancel = CallSpec[CliAccountLoginCancelInputT, CliAccountLoginCancelOutputT]{Name: "cliAccount.loginCancel"}
+var ProcCliAccountLoginInput = CallSpec[CliAccountLoginInputInputT, CliAccountLoginInputOutputT]{Name: "cliAccount.loginInput"}
+var ProcCliAccountLoginStart = CallSpec[CliAccountLoginStartInputT, CliAccountLoginStartOutputT]{Name: "cliAccount.loginStart"}
+var ProcCliAccountNetworkGet = CallSpec[CliAccountNetworkGetInputT, CliAccountNetworkGetOutputT]{Name: "cliAccount.networkGet"}
+var ProcCliAccountNetworkSet = CallSpec[CliAccountNetworkSetInputT, CliAccountNetworkSetOutputT]{Name: "cliAccount.networkSet"}
+var ProcCliAccountOpenUrl = CallSpec[CliAccountOpenUrlInputT, CliAccountOpenUrlOutputT]{Name: "cliAccount.openUrl"}
+var ProcCliAccountRefresh = CallSpec[CliAccountRefreshInputT, CliAccountRefreshOutputT]{Name: "cliAccount.refresh"}
+var ProcCliAccountRemove = CallSpec[CliAccountRemoveInputT, CliAccountRemoveOutputT]{Name: "cliAccount.remove"}
+var ProcCliAccountRename = CallSpec[CliAccountRenameInputT, CliAccountRenameOutputT]{Name: "cliAccount.rename"}
+var ProcCliAccountSetDefault = CallSpec[CliAccountSetDefaultInputT, CliAccountSetDefaultOutputT]{Name: "cliAccount.setDefault"}
+var ProcCliUpdateBusy = CallSpec[CliUpdateBusyInputT, CliUpdateBusyOutputT]{Name: "cliUpdate.busy"}
+var ProcCliUpdateDismiss = CallSpec[CliUpdateDismissInputT, CliUpdateDismissOutputT]{Name: "cliUpdate.dismiss"}
+var ProcCliUpdateEnvironment = CallSpec[CliUpdateEnvironmentInputT, CliUpdateEnvironmentOutputT]{Name: "cliUpdate.environment"}
+var ProcCliUpdateInspect = CallSpec[CliUpdateInspectInputT, CliUpdateInspectOutputT]{Name: "cliUpdate.inspect"}
+var ProcCliUpdateJob = CallSpec[CliUpdateJobInputT, CliUpdateJobOutputT]{Name: "cliUpdate.job"}
+var ProcCliUpdatePreview = CallSpec[CliUpdatePreviewInputT, CliUpdatePreviewOutputT]{Name: "cliUpdate.preview"}
+var ProcCliUpdateRun = CallSpec[CliUpdateRunInputT, CliUpdateRunOutputT]{Name: "cliUpdate.run"}
+var ProcComputerActive = CallSpec[ComputerActiveInputT, ComputerActiveOutputT]{Name: "computer.active"}
+var ProcComputerInstall = CallSpec[ComputerInstallInputT, ComputerInstallOutputT]{Name: "computer.install"}
+var ProcComputerOpenGuide = CallSpec[ComputerOpenGuideInputT, ComputerOpenGuideOutputT]{Name: "computer.openGuide"}
+var ProcComputerSandboxAction = CallSpec[ComputerSandboxActionInputT, ComputerSandboxActionOutputT]{Name: "computer.sandboxAction"}
+var ProcComputerState = CallSpec[ComputerStateInputT, ComputerStateOutputT]{Name: "computer.state"}
+var ProcComputerStop = CallSpec[ComputerStopInputT, ComputerStopOutputT]{Name: "computer.stop"}
+var ProcComputerUpdateSettings = CallSpec[ComputerUpdateSettingsInputT, ComputerUpdateSettingsOutputT]{Name: "computer.updateSettings"}
+var ProcConnectionsAddGithub = CallSpec[ConnectionsAddGithubInputT, ConnectionsAddGithubOutputT]{Name: "connections.addGithub"}
+var ProcConnectionsCheck = CallSpec[ConnectionsCheckInputT, ConnectionsCheckOutputT]{Name: "connections.check"}
+var ProcConnectionsDetect = CallSpec[ConnectionsDetectInputT, ConnectionsDetectOutputT]{Name: "connections.detect"}
+var ProcConnectionsList = CallSpec[ConnectionsListInputT, ConnectionsListOutputT]{Name: "connections.list"}
+var ProcConnectionsRebind = CallSpec[ConnectionsRebindInputT, ConnectionsRebindOutputT]{Name: "connections.rebind"}
+var ProcConnectionsRemove = CallSpec[ConnectionsRemoveInputT, ConnectionsRemoveOutputT]{Name: "connections.remove"}
+var ProcConversationsAppend = CallSpec[ConversationsAppendInputT, ConversationsAppendOutputT]{Name: "conversations.append"}
+var ProcConversationsDelete = CallSpec[ConversationsDeleteInputT, ConversationsDeleteOutputT]{Name: "conversations.delete"}
+var ProcConversationsImport = CallSpec[ConversationsImportInputT, ConversationsImportOutputT]{Name: "conversations.import"}
+var ProcConversationsMarkMigrated = CallSpec[ConversationsMarkMigratedInputT, ConversationsMarkMigratedOutputT]{Name: "conversations.markMigrated"}
+var ProcConversationsMessages = CallSpec[ConversationsMessagesInputT, ConversationsMessagesOutputT]{Name: "conversations.messages"}
+var ProcConversationsPut = CallSpec[ConversationsPutInputT, ConversationsPutOutputT]{Name: "conversations.put"}
+var ProcConversationsReplace = CallSpec[ConversationsReplaceInputT, ConversationsReplaceOutputT]{Name: "conversations.replace"}
+var ProcConversationsRuntimeAdopt = CallSpec[ConversationsRuntimeAdoptInputT, ConversationsRuntimeAdoptOutputT]{Name: "conversations.runtimeAdopt"}
+var ProcConversationsRuntimeApprove = CallSpec[ConversationsRuntimeApproveInputT, ConversationsRuntimeApproveOutputT]{Name: "conversations.runtimeApprove"}
+var ProcConversationsRuntimeCancel = CallSpec[ConversationsRuntimeCancelInputT, ConversationsRuntimeCancelOutputT]{Name: "conversations.runtimeCancel"}
+var ProcConversationsRuntimeCapabilities = CallSpec[ConversationsRuntimeCapabilitiesInputT, ConversationsRuntimeCapabilitiesOutputT]{Name: "conversations.runtimeCapabilities"}
+var ProcConversationsRuntimeEdit = CallSpec[ConversationsRuntimeEditInputT, ConversationsRuntimeEditOutputT]{Name: "conversations.runtimeEdit"}
+var ProcConversationsRuntimeRelease = CallSpec[ConversationsRuntimeReleaseInputT, ConversationsRuntimeReleaseOutputT]{Name: "conversations.runtimeRelease"}
+var ProcConversationsRuntimeResolve = CallSpec[ConversationsRuntimeResolveInputT, ConversationsRuntimeResolveOutputT]{Name: "conversations.runtimeResolve"}
+var ProcConversationsRuntimeRewind = CallSpec[ConversationsRuntimeRewindInputT, ConversationsRuntimeRewindOutputT]{Name: "conversations.runtimeRewind"}
+var ProcConversationsRuntimeSelect = CallSpec[ConversationsRuntimeSelectInputT, ConversationsRuntimeSelectOutputT]{Name: "conversations.runtimeSelect"}
+var ProcConversationsRuntimeSend = CallSpec[ConversationsRuntimeSendInputT, ConversationsRuntimeSendOutputT]{Name: "conversations.runtimeSend"}
+var ProcConversationsRuntimeState = CallSpec[ConversationsRuntimeStateInputT, ConversationsRuntimeStateOutputT]{Name: "conversations.runtimeState"}
+var ProcConversationsRuntimeSwitch = CallSpec[ConversationsRuntimeSwitchInputT, ConversationsRuntimeSwitchOutputT]{Name: "conversations.runtimeSwitch"}
+var ProcConversationsRuntimeUpdateMeta = CallSpec[ConversationsRuntimeUpdateMetaInputT, ConversationsRuntimeUpdateMetaOutputT]{Name: "conversations.runtimeUpdateMeta"}
+var ProcConversationsSetPointers = CallSpec[ConversationsSetPointersInputT, ConversationsSetPointersOutputT]{Name: "conversations.setPointers"}
+var ProcConversationsState = CallSpec[ConversationsStateInputT, ConversationsStateOutputT]{Name: "conversations.state"}
+var ProcDelegateClearPin = CallSpec[DelegateClearPinInputT, DelegateClearPinOutputT]{Name: "delegate.clearPin"}
+var ProcDelegateDispatch = CallSpec[DelegateDispatchInputT, DelegateDispatchOutputT]{Name: "delegate.dispatch"}
+var ProcDelegatePin = CallSpec[DelegatePinInputT, DelegatePinOutputT]{Name: "delegate.pin"}
+var ProcDelegateSetSettings = CallSpec[DelegateSetSettingsInputT, DelegateSetSettingsOutputT]{Name: "delegate.setSettings"}
+var ProcDelegateSettings = CallSpec[DelegateSettingsInputT, DelegateSettingsOutputT]{Name: "delegate.settings"}
+var ProcDelegateStatus = CallSpec[DelegateStatusInputT, DelegateStatusOutputT]{Name: "delegate.status"}
+var ProcDesktopAudit = CallSpec[DesktopAuditInputT, DesktopAuditOutputT]{Name: "desktop.audit"}
+var ProcDesktopAuditClear = CallSpec[DesktopAuditClearInputT, DesktopAuditClearOutputT]{Name: "desktop.auditClear"}
+var ProcDesktopConfirmAnswer = CallSpec[DesktopConfirmAnswerInputT, DesktopConfirmAnswerOutputT]{Name: "desktop.confirmAnswer"}
+var ProcDesktopGrant = CallSpec[DesktopGrantInputT, DesktopGrantOutputT]{Name: "desktop.grant"}
+var ProcDesktopJournal = CallSpec[DesktopJournalInputT, DesktopJournalOutputT]{Name: "desktop.journal"}
+var ProcDesktopProtectFolder = CallSpec[DesktopProtectFolderInputT, DesktopProtectFolderOutputT]{Name: "desktop.protectFolder"}
+var ProcDesktopReminderAction = CallSpec[DesktopReminderActionInputT, DesktopReminderActionOutputT]{Name: "desktop.reminderAction"}
+var ProcDesktopRemindersCancel = CallSpec[DesktopRemindersCancelInputT, DesktopRemindersCancelOutputT]{Name: "desktop.remindersCancel"}
+var ProcDesktopRemindersCreate = CallSpec[DesktopRemindersCreateInputT, DesktopRemindersCreateOutputT]{Name: "desktop.remindersCreate"}
+var ProcDesktopRemindersList = CallSpec[DesktopRemindersListInputT, DesktopRemindersListOutputT]{Name: "desktop.remindersList"}
+var ProcDesktopRemindersSnooze = CallSpec[DesktopRemindersSnoozeInputT, DesktopRemindersSnoozeOutputT]{Name: "desktop.remindersSnooze"}
+var ProcDesktopRemindersUpdate = CallSpec[DesktopRemindersUpdateInputT, DesktopRemindersUpdateOutputT]{Name: "desktop.remindersUpdate"}
+var ProcDesktopRemoveCliSandboxAllow = CallSpec[DesktopRemoveCliSandboxAllowInputT, DesktopRemoveCliSandboxAllowOutputT]{Name: "desktop.removeCliSandboxAllow"}
+var ProcDesktopRemoveCommandRule = CallSpec[DesktopRemoveCommandRuleInputT, DesktopRemoveCommandRuleOutputT]{Name: "desktop.removeCommandRule"}
+var ProcDesktopResetAll = CallSpec[DesktopResetAllInputT, DesktopResetAllOutputT]{Name: "desktop.resetAll"}
+var ProcDesktopResetCloudAcks = CallSpec[DesktopResetCloudAcksInputT, DesktopResetCloudAcksOutputT]{Name: "desktop.resetCloudAcks"}
+var ProcDesktopRevoke = CallSpec[DesktopRevokeInputT, DesktopRevokeOutputT]{Name: "desktop.revoke"}
+var ProcDesktopSetCliEnvAllow = CallSpec[DesktopSetCliEnvAllowInputT, DesktopSetCliEnvAllowOutputT]{Name: "desktop.setCliEnvAllow"}
+var ProcDesktopSetCliSandbox = CallSpec[DesktopSetCliSandboxInputT, DesktopSetCliSandboxOutputT]{Name: "desktop.setCliSandbox"}
+var ProcDesktopSetLocalOnly = CallSpec[DesktopSetLocalOnlyInputT, DesktopSetLocalOnlyOutputT]{Name: "desktop.setLocalOnly"}
+var ProcDesktopSetPolicy = CallSpec[DesktopSetPolicyInputT, DesktopSetPolicyOutputT]{Name: "desktop.setPolicy"}
+var ProcDesktopState = CallSpec[DesktopStateInputT, DesktopStateOutputT]{Name: "desktop.state"}
+var ProcDesktopTakeMissedReminders = CallSpec[DesktopTakeMissedRemindersInputT, DesktopTakeMissedRemindersOutputT]{Name: "desktop.takeMissedReminders"}
+var ProcDesktopTakePendingSummary = CallSpec[DesktopTakePendingSummaryInputT, DesktopTakePendingSummaryOutputT]{Name: "desktop.takePendingSummary"}
+var ProcDesktopUndoLast = CallSpec[DesktopUndoLastInputT, DesktopUndoLastOutputT]{Name: "desktop.undoLast"}
+var ProcDesktopUnprotectPath = CallSpec[DesktopUnprotectPathInputT, DesktopUnprotectPathOutputT]{Name: "desktop.unprotectPath"}
+var ProcDiagnosticsCliRecords = CallSpec[DiagnosticsCliRecordsInputT, DiagnosticsCliRecordsOutputT]{Name: "diagnostics.cliRecords"}
+var ProcDiagnosticsExport = CallSpec[DiagnosticsExportInputT, DiagnosticsExportOutputT]{Name: "diagnostics.export"}
+var ProcDiagnosticsGatewayTrace = CallSpec[DiagnosticsGatewayTraceInputT, DiagnosticsGatewayTraceOutputT]{Name: "diagnostics.gatewayTrace"}
+var ProcDiagnosticsGet = CallSpec[DiagnosticsGetInputT, DiagnosticsGetOutputT]{Name: "diagnostics.get"}
+var ProcDiagnosticsOpenFolder = CallSpec[DiagnosticsOpenFolderInputT, DiagnosticsOpenFolderOutputT]{Name: "diagnostics.openFolder"}
+var ProcDiagnosticsSet = CallSpec[DiagnosticsSetInputT, DiagnosticsSetOutputT]{Name: "diagnostics.set"}
+var ProcExtMcpAuthorize = CallSpec[ExtMcpAuthorizeInputT, ExtMcpAuthorizeOutputT]{Name: "ext.mcpAuthorize"}
+var ProcExtMcpClearAuthorization = CallSpec[ExtMcpClearAuthorizationInputT, ExtMcpClearAuthorizationOutputT]{Name: "ext.mcpClearAuthorization"}
+var ProcExtMcpConnect = CallSpec[ExtMcpConnectInputT, ExtMcpConnectOutputT]{Name: "ext.mcpConnect"}
+var ProcExtMcpDisconnect = CallSpec[ExtMcpDisconnectInputT, ExtMcpDisconnectOutputT]{Name: "ext.mcpDisconnect"}
+var ProcExtMcpImport = CallSpec[ExtMcpImportInputT, ExtMcpImportOutputT]{Name: "ext.mcpImport"}
+var ProcExtMcpList = CallSpec[ExtMcpListInputT, ExtMcpListOutputT]{Name: "ext.mcpList"}
+var ProcExtMcpRemove = CallSpec[ExtMcpRemoveInputT, ExtMcpRemoveOutputT]{Name: "ext.mcpRemove"}
+var ProcExtMcpToggle = CallSpec[ExtMcpToggleInputT, ExtMcpToggleOutputT]{Name: "ext.mcpToggle"}
+var ProcExtMcpUpsert = CallSpec[ExtMcpUpsertInputT, ExtMcpUpsertOutputT]{Name: "ext.mcpUpsert"}
+var ProcExtMigrateImport = CallSpec[ExtMigrateImportInputT, ExtMigrateImportOutputT]{Name: "ext.migrateImport"}
+var ProcExtMigrateScan = CallSpec[ExtMigrateScanInputT, ExtMigrateScanOutputT]{Name: "ext.migrateScan"}
+var ProcExtSkillGet = CallSpec[ExtSkillGetInputT, ExtSkillGetOutputT]{Name: "ext.skillGet"}
+var ProcExtSkillImport = CallSpec[ExtSkillImportInputT, ExtSkillImportOutputT]{Name: "ext.skillImport"}
+var ProcExtSkillOpen = CallSpec[ExtSkillOpenInputT, ExtSkillOpenOutputT]{Name: "ext.skillOpen"}
+var ProcExtSkillRemove = CallSpec[ExtSkillRemoveInputT, ExtSkillRemoveOutputT]{Name: "ext.skillRemove"}
+var ProcExtSkillSave = CallSpec[ExtSkillSaveInputT, ExtSkillSaveOutputT]{Name: "ext.skillSave"}
+var ProcExtSkillToggle = CallSpec[ExtSkillToggleInputT, ExtSkillToggleOutputT]{Name: "ext.skillToggle"}
+var ProcExtSkillsContext = CallSpec[ExtSkillsContextInputT, ExtSkillsContextOutputT]{Name: "ext.skillsContext"}
+var ProcExtSkillsList = CallSpec[ExtSkillsListInputT, ExtSkillsListOutputT]{Name: "ext.skillsList"}
+var ProcFleetArchive = CallSpec[FleetArchiveInputT, FleetArchiveOutputT]{Name: "fleet.archive"}
+var ProcFleetCloseIdle = CallSpec[FleetCloseIdleInputT, FleetCloseIdleOutputT]{Name: "fleet.closeIdle"}
+var ProcFleetPause = CallSpec[FleetPauseInputT, FleetPauseOutputT]{Name: "fleet.pause"}
+var ProcFleetResume = CallSpec[FleetResumeInputT, FleetResumeOutputT]{Name: "fleet.resume"}
+var ProcFleetSetAutoPause = CallSpec[FleetSetAutoPauseInputT, FleetSetAutoPauseOutputT]{Name: "fleet.setAutoPause"}
+var ProcFleetSetPolicy = CallSpec[FleetSetPolicyInputT, FleetSetPolicyOutputT]{Name: "fleet.setPolicy"}
+var ProcFleetState = CallSpec[FleetStateInputT, FleetStateOutputT]{Name: "fleet.state"}
+var ProcGatewayCatalogModels = CallSpec[GatewayCatalogModelsInputT, GatewayCatalogModelsOutputT]{Name: "gateway.catalogModels"}
+var ProcGatewayClearLearned = CallSpec[GatewayClearLearnedInputT, GatewayClearLearnedOutputT]{Name: "gateway.clearLearned"}
+var ProcGatewayConfirmPrivateHost = CallSpec[GatewayConfirmPrivateHostInputT, GatewayConfirmPrivateHostOutputT]{Name: "gateway.confirmPrivateHost"}
+var ProcGatewayDetect = CallSpec[GatewayDetectInputT, GatewayDetectOutputT]{Name: "gateway.detect"}
+var ProcGatewayNomiContext = CallSpec[GatewayNomiContextInputT, GatewayNomiContextOutputT]{Name: "gateway.nomiContext"}
+var ProcGatewayPrivacyAddAllow = CallSpec[GatewayPrivacyAddAllowInputT, GatewayPrivacyAddAllowOutputT]{Name: "gateway.privacyAddAllow"}
+var ProcGatewayPrivacyAddSecret = CallSpec[GatewayPrivacyAddSecretInputT, GatewayPrivacyAddSecretOutputT]{Name: "gateway.privacyAddSecret"}
+var ProcGatewayPrivacyClearLog = CallSpec[GatewayPrivacyClearLogInputT, GatewayPrivacyClearLogOutputT]{Name: "gateway.privacyClearLog"}
+var ProcGatewayPrivacyLog = CallSpec[GatewayPrivacyLogInputT, GatewayPrivacyLogOutputT]{Name: "gateway.privacyLog"}
+var ProcGatewayPrivacyPreview = CallSpec[GatewayPrivacyPreviewInputT, GatewayPrivacyPreviewOutputT]{Name: "gateway.privacyPreview"}
+var ProcGatewayPrivacyRemoveAllow = CallSpec[GatewayPrivacyRemoveAllowInputT, GatewayPrivacyRemoveAllowOutputT]{Name: "gateway.privacyRemoveAllow"}
+var ProcGatewayPrivacyRemoveSecret = CallSpec[GatewayPrivacyRemoveSecretInputT, GatewayPrivacyRemoveSecretOutputT]{Name: "gateway.privacyRemoveSecret"}
+var ProcGatewayPrivacySetAction = CallSpec[GatewayPrivacySetActionInputT, GatewayPrivacySetActionOutputT]{Name: "gateway.privacySetAction"}
+var ProcGatewayRemoveProvider = CallSpec[GatewayRemoveProviderInputT, GatewayRemoveProviderOutputT]{Name: "gateway.removeProvider"}
+var ProcGatewayReorderProviders = CallSpec[GatewayReorderProvidersInputT, GatewayReorderProvidersOutputT]{Name: "gateway.reorderProviders"}
+var ProcGatewayResetToken = CallSpec[GatewayResetTokenInputT, GatewayResetTokenOutputT]{Name: "gateway.resetToken"}
+var ProcGatewayRetry = CallSpec[GatewayRetryInputT, GatewayRetryOutputT]{Name: "gateway.retry"}
+var ProcGatewaySetAssignment = CallSpec[GatewaySetAssignmentInputT, GatewaySetAssignmentOutputT]{Name: "gateway.setAssignment"}
+var ProcGatewaySetOptions = CallSpec[GatewaySetOptionsInputT, GatewaySetOptionsOutputT]{Name: "gateway.setOptions"}
+var ProcGatewaySetProviderEnabled = CallSpec[GatewaySetProviderEnabledInputT, GatewaySetProviderEnabledOutputT]{Name: "gateway.setProviderEnabled"}
+var ProcGatewayState = CallSpec[GatewayStateInputT, GatewayStateOutputT]{Name: "gateway.state"}
+var ProcGatewayTerminalSet = CallSpec[GatewayTerminalSetInputT, GatewayTerminalSetOutputT]{Name: "gateway.terminalSet"}
+var ProcGatewayTerminalState = CallSpec[GatewayTerminalStateInputT, GatewayTerminalStateOutputT]{Name: "gateway.terminalState"}
+var ProcGatewayUpsertProvider = CallSpec[GatewayUpsertProviderInputT, GatewayUpsertProviderOutputT]{Name: "gateway.upsertProvider"}
+var ProcHarnessGeminiTrustFolder = CallSpec[HarnessGeminiTrustFolderInputT, HarnessGeminiTrustFolderOutputT]{Name: "harness.geminiTrustFolder"}
+var ProcHarnessGitBranch = CallSpec[HarnessGitBranchInputT, HarnessGitBranchOutputT]{Name: "harness.gitBranch"}
+var ProcHarnessGitBranches = CallSpec[HarnessGitBranchesInputT, HarnessGitBranchesOutputT]{Name: "harness.gitBranches"}
+var ProcHarnessGitCheckout = CallSpec[HarnessGitCheckoutInputT, HarnessGitCheckoutOutputT]{Name: "harness.gitCheckout"}
+var ProcHarnessGitCommit = CallSpec[HarnessGitCommitInputT, HarnessGitCommitOutputT]{Name: "harness.gitCommit"}
+var ProcHarnessGitCommitUndo = CallSpec[HarnessGitCommitUndoInputT, HarnessGitCommitUndoOutputT]{Name: "harness.gitCommitUndo"}
+var ProcHarnessGitDiff = CallSpec[HarnessGitDiffInputT, HarnessGitDiffOutputT]{Name: "harness.gitDiff"}
+var ProcHarnessGitDiscard = CallSpec[HarnessGitDiscardInputT, HarnessGitDiscardOutputT]{Name: "harness.gitDiscard"}
+var ProcHarnessGitDiscardUndo = CallSpec[HarnessGitDiscardUndoInputT, HarnessGitDiscardUndoOutputT]{Name: "harness.gitDiscardUndo"}
+var ProcHarnessGitFetch = CallSpec[HarnessGitFetchInputT, HarnessGitFetchOutputT]{Name: "harness.gitFetch"}
+var ProcHarnessGitPull = CallSpec[HarnessGitPullInputT, HarnessGitPullOutputT]{Name: "harness.gitPull"}
+var ProcHarnessGitPush = CallSpec[HarnessGitPushInputT, HarnessGitPushOutputT]{Name: "harness.gitPush"}
+var ProcHarnessGitStage = CallSpec[HarnessGitStageInputT, HarnessGitStageOutputT]{Name: "harness.gitStage"}
+var ProcHarnessGitSuggestMessage = CallSpec[HarnessGitSuggestMessageInputT, HarnessGitSuggestMessageOutputT]{Name: "harness.gitSuggestMessage"}
+var ProcHarnessGitSummary = CallSpec[HarnessGitSummaryInputT, HarnessGitSummaryOutputT]{Name: "harness.gitSummary"}
+var ProcHarnessGitSyncStatus = CallSpec[HarnessGitSyncStatusInputT, HarnessGitSyncStatusOutputT]{Name: "harness.gitSyncStatus"}
+var ProcHarnessGitUnstage = CallSpec[HarnessGitUnstageInputT, HarnessGitUnstageOutputT]{Name: "harness.gitUnstage"}
+var ProcHarnessGitWorktrees = CallSpec[HarnessGitWorktreesInputT, HarnessGitWorktreesOutputT]{Name: "harness.gitWorktrees"}
+var ProcHarnessListAcpSessions = CallSpec[HarnessListAcpSessionsInputT, HarnessListAcpSessionsOutputT]{Name: "harness.listAcpSessions"}
+var ProcHarnessMessageAgent = CallSpec[HarnessMessageAgentInputT, HarnessMessageAgentOutputT]{Name: "harness.messageAgent"}
+var ProcHarnessModelCatalog = CallSpec[HarnessModelCatalogInputT, HarnessModelCatalogOutputT]{Name: "harness.modelCatalog"}
+var ProcHarnessOpenTerminal = CallSpec[HarnessOpenTerminalInputT, HarnessOpenTerminalOutputT]{Name: "harness.openTerminal"}
+var ProcHarnessPermissionDefaults = CallSpec[HarnessPermissionDefaultsInputT, HarnessPermissionDefaultsOutputT]{Name: "harness.permissionDefaults"}
+var ProcHarnessPickDir = CallSpec[HarnessPickDirInputT, HarnessPickDirOutputT]{Name: "harness.pickDir"}
+var ProcHarnessPreviewClose = CallSpec[HarnessPreviewCloseInputT, HarnessPreviewCloseOutputT]{Name: "harness.previewClose"}
+var ProcHarnessPreviewExternal = CallSpec[HarnessPreviewExternalInputT, HarnessPreviewExternalOutputT]{Name: "harness.previewExternal"}
+var ProcHarnessPreviewListDirectory = CallSpec[HarnessPreviewListDirectoryInputT, HarnessPreviewListDirectoryOutputT]{Name: "harness.previewListDirectory"}
+var ProcHarnessPreviewOpen = CallSpec[HarnessPreviewOpenInputT, HarnessPreviewOpenOutputT]{Name: "harness.previewOpen"}
+var ProcHarnessPreviewRenew = CallSpec[HarnessPreviewRenewInputT, HarnessPreviewRenewOutputT]{Name: "harness.previewRenew"}
+var ProcHarnessPreviewSave = CallSpec[HarnessPreviewSaveInputT, HarnessPreviewSaveOutputT]{Name: "harness.previewSave"}
+var ProcHarnessPreviewWeb = CallSpec[HarnessPreviewWebInputT, HarnessPreviewWebOutputT]{Name: "harness.previewWeb"}
+var ProcHarnessRecentCwds = CallSpec[HarnessRecentCwdsInputT, HarnessRecentCwdsOutputT]{Name: "harness.recentCwds"}
+var ProcHarnessReplyApprovePlan = CallSpec[HarnessReplyApprovePlanInputT, HarnessReplyApprovePlanOutputT]{Name: "harness.replyApprovePlan"}
+var ProcHarnessReplyPermission = CallSpec[HarnessReplyPermissionInputT, HarnessReplyPermissionOutputT]{Name: "harness.replyPermission"}
+var ProcHarnessSandboxReply = CallSpec[HarnessSandboxReplyInputT, HarnessSandboxReplyOutputT]{Name: "harness.sandboxReply"}
+var ProcHarnessSlashDiscover = CallSpec[HarnessSlashDiscoverInputT, HarnessSlashDiscoverOutputT]{Name: "harness.slashDiscover"}
+var ProcHarnessSlashExpand = CallSpec[HarnessSlashExpandInputT, HarnessSlashExpandOutputT]{Name: "harness.slashExpand"}
+var ProcHarnessState = CallSpec[HarnessStateInputT, HarnessStateOutputT]{Name: "harness.state"}
+var ProcHarnessStopAgent = CallSpec[HarnessStopAgentInputT, HarnessStopAgentOutputT]{Name: "harness.stopAgent"}
+var ProcHarnessTabAccount = CallSpec[HarnessTabAccountInputT, HarnessTabAccountOutputT]{Name: "harness.tabAccount"}
+var ProcHarnessTabActivate = CallSpec[HarnessTabActivateInputT, HarnessTabActivateOutputT]{Name: "harness.tabActivate"}
+var ProcHarnessTabApplyAutoTitle = CallSpec[HarnessTabApplyAutoTitleInputT, HarnessTabApplyAutoTitleOutputT]{Name: "harness.tabApplyAutoTitle"}
+var ProcHarnessTabBackend = CallSpec[HarnessTabBackendInputT, HarnessTabBackendOutputT]{Name: "harness.tabBackend"}
+var ProcHarnessTabCancel = CallSpec[HarnessTabCancelInputT, HarnessTabCancelOutputT]{Name: "harness.tabCancel"}
+var ProcHarnessTabCarryClear = CallSpec[HarnessTabCarryClearInputT, HarnessTabCarryClearOutputT]{Name: "harness.tabCarryClear"}
+var ProcHarnessTabClose = CallSpec[HarnessTabCloseInputT, HarnessTabCloseOutputT]{Name: "harness.tabClose"}
+var ProcHarnessTabCommands = CallSpec[HarnessTabCommandsInputT, HarnessTabCommandsOutputT]{Name: "harness.tabCommands"}
+var ProcHarnessTabContext = CallSpec[HarnessTabContextInputT, HarnessTabContextOutputT]{Name: "harness.tabContext"}
+var ProcHarnessTabCreate = CallSpec[HarnessTabCreateInputT, HarnessTabCreateOutputT]{Name: "harness.tabCreate"}
+var ProcHarnessTabEffort = CallSpec[HarnessTabEffortInputT, HarnessTabEffortOutputT]{Name: "harness.tabEffort"}
+var ProcHarnessTabLongContext = CallSpec[HarnessTabLongContextInputT, HarnessTabLongContextOutputT]{Name: "harness.tabLongContext"}
+var ProcHarnessTabMessages = CallSpec[HarnessTabMessagesInputT, HarnessTabMessagesOutputT]{Name: "harness.tabMessages"}
+var ProcHarnessTabModel = CallSpec[HarnessTabModelInputT, HarnessTabModelOutputT]{Name: "harness.tabModel"}
+var ProcHarnessTabPermissionMode = CallSpec[HarnessTabPermissionModeInputT, HarnessTabPermissionModeOutputT]{Name: "harness.tabPermissionMode"}
+var ProcHarnessTabProject = CallSpec[HarnessTabProjectInputT, HarnessTabProjectOutputT]{Name: "harness.tabProject"}
+var ProcHarnessTabRename = CallSpec[HarnessTabRenameInputT, HarnessTabRenameOutputT]{Name: "harness.tabRename"}
+var ProcHarnessTabRewind = CallSpec[HarnessTabRewindInputT, HarnessTabRewindOutputT]{Name: "harness.tabRewind"}
+var ProcHarnessTabSeed = CallSpec[HarnessTabSeedInputT, HarnessTabSeedOutputT]{Name: "harness.tabSeed"}
+var ProcHarnessTabSend = CallSpec[HarnessTabSendInputT, HarnessTabSendOutputT]{Name: "harness.tabSend"}
+var ProcHarnessTabSource = CallSpec[HarnessTabSourceInputT, HarnessTabSourceOutputT]{Name: "harness.tabSource"}
+var ProcHarnessTabSteer = CallSpec[HarnessTabSteerInputT, HarnessTabSteerOutputT]{Name: "harness.tabSteer"}
+var ProcHarnessTabs = CallSpec[HarnessTabsInputT, HarnessTabsOutputT]{Name: "harness.tabs"}
+var ProcHarnessWorkspaceDelete = CallSpec[HarnessWorkspaceDeleteInputT, HarnessWorkspaceDeleteOutputT]{Name: "harness.workspaceDelete"}
+var ProcHarnessWorkspaceGitCheckout = CallSpec[HarnessWorkspaceGitCheckoutInputT, HarnessWorkspaceGitCheckoutOutputT]{Name: "harness.workspaceGitCheckout"}
+var ProcHarnessWorkspaceList = CallSpec[HarnessWorkspaceListInputT, HarnessWorkspaceListOutputT]{Name: "harness.workspaceList"}
+var ProcHarnessWorkspaceRead = CallSpec[HarnessWorkspaceReadInputT, HarnessWorkspaceReadOutputT]{Name: "harness.workspaceRead"}
+var ProcHarnessWorkspaceWrite = CallSpec[HarnessWorkspaceWriteInputT, HarnessWorkspaceWriteOutputT]{Name: "harness.workspaceWrite"}
+var ProcHistoryDelete = CallSpec[HistoryDeleteInputT, HistoryDeleteOutputT]{Name: "history.delete"}
+var ProcHistoryDeleteTab = CallSpec[HistoryDeleteTabInputT, HistoryDeleteTabOutputT]{Name: "history.deleteTab"}
+var ProcHistoryIndex = CallSpec[HistoryIndexInputT, HistoryIndexOutputT]{Name: "history.index"}
+var ProcHistoryList = CallSpec[HistoryListInputT, HistoryListOutputT]{Name: "history.list"}
+var ProcHistoryOpen = CallSpec[HistoryOpenInputT, HistoryOpenOutputT]{Name: "history.open"}
+var ProcHubExport = CallSpec[HubExportInputT, HubExportOutputT]{Name: "hub.export"}
+var ProcIslandDebug = CallSpec[IslandDebugInputT, IslandDebugOutputT]{Name: "island.debug"}
+var ProcIslandGet = CallSpec[IslandGetInputT, IslandGetOutputT]{Name: "island.get"}
+var ProcIslandSet = CallSpec[IslandSetInputT, IslandSetOutputT]{Name: "island.set"}
+var ProcIslandTest = CallSpec[IslandTestInputT, IslandTestOutputT]{Name: "island.test"}
+var ProcKbAddFolder = CallSpec[KbAddFolderInputT, KbAddFolderOutputT]{Name: "kb.addFolder"}
+var ProcKbAsk = CallSpec[KbAskInputT, KbAskOutputT]{Name: "kb.ask"}
+var ProcKbCancel = CallSpec[KbCancelInputT, KbCancelOutputT]{Name: "kb.cancel"}
+var ProcKbClear = CallSpec[KbClearInputT, KbClearOutputT]{Name: "kb.clear"}
+var ProcKbConsentCloud = CallSpec[KbConsentCloudInputT, KbConsentCloudOutputT]{Name: "kb.consentCloud"}
+var ProcKbDocs = CallSpec[KbDocsInputT, KbDocsOutputT]{Name: "kb.docs"}
+var ProcKbOcrCancel = CallSpec[KbOcrCancelInputT, KbOcrCancelOutputT]{Name: "kb.ocrCancel"}
+var ProcKbOcrDownload = CallSpec[KbOcrDownloadInputT, KbOcrDownloadOutputT]{Name: "kb.ocrDownload"}
+var ProcKbOcrRemove = CallSpec[KbOcrRemoveInputT, KbOcrRemoveOutputT]{Name: "kb.ocrRemove"}
+var ProcKbOpen = CallSpec[KbOpenInputT, KbOpenOutputT]{Name: "kb.open"}
+var ProcKbReindex = CallSpec[KbReindexInputT, KbReindexOutputT]{Name: "kb.reindex"}
+var ProcKbRemoveSource = CallSpec[KbRemoveSourceInputT, KbRemoveSourceOutputT]{Name: "kb.removeSource"}
+var ProcKbSearch = CallSpec[KbSearchInputT, KbSearchOutputT]{Name: "kb.search"}
+var ProcKbSetSettings = CallSpec[KbSetSettingsInputT, KbSetSettingsOutputT]{Name: "kb.setSettings"}
+var ProcKbState = CallSpec[KbStateInputT, KbStateOutputT]{Name: "kb.state"}
+var ProcKbTest = CallSpec[KbTestInputT, KbTestOutputT]{Name: "kb.test"}
+var ProcKbToggleSource = CallSpec[KbToggleSourceInputT, KbToggleSourceOutputT]{Name: "kb.toggleSource"}
+var ProcLocalCancel = CallSpec[LocalCancelInputT, LocalCancelOutputT]{Name: "local.cancel"}
+var ProcLocalDownload = CallSpec[LocalDownloadInputT, LocalDownloadOutputT]{Name: "local.download"}
+var ProcLocalDownloadRuntime = CallSpec[LocalDownloadRuntimeInputT, LocalDownloadRuntimeOutputT]{Name: "local.downloadRuntime"}
+var ProcLocalOffline = CallSpec[LocalOfflineInputT, LocalOfflineOutputT]{Name: "local.offline"}
+var ProcLocalOllamaDelete = CallSpec[LocalOllamaDeleteInputT, LocalOllamaDeleteOutputT]{Name: "local.ollamaDelete"}
+var ProcLocalOllamaList = CallSpec[LocalOllamaListInputT, LocalOllamaListOutputT]{Name: "local.ollamaList"}
+var ProcLocalOllamaPull = CallSpec[LocalOllamaPullInputT, LocalOllamaPullOutputT]{Name: "local.ollamaPull"}
+var ProcLocalRemove = CallSpec[LocalRemoveInputT, LocalRemoveOutputT]{Name: "local.remove"}
+var ProcLocalRemoveRuntime = CallSpec[LocalRemoveRuntimeInputT, LocalRemoveRuntimeOutputT]{Name: "local.removeRuntime"}
+var ProcLocalSetSettings = CallSpec[LocalSetSettingsInputT, LocalSetSettingsOutputT]{Name: "local.setSettings"}
+var ProcLocalStart = CallSpec[LocalStartInputT, LocalStartOutputT]{Name: "local.start"}
+var ProcLocalState = CallSpec[LocalStateInputT, LocalStateOutputT]{Name: "local.state"}
+var ProcLocalStop = CallSpec[LocalStopInputT, LocalStopOutputT]{Name: "local.stop"}
+var ProcLocalUse = CallSpec[LocalUseInputT, LocalUseOutputT]{Name: "local.use"}
+var ProcLocaleDict = CallSpec[LocaleDictInputT, LocaleDictOutputT]{Name: "locale.dict"}
+var ProcLocaleGet = CallSpec[LocaleGetInputT, LocaleGetOutputT]{Name: "locale.get"}
+var ProcLocaleSet = CallSpec[LocaleSetInputT, LocaleSetOutputT]{Name: "locale.set"}
+var ProcMascotDebugSnapshot = CallSpec[MascotDebugSnapshotInputT, MascotDebugSnapshotOutputT]{Name: "mascot.debugSnapshot"}
+var ProcMascotDragEnd = CallSpec[MascotDragEndInputT, MascotDragEndOutputT]{Name: "mascot.dragEnd"}
+var ProcMascotDragMove = CallSpec[MascotDragMoveInputT, MascotDragMoveOutputT]{Name: "mascot.dragMove"}
+var ProcMascotDragStart = CallSpec[MascotDragStartInputT, MascotDragStartOutputT]{Name: "mascot.dragStart"}
+var ProcMascotGetRenderer = CallSpec[MascotGetRendererInputT, MascotGetRendererOutputT]{Name: "mascot.getRenderer"}
+var ProcMascotGetSavedModel = CallSpec[MascotGetSavedModelInputT, MascotGetSavedModelOutputT]{Name: "mascot.getSavedModel"}
+var ProcMascotSaveModel = CallSpec[MascotSaveModelInputT, MascotSaveModelOutputT]{Name: "mascot.saveModel"}
+var ProcMascotScaleGet = CallSpec[MascotScaleGetInputT, MascotScaleGetOutputT]{Name: "mascot.scaleGet"}
+var ProcMascotScaleReset = CallSpec[MascotScaleResetInputT, MascotScaleResetOutputT]{Name: "mascot.scaleReset"}
+var ProcMascotScaleSet = CallSpec[MascotScaleSetInputT, MascotScaleSetOutputT]{Name: "mascot.scaleSet"}
+var ProcMascotScaleStep = CallSpec[MascotScaleStepInputT, MascotScaleStepOutputT]{Name: "mascot.scaleStep"}
+var ProcMascotScaleWheel = CallSpec[MascotScaleWheelInputT, MascotScaleWheelOutputT]{Name: "mascot.scaleWheel"}
+var ProcMascotSetGeometry = CallSpec[MascotSetGeometryInputT, MascotSetGeometryOutputT]{Name: "mascot.setGeometry"}
+var ProcMascotSetHit = CallSpec[MascotSetHitInputT, MascotSetHitOutputT]{Name: "mascot.setHit"}
+var ProcMascotSetInteractionConfig = CallSpec[MascotSetInteractionConfigInputT, MascotSetInteractionConfigOutputT]{Name: "mascot.setInteractionConfig"}
+var ProcMascotSetRenderer = CallSpec[MascotSetRendererInputT, MascotSetRendererOutputT]{Name: "mascot.setRenderer"}
+var ProcMascotSetShape = CallSpec[MascotSetShapeInputT, MascotSetShapeOutputT]{Name: "mascot.setShape"}
+var ProcMascotWanderNow = CallSpec[MascotWanderNowInputT, MascotWanderNowOutputT]{Name: "mascot.wanderNow"}
+var ProcMemBackfill = CallSpec[MemBackfillInputT, MemBackfillOutputT]{Name: "mem.backfill"}
+var ProcMemClear = CallSpec[MemClearInputT, MemClearOutputT]{Name: "mem.clear"}
+var ProcMemContext = CallSpec[MemContextInputT, MemContextOutputT]{Name: "mem.context"}
+var ProcMemExport = CallSpec[MemExportInputT, MemExportOutputT]{Name: "mem.export"}
+var ProcMemIngest = CallSpec[MemIngestInputT, MemIngestOutputT]{Name: "mem.ingest"}
+var ProcMemList = CallSpec[MemListInputT, MemListOutputT]{Name: "mem.list"}
+var ProcMemOpenPersona = CallSpec[MemOpenPersonaInputT, MemOpenPersonaOutputT]{Name: "mem.openPersona"}
+var ProcMemPersona = CallSpec[MemPersonaInputT, MemPersonaOutputT]{Name: "mem.persona"}
+var ProcMemProfile = CallSpec[MemProfileInputT, MemProfileOutputT]{Name: "mem.profile"}
+var ProcMemRemove = CallSpec[MemRemoveInputT, MemRemoveOutputT]{Name: "mem.remove"}
+var ProcMemResetProfile = CallSpec[MemResetProfileInputT, MemResetProfileOutputT]{Name: "mem.resetProfile"}
+var ProcMemSetPersona = CallSpec[MemSetPersonaInputT, MemSetPersonaOutputT]{Name: "mem.setPersona"}
+var ProcMemSetSettings = CallSpec[MemSetSettingsInputT, MemSetSettingsOutputT]{Name: "mem.setSettings"}
+var ProcMemState = CallSpec[MemStateInputT, MemStateOutputT]{Name: "mem.state"}
+var ProcMemUpdateEpisode = CallSpec[MemUpdateEpisodeInputT, MemUpdateEpisodeOutputT]{Name: "mem.updateEpisode"}
+var ProcMemUpsertFact = CallSpec[MemUpsertFactInputT, MemUpsertFactOutputT]{Name: "mem.upsertFact"}
+var ProcMigrationChatHistory = CallSpec[MigrationChatHistoryInputT, MigrationChatHistoryOutputT]{Name: "migration.chatHistory"}
+var ProcNavOpenVoiceSettings = CallSpec[NavOpenVoiceSettingsInputT, NavOpenVoiceSettingsOutputT]{Name: "nav.openVoiceSettings"}
+var ProcNavTakePending = CallSpec[NavTakePendingInputT, NavTakePendingOutputT]{Name: "nav.takePending"}
+var ProcOnboardingComplete = CallSpec[OnboardingCompleteInputT, OnboardingCompleteOutputT]{Name: "onboarding.complete"}
+var ProcOnboardingGet = CallSpec[OnboardingGetInputT, OnboardingGetOutputT]{Name: "onboarding.get"}
+var ProcOnboardingMascot = CallSpec[OnboardingMascotInputT, OnboardingMascotOutputT]{Name: "onboarding.mascot"}
+var ProcOnboardingProfile = CallSpec[OnboardingProfileInputT, OnboardingProfileOutputT]{Name: "onboarding.profile"}
+var ProcOnboardingReopen = CallSpec[OnboardingReopenInputT, OnboardingReopenOutputT]{Name: "onboarding.reopen"}
+var ProcOnboardingSetProfile = CallSpec[OnboardingSetProfileInputT, OnboardingSetProfileOutputT]{Name: "onboarding.setProfile"}
+var ProcPersonaGet = CallSpec[PersonaGetInputT, PersonaGetOutputT]{Name: "persona.get"}
+var ProcPersonaSystemPrompt = CallSpec[PersonaSystemPromptInputT, PersonaSystemPromptOutputT]{Name: "persona.systemPrompt"}
+var ProcProjectCreate = CallSpec[ProjectCreateInputT, ProjectCreateOutputT]{Name: "project.create"}
+var ProcProjectList = CallSpec[ProjectListInputT, ProjectListOutputT]{Name: "project.list"}
+var ProcProjectRemove = CallSpec[ProjectRemoveInputT, ProjectRemoveOutputT]{Name: "project.remove"}
+var ProcProjectUpdate = CallSpec[ProjectUpdateInputT, ProjectUpdateOutputT]{Name: "project.update"}
+var ProcProviderLinkAccept = CallSpec[ProviderLinkAcceptInputT, ProviderLinkAcceptOutputT]{Name: "providerLink.accept"}
+var ProcProviderLinkConnect = CallSpec[ProviderLinkConnectInputT, ProviderLinkConnectOutputT]{Name: "providerLink.connect"}
+var ProcProviderLinkList = CallSpec[ProviderLinkListInputT, ProviderLinkListOutputT]{Name: "providerLink.list"}
+var ProcProviderLinkReject = CallSpec[ProviderLinkRejectInputT, ProviderLinkRejectOutputT]{Name: "providerLink.reject"}
+var ProcProvidersMeta = CallSpec[ProvidersMetaInputT, ProvidersMetaOutputT]{Name: "providers.meta"}
+var ProcProvidersPresets = CallSpec[ProvidersPresetsInputT, ProvidersPresetsOutputT]{Name: "providers.presets"}
+var ProcProvidersSetActive = CallSpec[ProvidersSetActiveInputT, ProvidersSetActiveOutputT]{Name: "providers.setActive"}
+var ProcProvidersState = CallSpec[ProvidersStateInputT, ProvidersStateOutputT]{Name: "providers.state"}
+var ProcQualityClear = CallSpec[QualityClearInputT, QualityClearOutputT]{Name: "quality.clear"}
+var ProcQualityExportCsv = CallSpec[QualityExportCsvInputT, QualityExportCsvOutputT]{Name: "quality.exportCsv"}
+var ProcQualityFacets = CallSpec[QualityFacetsInputT, QualityFacetsOutputT]{Name: "quality.facets"}
+var ProcQualityGetSettings = CallSpec[QualityGetSettingsInputT, QualityGetSettingsOutputT]{Name: "quality.getSettings"}
+var ProcQualityQuery = CallSpec[QualityQueryInputT, QualityQueryOutputT]{Name: "quality.query"}
+var ProcQualityRequests = CallSpec[QualityRequestsInputT, QualityRequestsOutputT]{Name: "quality.requests"}
+var ProcQualitySeries = CallSpec[QualitySeriesInputT, QualitySeriesOutputT]{Name: "quality.series"}
+var ProcQualitySetSettings = CallSpec[QualitySetSettingsInputT, QualitySetSettingsOutputT]{Name: "quality.setSettings"}
+var ProcSchedActivity = CallSpec[SchedActivityInputT, SchedActivityOutputT]{Name: "sched.activity"}
+var ProcSchedClearResults = CallSpec[SchedClearResultsInputT, SchedClearResultsOutputT]{Name: "sched.clearResults"}
+var ProcSchedProactiveNow = CallSpec[SchedProactiveNowInputT, SchedProactiveNowOutputT]{Name: "sched.proactiveNow"}
+var ProcSchedRemoveTask = CallSpec[SchedRemoveTaskInputT, SchedRemoveTaskOutputT]{Name: "sched.removeTask"}
+var ProcSchedResults = CallSpec[SchedResultsInputT, SchedResultsOutputT]{Name: "sched.results"}
+var ProcSchedRunTask = CallSpec[SchedRunTaskInputT, SchedRunTaskOutputT]{Name: "sched.runTask"}
+var ProcSchedSetSettings = CallSpec[SchedSetSettingsInputT, SchedSetSettingsOutputT]{Name: "sched.setSettings"}
+var ProcSchedState = CallSpec[SchedStateInputT, SchedStateOutputT]{Name: "sched.state"}
+var ProcSchedToggleTask = CallSpec[SchedToggleTaskInputT, SchedToggleTaskOutputT]{Name: "sched.toggleTask"}
+var ProcSchedUpsertTask = CallSpec[SchedUpsertTaskInputT, SchedUpsertTaskOutputT]{Name: "sched.upsertTask"}
+var ProcScreenCheckSend = CallSpec[ScreenCheckSendInputT, ScreenCheckSendOutputT]{Name: "screen.checkSend"}
+var ProcSideTerminalClose = CallSpec[SideTerminalCloseInputT, SideTerminalCloseOutputT]{Name: "sideTerminal.close"}
+var ProcSideTerminalCloseAll = CallSpec[SideTerminalCloseAllInputT, SideTerminalCloseAllOutputT]{Name: "sideTerminal.closeAll"}
+var ProcSideTerminalOpen = CallSpec[SideTerminalOpenInputT, SideTerminalOpenOutputT]{Name: "sideTerminal.open"}
+var ProcSideTerminalResize = CallSpec[SideTerminalResizeInputT, SideTerminalResizeOutputT]{Name: "sideTerminal.resize"}
+var ProcSideTerminalSync = CallSpec[SideTerminalSyncInputT, SideTerminalSyncOutputT]{Name: "sideTerminal.sync"}
+var ProcSideTerminalWrite = CallSpec[SideTerminalWriteInputT, SideTerminalWriteOutputT]{Name: "sideTerminal.write"}
+var ProcStartupGet = CallSpec[StartupGetInputT, StartupGetOutputT]{Name: "startup.get"}
+var ProcStartupSet = CallSpec[StartupSetInputT, StartupSetOutputT]{Name: "startup.set"}
+var ProcTasksAccept = CallSpec[TasksAcceptInputT, TasksAcceptOutputT]{Name: "tasks.accept"}
+var ProcTasksAck = CallSpec[TasksAckInputT, TasksAckOutputT]{Name: "tasks.ack"}
+var ProcTasksAppendQueued = CallSpec[TasksAppendQueuedInputT, TasksAppendQueuedOutputT]{Name: "tasks.appendQueued"}
+var ProcTasksApplyWorktree = CallSpec[TasksApplyWorktreeInputT, TasksApplyWorktreeOutputT]{Name: "tasks.applyWorktree"}
+var ProcTasksArchive = CallSpec[TasksArchiveInputT, TasksArchiveOutputT]{Name: "tasks.archive"}
+var ProcTasksArchiveAllEnded = CallSpec[TasksArchiveAllEndedInputT, TasksArchiveAllEndedOutputT]{Name: "tasks.archiveAllEnded"}
+var ProcTasksCancel = CallSpec[TasksCancelInputT, TasksCancelOutputT]{Name: "tasks.cancel"}
+var ProcTasksClearObserved = CallSpec[TasksClearObservedInputT, TasksClearObservedOutputT]{Name: "tasks.clearObserved"}
+var ProcTasksCreate = CallSpec[TasksCreateInputT, TasksCreateOutputT]{Name: "tasks.create"}
+var ProcTasksDecide = CallSpec[TasksDecideInputT, TasksDecideOutputT]{Name: "tasks.decide"}
+var ProcTasksEvents = CallSpec[TasksEventsInputT, TasksEventsOutputT]{Name: "tasks.events"}
+var ProcTasksFollowUp = CallSpec[TasksFollowUpInputT, TasksFollowUpOutputT]{Name: "tasks.followUp"}
+var ProcTasksGet = CallSpec[TasksGetInputT, TasksGetOutputT]{Name: "tasks.get"}
+var ProcTasksGrant = CallSpec[TasksGrantInputT, TasksGrantOutputT]{Name: "tasks.grant"}
+var ProcTasksHandoffFromChat = CallSpec[TasksHandoffFromChatInputT, TasksHandoffFromChatOutputT]{Name: "tasks.handoffFromChat"}
+var ProcTasksInbox = CallSpec[TasksInboxInputT, TasksInboxOutputT]{Name: "tasks.inbox"}
+var ProcTasksJournal = CallSpec[TasksJournalInputT, TasksJournalOutputT]{Name: "tasks.journal"}
+var ProcTasksList = CallSpec[TasksListInputT, TasksListOutputT]{Name: "tasks.list"}
+var ProcTasksPause = CallSpec[TasksPauseInputT, TasksPauseOutputT]{Name: "tasks.pause"}
+var ProcTasksProcessObserved = CallSpec[TasksProcessObservedInputT, TasksProcessObservedOutputT]{Name: "tasks.processObserved"}
+var ProcTasksReconcile = CallSpec[TasksReconcileInputT, TasksReconcileOutputT]{Name: "tasks.reconcile"}
+var ProcTasksReject = CallSpec[TasksRejectInputT, TasksRejectOutputT]{Name: "tasks.reject"}
+var ProcTasksRemove = CallSpec[TasksRemoveInputT, TasksRemoveOutputT]{Name: "tasks.remove"}
+var ProcTasksResume = CallSpec[TasksResumeInputT, TasksResumeOutputT]{Name: "tasks.resume"}
+var ProcTasksRevoke = CallSpec[TasksRevokeInputT, TasksRevokeOutputT]{Name: "tasks.revoke"}
+var ProcTasksRunNow = CallSpec[TasksRunNowInputT, TasksRunNowOutputT]{Name: "tasks.runNow"}
+var ProcTasksSetMode = CallSpec[TasksSetModeInputT, TasksSetModeOutputT]{Name: "tasks.setMode"}
+var ProcTasksSteer = CallSpec[TasksSteerInputT, TasksSteerOutputT]{Name: "tasks.steer"}
+var ProcTasksTrace = CallSpec[TasksTraceInputT, TasksTraceOutputT]{Name: "tasks.trace"}
+var ProcTasksUnarchive = CallSpec[TasksUnarchiveInputT, TasksUnarchiveOutputT]{Name: "tasks.unarchive"}
+var ProcTasksUpdate = CallSpec[TasksUpdateInputT, TasksUpdateOutputT]{Name: "tasks.update"}
+var ProcThemeCustomDelete = CallSpec[ThemeCustomDeleteInputT, ThemeCustomDeleteOutputT]{Name: "theme.customDelete"}
+var ProcThemeCustomExport = CallSpec[ThemeCustomExportInputT, ThemeCustomExportOutputT]{Name: "theme.customExport"}
+var ProcThemeCustomImport = CallSpec[ThemeCustomImportInputT, ThemeCustomImportOutputT]{Name: "theme.customImport"}
+var ProcThemeCustomImportData = CallSpec[ThemeCustomImportDataInputT, ThemeCustomImportDataOutputT]{Name: "theme.customImportData"}
+var ProcThemeCustomList = CallSpec[ThemeCustomListInputT, ThemeCustomListOutputT]{Name: "theme.customList"}
+var ProcThemeCustomPickBackground = CallSpec[ThemeCustomPickBackgroundInputT, ThemeCustomPickBackgroundOutputT]{Name: "theme.customPickBackground"}
+var ProcThemeCustomSave = CallSpec[ThemeCustomSaveInputT, ThemeCustomSaveOutputT]{Name: "theme.customSave"}
+var ProcThemeCustomTemplate = CallSpec[ThemeCustomTemplateInputT, ThemeCustomTemplateOutputT]{Name: "theme.customTemplate"}
+var ProcThemeGet = CallSpec[ThemeGetInputT, ThemeGetOutputT]{Name: "theme.get"}
+var ProcThemeSet = CallSpec[ThemeSetInputT, ThemeSetOutputT]{Name: "theme.set"}
+var ProcTtsGetConfig = CallSpec[TtsGetConfigInputT, TtsGetConfigOutputT]{Name: "tts.getConfig"}
+var ProcTtsHealth = CallSpec[TtsHealthInputT, TtsHealthOutputT]{Name: "tts.health"}
+var ProcTtsPreview = CallSpec[TtsPreviewInputT, TtsPreviewOutputT]{Name: "tts.preview"}
+var ProcTtsPromptVoice = CallSpec[TtsPromptVoiceInputT, TtsPromptVoiceOutputT]{Name: "tts.promptVoice"}
+var ProcTtsReply = CallSpec[TtsReplyInputT, TtsReplyOutputT]{Name: "tts.reply"}
+var ProcTtsResetConfig = CallSpec[TtsResetConfigInputT, TtsResetConfigOutputT]{Name: "tts.resetConfig"}
+var ProcTtsSaveConfig = CallSpec[TtsSaveConfigInputT, TtsSaveConfigOutputT]{Name: "tts.saveConfig"}
+var ProcTtsSpeak = CallSpec[TtsSpeakInputT, TtsSpeakOutputT]{Name: "tts.speak"}
+var ProcTtsStatus = CallSpec[TtsStatusInputT, TtsStatusOutputT]{Name: "tts.status"}
+var ProcTtsStop = CallSpec[TtsStopInputT, TtsStopOutputT]{Name: "tts.stop"}
+var ProcTtsTestConnection = CallSpec[TtsTestConnectionInputT, TtsTestConnectionOutputT]{Name: "tts.testConnection"}
+var ProcTtsVoices = CallSpec[TtsVoicesInputT, TtsVoicesOutputT]{Name: "tts.voices"}
+var ProcUpdatesCheck = CallSpec[UpdatesCheckInputT, UpdatesCheckOutputT]{Name: "updates.check"}
+var ProcUpdatesDownload = CallSpec[UpdatesDownloadInputT, UpdatesDownloadOutputT]{Name: "updates.download"}
+var ProcUpdatesGet = CallSpec[UpdatesGetInputT, UpdatesGetOutputT]{Name: "updates.get"}
+var ProcUpdatesInstall = CallSpec[UpdatesInstallInputT, UpdatesInstallOutputT]{Name: "updates.install"}
+var ProcUpdatesReleaseNotes = CallSpec[UpdatesReleaseNotesInputT, UpdatesReleaseNotesOutputT]{Name: "updates.releaseNotes"}
+var ProcUpdatesSetAutoCheck = CallSpec[UpdatesSetAutoCheckInputT, UpdatesSetAutoCheckOutputT]{Name: "updates.setAutoCheck"}
+var ProcUsageClear = CallSpec[UsageClearInputT, UsageClearOutputT]{Name: "usage.clear"}
+var ProcUsageCsv = CallSpec[UsageCsvInputT, UsageCsvOutputT]{Name: "usage.csv"}
+var ProcUsageDetails = CallSpec[UsageDetailsInputT, UsageDetailsOutputT]{Name: "usage.details"}
+var ProcUsageEndpoint = CallSpec[UsageEndpointInputT, UsageEndpointOutputT]{Name: "usage.endpoint"}
+var ProcUsageHeatmap = CallSpec[UsageHeatmapInputT, UsageHeatmapOutputT]{Name: "usage.heatmap"}
+var ProcUsagePriceSync = CallSpec[UsagePriceSyncInputT, UsagePriceSyncOutputT]{Name: "usage.priceSync"}
+var ProcUsageQuery = CallSpec[UsageQueryInputT, UsageQueryOutputT]{Name: "usage.query"}
+var ProcUsageQuota = CallSpec[UsageQuotaInputT, UsageQuotaOutputT]{Name: "usage.quota"}
+var ProcUsageQuotaHook = CallSpec[UsageQuotaHookInputT, UsageQuotaHookOutputT]{Name: "usage.quotaHook"}
+var ProcUsageQuotaHookSet = CallSpec[UsageQuotaHookSetInputT, UsageQuotaHookSetOutputT]{Name: "usage.quotaHookSet"}
+var ProcUsageQuotaRefresh = CallSpec[UsageQuotaRefreshInputT, UsageQuotaRefreshOutputT]{Name: "usage.quotaRefresh"}
+var ProcUsageScan = CallSpec[UsageScanInputT, UsageScanOutputT]{Name: "usage.scan"}
+var ProcUsageSetSettings = CallSpec[UsageSetSettingsInputT, UsageSetSettingsOutputT]{Name: "usage.setSettings"}
+var ProcUsageState = CallSpec[UsageStateInputT, UsageStateOutputT]{Name: "usage.state"}
+var ProcVoiceAckCloud = CallSpec[VoiceAckCloudInputT, VoiceAckCloudOutputT]{Name: "voice.ackCloud"}
+var ProcVoiceActivity = CallSpec[VoiceActivityInputT, VoiceActivityOutputT]{Name: "voice.activity"}
+var ProcVoiceCancel = CallSpec[VoiceCancelInputT, VoiceCancelOutputT]{Name: "voice.cancel"}
+var ProcVoiceDownload = CallSpec[VoiceDownloadInputT, VoiceDownloadOutputT]{Name: "voice.download"}
+var ProcVoiceGetMascotSettings = CallSpec[VoiceGetMascotSettingsInputT, VoiceGetMascotSettingsOutputT]{Name: "voice.getMascotSettings"}
+var ProcVoiceRemove = CallSpec[VoiceRemoveInputT, VoiceRemoveOutputT]{Name: "voice.remove"}
+var ProcVoiceSaveMascotSettings = CallSpec[VoiceSaveMascotSettingsInputT, VoiceSaveMascotSettingsOutputT]{Name: "voice.saveMascotSettings"}
+var ProcVoiceSendToChat = CallSpec[VoiceSendToChatInputT, VoiceSendToChatOutputT]{Name: "voice.sendToChat"}
+var ProcVoiceSetSettings = CallSpec[VoiceSetSettingsInputT, VoiceSetSettingsOutputT]{Name: "voice.setSettings"}
+var ProcVoiceState = CallSpec[VoiceStateInputT, VoiceStateOutputT]{Name: "voice.state"}
+var ProcVoiceStreamCancel = CallSpec[VoiceStreamCancelInputT, VoiceStreamCancelOutputT]{Name: "voice.streamCancel"}
+var ProcVoiceStreamPush = CallSpec[VoiceStreamPushInputT, VoiceStreamPushOutputT]{Name: "voice.streamPush"}
+var ProcVoiceStreamStart = StreamSpec[VoiceStreamStartInputT, VoiceStreamStartChunkT, any]{Name: "voice.streamStart"}
+var ProcVoiceStreamStop = CallSpec[VoiceStreamStopInputT, VoiceStreamStopOutputT]{Name: "voice.streamStop"}
+var ProcVoiceTranscribe = CallSpec[VoiceTranscribeInputT, VoiceTranscribeOutputT]{Name: "voice.transcribe"}
+var ProcVoiceVadClose = CallSpec[VoiceVadCloseInputT, VoiceVadCloseOutputT]{Name: "voice.vadClose"}
+var ProcVoiceVadOpen = CallSpec[VoiceVadOpenInputT, VoiceVadOpenOutputT]{Name: "voice.vadOpen"}
+var ProcVoiceVadProb = CallSpec[VoiceVadProbInputT, VoiceVadProbOutputT]{Name: "voice.vadProb"}
+var ProcVoiceVolcClearKey = CallSpec[VoiceVolcClearKeyInputT, VoiceVolcClearKeyOutputT]{Name: "voice.volcClearKey"}
+var ProcVoiceVolcSetKey = CallSpec[VoiceVolcSetKeyInputT, VoiceVolcSetKeyOutputT]{Name: "voice.volcSetKey"}
+var ProcVoiceVolcTest = CallSpec[VoiceVolcTestInputT, VoiceVolcTestOutputT]{Name: "voice.volcTest"}
+var ProcWindowGetCursorPosition = CallSpec[WindowGetCursorPositionInputT, WindowGetCursorPositionOutputT]{Name: "window.getCursorPosition"}
+var ProcWindowGetPosition = CallSpec[WindowGetPositionInputT, WindowGetPositionOutputT]{Name: "window.getPosition"}
+var ProcWindowMove = CallSpec[WindowMoveInputT, WindowMoveOutputT]{Name: "window.move"}
+var ProcWindowOpenAiChat = CallSpec[WindowOpenAiChatInputT, WindowOpenAiChatOutputT]{Name: "window.openAiChat"}
+var ProcWindowOpenTaskBoard = CallSpec[WindowOpenTaskBoardInputT, WindowOpenTaskBoardOutputT]{Name: "window.openTaskBoard"}
+var ProcWindowPlatform = CallSpec[WindowPlatformInputT, WindowPlatformOutputT]{Name: "window.platform"}
+var ProcWindowQuit = CallSpec[WindowQuitInputT, WindowQuitOutputT]{Name: "window.quit"}
+var ProcWindowSetAlwaysOnTop = CallSpec[WindowSetAlwaysOnTopInputT, WindowSetAlwaysOnTopOutputT]{Name: "window.setAlwaysOnTop"}
+var ProcWindowSetPosition = CallSpec[WindowSetPositionInputT, WindowSetPositionOutputT]{Name: "window.setPosition"}
+var ProcWorkspaceCheckpointRestore = CallSpec[WorkspaceCheckpointRestoreInputT, WorkspaceCheckpointRestoreOutputT]{Name: "workspace.checkpointRestore"}
+var ProcWorkspaceCheckpointStatus = CallSpec[WorkspaceCheckpointStatusInputT, WorkspaceCheckpointStatusOutputT]{Name: "workspace.checkpointStatus"}
+
+// SpecNames 把生成的 Proc* 变量名映射到契约过程名，供 procs 能力矩阵静态扫描使用
+var SpecNames = map[string]string{
+	"ProcAgentsScan":                       "agents.scan",
+	"ProcAgentsSetSettings":                "agents.setSettings",
+	"ProcAgentsState":                      "agents.state",
+	"ProcAiAsrList":                        "ai.asr.list",
+	"ProcAiAsrTranscribe":                  "ai.asr.transcribe",
+	"ProcAiAvatarActivity":                 "ai.avatar.activity",
+	"ProcAiAvatarEmotion":                  "ai.avatar.emotion",
+	"ProcAiAvatarGesture":                  "ai.avatar.gesture",
+	"ProcAiAvatarIsAvailable":              "ai.avatar.isAvailable",
+	"ProcAiAvatarReport":                   "ai.avatar.report",
+	"ProcAiAvatarSpeaking":                 "ai.avatar.speaking",
+	"ProcAiChatAbort":                      "ai.chat.abort",
+	"ProcAiChatAgentStream":                "ai.chat.agentStream",
+	"ProcAiChatRegenerate":                 "ai.chat.regenerate",
+	"ProcAiChatSendMessage":                "ai.chat.sendMessage",
+	"ProcAiChatSteer":                      "ai.chat.steer",
+	"ProcAiChatStream":                     "ai.chat.stream",
+	"ProcAiMemoryFactsDelete":              "ai.memory.facts.delete",
+	"ProcAiMemoryFactsList":                "ai.memory.facts.list",
+	"ProcAiMemoryFactsPut":                 "ai.memory.facts.put",
+	"ProcAiMemorySummariesGet":             "ai.memory.summaries.get",
+	"ProcAiMemorySummariesPut":             "ai.memory.summaries.put",
+	"ProcAiMemoryUserProfileExport":        "ai.memory.userProfile.export",
+	"ProcAiMemoryUserProfileGet":           "ai.memory.userProfile.get",
+	"ProcAiMemoryUserProfileImport":        "ai.memory.userProfile.import",
+	"ProcAiMemoryUserProfileReset":         "ai.memory.userProfile.reset",
+	"ProcAiMemoryUserProfileSet":           "ai.memory.userProfile.set",
+	"ProcAiSessionsCreate":                 "ai.sessions.create",
+	"ProcAiSessionsDelete":                 "ai.sessions.delete",
+	"ProcAiSessionsFork":                   "ai.sessions.fork",
+	"ProcAiSessionsGet":                    "ai.sessions.get",
+	"ProcAiSessionsList":                   "ai.sessions.list",
+	"ProcAiSessionsRename":                 "ai.sessions.rename",
+	"ProcAiToolsConfirm":                   "ai.tools.confirm",
+	"ProcAiToolsList":                      "ai.tools.list",
+	"ProcAiToolsSetEnabled":                "ai.tools.setEnabled",
+	"ProcAiTtsList":                        "ai.tts.list",
+	"ProcAiTtsListVoices":                  "ai.tts.listVoices",
+	"ProcAiTtsStop":                        "ai.tts.stop",
+	"ProcAiTtsStream":                      "ai.tts.stream",
+	"ProcAiTtsSynth":                       "ai.tts.synth",
+	"ProcAiUserQuestionAnswer":             "ai.userQuestion.answer",
+	"ProcAiUserQuestionPending":            "ai.userQuestion.pending",
+	"ProcAppIconGet":                       "appIcon.get",
+	"ProcAppIconSet":                       "appIcon.set",
+	"ProcBrowserWindowClose":               "browserWindow.close",
+	"ProcBrowserWindowCloseAll":            "browserWindow.closeAll",
+	"ProcBrowserWindowNavigate":            "browserWindow.navigate",
+	"ProcBrowserWindowReload":              "browserWindow.reload",
+	"ProcBrowserWindowSetRegion":           "browserWindow.setRegion",
+	"ProcBrowserWindowShow":                "browserWindow.show",
+	"ProcBrowserWindowSync":                "browserWindow.sync",
+	"ProcCharacterAssets":                  "character.assets",
+	"ProcCharacterEnsureAssets":            "character.ensureAssets",
+	"ProcCharacterGetActivePack":           "character.getActivePack",
+	"ProcChatAssetsImport":                 "chatAssets.import",
+	"ProcChatAssetsList":                   "chatAssets.list",
+	"ProcChatAssetsLocalImage":             "chatAssets.localImage",
+	"ProcChatAssetsRegenerate":             "chatAssets.regenerate",
+	"ProcChatAssetsRemove":                 "chatAssets.remove",
+	"ProcChatAssetsReveal":                 "chatAssets.reveal",
+	"ProcChatAssetsSaveAs":                 "chatAssets.saveAs",
+	"ProcChatAssetsUpdate":                 "chatAssets.update",
+	"ProcChatBgGet":                        "chatBg.get",
+	"ProcChatBgPickImage":                  "chatBg.pickImage",
+	"ProcChatBgReset":                      "chatBg.reset",
+	"ProcChatBgSet":                        "chatBg.set",
+	"ProcChatWindowDetachTab":              "chatWindow.detachTab",
+	"ProcChatWindowDetachedTabs":           "chatWindow.detachedTabs",
+	"ProcChatWindowDockAck":                "chatWindow.dockAck",
+	"ProcChatWindowDockTab":                "chatWindow.dockTab",
+	"ProcChatWindowHandoffPut":             "chatWindow.handoffPut",
+	"ProcChatWindowHandoffTake":            "chatWindow.handoffTake",
+	"ProcChatWindowRegisterHost":           "chatWindow.registerHost",
+	"ProcCliLauncherGet":                   "cli.launcherGet",
+	"ProcCliLauncherSet":                   "cli.launcherSet",
+	"ProcCliLauncherTest":                  "cli.launcherTest",
+	"ProcCliLocalAuthLoginCancel":          "cli.localAuthLoginCancel",
+	"ProcCliLocalAuthLoginStart":           "cli.localAuthLoginStart",
+	"ProcCliLocalAuthLogout":               "cli.localAuthLogout",
+	"ProcCliLocalAuthStatus":               "cli.localAuthStatus",
+	"ProcCliRegistry":                      "cli.registry",
+	"ProcCliAccountList":                   "cliAccount.list",
+	"ProcCliAccountLoginCancel":            "cliAccount.loginCancel",
+	"ProcCliAccountLoginInput":             "cliAccount.loginInput",
+	"ProcCliAccountLoginStart":             "cliAccount.loginStart",
+	"ProcCliAccountNetworkGet":             "cliAccount.networkGet",
+	"ProcCliAccountNetworkSet":             "cliAccount.networkSet",
+	"ProcCliAccountOpenUrl":                "cliAccount.openUrl",
+	"ProcCliAccountRefresh":                "cliAccount.refresh",
+	"ProcCliAccountRemove":                 "cliAccount.remove",
+	"ProcCliAccountRename":                 "cliAccount.rename",
+	"ProcCliAccountSetDefault":             "cliAccount.setDefault",
+	"ProcCliUpdateBusy":                    "cliUpdate.busy",
+	"ProcCliUpdateDismiss":                 "cliUpdate.dismiss",
+	"ProcCliUpdateEnvironment":             "cliUpdate.environment",
+	"ProcCliUpdateInspect":                 "cliUpdate.inspect",
+	"ProcCliUpdateJob":                     "cliUpdate.job",
+	"ProcCliUpdatePreview":                 "cliUpdate.preview",
+	"ProcCliUpdateRun":                     "cliUpdate.run",
+	"ProcComputerActive":                   "computer.active",
+	"ProcComputerInstall":                  "computer.install",
+	"ProcComputerOpenGuide":                "computer.openGuide",
+	"ProcComputerSandboxAction":            "computer.sandboxAction",
+	"ProcComputerState":                    "computer.state",
+	"ProcComputerStop":                     "computer.stop",
+	"ProcComputerUpdateSettings":           "computer.updateSettings",
+	"ProcConnectionsAddGithub":             "connections.addGithub",
+	"ProcConnectionsCheck":                 "connections.check",
+	"ProcConnectionsDetect":                "connections.detect",
+	"ProcConnectionsList":                  "connections.list",
+	"ProcConnectionsRebind":                "connections.rebind",
+	"ProcConnectionsRemove":                "connections.remove",
+	"ProcConversationsAppend":              "conversations.append",
+	"ProcConversationsDelete":              "conversations.delete",
+	"ProcConversationsImport":              "conversations.import",
+	"ProcConversationsMarkMigrated":        "conversations.markMigrated",
+	"ProcConversationsMessages":            "conversations.messages",
+	"ProcConversationsPut":                 "conversations.put",
+	"ProcConversationsReplace":             "conversations.replace",
+	"ProcConversationsRuntimeAdopt":        "conversations.runtimeAdopt",
+	"ProcConversationsRuntimeApprove":      "conversations.runtimeApprove",
+	"ProcConversationsRuntimeCancel":       "conversations.runtimeCancel",
+	"ProcConversationsRuntimeCapabilities": "conversations.runtimeCapabilities",
+	"ProcConversationsRuntimeEdit":         "conversations.runtimeEdit",
+	"ProcConversationsRuntimeRelease":      "conversations.runtimeRelease",
+	"ProcConversationsRuntimeResolve":      "conversations.runtimeResolve",
+	"ProcConversationsRuntimeRewind":       "conversations.runtimeRewind",
+	"ProcConversationsRuntimeSelect":       "conversations.runtimeSelect",
+	"ProcConversationsRuntimeSend":         "conversations.runtimeSend",
+	"ProcConversationsRuntimeState":        "conversations.runtimeState",
+	"ProcConversationsRuntimeSwitch":       "conversations.runtimeSwitch",
+	"ProcConversationsRuntimeUpdateMeta":   "conversations.runtimeUpdateMeta",
+	"ProcConversationsSetPointers":         "conversations.setPointers",
+	"ProcConversationsState":               "conversations.state",
+	"ProcDelegateClearPin":                 "delegate.clearPin",
+	"ProcDelegateDispatch":                 "delegate.dispatch",
+	"ProcDelegatePin":                      "delegate.pin",
+	"ProcDelegateSetSettings":              "delegate.setSettings",
+	"ProcDelegateSettings":                 "delegate.settings",
+	"ProcDelegateStatus":                   "delegate.status",
+	"ProcDesktopAudit":                     "desktop.audit",
+	"ProcDesktopAuditClear":                "desktop.auditClear",
+	"ProcDesktopConfirmAnswer":             "desktop.confirmAnswer",
+	"ProcDesktopGrant":                     "desktop.grant",
+	"ProcDesktopJournal":                   "desktop.journal",
+	"ProcDesktopProtectFolder":             "desktop.protectFolder",
+	"ProcDesktopReminderAction":            "desktop.reminderAction",
+	"ProcDesktopRemindersCancel":           "desktop.remindersCancel",
+	"ProcDesktopRemindersCreate":           "desktop.remindersCreate",
+	"ProcDesktopRemindersList":             "desktop.remindersList",
+	"ProcDesktopRemindersSnooze":           "desktop.remindersSnooze",
+	"ProcDesktopRemindersUpdate":           "desktop.remindersUpdate",
+	"ProcDesktopRemoveCliSandboxAllow":     "desktop.removeCliSandboxAllow",
+	"ProcDesktopRemoveCommandRule":         "desktop.removeCommandRule",
+	"ProcDesktopResetAll":                  "desktop.resetAll",
+	"ProcDesktopResetCloudAcks":            "desktop.resetCloudAcks",
+	"ProcDesktopRevoke":                    "desktop.revoke",
+	"ProcDesktopSetCliEnvAllow":            "desktop.setCliEnvAllow",
+	"ProcDesktopSetCliSandbox":             "desktop.setCliSandbox",
+	"ProcDesktopSetLocalOnly":              "desktop.setLocalOnly",
+	"ProcDesktopSetPolicy":                 "desktop.setPolicy",
+	"ProcDesktopState":                     "desktop.state",
+	"ProcDesktopTakeMissedReminders":       "desktop.takeMissedReminders",
+	"ProcDesktopTakePendingSummary":        "desktop.takePendingSummary",
+	"ProcDesktopUndoLast":                  "desktop.undoLast",
+	"ProcDesktopUnprotectPath":             "desktop.unprotectPath",
+	"ProcDiagnosticsCliRecords":            "diagnostics.cliRecords",
+	"ProcDiagnosticsExport":                "diagnostics.export",
+	"ProcDiagnosticsGatewayTrace":          "diagnostics.gatewayTrace",
+	"ProcDiagnosticsGet":                   "diagnostics.get",
+	"ProcDiagnosticsOpenFolder":            "diagnostics.openFolder",
+	"ProcDiagnosticsSet":                   "diagnostics.set",
+	"ProcExtMcpAuthorize":                  "ext.mcpAuthorize",
+	"ProcExtMcpClearAuthorization":         "ext.mcpClearAuthorization",
+	"ProcExtMcpConnect":                    "ext.mcpConnect",
+	"ProcExtMcpDisconnect":                 "ext.mcpDisconnect",
+	"ProcExtMcpImport":                     "ext.mcpImport",
+	"ProcExtMcpList":                       "ext.mcpList",
+	"ProcExtMcpRemove":                     "ext.mcpRemove",
+	"ProcExtMcpToggle":                     "ext.mcpToggle",
+	"ProcExtMcpUpsert":                     "ext.mcpUpsert",
+	"ProcExtMigrateImport":                 "ext.migrateImport",
+	"ProcExtMigrateScan":                   "ext.migrateScan",
+	"ProcExtSkillGet":                      "ext.skillGet",
+	"ProcExtSkillImport":                   "ext.skillImport",
+	"ProcExtSkillOpen":                     "ext.skillOpen",
+	"ProcExtSkillRemove":                   "ext.skillRemove",
+	"ProcExtSkillSave":                     "ext.skillSave",
+	"ProcExtSkillToggle":                   "ext.skillToggle",
+	"ProcExtSkillsContext":                 "ext.skillsContext",
+	"ProcExtSkillsList":                    "ext.skillsList",
+	"ProcFleetArchive":                     "fleet.archive",
+	"ProcFleetCloseIdle":                   "fleet.closeIdle",
+	"ProcFleetPause":                       "fleet.pause",
+	"ProcFleetResume":                      "fleet.resume",
+	"ProcFleetSetAutoPause":                "fleet.setAutoPause",
+	"ProcFleetSetPolicy":                   "fleet.setPolicy",
+	"ProcFleetState":                       "fleet.state",
+	"ProcGatewayCatalogModels":             "gateway.catalogModels",
+	"ProcGatewayClearLearned":              "gateway.clearLearned",
+	"ProcGatewayConfirmPrivateHost":        "gateway.confirmPrivateHost",
+	"ProcGatewayDetect":                    "gateway.detect",
+	"ProcGatewayNomiContext":               "gateway.nomiContext",
+	"ProcGatewayPrivacyAddAllow":           "gateway.privacyAddAllow",
+	"ProcGatewayPrivacyAddSecret":          "gateway.privacyAddSecret",
+	"ProcGatewayPrivacyClearLog":           "gateway.privacyClearLog",
+	"ProcGatewayPrivacyLog":                "gateway.privacyLog",
+	"ProcGatewayPrivacyPreview":            "gateway.privacyPreview",
+	"ProcGatewayPrivacyRemoveAllow":        "gateway.privacyRemoveAllow",
+	"ProcGatewayPrivacyRemoveSecret":       "gateway.privacyRemoveSecret",
+	"ProcGatewayPrivacySetAction":          "gateway.privacySetAction",
+	"ProcGatewayRemoveProvider":            "gateway.removeProvider",
+	"ProcGatewayReorderProviders":          "gateway.reorderProviders",
+	"ProcGatewayResetToken":                "gateway.resetToken",
+	"ProcGatewayRetry":                     "gateway.retry",
+	"ProcGatewaySetAssignment":             "gateway.setAssignment",
+	"ProcGatewaySetOptions":                "gateway.setOptions",
+	"ProcGatewaySetProviderEnabled":        "gateway.setProviderEnabled",
+	"ProcGatewayState":                     "gateway.state",
+	"ProcGatewayTerminalSet":               "gateway.terminalSet",
+	"ProcGatewayTerminalState":             "gateway.terminalState",
+	"ProcGatewayUpsertProvider":            "gateway.upsertProvider",
+	"ProcHarnessGeminiTrustFolder":         "harness.geminiTrustFolder",
+	"ProcHarnessGitBranch":                 "harness.gitBranch",
+	"ProcHarnessGitBranches":               "harness.gitBranches",
+	"ProcHarnessGitCheckout":               "harness.gitCheckout",
+	"ProcHarnessGitCommit":                 "harness.gitCommit",
+	"ProcHarnessGitCommitUndo":             "harness.gitCommitUndo",
+	"ProcHarnessGitDiff":                   "harness.gitDiff",
+	"ProcHarnessGitDiscard":                "harness.gitDiscard",
+	"ProcHarnessGitDiscardUndo":            "harness.gitDiscardUndo",
+	"ProcHarnessGitFetch":                  "harness.gitFetch",
+	"ProcHarnessGitPull":                   "harness.gitPull",
+	"ProcHarnessGitPush":                   "harness.gitPush",
+	"ProcHarnessGitStage":                  "harness.gitStage",
+	"ProcHarnessGitSuggestMessage":         "harness.gitSuggestMessage",
+	"ProcHarnessGitSummary":                "harness.gitSummary",
+	"ProcHarnessGitSyncStatus":             "harness.gitSyncStatus",
+	"ProcHarnessGitUnstage":                "harness.gitUnstage",
+	"ProcHarnessGitWorktrees":              "harness.gitWorktrees",
+	"ProcHarnessListAcpSessions":           "harness.listAcpSessions",
+	"ProcHarnessMessageAgent":              "harness.messageAgent",
+	"ProcHarnessModelCatalog":              "harness.modelCatalog",
+	"ProcHarnessOpenTerminal":              "harness.openTerminal",
+	"ProcHarnessPermissionDefaults":        "harness.permissionDefaults",
+	"ProcHarnessPickDir":                   "harness.pickDir",
+	"ProcHarnessPreviewClose":              "harness.previewClose",
+	"ProcHarnessPreviewExternal":           "harness.previewExternal",
+	"ProcHarnessPreviewListDirectory":      "harness.previewListDirectory",
+	"ProcHarnessPreviewOpen":               "harness.previewOpen",
+	"ProcHarnessPreviewRenew":              "harness.previewRenew",
+	"ProcHarnessPreviewSave":               "harness.previewSave",
+	"ProcHarnessPreviewWeb":                "harness.previewWeb",
+	"ProcHarnessRecentCwds":                "harness.recentCwds",
+	"ProcHarnessReplyApprovePlan":          "harness.replyApprovePlan",
+	"ProcHarnessReplyPermission":           "harness.replyPermission",
+	"ProcHarnessSandboxReply":              "harness.sandboxReply",
+	"ProcHarnessSlashDiscover":             "harness.slashDiscover",
+	"ProcHarnessSlashExpand":               "harness.slashExpand",
+	"ProcHarnessState":                     "harness.state",
+	"ProcHarnessStopAgent":                 "harness.stopAgent",
+	"ProcHarnessTabAccount":                "harness.tabAccount",
+	"ProcHarnessTabActivate":               "harness.tabActivate",
+	"ProcHarnessTabApplyAutoTitle":         "harness.tabApplyAutoTitle",
+	"ProcHarnessTabBackend":                "harness.tabBackend",
+	"ProcHarnessTabCancel":                 "harness.tabCancel",
+	"ProcHarnessTabCarryClear":             "harness.tabCarryClear",
+	"ProcHarnessTabClose":                  "harness.tabClose",
+	"ProcHarnessTabCommands":               "harness.tabCommands",
+	"ProcHarnessTabContext":                "harness.tabContext",
+	"ProcHarnessTabCreate":                 "harness.tabCreate",
+	"ProcHarnessTabEffort":                 "harness.tabEffort",
+	"ProcHarnessTabLongContext":            "harness.tabLongContext",
+	"ProcHarnessTabMessages":               "harness.tabMessages",
+	"ProcHarnessTabModel":                  "harness.tabModel",
+	"ProcHarnessTabPermissionMode":         "harness.tabPermissionMode",
+	"ProcHarnessTabProject":                "harness.tabProject",
+	"ProcHarnessTabRename":                 "harness.tabRename",
+	"ProcHarnessTabRewind":                 "harness.tabRewind",
+	"ProcHarnessTabSeed":                   "harness.tabSeed",
+	"ProcHarnessTabSend":                   "harness.tabSend",
+	"ProcHarnessTabSource":                 "harness.tabSource",
+	"ProcHarnessTabSteer":                  "harness.tabSteer",
+	"ProcHarnessTabs":                      "harness.tabs",
+	"ProcHarnessWorkspaceDelete":           "harness.workspaceDelete",
+	"ProcHarnessWorkspaceGitCheckout":      "harness.workspaceGitCheckout",
+	"ProcHarnessWorkspaceList":             "harness.workspaceList",
+	"ProcHarnessWorkspaceRead":             "harness.workspaceRead",
+	"ProcHarnessWorkspaceWrite":            "harness.workspaceWrite",
+	"ProcHistoryDelete":                    "history.delete",
+	"ProcHistoryDeleteTab":                 "history.deleteTab",
+	"ProcHistoryIndex":                     "history.index",
+	"ProcHistoryList":                      "history.list",
+	"ProcHistoryOpen":                      "history.open",
+	"ProcHubExport":                        "hub.export",
+	"ProcIslandDebug":                      "island.debug",
+	"ProcIslandGet":                        "island.get",
+	"ProcIslandSet":                        "island.set",
+	"ProcIslandTest":                       "island.test",
+	"ProcKbAddFolder":                      "kb.addFolder",
+	"ProcKbAsk":                            "kb.ask",
+	"ProcKbCancel":                         "kb.cancel",
+	"ProcKbClear":                          "kb.clear",
+	"ProcKbConsentCloud":                   "kb.consentCloud",
+	"ProcKbDocs":                           "kb.docs",
+	"ProcKbOcrCancel":                      "kb.ocrCancel",
+	"ProcKbOcrDownload":                    "kb.ocrDownload",
+	"ProcKbOcrRemove":                      "kb.ocrRemove",
+	"ProcKbOpen":                           "kb.open",
+	"ProcKbReindex":                        "kb.reindex",
+	"ProcKbRemoveSource":                   "kb.removeSource",
+	"ProcKbSearch":                         "kb.search",
+	"ProcKbSetSettings":                    "kb.setSettings",
+	"ProcKbState":                          "kb.state",
+	"ProcKbTest":                           "kb.test",
+	"ProcKbToggleSource":                   "kb.toggleSource",
+	"ProcLocalCancel":                      "local.cancel",
+	"ProcLocalDownload":                    "local.download",
+	"ProcLocalDownloadRuntime":             "local.downloadRuntime",
+	"ProcLocalOffline":                     "local.offline",
+	"ProcLocalOllamaDelete":                "local.ollamaDelete",
+	"ProcLocalOllamaList":                  "local.ollamaList",
+	"ProcLocalOllamaPull":                  "local.ollamaPull",
+	"ProcLocalRemove":                      "local.remove",
+	"ProcLocalRemoveRuntime":               "local.removeRuntime",
+	"ProcLocalSetSettings":                 "local.setSettings",
+	"ProcLocalStart":                       "local.start",
+	"ProcLocalState":                       "local.state",
+	"ProcLocalStop":                        "local.stop",
+	"ProcLocalUse":                         "local.use",
+	"ProcLocaleDict":                       "locale.dict",
+	"ProcLocaleGet":                        "locale.get",
+	"ProcLocaleSet":                        "locale.set",
+	"ProcMascotDebugSnapshot":              "mascot.debugSnapshot",
+	"ProcMascotDragEnd":                    "mascot.dragEnd",
+	"ProcMascotDragMove":                   "mascot.dragMove",
+	"ProcMascotDragStart":                  "mascot.dragStart",
+	"ProcMascotGetRenderer":                "mascot.getRenderer",
+	"ProcMascotGetSavedModel":              "mascot.getSavedModel",
+	"ProcMascotSaveModel":                  "mascot.saveModel",
+	"ProcMascotScaleGet":                   "mascot.scaleGet",
+	"ProcMascotScaleReset":                 "mascot.scaleReset",
+	"ProcMascotScaleSet":                   "mascot.scaleSet",
+	"ProcMascotScaleStep":                  "mascot.scaleStep",
+	"ProcMascotScaleWheel":                 "mascot.scaleWheel",
+	"ProcMascotSetGeometry":                "mascot.setGeometry",
+	"ProcMascotSetHit":                     "mascot.setHit",
+	"ProcMascotSetInteractionConfig":       "mascot.setInteractionConfig",
+	"ProcMascotSetRenderer":                "mascot.setRenderer",
+	"ProcMascotSetShape":                   "mascot.setShape",
+	"ProcMascotWanderNow":                  "mascot.wanderNow",
+	"ProcMemBackfill":                      "mem.backfill",
+	"ProcMemClear":                         "mem.clear",
+	"ProcMemContext":                       "mem.context",
+	"ProcMemExport":                        "mem.export",
+	"ProcMemIngest":                        "mem.ingest",
+	"ProcMemList":                          "mem.list",
+	"ProcMemOpenPersona":                   "mem.openPersona",
+	"ProcMemPersona":                       "mem.persona",
+	"ProcMemProfile":                       "mem.profile",
+	"ProcMemRemove":                        "mem.remove",
+	"ProcMemResetProfile":                  "mem.resetProfile",
+	"ProcMemSetPersona":                    "mem.setPersona",
+	"ProcMemSetSettings":                   "mem.setSettings",
+	"ProcMemState":                         "mem.state",
+	"ProcMemUpdateEpisode":                 "mem.updateEpisode",
+	"ProcMemUpsertFact":                    "mem.upsertFact",
+	"ProcMigrationChatHistory":             "migration.chatHistory",
+	"ProcNavOpenVoiceSettings":             "nav.openVoiceSettings",
+	"ProcNavTakePending":                   "nav.takePending",
+	"ProcOnboardingComplete":               "onboarding.complete",
+	"ProcOnboardingGet":                    "onboarding.get",
+	"ProcOnboardingMascot":                 "onboarding.mascot",
+	"ProcOnboardingProfile":                "onboarding.profile",
+	"ProcOnboardingReopen":                 "onboarding.reopen",
+	"ProcOnboardingSetProfile":             "onboarding.setProfile",
+	"ProcPersonaGet":                       "persona.get",
+	"ProcPersonaSystemPrompt":              "persona.systemPrompt",
+	"ProcProjectCreate":                    "project.create",
+	"ProcProjectList":                      "project.list",
+	"ProcProjectRemove":                    "project.remove",
+	"ProcProjectUpdate":                    "project.update",
+	"ProcProviderLinkAccept":               "providerLink.accept",
+	"ProcProviderLinkConnect":              "providerLink.connect",
+	"ProcProviderLinkList":                 "providerLink.list",
+	"ProcProviderLinkReject":               "providerLink.reject",
+	"ProcProvidersMeta":                    "providers.meta",
+	"ProcProvidersPresets":                 "providers.presets",
+	"ProcProvidersSetActive":               "providers.setActive",
+	"ProcProvidersState":                   "providers.state",
+	"ProcQualityClear":                     "quality.clear",
+	"ProcQualityExportCsv":                 "quality.exportCsv",
+	"ProcQualityFacets":                    "quality.facets",
+	"ProcQualityGetSettings":               "quality.getSettings",
+	"ProcQualityQuery":                     "quality.query",
+	"ProcQualityRequests":                  "quality.requests",
+	"ProcQualitySeries":                    "quality.series",
+	"ProcQualitySetSettings":               "quality.setSettings",
+	"ProcSchedActivity":                    "sched.activity",
+	"ProcSchedClearResults":                "sched.clearResults",
+	"ProcSchedProactiveNow":                "sched.proactiveNow",
+	"ProcSchedRemoveTask":                  "sched.removeTask",
+	"ProcSchedResults":                     "sched.results",
+	"ProcSchedRunTask":                     "sched.runTask",
+	"ProcSchedSetSettings":                 "sched.setSettings",
+	"ProcSchedState":                       "sched.state",
+	"ProcSchedToggleTask":                  "sched.toggleTask",
+	"ProcSchedUpsertTask":                  "sched.upsertTask",
+	"ProcScreenCheckSend":                  "screen.checkSend",
+	"ProcSideTerminalClose":                "sideTerminal.close",
+	"ProcSideTerminalCloseAll":             "sideTerminal.closeAll",
+	"ProcSideTerminalOpen":                 "sideTerminal.open",
+	"ProcSideTerminalResize":               "sideTerminal.resize",
+	"ProcSideTerminalSync":                 "sideTerminal.sync",
+	"ProcSideTerminalWrite":                "sideTerminal.write",
+	"ProcStartupGet":                       "startup.get",
+	"ProcStartupSet":                       "startup.set",
+	"ProcTasksAccept":                      "tasks.accept",
+	"ProcTasksAck":                         "tasks.ack",
+	"ProcTasksAppendQueued":                "tasks.appendQueued",
+	"ProcTasksApplyWorktree":               "tasks.applyWorktree",
+	"ProcTasksArchive":                     "tasks.archive",
+	"ProcTasksArchiveAllEnded":             "tasks.archiveAllEnded",
+	"ProcTasksCancel":                      "tasks.cancel",
+	"ProcTasksClearObserved":               "tasks.clearObserved",
+	"ProcTasksCreate":                      "tasks.create",
+	"ProcTasksDecide":                      "tasks.decide",
+	"ProcTasksEvents":                      "tasks.events",
+	"ProcTasksFollowUp":                    "tasks.followUp",
+	"ProcTasksGet":                         "tasks.get",
+	"ProcTasksGrant":                       "tasks.grant",
+	"ProcTasksHandoffFromChat":             "tasks.handoffFromChat",
+	"ProcTasksInbox":                       "tasks.inbox",
+	"ProcTasksJournal":                     "tasks.journal",
+	"ProcTasksList":                        "tasks.list",
+	"ProcTasksPause":                       "tasks.pause",
+	"ProcTasksProcessObserved":             "tasks.processObserved",
+	"ProcTasksReconcile":                   "tasks.reconcile",
+	"ProcTasksReject":                      "tasks.reject",
+	"ProcTasksRemove":                      "tasks.remove",
+	"ProcTasksResume":                      "tasks.resume",
+	"ProcTasksRevoke":                      "tasks.revoke",
+	"ProcTasksRunNow":                      "tasks.runNow",
+	"ProcTasksSetMode":                     "tasks.setMode",
+	"ProcTasksSteer":                       "tasks.steer",
+	"ProcTasksTrace":                       "tasks.trace",
+	"ProcTasksUnarchive":                   "tasks.unarchive",
+	"ProcTasksUpdate":                      "tasks.update",
+	"ProcThemeCustomDelete":                "theme.customDelete",
+	"ProcThemeCustomExport":                "theme.customExport",
+	"ProcThemeCustomImport":                "theme.customImport",
+	"ProcThemeCustomImportData":            "theme.customImportData",
+	"ProcThemeCustomList":                  "theme.customList",
+	"ProcThemeCustomPickBackground":        "theme.customPickBackground",
+	"ProcThemeCustomSave":                  "theme.customSave",
+	"ProcThemeCustomTemplate":              "theme.customTemplate",
+	"ProcThemeGet":                         "theme.get",
+	"ProcThemeSet":                         "theme.set",
+	"ProcTtsGetConfig":                     "tts.getConfig",
+	"ProcTtsHealth":                        "tts.health",
+	"ProcTtsPreview":                       "tts.preview",
+	"ProcTtsPromptVoice":                   "tts.promptVoice",
+	"ProcTtsReply":                         "tts.reply",
+	"ProcTtsResetConfig":                   "tts.resetConfig",
+	"ProcTtsSaveConfig":                    "tts.saveConfig",
+	"ProcTtsSpeak":                         "tts.speak",
+	"ProcTtsStatus":                        "tts.status",
+	"ProcTtsStop":                          "tts.stop",
+	"ProcTtsTestConnection":                "tts.testConnection",
+	"ProcTtsVoices":                        "tts.voices",
+	"ProcUpdatesCheck":                     "updates.check",
+	"ProcUpdatesDownload":                  "updates.download",
+	"ProcUpdatesGet":                       "updates.get",
+	"ProcUpdatesInstall":                   "updates.install",
+	"ProcUpdatesReleaseNotes":              "updates.releaseNotes",
+	"ProcUpdatesSetAutoCheck":              "updates.setAutoCheck",
+	"ProcUsageClear":                       "usage.clear",
+	"ProcUsageCsv":                         "usage.csv",
+	"ProcUsageDetails":                     "usage.details",
+	"ProcUsageEndpoint":                    "usage.endpoint",
+	"ProcUsageHeatmap":                     "usage.heatmap",
+	"ProcUsagePriceSync":                   "usage.priceSync",
+	"ProcUsageQuery":                       "usage.query",
+	"ProcUsageQuota":                       "usage.quota",
+	"ProcUsageQuotaHook":                   "usage.quotaHook",
+	"ProcUsageQuotaHookSet":                "usage.quotaHookSet",
+	"ProcUsageQuotaRefresh":                "usage.quotaRefresh",
+	"ProcUsageScan":                        "usage.scan",
+	"ProcUsageSetSettings":                 "usage.setSettings",
+	"ProcUsageState":                       "usage.state",
+	"ProcVoiceAckCloud":                    "voice.ackCloud",
+	"ProcVoiceActivity":                    "voice.activity",
+	"ProcVoiceCancel":                      "voice.cancel",
+	"ProcVoiceDownload":                    "voice.download",
+	"ProcVoiceGetMascotSettings":           "voice.getMascotSettings",
+	"ProcVoiceRemove":                      "voice.remove",
+	"ProcVoiceSaveMascotSettings":          "voice.saveMascotSettings",
+	"ProcVoiceSendToChat":                  "voice.sendToChat",
+	"ProcVoiceSetSettings":                 "voice.setSettings",
+	"ProcVoiceState":                       "voice.state",
+	"ProcVoiceStreamCancel":                "voice.streamCancel",
+	"ProcVoiceStreamPush":                  "voice.streamPush",
+	"ProcVoiceStreamStart":                 "voice.streamStart",
+	"ProcVoiceStreamStop":                  "voice.streamStop",
+	"ProcVoiceTranscribe":                  "voice.transcribe",
+	"ProcVoiceVadClose":                    "voice.vadClose",
+	"ProcVoiceVadOpen":                     "voice.vadOpen",
+	"ProcVoiceVadProb":                     "voice.vadProb",
+	"ProcVoiceVolcClearKey":                "voice.volcClearKey",
+	"ProcVoiceVolcSetKey":                  "voice.volcSetKey",
+	"ProcVoiceVolcTest":                    "voice.volcTest",
+	"ProcWindowGetCursorPosition":          "window.getCursorPosition",
+	"ProcWindowGetPosition":                "window.getPosition",
+	"ProcWindowMove":                       "window.move",
+	"ProcWindowOpenAiChat":                 "window.openAiChat",
+	"ProcWindowOpenTaskBoard":              "window.openTaskBoard",
+	"ProcWindowPlatform":                   "window.platform",
+	"ProcWindowQuit":                       "window.quit",
+	"ProcWindowSetAlwaysOnTop":             "window.setAlwaysOnTop",
+	"ProcWindowSetPosition":                "window.setPosition",
+	"ProcWorkspaceCheckpointRestore":       "workspace.checkpointRestore",
+	"ProcWorkspaceCheckpointStatus":        "workspace.checkpointStatus",
+}

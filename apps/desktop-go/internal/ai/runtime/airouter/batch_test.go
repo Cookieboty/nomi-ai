@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 func TestBatcherMergesAndPreservesOrder(t *testing.T) {

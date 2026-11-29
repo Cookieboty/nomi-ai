@@ -6,13 +6,13 @@ import (
 
 	sh "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/shared"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 var (
 	effortSuffixRe = regexp.MustCompile(`(?i)^(.+?)-(minimal|low|medium|high|xhigh|max)$`)
 	labelSuffixRe  = regexp.MustCompile(`(?i)\s*\((Minimal|Low|Medium|High|XHigh|Extra High|Max)\)\s*$`)
-	cliModelLineRe = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9._:/-]*)\s{2,}(.+?)\s*$`)
+	cliModelLineRe = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9._:/-]*)(?:\t+|\s{2,})(.+?)\s*$`)
 )
 
 type rawModel struct {

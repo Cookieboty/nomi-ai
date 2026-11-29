@@ -92,5 +92,5 @@
 ## 实现
 
 - 网关：[统一网关](../development/gateway.md)，代码在 `apps/desktop-go/internal/gateway`（重试与回退 `server/retry.go`）。
-- 供应商存储：`apps/desktop-go/internal/core/gwstore`（`userData/gateway/`）；网页添加：`internal/core/providerlink`；终端启动命令：`internal/core/terminal`；用量：`internal/core/usage`。
+- 供应商存储：`apps/desktop-go/internal/core/provider/gwstore`（`userData/gateway/`）；网页添加：`internal/core/provider/providerlink`；终端启动命令：`internal/core/coding/terminal`；用量：`internal/core/provider/usage`。
 - 视图：`packages/ai-chat/src/components/ModelsPage`、`ProviderLink`、`UsagePanel`、`QualityPanel`。

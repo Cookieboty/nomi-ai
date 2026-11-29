@@ -1,13 +1,13 @@
 package knowledgehandlers
 
 import (
-	"context"
 	"encoding/json"
 	"sync"
 	"testing"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/tasks"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract/gen"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/intelligence/tasks"
 )
 
 type nopLog struct{}
@@ -18,42 +18,40 @@ func (nopLog) Warn(string, ...any) {}
 func TestTaskHandlersRoundTrip(t *testing.T) {
 	svc := tasks.NewService(tasks.ServiceDeps{Root: t.TempDir(), Log: nopLog{}, Notify: func(string, string) {}})
 	svc.Start()
-	hs := taskHandlers(Services{Tasks: func() *tasks.Service { return svc }})
-	call := func(name, in string) any {
-		v, err := hs[name](context.Background(), json.RawMessage(in))
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		return v
-	}
-	created := call("tasks.create", `{"title":"t","goal":"g","trigger":{"kind":"manual"},
-		"executor":{"kind":"notify","text":"hi"},"grant":{"level":0,"paths":[],"connections":[]}}`).(tasks.Task)
+	r := contract.NewRouter()
+	registerTasks(r, Services{Tasks: func() *tasks.Service { return svc }})
+
+	created := callOK[tasks.Task](t, r, "tasks.create", `{"title":"t","goal":"g","trigger":{"kind":"manual"},
+		"executor":{"kind":"notify","text":"hi"},"grant":{"level":0,"paths":[],"connections":[]}}`)
 	id := created.ID
-	if r := call("tasks.runNow", `{"id":"`+id+`"}`).(tasks.CmdResult); !r.OK {
-		t.Fatal(r)
+	if res := callOK[tasks.CmdResult](t, r, "tasks.runNow", `{"id":"`+id+`"}`); !res.OK {
+		t.Fatal(res)
 	}
-	rec := call("tasks.get", `{"id":"`+id+`"}`).(*tasks.Record)
+	rec := callOK[*tasks.Record](t, r, "tasks.get", `{"id":"`+id+`"}`)
 	if rec.Task.Status != tasks.StatusDone || rec.Task.Grant.Version != 1 {
 		t.Fatalf("%+v", rec.Task)
 	}
-	if r := call("tasks.decide", `{"id":"`+id+`","approve":true}`).(tasks.CmdResult); r.OK || r.Reason != "illegal" {
-		t.Fatal(r)
+	if missing := callOK[*tasks.Record](t, r, "tasks.get", `{"id":"missing"}`); missing != nil {
+		t.Fatalf("expected nil for missing task, got %+v", missing)
 	}
-	if r := call("tasks.archive", `{"id":"`+id+`"}`).(tasks.CmdResult); !r.OK {
-		t.Fatal(r)
+	if res := callOK[tasks.CmdResult](t, r, "tasks.decide", `{"id":"`+id+`","approve":true}`); res.OK || res.Reason != "illegal" {
+		t.Fatal(res)
 	}
-	if r := call("tasks.unarchive", `{"id":"`+id+`"}`).(tasks.CmdResult); !r.OK {
-		t.Fatal(r)
+	if res := callOK[tasks.CmdResult](t, r, "tasks.archive", `{"id":"`+id+`"}`); !res.OK {
+		t.Fatal(res)
 	}
-	resArch := call("tasks.archiveAllEnded", `null`).(map[string]int)
-	if resArch["archived"] != 1 {
+	if res := callOK[tasks.CmdResult](t, r, "tasks.unarchive", `{"id":"`+id+`"}`); !res.OK {
+		t.Fatal(res)
+	}
+	resArch := callOK[gen.TasksArchiveAllEndedOutput](t, r, "tasks.archiveAllEnded", `null`)
+	if resArch.Archived != 1 {
 		t.Fatalf("expected archived=1, got %+v", resArch)
 	}
-	if !call("tasks.remove", `{"id":"`+id+`"}`).(bool) {
+	if !callOK[bool](t, r, "tasks.remove", `{"id":"`+id+`"}`) {
 		t.Fatal("remove")
 	}
 
-	// 验证 tasks.update(goal/doneWhen/acceptance), tasks.appendQueued, tasks.followUp(updateGoal), tasks.handoffFromChat
+	// 验证 tasks.update(goal/doneWhen/acceptance/priority null), tasks.appendQueued, tasks.followUp(updateGoal), tasks.handoffFromChat
 	abortedReq := ""
 	gate := make(chan struct{})
 	stub := &slowStubExec{gate: gate}
@@ -62,7 +60,8 @@ func TestTaskHandlersRoundTrip(t *testing.T) {
 		close(gate)
 		stub.wg.Wait()
 	})
-	hsExt := taskHandlers(Services{
+	rExt := contract.NewRouter()
+	registerTasks(rExt, Services{
 		Tasks:        func() *tasks.Service { return svc },
 		AbortChatReq: func(reqID string) { abortedReq = reqID },
 		ResolveWorkspace: func(projectID any) (string, []string) {
@@ -73,34 +72,34 @@ func TestTaskHandlersRoundTrip(t *testing.T) {
 		},
 	})
 	svc.Runtime.SetMaxConcurrent(1)
-	tBusy := call("tasks.create", `{"title":"busy","goal":"g","trigger":{"kind":"manual"},
-		"executor":{"kind":"nomi","tools":["read"]},"grant":{"level":1,"paths":[],"connections":[]}}`).(tasks.Task)
-	call("tasks.runNow", `{"id":"`+tBusy.ID+`"}`)
-	tQueued := call("tasks.create", `{"title":"q","goal":"orig goal","trigger":{"kind":"manual"},
-		"executor":{"kind":"nomi","tools":["read"]},"grant":{"level":1,"paths":[],"connections":[]}}`).(tasks.Task)
-	call("tasks.runNow", `{"id":"`+tQueued.ID+`"}`)
-	rApp, err := hsExt["tasks.appendQueued"](context.Background(), json.RawMessage(`{"id":"`+tQueued.ID+`","text":"加一条说明"}`))
-	if err != nil || !rApp.(tasks.CmdResult).OK {
-		t.Fatalf("appendQueued failed: %+v err=%v", rApp, err)
+	tBusy := callOK[tasks.Task](t, r, "tasks.create", `{"title":"busy","goal":"g","trigger":{"kind":"manual"},
+		"executor":{"kind":"nomi","tools":["read"]},"grant":{"level":1,"paths":[],"connections":[]}}`)
+	callOK[tasks.CmdResult](t, r, "tasks.runNow", `{"id":"`+tBusy.ID+`"}`)
+	tQueued := callOK[tasks.Task](t, r, "tasks.create", `{"title":"q","goal":"orig goal","trigger":{"kind":"manual"},
+		"executor":{"kind":"nomi","tools":["read"]},"grant":{"level":1,"paths":[],"connections":[]},"priority":"high"}`)
+	callOK[tasks.CmdResult](t, r, "tasks.runNow", `{"id":"`+tQueued.ID+`"}`)
+	rApp := callOK[tasks.CmdResult](t, rExt, "tasks.appendQueued", `{"id":"`+tQueued.ID+`","text":"加一条说明"}`)
+	if !rApp.OK {
+		t.Fatalf("appendQueued failed: %+v", rApp)
 	}
-	uVal, err := hsExt["tasks.update"](context.Background(), json.RawMessage(`{"id":"`+tQueued.ID+`","goal":"new goal","doneWhen":"done text","acceptance":"auto"}`))
-	if err != nil || uVal.(*tasks.Task).Goal != "new goal" || uVal.(*tasks.Task).Acceptance != "auto" {
-		t.Fatalf("update goal/doneWhen/acceptance failed: %+v err=%v", uVal, err)
+	uVal := callOK[tasks.Task](t, rExt, "tasks.update", `{"id":"`+tQueued.ID+`","goal":"new goal","doneWhen":"done text","acceptance":"auto","priority":null}`)
+	if uVal.Goal != "new goal" || uVal.Acceptance != "auto" || uVal.Priority != nil {
+		t.Fatalf("update goal/doneWhen/acceptance/priority failed: %+v", uVal)
 	}
-	hVal, err := hsExt["tasks.handoffFromChat"](context.Background(), json.RawMessage(`{"reqId":"req_1","conversationId":"conv_9","projectId":"proj_1","userGoal":"帮我查全仓问题","partialContent":"已查了一半"}`))
-	if err != nil || abortedReq != "req_1" {
-		t.Fatalf("handoffFromChat failed: err=%v aborted=%q", err, abortedReq)
+	ht := callOK[tasks.Task](t, rExt, "tasks.handoffFromChat", `{"reqId":"req_1","conversationId":"conv_9","projectId":"proj_1","userGoal":"帮我查全仓问题","partialContent":"已查了一半"}`)
+	if abortedReq != "req_1" {
+		t.Fatalf("handoffFromChat did not abort req: %q", abortedReq)
 	}
-	ht := hVal.(tasks.Task)
 	if ht.Origin.Via == nil || *ht.Origin.Via != "handoff" || ht.Executor.Cwd == nil || *ht.Executor.Cwd != "/repo" {
 		t.Fatalf("unexpected handoff task: %+v", ht)
 	}
-	if _, err := hs["tasks.update"](context.Background(), json.RawMessage(`{"id":"task_x","title":"y"}`)); err == nil ||
-		err.(*contract.Error).Code != "TASKS_NOT_FOUND" {
-		t.Fatal(err)
+	if fr := callRouter(t, r, "tasks.update", `{"id":"task_x","title":"y"}`); fr.T != "err" || fr.Error == nil || fr.Error.Code != "TASKS_NOT_FOUND" {
+		t.Fatalf("expected TASKS_NOT_FOUND, got %+v", fr)
 	}
-	if v, err := taskHandlers(Services{})["tasks.list"](context.Background(), nil); v != nil || err.(*contract.Error).Code != "UNAVAILABLE" {
-		t.Fatal(err)
+	rNil := contract.NewRouter()
+	registerTasks(rNil, Services{})
+	if fr := callRouter(t, rNil, "tasks.list", `null`); fr.T != "err" || fr.Error == nil || fr.Error.Code != "UNAVAILABLE" {
+		t.Fatalf("expected UNAVAILABLE, got %+v", fr)
 	}
 }
 
@@ -109,34 +108,36 @@ func TestTaskHandlersEvents(t *testing.T) {
 	svc.RegisterSource(tasks.NewWebSource(tasks.WebSourceDeps{}))
 	svc.Start()
 	defer svc.Stop()
-	hs := taskHandlers(Services{Tasks: func() *tasks.Service { return svc }})
-	_, err := hs["tasks.create"](context.Background(), json.RawMessage(`{"title":"t","goal":"g",
+	r := contract.NewRouter()
+	registerTasks(r, Services{Tasks: func() *tasks.Service { return svc }})
+
+	fr := callRouter(t, r, "tasks.create", `{"title":"t","goal":"g",
 		"trigger":{"kind":"event","sourceId":"web","filter":{},"mode":"observe"},
-		"executor":{"kind":"notify","text":"hi"},"grant":{"level":0,"paths":[],"connections":[]}}`))
-	if ce, ok := err.(*contract.Error); !ok || ce.Code != "TASKS_BAD_TRIGGER" {
-		t.Fatal(err)
+		"executor":{"kind":"notify","text":"hi"},"grant":{"level":0,"paths":[],"connections":[]}}`)
+	if fr.T != "err" || fr.Error == nil || fr.Error.Code != "TASKS_BAD_TRIGGER" {
+		t.Fatalf("expected TASKS_BAD_TRIGGER, got %+v", fr)
 	}
-	v, err := hs["tasks.create"](context.Background(), json.RawMessage(`{"title":"t","goal":"g",
+	v := callOK[tasks.Task](t, r, "tasks.create", `{"title":"t","goal":"g",
 		"trigger":{"kind":"event","sourceId":"web","filter":{"url":"https://example.com/"},"mode":"observe"},
-		"executor":{"kind":"notify","text":"hi"},"grant":{"level":0,"paths":[],"connections":[]}}`))
-	if err != nil {
-		t.Fatal(err)
+		"executor":{"kind":"notify","text":"hi"},"grant":{"level":0,"paths":[],"connections":[]}}`)
+	id := v.ID
+	evFr := callRouter(t, r, "tasks.events", `{"id":"`+id+`"}`)
+	if evFr.T != "res" {
+		t.Fatalf("tasks.events failed: %+v", evFr)
 	}
-	id := v.(tasks.Task).ID
-	ev, err := hs["tasks.events"](context.Background(), json.RawMessage(`{"id":"`+id+`"}`))
-	b, _ := json.Marshal(ev)
-	if err != nil || string(b) != `{"observed":[],"sources":["web"]}` {
-		t.Fatal(err, string(b))
+	b, _ := json.Marshal(evFr.Output)
+	if string(b) != `{"observed":[],"sources":["web"]}` {
+		t.Fatalf("unexpected tasks.events json: %s", b)
 	}
-	if r, _ := hs["tasks.processObserved"](context.Background(), json.RawMessage(`{"id":"`+id+`"}`)); r.(tasks.CmdResult).Reason != "empty" {
-		t.Fatal(r)
+	if res := callOK[tasks.CmdResult](t, r, "tasks.processObserved", `{"id":"`+id+`"}`); res.Reason != "empty" {
+		t.Fatal(res)
 	}
-	if r, _ := hs["tasks.clearObserved"](context.Background(), json.RawMessage(`{"id":"`+id+`"}`)); r != true {
-		t.Fatal(r)
+	if res := callOK[bool](t, r, "tasks.clearObserved", `{"id":"`+id+`"}`); !res {
+		t.Fatal(res)
 	}
-	m, err := hs["tasks.setMode"](context.Background(), json.RawMessage(`{"id":"`+id+`","mode":"act"}`))
-	if err != nil || *m.(*tasks.Task).Trigger.Mode != "act" {
-		t.Fatal(err, m)
+	m := callOK[*tasks.Task](t, r, "tasks.setMode", `{"id":"`+id+`","mode":"act"}`)
+	if m == nil || m.Trigger.Mode == nil || *m.Trigger.Mode != "act" {
+		t.Fatal(m)
 	}
 }
 
@@ -145,23 +146,22 @@ func TestTaskHandlersBadGrant(t *testing.T) {
 	svc := tasks.NewService(tasks.ServiceDeps{Root: t.TempDir(), Log: nopLog{}, Notify: func(string, string) {}})
 	svc.Start()
 	defer svc.Stop()
-	hs := taskHandlers(Services{Tasks: func() *tasks.Service { return svc }})
-	_, err := hs["tasks.create"](context.Background(), json.RawMessage(`{"title":"t","goal":"g","trigger":{"kind":"manual"},
+	r := contract.NewRouter()
+	registerTasks(r, Services{Tasks: func() *tasks.Service { return svc }})
+
+	fr := callRouter(t, r, "tasks.create", `{"title":"t","goal":"g","trigger":{"kind":"manual"},
 		"executor":{"kind":"nomi","tools":["read"]},"grant":{"level":3,"paths":[],
-		"connections":[{"connectionId":"conn_1","capabilities":["github.comment"],"resources":["o/r"]}]}}`))
-	if ce, ok := err.(*contract.Error); !ok || ce.Code != "TASKS_BAD_GRANT" {
-		t.Fatal(err)
+		"connections":[{"connectionId":"conn_1","capabilities":["github.comment"],"resources":["o/r"]}]}}`)
+	if fr.T != "err" || fr.Error == nil || fr.Error.Code != "TASKS_BAD_GRANT" {
+		t.Fatalf("expected TASKS_BAD_GRANT, got %+v", fr)
 	}
-	v, err := hs["tasks.create"](context.Background(), json.RawMessage(`{"title":"t","goal":"g","trigger":{"kind":"manual"},
-		"executor":{"kind":"nomi","tools":["read"]},"grant":{"level":1,"paths":[],"connections":[]}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	id := v.(tasks.Task).ID
-	_, err = hs["tasks.grant"](context.Background(), json.RawMessage(`{"id":"`+id+`","grant":{"level":4,"paths":[],
-		"connections":[{"connectionId":"conn_1","capabilities":["github.merge"],"resources":["o/r"]}]}}`))
-	if ce, ok := err.(*contract.Error); !ok || ce.Code != "TASKS_BAD_GRANT" {
-		t.Fatal(err)
+	v := callOK[tasks.Task](t, r, "tasks.create", `{"title":"t","goal":"g","trigger":{"kind":"manual"},
+		"executor":{"kind":"nomi","tools":["read"]},"grant":{"level":1,"paths":[],"connections":[]}}`)
+	id := v.ID
+	fr2 := callRouter(t, r, "tasks.grant", `{"id":"`+id+`","grant":{"level":4,"paths":[],
+		"connections":[{"connectionId":"conn_1","capabilities":["github.merge"],"resources":["o/r"]}]}}`)
+	if fr2.T != "err" || fr2.Error == nil || fr2.Error.Code != "TASKS_BAD_GRANT" {
+		t.Fatalf("expected TASKS_BAD_GRANT, got %+v", fr2)
 	}
 }
 
@@ -191,27 +191,21 @@ func TestTaskHandlersUpdateModel(t *testing.T) {
 	svc := tasks.NewService(tasks.ServiceDeps{Root: t.TempDir(), Log: nopLog{}, Notify: func(string, string) {}})
 	svc.Start()
 	defer svc.Stop()
-	hs := taskHandlers(Services{Tasks: func() *tasks.Service { return svc }})
-	v, err := hs["tasks.create"](context.Background(), json.RawMessage(`{"title":"t","goal":"g","trigger":{"kind":"manual"},
-		"executor":{"kind":"nomi","tools":["read"]},"grant":{"level":1,"paths":[],"connections":[]}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	id := v.(tasks.Task).ID
+	r := contract.NewRouter()
+	registerTasks(r, Services{Tasks: func() *tasks.Service { return svc }})
 
-	uVal, err := hs["tasks.update"](context.Background(), json.RawMessage(`{"id":"`+id+`","model":"openai/gpt-5.4","reasoningEffort":"high"}`))
-	if err != nil {
-		t.Fatalf("tasks.update valid model failed: %v", err)
-	}
-	ut := uVal.(*tasks.Task)
+	v := callOK[tasks.Task](t, r, "tasks.create", `{"title":"t","goal":"g","trigger":{"kind":"manual"},
+		"executor":{"kind":"nomi","tools":["read"]},"grant":{"level":1,"paths":[],"connections":[]}}`)
+	id := v.ID
+
+	ut := callOK[tasks.Task](t, r, "tasks.update", `{"id":"`+id+`","model":"openai/gpt-5.4","reasoningEffort":"high"}`)
 	if ut.Executor.Model == nil || *ut.Executor.Model != "openai/gpt-5.4" ||
 		ut.Executor.ReasoningEffort == nil || *ut.Executor.ReasoningEffort != "high" {
 		t.Fatalf("unexpected executor after update: %+v", ut.Executor)
 	}
 
-	if _, err := hs["tasks.update"](context.Background(), json.RawMessage(`{"id":"`+id+`","model":"not-a-ref"}`)); err == nil {
-		t.Fatal("expected BAD_INPUT for invalid model ref")
-	} else if ce, ok := err.(*contract.Error); !ok || ce.Code != "BAD_INPUT" {
-		t.Fatalf("expected BAD_INPUT, got %#v", err)
+	fr := callRouter(t, r, "tasks.update", `{"id":"`+id+`","model":"not-a-ref"}`)
+	if fr.T != "err" || fr.Error == nil || fr.Error.Code != "BAD_INPUT" {
+		t.Fatalf("expected BAD_INPUT, got %+v", fr)
 	}
 }

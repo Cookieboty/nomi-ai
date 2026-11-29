@@ -18,8 +18,10 @@
  *      NOMI_MOCK_INTERRUPT（interrupt 的处理：缺省与真实 CLI 一致——应答后以 error_during_execution
  *        结束这一轮、进程继续；exit 直接退出；ignore 不应答也不结束）,
  *      NOMI_MOCK_API_RETRY（先报 n 次 system/api_retry）, NOMI_MOCK_EXIT_MID（第一段正文后进程退出）,
+ *      NOMI_MOCK_READ_PATH（每轮真用 /bin/cat 读这个路径，结果作为一次 Bash 工具调用发出：测沙箱拒绝）,
  *      NOMI_MOCK_PERMISSION_PROMPT（只有内容包含它的那一轮才请求权限）\n *      NOMI_MOCK_EXIT_PLAN_MODE=1（can_use_tool ExitPlanMode → 批准计划）
  */
+import { spawnSync } from 'node:child_process';
 import fs, { appendFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -441,6 +443,37 @@ async function runOnce(_prompt) {
         role: 'user',
         content: [
           { type: 'tool_result', tool_use_id: 'mock-tu-1', content: 'hi', is_error: false },
+        ],
+      },
+    });
+  }
+
+  // NOMI_MOCK_READ_PATH：真的在（可能被沙箱包着的）进程里读一次，stderr 原样作为工具输出——不是编出来的拒绝
+  const readPath = process.env.NOMI_MOCK_READ_PATH;
+  if (readPath) {
+    const r = spawnSync('/bin/cat', [readPath], { encoding: 'utf8' });
+    const output = `${r.stdout || ''}${r.stderr || ''}`.trim();
+    const command = `cat ${readPath}`;
+    emit({
+      type: 'assistant',
+      session_id: sessionId,
+      message: {
+        role: 'assistant',
+        content: [{ type: 'tool_use', id: 'mock-tu-read', name: 'Bash', input: { command } }],
+      },
+    });
+    emit({
+      type: 'user',
+      session_id: sessionId,
+      message: {
+        role: 'user',
+        content: [
+          {
+            type: 'tool_result',
+            tool_use_id: 'mock-tu-read',
+            content: output,
+            is_error: r.status !== 0,
+          },
         ],
       },
     });

@@ -16,7 +16,7 @@ import {
 
 import styles from './index.module.css';
 
-/** 类别 → 名称 key（与内核 internal/core/cli/sandbox 的 Categories 对应） */
+/** 类别 → 名称 key（与内核 internal/core/coding/cli/sandbox 的 Categories 对应） */
 export const SANDBOX_CATEGORY_LABELS: Record<string, string> = {
   ssh: 'ui.chat-settings.sandbox-category-ssh',
   cloud: 'ui.chat-settings.sandbox-category-cloud',

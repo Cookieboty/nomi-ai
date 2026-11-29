@@ -132,6 +132,15 @@ function agentCalls(messages: readonly ConvMessage[]): AgentCall[] {
   return out;
 }
 
+/** 所有出现过的 delegate_to_cli 委派任务 id（用于订阅终态与手动继续后的 followUp 更新） */
+export function delegateTaskIds(messages: readonly ConvMessage[]): string[] {
+  const out: string[] = [];
+  for (const a of agentCalls(messages)) {
+    if (a.taskId && !out.includes(a.taskId)) out.push(a.taskId);
+  }
+  return out;
+}
+
 /** 工具输出还是 running 占位的异步委派：要去查 / 等最终结果的任务 id */
 export function pendingDelegateTaskIds(messages: readonly ConvMessage[]): string[] {
   const out: string[] = [];
@@ -181,10 +190,16 @@ export function collectSessionAgents(
       seen.add(call.id);
       const tab = delegateTab(call, tabs);
       const result = taskId ? results?.[taskId] : undefined;
-      const v = delegateView(withDelegateResult(call, result), tab, tab ? live[tab.id] : undefined);
+      const followUp = taskId ? followUps?.[taskId] : undefined;
+      const v = delegateView(
+        withDelegateResult(call, result),
+        tab,
+        tab ? live[tab.id] : undefined,
+        followUp,
+      );
       // 标签被后来的同类委派接着用了：仍按结果里的 taskId / tabId 打开它（状态还是看这一次自己的结果）
-      const openTab = tab ?? delegateOpenTab(call, tabs, result);
-      const aliasId = delegateCarrierKey(call, openTab, result) ?? taskId ?? call.id;
+      const openTab = tab ?? delegateOpenTab(call, tabs, result ?? followUp);
+      const aliasId = delegateCarrierKey(call, openTab, result ?? followUp) ?? taskId ?? call.id;
       const entry: SessionAgent = {
         id: call.id,
         kind: 'delegate',
@@ -198,8 +213,11 @@ export function collectSessionAgents(
             }
           : {}),
         detail: v.goal || undefined,
-        status: delegateStatus(PHASE_STATUS[v.phase], tab, tab ? live[tab.id] : undefined, () =>
-          taskId ? followUps?.[taskId] : undefined,
+        status: delegateStatus(
+          PHASE_STATUS[v.phase],
+          tab,
+          tab ? live[tab.id] : undefined,
+          () => followUp,
         ),
         tabId: openTab?.id,
         ...(call.startedAt != null ? { at: call.startedAt } : {}),

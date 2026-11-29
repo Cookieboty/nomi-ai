@@ -20,7 +20,7 @@ describe('product brand', () => {
     expect(read('apps/desktop-go/internal/shell/wailsshell/wails.go')).toMatch(
       /const AppID = hostports\.AppID/,
     );
-    expect(read('apps/desktop-go/internal/core/appicon/appicon.go')).toMatch(
+    expect(read('apps/desktop-go/internal/core/app/appicon/appicon.go')).toMatch(
       /const AppUserModelID = hostports\.AppID/,
     );
     expect(read('apps/desktop-go/packaging/windows/installer.nsi')).toMatch(

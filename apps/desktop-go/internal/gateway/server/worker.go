@@ -14,7 +14,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/models"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/route"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/upstream"
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // WorkerInbound is WorkerInbound: {type:'config'} | {type:'stop'} | BindingMessage.

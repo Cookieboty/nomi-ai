@@ -222,25 +222,53 @@ export interface MessageAgentResult {
   tabId?: string;
 }
 
+export type PlanEntryStatus = 'pending' | 'in_progress' | 'completed' | 'failed' | 'skipped';
+export type PlanEntryPriority = 'high' | 'medium' | 'low';
+
+export interface PlanEntry {
+  content: string;
+  status: PlanEntryStatus;
+  priority?: PlanEntryPriority;
+}
+
 /** 工具调用 / 思考事件（主进程 stampEvent 带 at 时间戳；detail 为调用 id，codex 为命令行） */
 export type HarnessTraceEvent =
   | {
       type: 'tool';
       name: string;
       status: 'start' | 'done' | 'error';
+      title?: string;
       detail?: string;
       id?: string;
       input?: string;
       output?: string;
       parentId?: string;
       at?: number;
+      endedAt?: number;
       /** 事件发生时助手正文的字符下标 */
       textAt?: number;
     }
   /** 思考；parentId = 子代理的思考（主时间线不画，子任务侧栏里显示） */
-  | { type: 'thinking'; text: string; parentId?: string; at?: number; textAt?: number }
+  | {
+      type: 'thinking';
+      text: string;
+      parentId?: string;
+      at?: number;
+      endedAt?: number;
+      textAt?: number;
+    }
   /** 一轮进行中用户插入的消息（已交给 CLI / Nomi，下一步取走），按 textAt 显示在回复中间 */
   | { type: 'interject'; text: string; at?: number; textAt?: number }
+  /** 结构化执行计划（ACP sessionUpdate: plan / plan_update） */
+  | {
+      type: 'plan';
+      planId?: string;
+      entries: PlanEntry[];
+      markdown?: string;
+      uri?: string;
+      at?: number;
+      textAt?: number;
+    }
   /** 子代理（Task / Agent）自己说的话，parentId 是派生它的调用；主时间线不画，子任务侧栏里是它的正文 */
   | {
       type: 'agent-text';
@@ -269,26 +297,49 @@ export interface AgentTextDelta {
   itemId: string;
 }
 
+export interface AcpPermissionOption {
+  id: string;
+  kind?: string;
+  name?: string;
+}
+
+export interface AcpSlashCommand {
+  name: string;
+  description?: string;
+  hint?: string;
+}
+
+export interface AcpSessionSummary {
+  sessionId: string;
+  cwd?: string;
+  title?: string;
+  updatedAt?: number | string;
+}
+
 export type HarnessLiveEvent =
   | { tabId: string; type: 'text-delta' | 'text'; text: string }
   | ({ tabId: string } & Extract<HarnessTraceEvent, { type: 'tool' }>)
   | ({ tabId: string } & Extract<HarnessTraceEvent, { type: 'thinking' }>)
   | ({ tabId: string } & Extract<HarnessTraceEvent, { type: 'interject' }>)
+  | ({ tabId: string } & Extract<HarnessTraceEvent, { type: 'plan' }>)
+  | { tabId: string; type: 'plan-removed'; planId?: string }
   | ({ tabId: string } & Extract<HarnessTraceEvent, { type: 'agent-text' }>)
   | ({ tabId: string } & Extract<HarnessTraceEvent, { type: 'agent-input' }>)
   | ({ tabId: string } & AgentTextDelta)
   | {
       tabId: string;
       type: 'status';
-      kind: 'retry' | 'reconnect' | 'compact' | 'clear' | 'blocked';
+      kind: 'retry' | 'reconnect' | 'compact' | 'clear' | 'blocked' | 'working';
       text?: string;
       attempt?: number;
       max?: number;
     }
   /** 某个动作被权限系统拒了（自动模式校验不了 / 策略拒绝）；不然这类拒绝会整个消失 */
   | { tabId: string; type: 'permission-denied'; tool: string; code?: string; reason?: string }
-  /** 会话级提示（Claude 自己说明，如自动模式无法校验动作） */
+  /** 会话级提示（Claude / ACP 会话提示） */
   | { tabId: string; type: 'notice'; tag: string; text: string }
+  /** ACP 推送的可用斜杠命令列表 */
+  | { tabId: string; type: 'commands'; commands: AcpSlashCommand[] }
   /** 一轮进行中的实时上下文占用（每次主线程请求 / 压缩后）；null = 压缩了但大小未知 */
   | { tabId: string; type: 'context'; tokens: number | null; model?: string; window?: number }
   | { tabId: string; type: 'done'; text: string; sessionId?: string; usage?: HarnessUsage }
@@ -306,6 +357,8 @@ export type HarnessLiveEvent =
       /** ExitPlanMode / 按此方案执行（PR3） */
       kind?: 'tool' | 'approve-plan';
       toolName?: string;
+      /** ACP 协议的多选项权限 */
+      options?: AcpPermissionOption[];
     }
   | ({ tabId: string } & LiveAgentEvent)
   | {
@@ -389,6 +442,92 @@ async function call<T>(run: () => Promise<unknown>): Promise<T> {
 /** 订阅主进程推送；没有契约传输时不订阅 */
 function on(subscribe: () => () => void): () => void {
   return hasTransport() ? subscribe() : () => undefined;
+}
+
+const MODEL_CATALOG_CACHE_KEY = '__nomiHarnessModelCatalogCache';
+const MODEL_CATALOG_FRESH_MS = 60_000;
+
+interface ModelCatalogCacheEntry {
+  at: number;
+  catalog: BackendModelCatalog | null;
+}
+
+interface ModelCatalogCacheStore {
+  entries: Map<string, ModelCatalogCacheEntry>;
+  inflight: Map<string, Promise<BackendModelCatalog | null>>;
+}
+
+function getModelCatalogStore(): ModelCatalogCacheStore {
+  const g = globalThis as unknown as Record<string, ModelCatalogCacheStore | undefined>;
+  return (g[MODEL_CATALOG_CACHE_KEY] ??= {
+    entries: new Map<string, ModelCatalogCacheEntry>(),
+    inflight: new Map<string, Promise<BackendModelCatalog | null>>(),
+  });
+}
+
+function modelCatalogCacheKey(backend: string, source?: TabSource): string {
+  return `${backend}|${source ?? ''}`;
+}
+
+export function clearModelCatalogCache(): void {
+  const s = getModelCatalogStore();
+  s.entries.clear();
+  s.inflight.clear();
+}
+
+function readModelCatalogCache(
+  backend: HarnessBackend,
+  source?: TabSource,
+): BackendModelCatalog | null | undefined {
+  const entry = getModelCatalogStore().entries.get(modelCatalogCacheKey(backend, source));
+  return entry ? entry.catalog : undefined;
+}
+
+function isModelCatalogFresh(backend: HarnessBackend, source?: TabSource): boolean {
+  if (source === 'thirdParty') return false;
+  const entry = getModelCatalogStore().entries.get(modelCatalogCacheKey(backend, source));
+  if (!entry) return false;
+  if (entry.catalog && entry.catalog.error) return false;
+  return Date.now() - entry.at < MODEL_CATALOG_FRESH_MS;
+}
+
+function fetchModelCatalogCached(
+  backend: HarnessBackend,
+  opts: { refresh?: boolean; source?: TabSource } = {},
+): Promise<BackendModelCatalog | null> {
+  const store = getModelCatalogStore();
+  const key = modelCatalogCacheKey(backend, opts.source);
+  if (!opts.refresh && opts.source !== 'thirdParty') {
+    const entry = store.entries.get(key);
+    if (
+      entry &&
+      Date.now() - entry.at < MODEL_CATALOG_FRESH_MS &&
+      (!entry.catalog || !entry.catalog.error)
+    ) {
+      return Promise.resolve(entry.catalog);
+    }
+    const pending = store.inflight.get(key);
+    if (pending) return pending;
+  }
+  const req = call<BackendModelCatalog | null>(() =>
+    api.harness.modelCatalog({ backend, refresh: opts.refresh, source: opts.source }),
+  ).then(
+    (res) => {
+      if (store.inflight.get(key) === req) store.inflight.delete(key);
+      if (!res || !res.error) {
+        store.entries.set(key, { at: Date.now(), catalog: res ?? null });
+      }
+      return res ?? null;
+    },
+    (err) => {
+      if (store.inflight.get(key) === req) store.inflight.delete(key);
+      throw err;
+    },
+  );
+  if (!opts.refresh) {
+    store.inflight.set(key, req);
+  }
+  return req;
 }
 
 /** 斜杠命令 / skill / 插件的只读发现结果（主进程只读文件名与 frontmatter；见 cli/slashDiscovery） */
@@ -624,10 +763,6 @@ export const harnessClient = {
       compacted?: boolean;
       breakdown?: ContextBreakdown;
     } | null>(() => api.harness.tabContext({ id: tabId })),
-  setBackend: (b: HarnessBackend) =>
-    call<HarnessState>(() => api.harness.setBackend({ backend: b })),
-  /** carry=true：把当前对话作为前文带进新目录的新会话 */
-  send: (prompt: string) => call<HarnessSendResult>(() => api.harness.send({ prompt })),
   onChanged: (fn: (s: HarnessState) => void) =>
     on(() => api.on('harness.changed', (p) => fn(p as unknown as HarnessState))),
   /** 逐条实时事件：主进程只发按帧合批的 onEvents，这里保留签名（不会触发） */
@@ -679,10 +814,12 @@ export const harnessClient = {
    * 模型目录：官方来源从 CLI 读（主进程缓存），第三方来源（source: 'thirdParty'）是网关里能给 agent 用的模型；
    * 不支持切换模型的后端返回 null；refresh 强制重读
    */
+  cachedModelCatalog: (backend: HarnessBackend, opts: { source?: TabSource } = {}) =>
+    readModelCatalogCache(backend, opts.source),
+  isModelCatalogFresh: (backend: HarnessBackend, opts: { source?: TabSource } = {}) =>
+    isModelCatalogFresh(backend, opts.source),
   modelCatalog: (backend: HarnessBackend, opts: { refresh?: boolean; source?: TabSource } = {}) =>
-    call<BackendModelCatalog | null>(() =>
-      api.harness.modelCatalog({ backend, refresh: opts.refresh, source: opts.source }),
-    ),
+    fetchModelCatalogCached(backend, opts),
   /** 切换标签来源；第三方时 model 是网关的 `供应商/模型`（省略 = 这个 CLI 分配的默认模型）；官方时可带 accountId */
   setTabSource: (id: string, source: TabSource, model?: string, accountId?: string | null) =>
     call<HarnessTabMeta>(() =>
@@ -771,14 +908,44 @@ export const harnessClient = {
   /** 回答沙箱挡下的授权请求：本会话允许 / 始终允许 / 不允许 */
   sandboxReply: (tabId: string, requestId: string, choice: SandboxChoice) =>
     call<boolean>(() => api.harness.sandboxReply({ tabId, requestId, choice })),
+  checkpointStatus: (input: {
+    scopeId: string;
+    turnId: string;
+    cwd?: string;
+    projectId?: string;
+  }) =>
+    call<{ available: boolean; changedCount: number; files: string[] }>(() =>
+      api.workspace.checkpointStatus(input),
+    ),
+  checkpointRestore: (input: {
+    scopeId: string;
+    turnId: string;
+    cwd?: string;
+    projectId?: string;
+  }) =>
+    call<{ ok: boolean; restoredCount: number; error?: string }>(() =>
+      api.workspace.checkpointRestore(input),
+    ),
   replyPermission: (
     tabId: string,
     requestId: string,
     allow: boolean,
-    opts?: { approvePlan?: 'acceptEdits' | 'manual' | 'deny' },
+    opts?: { approvePlan?: 'acceptEdits' | 'manual' | 'deny'; optionId?: string },
   ) =>
     call<boolean>(() =>
-      api.harness.replyPermission({ tabId, requestId, allow, approvePlan: opts?.approvePlan }),
+      api.harness.replyPermission({
+        tabId,
+        requestId,
+        allow,
+        approvePlan: opts?.approvePlan,
+        ...(opts?.optionId ? { optionId: opts.optionId } : {}),
+      }),
+    ),
+  tabCommands: (tabId: string) =>
+    call<{ commands: AcpSlashCommand[] }>(() => api.harness.tabCommands({ tabId })),
+  listAcpSessions: (input: { backend: string; cwd: string; cursor?: string }) =>
+    call<{ sessions: AcpSessionSummary[]; nextCursor?: string }>(() =>
+      api.harness.listAcpSessions(input),
     ),
   /** PR3：批准计划卡（批准并自动改文件 / 批准并逐项确认 / 继续修改） */
   replyApprovePlan: (tabId: string, requestId: string, choice: 'acceptEdits' | 'manual' | 'deny') =>

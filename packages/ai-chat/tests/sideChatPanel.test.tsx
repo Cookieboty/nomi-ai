@@ -615,7 +615,11 @@ describe('selection toolbar', () => {
     const holdAfterDelta = new Promise<void>((r) => (open3 = r));
     chunks = [{ type: 'delta', content: '半截回答' }];
     const apiMod = (await import('../src/services/api')).api as unknown as {
-      ai: { chat: { agentStream: (i: Record<string, unknown>) => AsyncGenerator<Record<string, unknown>> } };
+      ai: {
+        chat: {
+          agentStream: (i: Record<string, unknown>) => AsyncGenerator<Record<string, unknown>>;
+        };
+      };
     };
     const origAgentStream = apiMod.ai.chat.agentStream;
     apiMod.ai.chat.agentStream = (input) => {

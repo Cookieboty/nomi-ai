@@ -30,6 +30,7 @@ export const KbSettings = z.looseObject({
   ocr: z.looseObject({ enabled: bool, langs: z.array(str) }),
   cloudConsent: z.array(str),
   topK: num,
+  cliEnabled: bool.optional(),
 });
 
 /** setSettings 的补丁：服务按字段校验，未知字段忽略 */
@@ -39,6 +40,7 @@ export const KbSettingsPatch = z.looseObject({
   ocr: z.looseObject({ enabled: bool.optional(), langs: z.array(str).optional() }).optional(),
   cloudConsent: z.array(str).optional(),
   topK: num.optional(),
+  cliEnabled: bool.optional(),
 });
 
 export const KbSource = z.looseObject({
@@ -145,6 +147,7 @@ export const MemSettings = z.looseObject({
   recall: bool,
   topK: num,
   minMessages: num,
+  cliEnabled: bool.optional(),
 });
 
 export const MemSettingsPatch = z.looseObject({
@@ -153,6 +156,7 @@ export const MemSettingsPatch = z.looseObject({
   recall: bool.optional(),
   topK: num.optional(),
   minMessages: num.optional(),
+  cliEnabled: bool.optional(),
 });
 
 export const MemEpisode = z.looseObject({

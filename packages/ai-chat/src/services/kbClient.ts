@@ -30,6 +30,7 @@ export interface KbSettingsView {
   ocr: { enabled: boolean; langs: string[] };
   cloudConsent: string[];
   topK: number;
+  cliEnabled?: boolean;
 }
 
 export interface KbProgress {

@@ -95,5 +95,5 @@ API Key、云端识别的 Key、MCP 的密钥 / 令牌用系统安全存储加�
 ## 实现
 
 - [安全边界](../development/security.md)、[应用契约](../development/contract.md)。
-- 内核：桌面权限 `apps/desktop-go/internal/core/desktop`，外发保护 `internal/gateway/privacy`，用量与额度 `internal/core/usage`，诊断 `internal/core/diagnostics`，数据导出 `internal/core/local/hub.go`，窗口令牌 `internal/contract/websocket.go`。
+- 内核：桌面权限 `apps/desktop-go/internal/core/workspace/desktop`，外发保护 `internal/gateway/privacy`，用量与额度 `internal/core/provider/usage`，诊断 `internal/core/app/diagnostics`，数据导出 `internal/core/intelligence/local/hub.go`，窗口令牌 `internal/contract/websocket.go`。
 - 视图：`packages/ai-chat/src/components/SettingsView`（`PrivacySection.tsx`、`PrivacyModeSettings.tsx`、`DiagnosticsSettings.tsx`）、`DesktopPanel`。

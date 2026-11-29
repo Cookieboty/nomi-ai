@@ -19,7 +19,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/ai/providers/protocol"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/modelid"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/models"
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // gatewayProviderID 与 providers.GatewayProviderID 相同。这里不引用 providers，避免和路由层循环依赖。

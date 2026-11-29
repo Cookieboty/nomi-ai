@@ -151,9 +151,7 @@ describe('detached tab window', () => {
       ],
       files: [],
     });
-    await waitFor(() =>
-      expect(store.get(handoffKey(key, 'dock'))?.data).toContain('DRAFT_IMG'),
-    );
+    await waitFor(() => expect(store.get(handoffKey(key, 'dock'))?.data).toContain('DRAFT_IMG'));
 
     fireEvent.click(screen.getByTestId('detached-dock'));
     await waitFor(() =>
@@ -344,7 +342,9 @@ describe('side chat dock while waiting for the main window (#415)', () => {
     expect(input.disabled).toBe(false);
     expect(screen.getByTestId('side-chat-dock-note').dataset.state).toBe('pending');
     typeDraft('放回中又改了');
-    await waitFor(() => expect(draftOf(host.store.get(`dock:${sideKey(id)}`)).text).toBe('放回中又改了'));
+    await waitFor(() =>
+      expect(draftOf(host.store.get(`dock:${sideKey(id)}`)).text).toBe('放回中又改了'),
+    );
     // 主窗口确认收下：收到的是最新的草稿，两边是同一个传输 id
     const taken = await host.ackFromMain(dock);
     expect(draftOf(taken).text).toBe('放回中又改了');

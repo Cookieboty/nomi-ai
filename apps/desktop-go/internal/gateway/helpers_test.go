@@ -8,7 +8,7 @@ import (
 	_ "time/tzdata"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/config"
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 func e2eConfig(hostPort string, patch *u.Obj) *config.GatewayConfig {

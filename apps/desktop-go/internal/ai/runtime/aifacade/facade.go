@@ -13,8 +13,9 @@ import (
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/ai/bundleigbase/tools"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/charcontract"
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract/gen"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/companion/charcontract"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // Options：可注入的依赖
@@ -217,20 +218,76 @@ func wire(v any, err error) (any, error) {
 	return v, nil
 }
 
+func facadeCall[In, Out any](f *Facade, name string) func(context.Context, contract.Caller, In, json.RawMessage) (Out, error) {
+	return func(_ context.Context, _ contract.Caller, _ In, raw json.RawMessage) (Out, error) {
+		var zero Out
+		v, err := wire(f.Handle(name, raw))
+		if err != nil {
+			return zero, err
+		}
+		return contract.Transcode[Out](v)
+	}
+}
+
+func facadeSlice[In, Item any](f *Facade, name string) func(context.Context, contract.Caller, In, json.RawMessage) ([]Item, error) {
+	return func(_ context.Context, _ contract.Caller, _ In, raw json.RawMessage) ([]Item, error) {
+		v, err := wire(f.Handle(name, raw))
+		if err != nil {
+			return nil, err
+		}
+		out, err := contract.Transcode[[]Item](v)
+		if err != nil {
+			return nil, err
+		}
+		return contract.NonNilSlice(out), nil
+	}
+}
+
 // Register 把 32 个过程挂到 Router（ai.tts.stream 是 stream）
 func (f *Facade) Register(r *contract.Router) {
-	for name := range procs {
-		name := name
-		if name == "ai.tts.stream" {
-			r.Stream(name, func(_ context.Context, _ contract.Caller, raw json.RawMessage, _ func(any) error) (any, error) {
-				return wire(f.Handle(name, raw))
-			})
-			continue
+	contract.CallTypedWithRaw(r, gen.ProcAiSessionsList, facadeSlice[gen.AiSessionsListInputT, gen.AiSessionsListOutputItem](f, "ai.sessions.list"))
+	contract.CallTypedWithRaw(r, gen.ProcAiSessionsGet, facadeCall[gen.AiSessionsGetInputT, gen.AiSessionsGetOutputT](f, "ai.sessions.get"))
+	contract.CallTypedWithRaw(r, gen.ProcAiSessionsCreate, facadeCall[gen.AiSessionsCreateInputT, gen.AiSessionsCreateOutputT](f, "ai.sessions.create"))
+	contract.CallTypedWithRaw(r, gen.ProcAiSessionsFork, facadeCall[gen.AiSessionsForkInputT, gen.AiSessionsForkOutputT](f, "ai.sessions.fork"))
+	contract.CallTypedWithRaw(r, gen.ProcAiSessionsRename, facadeCall[gen.AiSessionsRenameInputT, gen.AiSessionsRenameOutputT](f, "ai.sessions.rename"))
+	contract.CallTypedWithRaw(r, gen.ProcAiSessionsDelete, facadeCall[gen.AiSessionsDeleteInputT, gen.AiSessionsDeleteOutputT](f, "ai.sessions.delete"))
+
+	contract.CallTypedWithRaw(r, gen.ProcAiToolsList, facadeSlice[gen.AiToolsListInputT, gen.AiToolsListOutputItem](f, "ai.tools.list"))
+	contract.CallTypedWithRaw(r, gen.ProcAiToolsSetEnabled, facadeCall[gen.AiToolsSetEnabledInputT, gen.AiToolsSetEnabledOutputT](f, "ai.tools.setEnabled"))
+	contract.CallTypedWithRaw(r, gen.ProcAiToolsConfirm, facadeCall[gen.AiToolsConfirmInputT, gen.AiToolsConfirmOutputT](f, "ai.tools.confirm"))
+
+	contract.CallTypedWithRaw(r, gen.ProcAiMemoryUserProfileGet, facadeCall[gen.AiMemoryUserProfileGetInputT, gen.AiMemoryUserProfileGetOutputT](f, "ai.memory.userProfile.get"))
+	contract.CallTypedWithRaw(r, gen.ProcAiMemoryUserProfileSet, facadeCall[gen.AiMemoryUserProfileSetInputT, gen.AiMemoryUserProfileSetOutputT](f, "ai.memory.userProfile.set"))
+	contract.CallTypedWithRaw(r, gen.ProcAiMemoryUserProfileReset, facadeCall[gen.AiMemoryUserProfileResetInputT, gen.AiMemoryUserProfileResetOutputT](f, "ai.memory.userProfile.reset"))
+	contract.CallTypedWithRaw(r, gen.ProcAiMemoryUserProfileExport, facadeCall[gen.AiMemoryUserProfileExportInputT, gen.AiMemoryUserProfileExportOutputT](f, "ai.memory.userProfile.export"))
+	contract.CallTypedWithRaw(r, gen.ProcAiMemoryUserProfileImport, facadeCall[gen.AiMemoryUserProfileImportInputT, gen.AiMemoryUserProfileImportOutputT](f, "ai.memory.userProfile.import"))
+
+	contract.CallTypedWithRaw(r, gen.ProcAiMemoryFactsList, facadeSlice[gen.AiMemoryFactsListInputT, gen.AiMemoryFactsListOutputItem](f, "ai.memory.facts.list"))
+	contract.CallTypedWithRaw(r, gen.ProcAiMemoryFactsPut, facadeCall[gen.AiMemoryFactsPutInputT, gen.AiMemoryFactsPutOutputT](f, "ai.memory.facts.put"))
+	contract.CallTypedWithRaw(r, gen.ProcAiMemoryFactsDelete, facadeCall[gen.AiMemoryFactsDeleteInputT, gen.AiMemoryFactsDeleteOutputT](f, "ai.memory.facts.delete"))
+	contract.CallTypedWithRaw(r, gen.ProcAiMemorySummariesGet, facadeCall[gen.AiMemorySummariesGetInputT, gen.AiMemorySummariesGetOutputT](f, "ai.memory.summaries.get"))
+	contract.CallTypedWithRaw(r, gen.ProcAiMemorySummariesPut, facadeCall[gen.AiMemorySummariesPutInputT, gen.AiMemorySummariesPutOutputT](f, "ai.memory.summaries.put"))
+
+	contract.CallTypedWithRaw(r, gen.ProcAiAsrList, facadeCall[gen.AiAsrListInputT, gen.AiAsrListOutputT](f, "ai.asr.list"))
+	contract.CallTypedWithRaw(r, gen.ProcAiAsrTranscribe, facadeCall[gen.AiAsrTranscribeInputT, gen.AiAsrTranscribeOutputT](f, "ai.asr.transcribe"))
+	contract.CallTypedWithRaw(r, gen.ProcAiTtsList, facadeCall[gen.AiTtsListInputT, gen.AiTtsListOutputT](f, "ai.tts.list"))
+	contract.CallTypedWithRaw(r, gen.ProcAiTtsListVoices, facadeCall[gen.AiTtsListVoicesInputT, gen.AiTtsListVoicesOutputT](f, "ai.tts.listVoices"))
+	contract.CallTypedWithRaw(r, gen.ProcAiTtsSynth, facadeCall[gen.AiTtsSynthInputT, gen.AiTtsSynthOutputT](f, "ai.tts.synth"))
+	contract.StreamTyped(r, gen.ProcAiTtsStream, func(_ context.Context, _ contract.Caller, in gen.AiTtsStreamInputT, _ func(gen.AiTtsStreamChunkT) error) (any, error) {
+		raw, err := json.Marshal(in)
+		if err != nil {
+			return nil, &contract.Error{Code: "BAD_INPUT", Message: err.Error()}
 		}
-		r.Call(name, func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
-			return wire(f.Handle(name, raw))
-		})
-	}
+		return wire(f.Handle("ai.tts.stream", raw))
+	})
+	contract.CallTypedWithRaw(r, gen.ProcAiTtsStop, facadeCall[gen.AiTtsStopInputT, gen.AiTtsStopOutputT](f, "ai.tts.stop"))
+
+	contract.CallTypedWithRaw(r, gen.ProcAiAvatarIsAvailable, facadeCall[gen.AiAvatarIsAvailableInputT, gen.AiAvatarIsAvailableOutputT](f, "ai.avatar.isAvailable"))
+	contract.CallTypedWithRaw(r, gen.ProcAiAvatarEmotion, facadeCall[gen.AiAvatarEmotionInputT, gen.AiAvatarEmotionOutputT](f, "ai.avatar.emotion"))
+	contract.CallTypedWithRaw(r, gen.ProcAiAvatarGesture, facadeCall[gen.AiAvatarGestureInputT, gen.AiAvatarGestureOutputT](f, "ai.avatar.gesture"))
+	contract.CallTypedWithRaw(r, gen.ProcAiAvatarActivity, facadeCall[gen.AiAvatarActivityInputT, gen.AiAvatarActivityOutputT](f, "ai.avatar.activity"))
+	contract.CallTypedWithRaw(r, gen.ProcAiAvatarSpeaking, facadeCall[gen.AiAvatarSpeakingInputT, gen.AiAvatarSpeakingOutputT](f, "ai.avatar.speaking"))
+	contract.CallTypedWithRaw(r, gen.ProcAiAvatarReport, facadeCall[gen.AiAvatarReportInputT, gen.AiAvatarReportOutputT](f, "ai.avatar.report"))
 }
 
 // ---- sessions ----

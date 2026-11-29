@@ -2,7 +2,7 @@ package providers
 
 import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/config"
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 func tru() *bool { return u.Ptr(true) }
@@ -31,8 +31,13 @@ var (
 			KeepAlive: []KeepAlive{{Field: "item_id", Equals: "SSE-Keep-Alive"}, {Field: "SSE-Keep-Alive", Equals: true}},
 			Events:    map[string]EventRule{"response.metadata": {Drop: true}},
 		}}
+	RouterOne = &Spec{ID: "routerone", Presets: []string{"routerone"}, Hosts: []string{"gateway.routerone.ai"},
+		Resp: &Response{
+			KeepAlive: []KeepAlive{{Field: "item_id", Equals: "SSE-Keep-Alive"}, {Field: "SSE-Keep-Alive", Equals: true}},
+			Events:    map[string]EventRule{"response.metadata": {Drop: true}},
+		}}
 	Generic = &Spec{ID: "generic"}
 )
 
 // BuiltinSpecs is BUILTIN_SPECS.
-var BuiltinSpecs = []*Spec{Anthropic, OpenAI, DeepSeek, Zhipu, Kimi, MiniMax, Amux}
+var BuiltinSpecs = []*Spec{Anthropic, OpenAI, DeepSeek, Zhipu, Kimi, MiniMax, Amux, RouterOne}

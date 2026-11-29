@@ -259,5 +259,9 @@
   "ui.knowledge-local.your-data-stays-on-this-device": "Your data stays on this device",
   "ui.knowledge-local.add-images-or-files": "Add images or files…",
   "ui.knowledge-local.reference-a-file-or-folder": "Reference a file or folder",
-  "ui.knowledge-local.set-up-voice-input": "Set up voice input…"
+  "ui.knowledge-local.set-up-voice-input": "Set up voice input…",
+  "ui.knowledge-local.share-memory-with-cli-agents": "Share with CLI Agents",
+  "ui.knowledge-local.share-memory-with-cli-agents-hint": "Allow Claude Code, Codex and other CLI sessions to search and store long-term memory via local MCP.",
+  "ui.knowledge-local.share-kb-with-cli-agents": "Share knowledge base with CLI Agents",
+  "ui.knowledge-local.share-kb-with-cli-agents-hint": "Allow Claude Code, Codex and other CLI sessions to search authorized knowledge base folders via local MCP."
 }

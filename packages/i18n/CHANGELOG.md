@@ -1,5 +1,19 @@
 # @nomi-ai/i18n
 
+## 0.3.5
+
+### Patch Changes
+
+- 24c53e5: fix(sandbox): Linux 沙箱挡下的访问也弹授权请求；项目在数据目录里时给出明确报错
+- fa97f49: feat(providers): 新增 RouterOne 第三方供应商预设与官方标识
+
+## 0.3.4
+
+### Patch Changes
+
+- 7885dae: feat(acp): 完整接入 ACP 会话更新（计划、工具、diff、终端、子 agent）、按原生选项审批、动态斜杠命令与会话 resume/list；新增 harness.tabCommands 与 harness.listAcpSessions
+- 7885dae: fix(permissions): 受管会话未指定权限档时默认 auto（含 Antigravity 等仅交互底座），未知档位回落逐项确认；Kimi 与 Grok 的档位名称和原生含义对齐
+
 ## 0.3.3
 
 ### Patch Changes

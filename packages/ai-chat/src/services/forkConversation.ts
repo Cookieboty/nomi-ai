@@ -208,7 +208,6 @@ export async function forkSameBackend(
   }
   if (harnessClient.available()) {
     await harnessClient.activateTab(MAIN_TAB_ID).catch(() => undefined);
-    await harnessClient.setBackend('nomi').catch(() => undefined);
   }
   notifyConversationsChanged();
   return {
@@ -281,7 +280,6 @@ export async function forkCrossBackend(
   });
   if (harnessClient.available()) {
     await harnessClient.activateTab(MAIN_TAB_ID).catch(() => undefined);
-    await harnessClient.setBackend('nomi').catch(() => undefined);
   }
   notifyConversationsChanged();
   return {

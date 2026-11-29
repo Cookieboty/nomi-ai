@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // Expected values: [units(raw), units(JSON.parse('"'+raw+'"')) | null].

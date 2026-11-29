@@ -15,6 +15,7 @@ on:
       - 'scripts/go-contract/**'
       # Go 测试用的假 CLI；build 任务构建的视图里打包了角色包
       - 'scripts/mock-cli/**'
+      - 'scripts/e2e/**'
       - 'characters/**'
       - '.github/workflows/desktop-go.yml'
 permissions:
@@ -50,6 +51,21 @@ jobs:
       - name: linux deps
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
+      # test job 放开非特权用户命名空间限制，让 bwrap 测试在 CI 上真实运行：
+      # Ubuntu 24.04 默认 kernel.apparmor_restrict_unprivileged_userns=1，非特权 bwrap 起不来
+      # （bwrap: setting up uid map: Permission denied），cli/sandbox.Supported() 会据此判为不可用、
+      # bwrap 相关测试全部 skip。这里用 sudo 关掉限制（sysctl 不存在时忽略：内核 / 发行版没有这项）；
+      # 同时下面 Linux 的 go test 设 NOMI_REQUIRE_LINUX_SANDBOX=1，探测失败就直接红，不静默 skip。
+      # e2e job 不关：保持 GitHub runner 默认（与 Ubuntu 24.04 桌面默认一致的受限 userns），
+      # 专门覆盖「bwrap 装了但起不来 → 自动降级为无沙箱确认策略、CLI 照常运行」的路径。
+      - name: linux bwrap userns (test job only)
+        if: runner.os == 'Linux'
+        run: |
+          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
+            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          else
+            echo "kernel.apparmor_restrict_unprivileged_userns not present; skipping"
+          fi
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - name: contract → go (drift check)
         if: runner.os == 'Linux'
@@ -61,7 +77,35 @@ jobs:
         run: |
           mkdir -p frontend/dist && touch frontend/dist/.keep
           TAGS=(); [ "$RUNNER_OS" = Linux ] && TAGS=(-tags gtk3); [ "$RUNNER_OS" = macOS ] && TAGS=(-tags private_mac_apis)
+          # 只 Linux：要求 bwrap 沙箱真实可用（配合上面的 sysctl），不可用就红而不是 skip
+          [ "$RUNNER_OS" = Linux ] && export NOMI_REQUIRE_LINUX_SANDBOX=1
           ci/go-test.sh "${TAGS[@]}"
+
+  # 无头 E2E：真实 Go 程序 + 视图 + 假 CLI（scripts/e2e，docs/development/testing.md）。只在 Ubuntu 上跑（xvfb）
+  e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { lfs: true }
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24.22.0, cache: pnpm }
+      - uses: actions/setup-go@v5
+        with:
+          { go-version-file: apps/desktop-go/go.mod, cache-dependency-path: apps/desktop-go/go.sum }
+      - name: linux deps
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev xvfb
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: playwright chromium
+        run: pnpm exec playwright install --with-deps chromium
+      - name: e2e
+        run: pnpm test:e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: e2e-artifacts
+          path: apps/desktop-go/build/e2e/artifacts/
 
   # 构建 + 体积 + macOS 透明窗口验证 + 内存实测（与 test 并行）。未签名的 CI 构建，不是安装包；内存实测只报告，不让 CI 变红
   build:

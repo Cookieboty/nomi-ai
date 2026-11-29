@@ -6,7 +6,6 @@ package shellhandlers
 
 import (
 	"context"
-	"encoding/json"
 	"log"
 	"regexp"
 
@@ -15,7 +14,8 @@ import (
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/ai/providers"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract/gen"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 var providerSecretLike = regexp.MustCompile(`\b(sk|key|AIza)[-_A-Za-z0-9]{12,}\b`)
@@ -45,33 +45,57 @@ func InstallProviders(r *contract.Router, svc *providers.Service) {
 		}
 		return v, nil
 	}
-	r.Call("providers.presets", func(context.Context, contract.Caller, json.RawMessage) (any, error) {
-		return with(func(p *providers.Service) (any, error) { return p.Presets(), nil })
-	})
-	r.Call("providers.meta", func(context.Context, contract.Caller, json.RawMessage) (any, error) {
-		return with(func(p *providers.Service) (any, error) { return p.Meta(), nil })
-	})
-	r.Call("providers.state", func(context.Context, contract.Caller, json.RawMessage) (any, error) {
-		return with(func(p *providers.Service) (any, error) { return p.State(), nil })
-	})
-	r.Call("providers.setActive", func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
-		var in *u.Obj
-		if len(raw) > 0 {
-			v, err := u.Parse(raw)
-			if err != nil {
-				return nil, &contract.Error{Code: "BAD_INPUT", Message: err.Error()}
-			}
-			in, _ = v.(*u.Obj)
+	contract.CallTyped(r, gen.ProcProvidersPresets, func(context.Context, contract.Caller, gen.ProvidersPresetsInputT) (gen.ProvidersPresetsOutputT, error) {
+		v, err := with(func(p *providers.Service) (any, error) { return p.Presets(), nil })
+		if err != nil {
+			return nil, err
 		}
-		id, ok := in.Lookup("id")
-		if !ok {
-			id = u.Undefined
+		out, err := contract.Transcode[gen.ProvidersPresetsOutputT](v)
+		if err != nil {
+			return nil, err
 		}
-		model, ok := in.Lookup("model")
-		if !ok || model == nil {
-			model = u.Undefined // model ?? undefined
+		return contract.NonNilSlice(out), nil
+	})
+	contract.CallTyped(r, gen.ProcProvidersMeta, func(context.Context, contract.Caller, gen.ProvidersMetaInputT) (gen.ProvidersMetaOutputT, error) {
+		v, err := with(func(p *providers.Service) (any, error) { return p.Meta(), nil })
+		if err != nil {
+			return gen.ProvidersMetaOutputT{}, err
 		}
-		return with(func(p *providers.Service) (any, error) { return p.SetActive(id, model) })
+		return contract.Transcode[gen.ProvidersMetaOutputT](v)
+	})
+	contract.CallTyped(r, gen.ProcProvidersState, func(context.Context, contract.Caller, gen.ProvidersStateInputT) (gen.ProvidersStateOutputT, error) {
+		v, err := with(func(p *providers.Service) (any, error) { return p.State(), nil })
+		if err != nil {
+			return gen.ProvidersStateOutputT{}, err
+		}
+		out, err := contract.Transcode[gen.ProvidersStateOutputT](v)
+		if err != nil {
+			return gen.ProvidersStateOutputT{}, err
+		}
+		out.Providers = contract.NonNilSlice(out.Providers)
+		out.EnvProviders = contract.NonNilSlice(out.EnvProviders)
+		return out, nil
+	})
+	contract.CallTyped(r, gen.ProcProvidersSetActive, func(_ context.Context, _ contract.Caller, in gen.ProvidersSetActiveInputT) (gen.ProvidersSetActiveOutputT, error) {
+		var id any = u.Undefined
+		if in.Id != nil {
+			id = *in.Id
+		}
+		var model any = u.Undefined
+		if in.Model != nil {
+			model = *in.Model
+		}
+		v, err := with(func(p *providers.Service) (any, error) { return p.SetActive(id, model) })
+		if err != nil {
+			return gen.ProvidersSetActiveOutputT{}, err
+		}
+		out, err := contract.Transcode[gen.ProvidersSetActiveOutputT](v)
+		if err != nil {
+			return gen.ProvidersSetActiveOutputT{}, err
+		}
+		out.Providers = contract.NonNilSlice(out.Providers)
+		out.EnvProviders = contract.NonNilSlice(out.EnvProviders)
+		return out, nil
 	})
 }
 

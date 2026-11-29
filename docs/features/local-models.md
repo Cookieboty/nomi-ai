@@ -22,4 +22,4 @@
 ## 实现
 
 - 推理服务是 llama.cpp 的 `llama-server`（MIT），只监听 `127.0.0.1` 的随机端口，以 OpenAI 兼容接口提供服务。
-- 模型目录在 `apps/desktop-go/internal/core/local/llmcatalog.go`，每项都固定文件与 SHA-256；服务在 `internal/core/local/service.go`，视图在 `packages/ai-chat/src/components/LocalPanel`。
+- 模型目录在 `apps/desktop-go/internal/core/intelligence/local/llmcatalog.go`，每项都固定文件与 SHA-256；服务在 `internal/core/intelligence/local/service.go`，视图在 `packages/ai-chat/src/components/LocalPanel`。

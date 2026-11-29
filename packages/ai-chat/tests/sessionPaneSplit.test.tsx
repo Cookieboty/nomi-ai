@@ -449,7 +449,6 @@ describe('并排会话：真实焦点同步、Host 恢复与非焦点视图', ()
     const store = ipc.conversationStore() as unknown as ConversationStore;
     const activateTab = vi.fn();
     const loadChatHistory = vi.fn();
-    const setNomiBackend = vi.fn();
     const notifyChanged = vi.fn();
 
     // 1. Nomi(a1) -> Nomi(b1)
@@ -461,7 +460,6 @@ describe('并排会话：真实焦点同步、Host 恢复与非焦点视图', ()
       hasTabs: true,
       viewConvoId: 'a1',
       loadChatHistory,
-      setNomiBackend,
       notifyChanged,
     });
     expect(store.switchTo).toHaveBeenCalledWith('b1');
@@ -479,12 +477,10 @@ describe('并排会话：真实焦点同步、Host 恢复与非焦点视图', ()
       hasTabs: true,
       viewConvoId: 'b1',
       loadChatHistory,
-      setNomiBackend,
       notifyChanged,
     });
     expect(store.switchTo).toHaveBeenCalledWith('a1');
     expect(activateTab).toHaveBeenCalledWith(MAIN_TAB_ID);
-    expect(setNomiBackend).toHaveBeenCalledTimes(1);
     expect(loadChatHistory).toHaveBeenCalledTimes(1);
 
     // 3. Nomi -> CLI(cli:claude:sess-1)：只传真实 tab.id（不是 cliSessionId）
@@ -1245,7 +1241,7 @@ describe('并排会话：非焦点面板输入栏模型与运行时隔离', () =
       );
       expect(within(focusedWrap).getByTestId('nomi-model-chip').textContent).toContain('中');
       expect(within(focusedWrap).getByTestId('permission-mode-chip').textContent).toContain(
-        '逐项确认',
+        '默认 · Default',
       );
       expect(within(unfocusedWrap).getByTestId('nomi-model-chip').textContent).toContain(
         'gemini-4-neon',
@@ -1269,7 +1265,7 @@ describe('并排会话：非焦点面板输入栏模型与运行时隔离', () =
     expect(unfocusedImmediate).not.toContain('deepseek-v4.1-flash');
     expect(
       within(r.getByTestId('unfocused-wrap')).getByTestId('permission-mode-chip').textContent,
-    ).toContain('逐项确认');
+    ).toContain('默认 · Default');
   });
 
   it('显式 tab={null} 的 Nomi 面板在活跃标签为 CLI 时不被全局 CLI 标签覆盖', async () => {

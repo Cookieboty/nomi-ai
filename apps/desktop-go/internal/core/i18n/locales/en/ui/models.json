@@ -238,6 +238,8 @@
   "ui.models.global-helper-model": "Global lightweight helper model",
   "ui.models.global-helper-model-desc": "Used for titles, summaries, CLI Haiku tiers, and safety review unless overridden per assistant",
   "ui.models.helper-unset": "Follow each session main model",
+  "ui.models.subrequest-routing": "Tiered routing for CLI sub-requests",
+  "ui.models.subrequest-routing-desc": "Automatically route lightweight CLI auxiliary requests (title generation, summaries, classifications) to the helper model without polluting main session state",
   "ui.models.local-sign-in-detected": "Local sign-in detected",
   "ui.models.local-sign-in-undetected": "No local login detected yet (sign in from your terminal first)",
   "ui.models.runner-picker-title": "Choose Assistant & Model",

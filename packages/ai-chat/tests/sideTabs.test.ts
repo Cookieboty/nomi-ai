@@ -274,7 +274,9 @@ describe('side tabs: trace pages', () => {
       dedupeKey: 'session',
       replace: 'new-tab:nt1',
     });
-    expect(s.pages).toEqual([{ kind: 'trace', id: 'tr1', title: '运行轨迹', dedupeKey: 'session' }]);
+    expect(s.pages).toEqual([
+      { kind: 'trace', id: 'tr1', title: '运行轨迹', dedupeKey: 'session' },
+    ]);
     expect(s.active).toBe('trace:tr1');
     expect(isTraceKey(s.active)).toBe(true);
 

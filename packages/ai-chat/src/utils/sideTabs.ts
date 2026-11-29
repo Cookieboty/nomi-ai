@@ -272,9 +272,7 @@ export function openTraceTab(
           ? { ...existing, title: opts.title }
           : existing;
       const pages =
-        updated === existing
-          ? state.pages
-          : state.pages.map((p) => (p === existing ? updated : p));
+        updated === existing ? state.pages : state.pages.map((p) => (p === existing ? updated : p));
       return openPage(pages === state.pages ? state : { ...state, pages }, updated, {
         replace: opts.replace,
       });

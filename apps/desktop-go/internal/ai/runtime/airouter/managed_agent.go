@@ -4,14 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 
 	blm "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/ai/bundleigbase/llm"
-	cr "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/conversationruntime"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/desktop"
+	cr "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/conversationruntime"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/workspace/desktop"
+	util "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 	"github.com/google/uuid"
 )
 
@@ -263,6 +265,14 @@ func (m *managedAgent) Start(ctx context.Context, r cr.RuntimeRequest, accept fu
 		var streamError error
 		seenTools := map[string]bool{}
 		toolArgs := map[string]string{}
+		toolTextAt := map[string]int{}
+		var fullText strings.Builder
+		utf16Len := 0
+		thinkSeq := 0
+		thinkID := ""
+		thinkText := ""
+		var thinkStart int64
+		thinkTextAt := 0
 		startedAt := time.Now()
 		modelName := m.cfg.Model
 		if modelName == "chat-route" {
@@ -271,6 +281,31 @@ func (m *managedAgent) Start(ctx context.Context, r cr.RuntimeRequest, accept fu
 		var responseModel string
 		var turnUsage *cr.TurnUsage
 		thinkingActive := false
+		closeThinking := func() {
+			if thinkID != "" && thinkText != "" {
+				at := thinkTextAt
+				te := event(cr.EventTrace)
+				te.Trace = &cr.TraceEntry{
+					ID:      thinkID,
+					Kind:    "thinking",
+					Detail:  thinkText,
+					At:      thinkStart,
+					EndedAt: time.Now().UnixMilli(),
+					TextAt:  &at,
+				}
+				_ = accept(te)
+			}
+			thinkID = ""
+			thinkText = ""
+			thinkStart = 0
+			thinkTextAt = 0
+			if thinkingActive {
+				thinkingActive = false
+				se := event(cr.EventStream)
+				se.ThinkingActive = false
+				_ = accept(se)
+			}
+		}
 		streamFn := m.h.o.Chat.AgentStream
 		if textOnly {
 			streamFn = m.h.o.Chat.Stream
@@ -289,22 +324,47 @@ func (m *managedAgent) Start(ctx context.Context, r cr.RuntimeRequest, accept fu
 			}
 			switch c.Type {
 			case "reasoning":
-				active := c.Phase != "end"
-				if c.Content != "" || thinkingActive != active {
+				if c.Phase == "end" {
+					closeThinking()
+					return
+				}
+				now := time.Now().UnixMilli()
+				if c.Content != "" {
+					if thinkID == "" {
+						thinkSeq++
+						thinkID = fmt.Sprintf("th-%d", thinkSeq)
+						thinkStart = now
+						thinkTextAt = utf16Len
+						thinkText = truncateUTF8(c.Content, 20_000)
+					} else {
+						thinkText = truncateUTF8(thinkText+c.Content, 20_000)
+					}
+					thinkingActive = true
 					se := event(cr.EventStream)
 					se.Thinking = c.Content
-					se.ThinkingActive = active
+					se.ThinkingActive = true
+					_ = accept(se)
+
+					textAt := thinkTextAt
+					te := event(cr.EventTrace)
+					te.Trace = &cr.TraceEntry{
+						ID:      thinkID,
+						Kind:    "thinking",
+						Detail:  thinkText,
+						At:      thinkStart,
+						EndedAt: now,
+						TextAt:  &textAt,
+					}
+					_ = accept(te)
+				} else if !thinkingActive {
+					thinkingActive = true
+					se := event(cr.EventStream)
+					se.ThinkingActive = true
 					_ = accept(se)
 				}
-				thinkingActive = active
 			case "tool_call.delta":
 				_ = ack()
-				if thinkingActive {
-					se := event(cr.EventStream)
-					se.ThinkingActive = false
-					_ = accept(se)
-					thinkingActive = false
-				}
+				closeThinking()
 				name := strings.ToValidUTF8(derefStr(c.Name), "\uFFFD")
 				id := strings.ToValidUTF8(derefStr(c.ID), "\uFFFD")
 				rawArgs := derefStr(c.ArgumentsJSON)
@@ -317,12 +377,16 @@ func (m *managedAgent) Start(ctx context.Context, r cr.RuntimeRequest, accept fu
 				}
 				if name != "" && !seenTools[id+"|"+name] {
 					seenTools[id+"|"+name] = true
+					now := time.Now().UnixMilli()
+					textAt := utf16Len
+					toolTextAt[id] = textAt
 					te := event(cr.EventTrace)
-					te.Trace = &cr.TraceEntry{ID: id, Kind: "tool", Tool: name, Summary: name, Detail: truncateUTF8(toolArgs[id], 20_000), Status: "running", At: time.Now().UnixMilli()}
+					te.Trace = &cr.TraceEntry{ID: id, Kind: "tool", Tool: name, Summary: name, Detail: truncateUTF8(toolArgs[id], 20_000), Status: "running", At: now, TextAt: &textAt}
 					_ = accept(te)
 				}
 			case "tool_call.result":
 				_ = ack()
+				now := time.Now().UnixMilli()
 				id := strings.ToValidUTF8(derefStr(c.ID), "\uFFFD")
 				name := strings.ToValidUTF8(derefStr(c.Name), "\uFFFD")
 				status := "completed"
@@ -333,20 +397,22 @@ func (m *managedAgent) Start(ctx context.Context, r cr.RuntimeRequest, accept fu
 					output = truncateUTF8(*c.Error, 20_000)
 				}
 				detail := truncateUTF8(toolArgs[id], 20_000)
+				textAt, ok := toolTextAt[id]
+				if !ok {
+					textAt = utf16Len
+				}
 				te := event(cr.EventTrace)
-				te.Trace = &cr.TraceEntry{ID: id, Kind: "tool", Tool: name, Summary: name, Status: status, Detail: detail, Output: output, At: time.Now().UnixMilli()}
+				te.Trace = &cr.TraceEntry{ID: id, Kind: "tool", Tool: name, Summary: name, Status: status, Detail: detail, Output: output, At: now, EndedAt: now, TextAt: &textAt}
 				_ = accept(te)
 			case "delta":
-				if thinkingActive {
-					se := event(cr.EventStream)
-					se.ThinkingActive = false
-					_ = accept(se)
-					thinkingActive = false
-				}
+				closeThinking()
 				if c.Content != "" && ack() {
-					e := event(cr.EventText)
-					e.Text = c.Content
-					if accept(e) != nil {
+					fullText.WriteString(c.Content)
+					utf16Len += util.UTF16Len(c.Content)
+					se := event(cr.EventStream)
+					se.Text = c.Content
+					se.ThinkingActive = false
+					if accept(se) != nil {
 						cancel()
 					}
 				}
@@ -394,6 +460,15 @@ func (m *managedAgent) Start(ctx context.Context, r cr.RuntimeRequest, accept fu
 						turnUsage = u
 					}
 				}
+				if modelName != "" || responseModel != "" || turnUsage != nil {
+					ce := event(cr.EventContext)
+					ce.Model = modelName
+					ce.ResponseModel = responseModel
+					if turnUsage != nil {
+						ce.Usage = turnUsage
+					}
+					_ = accept(ce)
+				}
 			}
 		})
 		if err != nil {
@@ -414,7 +489,15 @@ func (m *managedAgent) Start(ctx context.Context, r cr.RuntimeRequest, accept fu
 			_ = accept(e)
 			return
 		}
+		closeThinking()
 		if ack() {
+			if fullText.Len() > 0 {
+				te := event(cr.EventText)
+				te.Text = fullText.String()
+				if accept(te) != nil {
+					return
+				}
+			}
 			durationMs := time.Since(startedAt).Milliseconds()
 			e := event(cr.EventCompleted)
 			e.Work = cr.Activity{Known: true}

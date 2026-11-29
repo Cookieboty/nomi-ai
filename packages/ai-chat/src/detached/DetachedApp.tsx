@@ -14,9 +14,9 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 
 import { ChatBackgroundLayer } from '../components/ChatBackground/ChatBackgroundLayer';
 import { ErrorBoundary } from '../components/ErrorBoundary';
+import type { ComposerDraftLock } from '../components/MessageInput/types';
 import type { PreviewTabsControl } from '../components/ResourcePreview/ResourcePreview';
 import { SideChatPane, type SideChatDockState } from '../components/SideChat';
-import type { ComposerDraftLock } from '../components/MessageInput/types';
 import { useSubagentPane, SubagentPane, WorkspacePanesProvider } from '../components/SubagentPane';
 import { wailsWindow, WindowControls } from '../components/TitleBar';
 import { AiChatContextProvider } from '../contexts/AiChatContext';
@@ -174,7 +174,13 @@ const AgentWindow: React.FC<{ spec: Extract<DetachSpec, { kind: 'agent' }> }> = 
     setLock(null);
   };
   const sideReady = useSideChatHandoff(spec, readyRef, dockRef, lockRef);
-  useDockDraftSync(sideChatId, detachedId(spec.scope, key), dockRef, lockRef, dockState === 'docking');
+  useDockDraftSync(
+    sideChatId,
+    detachedId(spec.scope, key),
+    dockRef,
+    lockRef,
+    dockState === 'docking',
+  );
   // 主窗口又把这个侧边聊天打开了（放回实际没有成功 / 这边迟到）：解锁，草稿换成最新的
   const backendDock = () => {
     if (!dockRef.current) return;

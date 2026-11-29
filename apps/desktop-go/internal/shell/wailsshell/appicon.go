@@ -38,11 +38,11 @@ func (iw IconWindow) SetAppDetails(appID, iconPath string, index int) {
 	})
 }
 
-// IconWindows：所有窗口（appicon.Target）
-func (w *Wails) IconWindows() []IconWindow {
+// IconWindows：所有窗口（appicon.Target / shell.AppIcons）
+func (w *Wails) IconWindows() []shell.IconWindow {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	out := make([]IconWindow, 0, len(w.wins))
+	out := make([]shell.IconWindow, 0, len(w.wins))
 	for _, k := range []shell.WindowKind{shell.Mascot, shell.Chat, shell.Island} {
 		if win := w.wins[k]; win != nil {
 			out = append(out, IconWindow{win})
@@ -76,7 +76,7 @@ func (w *Wails) SetTrayIcon(pngPath string) {
 }
 
 // OnWindowCreated = app.on('browser-window-created')：每个新建窗口（含重建）同步回调
-func (w *Wails) OnWindowCreated(fn func(IconWindow)) {
+func (w *Wails) OnWindowCreated(fn func(shell.IconWindow)) {
 	w.mu.Lock()
 	w.created = append(w.created, fn)
 	w.mu.Unlock()
@@ -84,7 +84,7 @@ func (w *Wails) OnWindowCreated(fn func(IconWindow)) {
 
 func (w *Wails) fireCreated(win *application.WebviewWindow) {
 	w.mu.Lock()
-	fns := append([]func(IconWindow){}, w.created...)
+	fns := append([]func(shell.IconWindow){}, w.created...)
 	w.mu.Unlock()
 	run := func() {
 		for _, fn := range fns {

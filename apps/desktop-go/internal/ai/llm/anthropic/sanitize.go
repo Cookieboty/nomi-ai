@@ -3,7 +3,7 @@ package anthropic
 import (
 	"strings"
 
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 var supportedFormats = map[string]bool{"date-time": true, "time": true, "date": true, "duration": true,

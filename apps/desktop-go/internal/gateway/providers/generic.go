@@ -7,7 +7,7 @@ import (
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/cand"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/toolnames"
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 var serverToolRe = regexp.MustCompile(`^(web_search|web_fetch|code_execution)_`)

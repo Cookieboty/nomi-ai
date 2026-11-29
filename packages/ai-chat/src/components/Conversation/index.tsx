@@ -31,8 +31,10 @@ import type { SwitchTip } from '../../services/modelSwitchTip';
 import type { TranscriptView } from '../../services/transcriptView';
 import type { SlashCard } from '../../slash/types';
 import type { ConvLive, ConvMessage, ConvPhase } from '../../types/conversation';
+import { hasFixedThoughtSummary } from '../../utils/cliCaps';
 import { deriveStatus } from '../../utils/convStatus';
 import { timeLabels } from '../../utils/convTime';
+import { activeFocusSliceStart, resolveStageFocusTitle } from '../../utils/focusSummary';
 import { activeStageStartedAt, countActiveLiveSteps } from '../../utils/minimalTurn';
 import { buildTimeline, reduceTraceCached } from '../../utils/toolTrace';
 import { SystemCardView } from '../SystemCards';
@@ -229,7 +231,7 @@ const PermissionQueue: React.FC<{
   onPermission?: (
     requestId: string,
     allow: boolean,
-    opts?: { approvePlan?: 'acceptEdits' | 'manual' | 'deny' },
+    opts?: { approvePlan?: 'acceptEdits' | 'manual' | 'deny'; optionId?: string },
   ) => void;
 }> = ({ live, onPermission }) => {
   const list = live?.permissions ?? [];
@@ -263,7 +265,10 @@ const PermissionQueue: React.FC<{
             summary={p.summary}
             agent={p.agent}
             expiresAt={p.expiresAt}
-            onReply={(allow) => onPermission(p.id, allow)}
+            options={p.options}
+            onReply={(allow, optionId) =>
+              optionId ? onPermission(p.id, allow, { optionId }) : onPermission(p.id, allow)
+            }
           />
         ),
       )}
@@ -295,12 +300,14 @@ export interface ConversationViewProps {
   onPermission?: (
     requestId: string,
     allow: boolean,
-    opts?: { approvePlan?: 'acceptEdits' | 'manual' | 'deny' },
+    opts?: { approvePlan?: 'acceptEdits' | 'manual' | 'deny'; optionId?: string },
   ) => void;
   /** 重新生成 / 重试（传入出错或最后一条助手消息的 id） */
   onRetry?: (assistantId: string) => void;
   /** 编辑某条用户消息并重新发送 */
   onEdit?: (userId: string, text: string) => void;
+  /** 将工作区回滚到该用户轮次发送前的非侵入式检查点 */
+  onRestoreCheckpoint?: (userId: string) => void;
   /** 来源特有的扩展内容（Nomi 的记忆 / 图片 / 引用来源等） */
   slots?: ConvSlots;
   /** 斜杠命令的结果卡片：按 afterId 插在对应消息之后（不属于任何一轮模型回复） */
@@ -326,6 +333,8 @@ export interface ConversationViewProps {
   sandboxRequests?: React.ReactNode;
   /** 当前会话的 Transcript view；由 ChatBody 按会话注入；不传则跟随外层会话 */
   transcriptView?: TranscriptView;
+  /** 当前会话后端 id（用于能力位识别，如思考过程锁定固定焦点） */
+  backend?: string;
   /** 前台长程 Nomi 对话流支持「主动转后台」时的回调 */
   onHandoffToBackground?: () => Promise<unknown> | void;
 }
@@ -339,6 +348,7 @@ const ConversationInner: React.FC<ConversationViewProps> = ({
   onPermission,
   onRetry,
   onEdit,
+  onRestoreCheckpoint,
   slots,
   cards,
   onDismissCard,
@@ -348,6 +358,7 @@ const ConversationInner: React.FC<ConversationViewProps> = ({
   backgroundCount,
   onStopAgent,
   sandboxRequests,
+  backend,
   onHandoffToBackground,
 }) => {
   const fontSize = useSyncExternalStore(subscribeConversationFontSize, getConversationFontSize);
@@ -609,7 +620,20 @@ const ConversationInner: React.FC<ConversationViewProps> = ({
     () => (running ? activeStageStartedAt(liveEntries, live?.startedAt) : undefined),
     [running, liveEntries, live?.startedAt],
   );
-  const status = deriveStatus({ phase, live, items: liveItems });
+  const fixedThought = hasFixedThoughtSummary(backend);
+  const activeFocusTitle = useMemo(() => {
+    const from = activeFocusSliceStart(liveEntries);
+    return resolveStageFocusTitle(liveEntries.slice(from), fixedThought);
+  }, [liveEntries, fixedThought]);
+  const status = deriveStatus({
+    phase,
+    live,
+    items: liveItems,
+    focusTitle: activeFocusTitle,
+    fixedMode: fixedThought,
+  });
+  const liveNotice = live?.notice;
+  const showNotice = useRecent(liveNotice?.at, 12_000) && !!liveNotice?.text;
 
   // 分批往上补消息时不读 scrollHeight：待每批提交后在下面的 layoutEffect 中统一处理（贴底同步贴底 / 上滑精准锚定）。
   useEffect(() => {
@@ -860,8 +884,20 @@ const ConversationInner: React.FC<ConversationViewProps> = ({
             status ? { status, startedAt: activeStartedAt, handoff: handoffAction } : undefined
           }
           minimalStateKey={liveMinimalKey}
+          backend={backend}
           extra={<PermissionQueue live={live} onPermission={onPermission} />}
         />
+      )}
+      {showNotice && liveNotice && (
+        <div
+          className={styles.noticeBar}
+          role="status"
+          data-testid="conv-notice"
+          data-tag={liveNotice.tag || undefined}
+          data-no-selection-toolbar=""
+        >
+          {liveNotice.text}
+        </div>
       )}
       {status && !minimalStepsOwnsStatus && (
         <StatusLine
@@ -931,6 +967,7 @@ const ConversationInner: React.FC<ConversationViewProps> = ({
                           timeLabel={labels.get(m.id)}
                           canEdit={idle}
                           onEdit={onEdit}
+                          onRestoreCheckpoint={onRestoreCheckpoint}
                           slots={slots}
                         />
                       ) : (

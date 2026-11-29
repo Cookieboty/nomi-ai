@@ -694,3 +694,208 @@ it('异步 failed-pre-submit 返回 ErrBudget 文案时也转换为 E_REQUEST_TO
     client.close();
   }
 });
+
+it('canceling keeps streaming draft visible without flash-clearing and canceled renders persisted stopped assistant reply', async () => {
+  const userMsg = {
+    id: 'm_cancel',
+    role: 'user',
+    content: 'analyze three courses',
+    timestamp: 100,
+  };
+  const stoppedAssistant = {
+    id: 'reply_attempt',
+    role: 'assistant',
+    content: 'Course 1 partial analysis...',
+    timestamp: 101,
+    stopped: true,
+    trace: [{ type: 'thinking', text: 'checking syllabus', at: 99 }],
+  };
+  let authoritative: Record<string, unknown>[] = [];
+  let state: Record<string, unknown> = { ...base, backend: 'api' };
+  let releaseCancel: (() => void) | undefined;
+
+  const client: ReturnType<typeof createTestClient<typeof appContract>> = createTestClient(
+    appContract,
+    {
+      'conversations.runtimeState': () => state,
+      'conversations.messages': () => ({ messages: authoritative, bytes: 1 }),
+      'conversations.runtimeSend': () => {
+        authoritative = [userMsg];
+        state = {
+          ...base,
+          backend: 'api',
+          generation: 5,
+          phase: 'running',
+          token,
+        };
+        return token;
+      },
+      'conversations.runtimeCancel': () =>
+        new Promise((resolve) => {
+          state = {
+            ...base,
+            backend: 'api',
+            generation: 6,
+            phase: 'canceling',
+            partial: 'Course 1 partial analysis...',
+            thinking: 'checking syllabus',
+            thinkingActive: false,
+            token,
+          };
+          client.router.events.publish('conversations.runtimeChanged', state as never);
+          releaseCancel = () => {
+            authoritative = [userMsg, stoppedAssistant];
+            state = {
+              ...base,
+              backend: 'api',
+              generation: 6,
+              phase: 'canceled',
+              partial: '',
+              thinking: '',
+              token,
+            };
+            client.router.events.publish('conversations.runtimeChanged', state as never);
+            resolve(state);
+          };
+        }),
+    } as never,
+    { caller: { surface: 'chat', trusted: true } },
+  );
+
+  const updates: Array<Record<string, unknown>[]> = [];
+  const controller = new AbortController();
+  try {
+    const task = sendManagedConversation(
+      client.api,
+      'c',
+      'analyze three courses',
+      (msgs) => updates.push(msgs as unknown as Record<string, unknown>[]),
+      controller.signal,
+      { messageId: 'm_cancel' },
+    );
+
+    const publishRunning = (extra: Record<string, unknown>) =>
+      client.router.events.publish('conversations.runtimeChanged', {
+        ...base,
+        backend: 'api',
+        generation: 5,
+        token,
+        ...extra,
+      } as never);
+
+    await vi.waitFor(() => expect(updates.length).toBeGreaterThanOrEqual(1));
+    publishRunning({
+      phase: 'running',
+      partial: 'Course 1 partial analysis...',
+      thinking: 'checking syllabus',
+      thinkingActive: false,
+    });
+    await vi.waitFor(() =>
+      expect(updates.at(-1)?.some((m) => m.id === `draft_${token.attemptId}`)).toBe(true),
+    );
+    const firstDraftIdx = updates.findIndex((list) =>
+      list.some((m) => m.id === `draft_${token.attemptId}`),
+    );
+
+    controller.abort();
+    await vi.waitFor(() => expect(releaseCancel).toBeDefined());
+    // canceling 期间草稿持续保留、不回退到只有用户消息
+    const whileCanceling = updates.at(-1)!;
+    expect(whileCanceling).toEqual([
+      userMsg,
+      expect.objectContaining({
+        id: `draft_${token.attemptId}`,
+        role: 'assistant',
+        content: 'Course 1 partial analysis...',
+        trace: [expect.objectContaining({ type: 'thinking', text: 'checking syllabus' })],
+      }),
+    ]);
+
+    releaseCancel!();
+    await task;
+
+    // canceled 后无缝切换为权威历史中带 stopped: true 的助手回复，从首个草稿帧起无任何空白回退
+    expect(updates.at(-1)).toEqual([userMsg, stoppedAssistant]);
+    expect(firstDraftIdx).toBeGreaterThanOrEqual(0);
+    expect(updates.slice(firstDraftIdx).every((list) => list.length === 2)).toBe(true);
+  } finally {
+    client.close();
+  }
+});
+
+it('deduplicates concurrent base message fetches during initial running bursts and preserves thinking state + textAt traces', async () => {
+  let resolveMessages!: (value: { messages: typeof messages; bytes: number }) => void;
+  let callIdx = 0;
+  const messagesSpy = vi.fn(() => {
+    callIdx++;
+    if (callIdx === 1) {
+      return new Promise<{ messages: typeof messages; bytes: number }>((resolve) => {
+        resolveMessages = resolve;
+      });
+    }
+    return Promise.resolve({ messages, bytes: 1 });
+  });
+  let state: Record<string, unknown> = { ...base };
+  const client: ReturnType<typeof createTestClient<typeof appContract>> = createTestClient(
+    appContract,
+    {
+      'conversations.runtimeState': () => state,
+      'conversations.messages': messagesSpy,
+      'conversations.runtimeSend': () => {
+        state = { ...base, backend: 'api', generation: 5, phase: 'running', token };
+        return token;
+      },
+      'conversations.runtimeCancel': () => state,
+    } as never,
+    { caller: { surface: 'chat', trusted: true } },
+  );
+
+  const update = vi.fn();
+  const publishRunning = (extra: Record<string, unknown>) =>
+    client.router.events.publish('conversations.runtimeChanged', {
+      ...base,
+      backend: 'api',
+      generation: 5,
+      token,
+      ...extra,
+    } as never);
+
+  try {
+    const task = sendManagedConversation(client.api, 'c', 'hello', update);
+    await vi.waitFor(() => expect(messagesSpy).toHaveBeenCalledTimes(1));
+
+    // 首帧 messages 尚未返回前连续到达多个 running 事件，不应重复发起 messages RPC
+    publishRunning({ phase: 'running', thinking: 'hmm', thinkingActive: true, partial: '' });
+    publishRunning({
+      phase: 'running',
+      thinkingActive: false,
+      partial: 'hello',
+      trace: [
+        { id: 'th-1', kind: 'thinking', detail: 'hmm', at: 1, endedAt: 2, textAt: 0 },
+        { id: 'tc-1', kind: 'tool', tool: 'fs_list_dir', status: 'completed', at: 3, textAt: 0 },
+      ],
+    });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(messagesSpy).toHaveBeenCalledTimes(1);
+
+    resolveMessages({ messages, bytes: 1 });
+    await vi.waitFor(() => expect(JSON.stringify(update.mock.calls)).toContain('fs_list_dir'));
+    const draft = update.mock.calls.at(-1)?.[0].at(-1) as Record<string, unknown>;
+    expect(draft).toMatchObject({
+      role: 'assistant',
+      content: 'hello',
+      thinking: false,
+      trace: [
+        { type: 'thinking', text: 'hmm', textAt: 0 },
+        { type: 'tool', id: 'tc-1', name: 'fs_list_dir', status: 'done', textAt: 0 },
+      ],
+    });
+
+    state = { ...base, backend: 'api', generation: 5, phase: 'completed', token };
+    client.router.events.publish('conversations.runtimeChanged', state as never);
+    await task;
+    expect(messagesSpy).toHaveBeenCalledTimes(2);
+  } finally {
+    client.close();
+  }
+});

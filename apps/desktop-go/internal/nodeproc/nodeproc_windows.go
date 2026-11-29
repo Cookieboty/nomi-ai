@@ -8,7 +8,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
+
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/procbox"
 )
 
 // lookPath = libuv win/process.c search_path：
@@ -157,9 +160,76 @@ func codeOf(err error) string {
 	return "ENOENT"
 }
 
+var (
+	winBoxesMu sync.Mutex
+	winBoxes   = map[int]*procbox.Box{}
+)
+
+func registerWinBox(cmd *exec.Cmd, box *procbox.Box) {
+	if cmd == nil || cmd.Process == nil || box == nil {
+		return
+	}
+	winBoxesMu.Lock()
+	winBoxes[cmd.Process.Pid] = box
+	winBoxesMu.Unlock()
+}
+
+func lookupWinBox(pid int) *procbox.Box {
+	winBoxesMu.Lock()
+	box := winBoxes[pid]
+	winBoxesMu.Unlock()
+	return box
+}
+
+func startChildCmd(build func() (*exec.Cmd, error)) (*exec.Cmd, *procbox.Box, error) {
+	box := procbox.New(procbox.Config{Profile: procbox.ProfileCLI})
+	cmd, err := box.StartFactory(build)
+	if err != nil {
+		_ = box.Close()
+		return nil, nil, err
+	}
+	registerWinBox(cmd, box)
+	return cmd, box, nil
+}
+
+func startSyncCmd(cmd *exec.Cmd) (*procbox.Box, error) {
+	box := procbox.New(procbox.Config{Profile: procbox.ProfileCLI})
+	if err := box.Start(cmd); err != nil {
+		_ = box.Close()
+		return nil, err
+	}
+	registerWinBox(cmd, box)
+	return box, nil
+}
+
+func waitCmd(box *procbox.Box, cmd *exec.Cmd) error {
+	if box != nil {
+		return box.Wait()
+	}
+	return cmd.Wait()
+}
+
+func releaseCmdBox(box *procbox.Box, cmd *exec.Cmd) {
+	if cmd != nil && cmd.Process != nil {
+		winBoxesMu.Lock()
+		if winBoxes[cmd.Process.Pid] == box {
+			delete(winBoxes, cmd.Process.Pid)
+		}
+		winBoxesMu.Unlock()
+	}
+	if box != nil {
+		_ = box.Close()
+	}
+}
+
 func killProcess(p *os.Process, signal string) error {
 	switch signal {
 	case "SIGTERM", "SIGKILL", "SIGINT", "SIGQUIT":
+		if box := lookupWinBox(p.Pid); box != nil {
+			if err := box.Terminate(); err == nil {
+				return nil
+			}
+		}
 		h, err := syscall.OpenProcess(syscall.PROCESS_TERMINATE, false, uint32(p.Pid))
 		if err != nil {
 			return err

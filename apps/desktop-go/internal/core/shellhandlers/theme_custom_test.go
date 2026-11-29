@@ -14,7 +14,7 @@ import (
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/shellhandlers"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/theme"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/app/theme"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/procs"
 )
 

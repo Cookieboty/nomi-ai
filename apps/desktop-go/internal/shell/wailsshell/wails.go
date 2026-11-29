@@ -2,11 +2,9 @@
 package wailsshell
 
 import (
-	"io/fs"
 	"log"
 	"math"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
@@ -26,46 +24,7 @@ import (
 // AppID：正式版与安装包一致，开发构建使用独立标识。
 const AppID = hostports.AppID
 
-type Config struct {
-	Assets fs.FS
-	// Fragment：新建（含重建）k 窗口时附在页面地址后的片段（WS 地址与这个窗口独有的 token，片段不发给服务器）；
-	// release 在这个窗口关闭 / 销毁时调用（撤销它的 token），可为 nil
-	Fragment func(k shell.WindowKind) (frag url.Values, release func())
-	// Pages：各窗口的页面路径（资产服务器上，如 /mascot/index.html）
-	Pages map[shell.WindowKind]string
-	// OnFilesDropped：从系统拖到桌面角色 / 对话窗口（data-file-drop-target 元素）上的文件路径
-	OnFilesDropped func(k shell.WindowKind, paths []string)
-	// MascotSize 返回桌面角色窗口初始大小（按保存的缩放，夹到主屏工作区 = maxScaleForArea）；nil 时用 330×355
-	MascotSize func(work *shell.Rect) (int, int)
-	// MascotPos 返回保存的桌面角色窗口位置（config.windowPosition）；无效时按 2.0.4 放到主屏工作区右下角
-	MascotPos func() (int, int)
-	// ChatBounds：对话窗口这次打开用的位置大小（= restoreChatBounds，workAreas[0] 是主屏）；nil 时居中默认尺寸
-	ChatBounds func(workAreas []shell.Rect) shell.SavedChatBounds
-	// SaveChatBounds：对话窗口移动 / 缩放（防抖）与关闭时记下非最大化时的位置大小（config.chatWindowBounds）
-	SaveChatBounds func(b shell.SavedChatBounds)
-	// OnWindow：窗口生命周期（"created" 新建或重建完成且原生窗口已就位 / "closed" 当前窗口关闭 /
-	// "user-closed" 用户关掉了当前窗口（紧跟 closed） / "shown" show·restore / "moved" 窗口移动过）
-	OnWindow func(k shell.WindowKind, event string)
-	// OnReactivate：重新激活（mac 点 Dock 图标 = app 'activate'；第二次启动 = 'second-instance'）；nil 时打开对话窗口
-	OnReactivate func()
-	// OnSystemThemeChanged：系统外观（深浅色）变化（= nativeTheme 'updated'）
-	OnSystemThemeChanged func()
-	// OnURL：收到 nomi:// 链接（macOS 的 open-url、Windows / Linux 冷启动的 argv、第二实例的 argv）；
-	// 白名单与解析在内核（providerlink），这里原样转交，不记原文（链接里可能有 Key）
-	OnURL func(url string)
-	// OnPageMessage：页面经 Wails 消息通道发来的 nomi:* 信号（first-paint 与开发态日志除外）
-	OnPageMessage func(msg string)
-	// Middleware 挂在资产服务器上（chat-asset:// / character-pack:// 网关，见 assetproto）
-	Middleware func(http.Handler) http.Handler
-	// IslandLayout：灵动岛窗口矩形（islandWindowRect(g, g.height)，屏幕绝对坐标）与页面地址；nil/false 用占位页
-	IslandLayout func() (rect shell.Rect, page string, ok bool)
-	// TrayMenu：托盘菜单（core/tray.Menu）；nil 时只有「退出」
-	TrayMenu func() []shell.MenuItem
-	// OnTrayActivate：Windows 左键点托盘图标（= TrayManager onActivate：默认界面是主界面时打开主界面）
-	OnTrayActivate func()
-	// OnShutdown：应用退出、关窗之前（所有退出路径：托盘、⌘Q、系统注销）；在主线程上跑，须自己限时
-	OnShutdown func()
-}
+type Config = shell.Config
 
 type Wails struct {
 	app  *application.App
@@ -77,7 +36,7 @@ type Wails struct {
 	trayMenu *application.Menu
 	aot      map[shell.WindowKind]bool // SetAlwaysOnTop 记下的状态（重建时沿用）
 	// 应用图标（appicon.go）：新建窗口回调、启动前排队的操作
-	created []func(IconWindow)
+	created []func(shell.IconWindow)
 	started bool
 	pending []func()
 	// releases：各窗口关闭时要调的 Fragment release（撤销窗口的 token）
@@ -858,6 +817,11 @@ func (w *Wails) CursorPosition() (int, int) {
 var _ shell.WindowControl = (*Wails)(nil)
 var _ shell.Shell = (*Wails)(nil)
 var _ shell.Geometry = (*Wails)(nil)
+var _ shell.Dialogs = (*Wails)(nil)
+var _ shell.HostEnv = (*Wails)(nil)
+var _ shell.Notifications = (*Wails)(nil)
+var _ shell.AppIcons = (*Wails)(nil)
+var _ shell.WindowFocus = (*Wails)(nil)
 
 // ExecJS 在窗口页面里执行脚本（拿不到返回值）
 func (w *Wails) ExecJS(k shell.WindowKind, js string) {

@@ -3,7 +3,7 @@ package mcp
 import (
 	"regexp"
 
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // Message = JSONRPCMessage（zod 解析后的有序对象）

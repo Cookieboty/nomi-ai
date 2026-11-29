@@ -41,7 +41,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/stream"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/stream/events"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/upstream"
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 const (
@@ -1078,6 +1078,18 @@ func (g *GatewayServer) proxy(req *http.Request, res *gwRes, cfg *config.Gateway
 		reportLocal(r.Status, r.Message)
 		return
 	}
+	isSubrequest := r.Resolution != nil && r.Resolution.How == "helper"
+	if !isSubrequest && !ingress.CountTokens && cfg.IsSubrequestRoutingEnabled() && resolveAs != "" && resolveAs != "nomi" &&
+		(r.Resolution == nil || r.Resolution.How != "tier") && route.IsAuxiliarySubrequest(ingress.Wire, b, resolveAs) {
+		if helperRef := route.HelperModelOf(cfg, resolveAs, bm); helperRef != "" &&
+			(len(r.Candidates) == 0 || r.Candidates[0].PublicModel != helperRef) {
+			if hr := route.ResolveCandidates(cfg, resolveAs, helperRef, ingress.Wire, bm); hr.OK && len(hr.Candidates) > 0 {
+				r = hr
+				r.Resolution = &route.Resolution{How: "subrequest", Note: "auxiliary sub-request routed to helper model"}
+				isSubrequest = true
+			}
+		}
+	}
 	if r.Resolution != nil {
 		tag.Set("resolved", r.Resolution.How)
 	}
@@ -1221,7 +1233,7 @@ func (g *GatewayServer) proxy(req *http.Request, res *gwRes, cfg *config.Gateway
 	}
 	stripAll := false
 	var sticky *AffinityTarget
-	if session != "" {
+	if !isSubrequest && session != "" {
 		sticky = g.affinity.Get(session)
 	}
 	// 亲和只在首选供应商里挑 Key：会话换了供应商后，上次成功的旧供应商即使还在回退候选里也不能排到第一
@@ -1271,7 +1283,7 @@ func (g *GatewayServer) proxy(req *http.Request, res *gwRes, cfg *config.Gateway
 		}
 		attempts++
 		began := NowMs()
-		keep := !stripAll && ingress.Wire == c.Wire && g.sessions.CanKeep(owner, c.Provider.ID, c.Key.ID, c.Wire)
+		keep := !isSubrequest && !stripAll && ingress.Wire == c.Wire && g.sessions.CanKeep(owner, c.Provider.ID, c.Key.ID, c.Wire)
 		candBody := bodyFor(c)
 		sendBody := candBody
 		if ingress.Wire == c.Wire && !keep {
@@ -1293,7 +1305,10 @@ func (g *GatewayServer) proxy(req *http.Request, res *gwRes, cfg *config.Gateway
 			errs = append(errs, c.Provider.Name+"·"+kn+": "+last.message)
 			continue
 		}
-		effort := requestEffort(binding, req.Header.Get(models.ReasoningEffortHeader))
+		var effort *string
+		if !isSubrequest {
+			effort = requestEffort(binding, req.Header.Get(models.ReasoningEffortHeader))
+		}
 		last = g.attempt(cfg, resolveAs, req, ingress, c, sendBody, wantsStream, abortCtx, startedAt, reqSession, trace, effort)
 		if last.kind == "response" && wantsStream && isSseResponse(last.res) {
 			got := *last
@@ -1354,10 +1369,12 @@ func (g *GatewayServer) proxy(req *http.Request, res *gwRes, cfg *config.Gateway
 			wonAt = began
 			g.learner.Success(c)
 			g.cool.Success(c)
-			if session != "" {
-				g.affinity.Set(session, AffinityTarget{ProviderID: c.Provider.ID, KeyID: c.Key.ID})
+			if !isSubrequest {
+				if session != "" {
+					g.affinity.Set(session, AffinityTarget{ProviderID: c.Provider.ID, KeyID: c.Key.ID})
+				}
+				g.sessions.Record(owner, OwnerTarget{ProviderID: c.Provider.ID, KeyID: c.Key.ID, Wire: c.Wire, Model: strp(c.PublicModel)})
 			}
-			g.sessions.Record(owner, OwnerTarget{ProviderID: c.Provider.ID, KeyID: c.Key.ID, Wire: c.Wire, Model: strp(c.PublicModel)})
 			break
 		}
 		lastStatus := last.status
@@ -1591,7 +1608,7 @@ func (g *GatewayServer) proxy(req *http.Request, res *gwRes, cfg *config.Gateway
 		}()
 		turnID := modelid.TurnOf(req.Header.Get(modelid.TurnHeader))
 		tabID := ""
-		if binding != nil {
+		if !isSubrequest && binding != nil {
 			tabID = binding.TabID
 		}
 		out = g.respond(res, ingress, c, up, body, wantsStream, abortCtx, abort, &notes, trace, stage, resolveAs, restorer, turnID, tabID, requested)

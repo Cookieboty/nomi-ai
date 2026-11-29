@@ -309,7 +309,11 @@ const TerminalPane: React.FC<TerminalPaneProps> = React.memo(
         },
         onExit: (ev) => {
           if (!alive) return;
-          if (activeGen !== undefined && ev.generation !== undefined && ev.generation !== activeGen) {
+          if (
+            activeGen !== undefined &&
+            ev.generation !== undefined &&
+            ev.generation !== activeGen
+          ) {
             return;
           }
           if (!streamReady) {

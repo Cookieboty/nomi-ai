@@ -18,7 +18,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/ai/llm"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/ai/providers/protocol"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/ai/runtime/aisdk"
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // UsageSink：UsageSink（nil 字段 = 未提供的可选方法）
@@ -338,9 +338,6 @@ func (t *TrackedProvider) emitCall(req *blm.ChatRequest, startedAt time.Time, re
 	t.sink.RecordCall(e)
 }
 
-// errSwitchKey：静默换下一个 key（for-await break）
-var errSwitchKey = errors.New("switch key")
-
 func (t *TrackedProvider) runStream(ctx context.Context, req *blm.ChatRequest, emit func(blm.ChatChunk),
 	call func(context.Context, blm.LLMProvider, func(blm.ChatChunk)) error) error {
 	startedAt := t.now()
@@ -431,52 +428,6 @@ func DefaultProviderFactory(opts aisdk.Options) (blm.LLMProvider, error) {
 
 func boolPtr(b bool) *bool { return &b }
 
-// StoredOptions：StoredProvider → AiSdkLlmProviderOptions base
-func StoredOptions(p *u.Obj) aisdk.Options {
-	o := aisdk.Options{ID: jsString(p.Get("id")), RequiresAPIKey: boolPtr(true)}
-	o.Protocol, _ = p.Get("protocol").(string)
-	o.BaseURL, _ = p.Get("baseURL").(string)
-	if b, ok := p.Get("fullUrl").(bool); ok {
-		o.FullURL = &b
-	}
-	o.DefaultModel, _ = p.Get("defaultModel").(string)
-	o.ModelMap, _ = p.Get("modelMap").([]any)
-	if b, ok := p.Get("thinking").(bool); ok {
-		o.Thinking = &b
-	}
-	o.UserAgent, _ = p.Get("userAgent").(string)
-	if h, ok := p.Get("headers").(*u.Obj); ok {
-		o.Headers = h
-	}
-	return o
-}
-
-// BuildStoredProvider：buildStoredProvider
-func BuildStoredProvider(p *u.Obj, keys []string, factory ProviderFactory, sink *UsageSink) (*TrackedProvider, error) {
-	base := StoredOptions(p)
-	var cands []blm.LLMProvider
-	if len(keys) > 0 {
-		for _, k := range keys {
-			o := base
-			o.APIKey = k
-			c, err := factory(o)
-			if err != nil {
-				return nil, err
-			}
-			cands = append(cands, c)
-		}
-	} else {
-		o := base
-		o.RequiresAPIKey = boolPtr(false)
-		c, err := factory(o)
-		if err != nil {
-			return nil, err
-		}
-		cands = append(cands, c)
-	}
-	return NewTrackedProvider(base.ID, cands, sink, base.DefaultModel, base.ModelMap)
-}
-
 // GatewayResolution：GatewayRoute.resolve 的返回
 type GatewayResolution struct {
 	BaseURL, Token, Model, Protocol string
@@ -528,35 +479,19 @@ func (o *orderedProviders) values() []blm.LLMProvider {
 
 // RoutedLLMRegistry：RoutedLLMRegistry
 type RoutedLLMRegistry struct {
-	opts        RoutedRegistryOptions
-	mu          sync.Mutex
-	env, extra  *orderedProviders
-	stored      *orderedProviders
-	unsubscribe func()
-	sink        *UsageSink
-	gwSig       string
-	gwProvider  blm.LLMProvider
+	opts       RoutedRegistryOptions
+	mu         sync.Mutex
+	env, extra *orderedProviders
+	sink       *UsageSink
+	gwSig      string
+	gwProvider blm.LLMProvider
 }
 
 // NewRoutedLLMRegistry：new RoutedLLMRegistry(opts)
 func NewRoutedLLMRegistry(opts RoutedRegistryOptions) *RoutedLLMRegistry {
-	r := &RoutedLLMRegistry{opts: opts, env: newOrdered(), extra: newOrdered(), stored: newOrdered()}
+	r := &RoutedLLMRegistry{opts: opts, env: newOrdered(), extra: newOrdered()}
 	if st := opts.Store; st != nil {
 		r.sink = &UsageSink{
-			RecordUsage: func(id string, us *u.Obj, ok bool) {
-				var v any = u.Undefined
-				if us != nil {
-					v = us
-				}
-				st.RecordUsage(id, v, ok)
-			},
-			MarkKey: func(id string, i int, e *string) {
-				var v any = u.Undefined
-				if e != nil {
-					v = *e
-				}
-				st.MarkKey(id, float64(i), v)
-			},
 			RecordCall: func(e *u.Obj) { st.RecordCall(e) },
 		}
 		if opts.OnCall != nil {
@@ -571,55 +506,17 @@ func NewRoutedLLMRegistry(opts RoutedRegistryOptions) *RoutedLLMRegistry {
 			r.env.set(p.ProviderID(), p)
 		}
 	}
-	if opts.Store != nil {
-		r.Rebuild()
-		r.unsubscribe = opts.Store.OnChange(r.Rebuild)
-	}
 	return r
 }
 
 // Dispose：dispose()
-func (r *RoutedLLMRegistry) Dispose() {
-	if r.unsubscribe != nil {
-		r.unsubscribe()
-	}
-}
+func (r *RoutedLLMRegistry) Dispose() {}
 
 func (r *RoutedLLMRegistry) factory() ProviderFactory {
 	if r.opts.Factory != nil {
 		return r.opts.Factory
 	}
 	return DefaultProviderFactory
-}
-
-// Rebuild：rebuild()
-func (r *RoutedLLMRegistry) Rebuild() {
-	st := r.opts.Store
-	if st == nil {
-		return
-	}
-	next := newOrdered()
-	for _, p := range st.Providers() {
-		if !truthy(p.Get("enabled")) {
-			continue
-		}
-		id := jsString(p.Get("id"))
-		keys, err := st.ResolveKeys(id)
-		var tp *TrackedProvider
-		if err == nil {
-			tp, err = BuildStoredProvider(p, keys, r.factory(), r.sink)
-		}
-		if err != nil {
-			if r.opts.OnError != nil {
-				r.opts.OnError("build provider "+id+" failed", err)
-			}
-			continue
-		}
-		next.set(id, tp)
-	}
-	r.mu.Lock()
-	r.stored = next
-	r.mu.Unlock()
 }
 
 // Register：register(provider)
@@ -637,9 +534,6 @@ func (r *RoutedLLMRegistry) Get(id string) blm.LLMProvider {
 }
 
 func (r *RoutedLLMRegistry) getLocked(id string) blm.LLMProvider {
-	if p, ok := r.stored.m[id]; ok {
-		return p
-	}
 	if p, ok := r.env.m[id]; ok {
 		return p
 	}
@@ -656,7 +550,7 @@ func (r *RoutedLLMRegistry) List() []blm.LLMProvider {
 		first = res.Provider
 	}
 	r.mu.Lock()
-	all := append(append(r.stored.values(), r.env.values()...), r.extra.values()...)
+	all := append(r.env.values(), r.extra.values()...)
 	r.mu.Unlock()
 	if first == nil {
 		return all
@@ -714,23 +608,6 @@ func (r *RoutedLLMRegistry) ResolveProvider(role string) *ResolvedProvider {
 			return &ResolvedProvider{Provider: p, Model: &m}
 		}
 		return nil
-	}
-	if st := r.opts.Store; st != nil {
-		route, _ := st.Route(role).(*u.Obj)
-		if route != nil {
-			if p := r.Get(jsString(route.Get("providerId"))); p != nil {
-				res := &ResolvedProvider{Provider: p}
-				if m, ok := route.Get("model").(string); ok {
-					res.Model = &m
-				}
-				return res
-			}
-		}
-		if id := st.ActiveProviderID(); truthy(id) {
-			if p := r.Get(jsString(id)); p != nil {
-				return &ResolvedProvider{Provider: p}
-			}
-		}
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()

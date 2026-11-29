@@ -2,10 +2,9 @@ package providers
 
 import (
 	_ "embed"
-	"strings"
 	"sync"
 
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // presets_gen.json 是内置供应商预设 PROVIDER_PRESETS（含 GATEWAY_EXT 合并后的结果，键序即展示顺序）；
@@ -55,32 +54,4 @@ func FindPreset(id any) *u.Obj {
 		}
 	}
 	return nil
-}
-
-// SearchPresets：名称 / 官网 / 请求地址 / 关键字，大小写不敏感
-func SearchPresets(q string, list []*u.Obj) []*u.Obj {
-	if list == nil {
-		list = ProviderPresets()
-	}
-	s := u.JSLower(u.JSTrim(q))
-	if s == "" {
-		return append([]*u.Obj{}, list...)
-	}
-	out := []*u.Obj{}
-	for _, p := range list {
-		vals := []any{p.Get("name"), p.Get("websiteUrl"), p.Get("baseURL")}
-		if kw, ok := p.Get("keywords").([]any); ok {
-			vals = append(vals, kw...)
-		}
-		for _, v := range vals {
-			if !u.Truthy(v) {
-				continue
-			}
-			if strings.Contains(u.JSLower(u.Str(v)), s) {
-				out = append(out, p)
-				break
-			}
-		}
-	}
-	return out
 }

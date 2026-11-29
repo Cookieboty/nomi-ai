@@ -5,7 +5,7 @@ import (
 	"log"
 	"time"
 
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/security"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/foundation/security"
 )
 
 // Gate = 2.0.4 密钥迁移完成屏障。窗口先出，迁移（与它唯一的钥匙串授权框）随后在后台跑；

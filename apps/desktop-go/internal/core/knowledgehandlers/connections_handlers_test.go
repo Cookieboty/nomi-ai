@@ -2,14 +2,13 @@ package knowledgehandlers
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"testing"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/connections"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/tasks"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/intelligence/connections"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/intelligence/tasks"
 )
 
 type plainBox struct{}
@@ -32,32 +31,27 @@ func TestConnectionsRebindRevokesTasks(t *testing.T) {
 	svc.Start()
 	defer svc.Stop()
 	sv := Services{Tasks: func() *tasks.Service { return svc }, Conns: func() *connections.Service { return conns }}
-	ch, th := connectionHandlers(sv), taskHandlers(sv)
-	call := func(hs map[string]H, name, in string) any {
-		v, err := hs[name](context.Background(), json.RawMessage(in))
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		return v
-	}
-	c := call(ch, "connections.addGithub", `{"mode":"gh"}`).(*connections.Connection)
-	if _, err := ch["connections.addGithub"](context.Background(), json.RawMessage(`{"mode":"gh"}`)); err == nil ||
-		err.(*contract.Error).Code != "CONNECTIONS_DUPLICATE" {
-		t.Fatal(err)
+	r := contract.NewRouter()
+	registerConnections(r, sv)
+	registerTasks(r, sv)
+
+	c := callOK[*connections.Connection](t, r, "connections.addGithub", `{"mode":"gh"}`)
+	if fr := callRouter(t, r, "connections.addGithub", `{"mode":"gh"}`); fr.T != "err" || fr.Error == nil || fr.Error.Code != "CONNECTIONS_DUPLICATE" {
+		t.Fatalf("expected CONNECTIONS_DUPLICATE, got %+v", fr)
 	}
 	mk := func(connID string) string {
 		conn := `[]`
 		if connID != "" {
 			conn = `[{"connectionId":"` + connID + `","capabilities":["github.read"],"resources":["o/r"]}]`
 		}
-		return call(th, "tasks.create", `{"title":"t","goal":"g","trigger":{"kind":"manual"},
-			"executor":{"kind":"notify","text":"hi"},"grant":{"level":1,"paths":[],"connections":`+conn+`}}`).(tasks.Task).ID
+		return callOK[tasks.Task](t, r, "tasks.create", `{"title":"t","goal":"g","trigger":{"kind":"manual"},
+			"executor":{"kind":"notify","text":"hi"},"grant":{"level":1,"paths":[],"connections":`+conn+`}}`).ID
 	}
 	using, other := mk(c.ID), mk("")
 	login = "mona"
-	r := call(ch, "connections.rebind", `{"id":"`+c.ID+`"}`).(*connections.Connection)
-	if r.ID != c.ID || r.Account.Login != "mona" || r.Status != "ok" {
-		t.Fatalf("%+v", r)
+	ret := callOK[*connections.Connection](t, r, "connections.rebind", `{"id":"`+c.ID+`"}`)
+	if ret.ID != c.ID || ret.Account.Login != "mona" || ret.Status != "ok" {
+		t.Fatalf("%+v", ret)
 	}
 	if g := svc.Get(using).Task.Grant; g.RevokedAt == nil {
 		t.Fatalf("not revoked: %+v", g)

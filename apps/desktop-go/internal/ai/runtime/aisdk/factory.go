@@ -9,7 +9,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/ai/llm/compatible"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/ai/llm/openai"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/ai/providers/protocol"
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // ModelFactory：buildModelFactory 的产物（modelId → llm.LanguageModel）

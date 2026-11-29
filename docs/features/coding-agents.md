@@ -125,7 +125,7 @@ Claude Code 的本地用量汇总会识别 CLI 启动时返回的实际配置目
 
 - 设计与架构：[agent 接入](../development/coding-agents.md)。
 - 清单（能力位、权限档位、安装方式）：`packages/cli-catalog/src/<cli>/manifest.ts`。
-- 内核：会话编排 `apps/desktop-go/internal/core/cli/harness`，Git 操作 `internal/core/cli/gitops.go`，安装与更新 `internal/core/cli/cli_update_service.go`，官方账号 `internal/core/cli/accounts`；会话驱动 `internal/clisdk`，各 CLI 插件 `internal/cliplugins/<cli>`。
+- 内核：会话编排 `apps/desktop-go/internal/core/coding/cli/harness`，Git 操作 `internal/core/coding/cli/gitops.go`，安装与更新 `internal/core/coding/cli/cli_update_service.go`，官方账号 `internal/core/coding/cli/accounts`；会话驱动 `internal/clisdk`，各 CLI 插件 `internal/cliplugins/<cli>`。
 - 视图：`packages/ai-chat/src/components/SessionWorkspace`、`ProvidersPage`。
 - 操作本机应用：装了 agent-desktop 后（「设置 → Computer Use → 允许 agent 使用」，默认打开），Claude Code、Codex 和 ACP agent 会话带上 Nomi 的 `nomi-computer` MCP 服务器，见 [自动化与桌面能力](automation.md#桌面操作computer-use)。
 
