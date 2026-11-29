@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/cli/harness"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/coding/cli/harness"
 )
 
 // #197：harness.gitCommit 经 Router → 处理函数 → Orchestrator.GitCommitIn → cli.GitCommit 的完整边界。

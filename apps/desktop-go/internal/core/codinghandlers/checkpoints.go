@@ -6,7 +6,7 @@ import (
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract/gen"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/shadowgit"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/coding/shadowgit"
 )
 
 // CheckpointStore is the workspace checkpoint storage subset needed by codinghandlers.

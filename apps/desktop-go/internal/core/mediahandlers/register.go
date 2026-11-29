@@ -8,8 +8,8 @@ import (
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract/gen"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/tts"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/voice"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/media/tts"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/media/voice"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 

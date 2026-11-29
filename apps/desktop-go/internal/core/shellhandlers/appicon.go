@@ -6,7 +6,7 @@ import (
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract/gen"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/appicon"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/app/appicon"
 )
 
 // InstallAppIcon：挂 appIcon.*（宿主部分）

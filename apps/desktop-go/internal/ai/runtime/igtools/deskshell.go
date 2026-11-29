@@ -12,7 +12,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/outcap"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/foundation/outcap"
 )
 
 // RunOutputCap：stdout / stderr 各自最多留多少字给模型（超出时保留开头与结尾，中间省略）。

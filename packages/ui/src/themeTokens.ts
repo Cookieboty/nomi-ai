@@ -1,6 +1,6 @@
 /**
  * 自定义主题 / 主题包可以覆盖的令牌（对外承诺的集合，不是全部 --cd-*）。
- * 每个内置主题都要定义这些令牌（themeTokens.test.ts 守住）；Go 内核 internal/core/theme 有一份副本做导入校验，
+ * 每个内置主题都要定义这些令牌（themeTokens.test.ts 守住）；Go 内核 internal/core/app/theme 有一份副本做导入校验，
  * custom_test.go 守住两边一致。加删令牌两边一起改。
  */
 export const THEMEABLE_TOKENS = [

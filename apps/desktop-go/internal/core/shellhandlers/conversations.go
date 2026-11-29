@@ -10,8 +10,8 @@ import (
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract/gen"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/convstore"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/mainchat"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/convstore"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/mainchat"
 )
 
 // OnConversationDeleted：会话删掉时收起还挂着的提问、中止这一轮（main 里接上）

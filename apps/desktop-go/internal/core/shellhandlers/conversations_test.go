@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/convstore"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/convstore"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/shellhandlers"
 )
 

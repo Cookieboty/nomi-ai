@@ -24,12 +24,12 @@ import (
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/ai/bundleigbase/tools"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/ai/runtime/aifacade"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/computer"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/desktop"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/desktop/jsjson"
-	dparse "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/desktop/parse"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/desktop/reminders"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/sandbox"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/workspace/computer"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/workspace/desktop"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/workspace/desktop/jsjson"
+	dparse "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/workspace/desktop/parse"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/workspace/desktop/reminders"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/workspace/codesandbox"
 	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 

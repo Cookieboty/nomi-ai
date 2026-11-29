@@ -7,7 +7,7 @@ import (
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract/gen"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/fleet"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/coding/fleet"
 )
 
 // Fleet = fleet.Service 的公开面

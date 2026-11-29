@@ -9,7 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/ai/bundleigbase/tools"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/askuser"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/askuser"
 	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 

@@ -1,7 +1,7 @@
 package mediahandlers
 
 import (
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/voice"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/media/voice"
 	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 

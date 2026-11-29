@@ -4,7 +4,7 @@ package shellhandlers
 
 import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chatnav"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/chatnav"
 )
 
 // WindowRoutes = ELECTRON_WINDOW_ROUTES

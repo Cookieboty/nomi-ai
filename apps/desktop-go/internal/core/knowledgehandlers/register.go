@@ -10,14 +10,14 @@ import (
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract/gen"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/connections"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/deps"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/extensions"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/knowledge"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/local"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/memory"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/schedule"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/tasks"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/intelligence/connections"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/foundation/deps"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/intelligence/extensions"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/intelligence/knowledge"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/intelligence/local"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/intelligence/memory"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/intelligence/schedule"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/intelligence/tasks"
 )
 
 // Declared：APP_DOMAINS.knowledge.errors

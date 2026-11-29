@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/gwstore"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/security"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/provider/gwstore"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/foundation/security"
 	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/migrate"
 )

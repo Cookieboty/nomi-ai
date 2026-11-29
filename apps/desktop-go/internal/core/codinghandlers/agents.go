@@ -5,7 +5,7 @@ package codinghandlers
 import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract/gen"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/agents"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/coding/agents"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 

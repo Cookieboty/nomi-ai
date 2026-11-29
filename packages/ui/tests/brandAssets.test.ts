@@ -18,7 +18,7 @@ describe('shared brand assets', () => {
 
   it('ships the same product artwork in the chat and standalone island', () => {
     const html = fs.readFileSync(
-      repoPath('apps/desktop-go/internal/core/island/island.html'),
+      repoPath('apps/desktop-go/internal/core/companion/island/island.html'),
       'utf8',
     );
     const island = JSON.parse(html.match(/const EP = JSON\.parse\(\s*String\.raw`([^`]+)`/)![1]!);

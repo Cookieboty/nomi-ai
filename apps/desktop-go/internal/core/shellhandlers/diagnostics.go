@@ -5,7 +5,7 @@ import (
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract/gen"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/diagnostics"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/app/diagnostics"
 )
 
 func unavailable(svc string) error {

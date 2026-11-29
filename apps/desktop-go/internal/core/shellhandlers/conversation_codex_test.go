@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	cr "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/conversationruntime"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/convstore"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/mainchat"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/mainchat/codexrt"
+	cr "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/conversationruntime"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/convstore"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/mainchat"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/mainchat/codexrt"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/projects"
 )
 

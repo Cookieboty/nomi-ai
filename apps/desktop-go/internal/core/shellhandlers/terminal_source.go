@@ -5,10 +5,10 @@ package shellhandlers
 import (
 	"path/filepath"
 
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/gwstore"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/gwstore/agents"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/provider/gwstore"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/provider/gwstore/agents"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/i18n"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/terminal"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/coding/terminal"
 	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 

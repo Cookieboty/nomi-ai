@@ -50,6 +50,6 @@
 
 ## 实现
 
-- 提醒：`apps/desktop-go/internal/core/desktop/reminders`（`userData/desktop/reminders.json`）；定时任务、主动聊天、免打扰：`internal/core/schedule`（`userData/schedule/`）。
-- 任务：`apps/desktop-go/internal/core/tasks`（`userData/tasks/`），事件源 `tasks/event_*.go`；连接：`internal/core/connections`。
+- 提醒：`apps/desktop-go/internal/core/workspace/desktop/reminders`（`userData/desktop/reminders.json`）；定时任务、主动聊天、免打扰：`internal/core/intelligence/schedule`（`userData/schedule/`）。
+- 任务：`apps/desktop-go/internal/core/intelligence/tasks`（`userData/tasks/`），事件源 `tasks/event_*.go`；连接：`internal/core/intelligence/connections`。
 - 视图：`packages/ai-chat/src/components/SchedulePanel`、`Tasks`、`ConnectionsPanel`。

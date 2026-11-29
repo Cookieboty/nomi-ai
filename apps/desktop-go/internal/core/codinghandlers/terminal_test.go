@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/terminal"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/coding/terminal"
 )
 
 // 在终端打开项目：目录先按工作目录规则校验，不认的不打开；找不到终端时给明确的错误码

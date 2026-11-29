@@ -7,7 +7,7 @@ import (
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract/gen"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/terminal"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/coding/terminal"
 )
 
 // RegisterOpenTerminal：check = 工作目录规则（与 agent 同一套，返回不认的原因；"" = 可以），open = 打开终端

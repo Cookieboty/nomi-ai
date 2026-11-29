@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	cr "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/conversationruntime"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/mainchat"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/mainchat/claudert"
+	cr "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/conversationruntime"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/mainchat"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/mainchat/claudert"
 )
 
 // This is ONLY a fake executable: testdata/fakeclaude, built for this OS and

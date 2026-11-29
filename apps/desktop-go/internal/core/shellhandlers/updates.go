@@ -6,7 +6,7 @@ import (
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract/gen"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/updates"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/app/updates"
 )
 
 // InstallUpdates：挂 updates.*（updates.changed 由服务自己发布）

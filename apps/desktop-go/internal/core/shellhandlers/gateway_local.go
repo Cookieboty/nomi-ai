@@ -4,8 +4,8 @@ package shellhandlers
 // providers 取 gw.state().providers（含环境变量视图），useAsChat = setAssignment('nomi', {models:{main}})。
 
 import (
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/gwstore"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/local"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/provider/gwstore"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/intelligence/local"
 	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 

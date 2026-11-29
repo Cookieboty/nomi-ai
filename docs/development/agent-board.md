@@ -3,7 +3,7 @@
 Agent 看板列出「谁在干活」：正在回答的 Nomi 对话、Nomi 的后台运行、Nomi 派出的与工坊里的 agent，以及用户在 Nomi 之外开的
 Agents 会话，附带内存与 CPU 占用。任务看板回答「事情做到哪了」，Agent 看板回答「谁在干、占了多少资源、卡在哪」，两者互相链接。
 
-内核在 `apps/desktop-go/internal/core/fleet`，契约是 `coding` 域的 `fleet.state` / `fleet.archive` 与 `fleet.changed` 事件
+内核在 `apps/desktop-go/internal/core/coding/fleet`，契约是 `coding` 域的 `fleet.state` / `fleet.archive` 与 `fleet.changed` 事件
 （`packages/contract/src/app/coding.ts`），处理函数在 `internal/core/codinghandlers/fleet.go`，装配在 `fleet_wiring.go`。
 视图在 `packages/ai-chat/src/components/Fleet`。
 
@@ -24,7 +24,7 @@ Agents 会话，附带内存与 CPU 占用。任务看板回答「事情做到�
 | Nomi 进程树之外的 agent 会话（用户自己在终端 / IDE 里开的） | `external` | 只读，只发预警，不干扰 |
 
 判断依据是进程关系，不是委派标记：标签都在编排器里（工坊里用户自己开的、被用户接手的也算纳管）；外部 = agent 监视
-（`internal/core/agents`）从本机会话文件认出的会话，不含 Nomi 标签自己的会话：标签用过的会话 id 都记下来（`agents/owned.go`，存
+（`internal/core/coding/agents`）从本机会话文件认出的会话，不含 Nomi 标签自己的会话：标签用过的会话 id 都记下来（`agents/owned.go`，存
 `owned-sessions.json`，30 天没再见到的丢掉；按最后见到算，一直在用的老 id 每小时写回一次盘），标签关掉、出错换了会话 id、重启之后，Nomi 派出去的会话也不会再以「终端 · 只读」出现。外部会话不出现在任何控制接口里，
 以后加暂停 / 停止 / 插话时只接受纳管 id。
 Mock CLI 模式（`NOMI_USE_MOCK_CLI=1`，演示截图与 E2E）下 `OwnProcsOnly` 打开：Nomi 进程树之外的进程不上看板，本机真实在跑的 agent 与它们的目录不会进画面。
@@ -62,7 +62,7 @@ Mock CLI 模式（`NOMI_USE_MOCK_CLI=1`，演示截图与 E2E）下 `OwnProcsOnl
 
 ## 资源占用
 
-- 进程表（`internal/core/agents/proctable.go`）一次读出全部进程的父进程、常驻内存与累计 CPU 时间。macOS 直接调 libproc
+- 进程表（`internal/core/coding/agents/proctable.go`）一次读出全部进程的父进程、常驻内存与累计 CPU 时间。macOS 直接调 libproc
   与 `KERN_PROCARGS2`（`procnative_darwin.go`，约 4 ms，不起子进程），Windows 用 Toolhelp 快照加逐个进程的
   `GetProcessTimes` / 内存 / `NtQueryInformationProcess` 命令行（`procnative_windows.go`）；读不到时退回 `ps` /
   PowerShell `Win32_Process`。Linux 用 `ps`。单个 agent 的 CPU = 两次采样的累计时间差 ÷ 间隔（100 = 占满一个核，同活动监视器的「% CPU」列）；
@@ -98,7 +98,7 @@ Mock CLI 模式（`NOMI_USE_MOCK_CLI=1`，演示截图与 E2E）下 `OwnProcsOnl
 
 ## 调度策略
 
-`internal/core/fleet/policy.go`。Nomi 派出去的 agent 与后台任务合计同时运行的上限，用户在看板底部三选一（`fleet.setPolicy`，
+`internal/core/coding/fleet/policy.go`。Nomi 派出去的 agent 与后台任务合计同时运行的上限，用户在看板底部三选一（`fleet.setPolicy`，
 和自动处理开关一起存在 `fleet/settings.json`），立即生效：
 
 | 档位            | 同时运行                                                                   |
@@ -119,7 +119,7 @@ Mock CLI 模式（`NOMI_USE_MOCK_CLI=1`，演示截图与 E2E）下 `OwnProcsOnl
 
 ## 内存守护
 
-`internal/core/fleet/governor.go`。每 5 秒读一次系统内存压力（`agents.SystemMemory`：macOS 用系统给的
+`internal/core/coding/fleet/governor.go`。每 5 秒读一次系统内存压力（`agents.SystemMemory`：macOS 用系统给的
 `kern.memorystatus_vm_pressure_level` 与 `kern.memorystatus_level`；Linux 用 `MemAvailable` 与 PSI；Windows 用
 `GlobalMemoryStatusEx`，可用 < 15% 告警、< 7% 危险），只动纳管的 CLI 标签，外部的从不碰。看板右上角的开关
 （`fleet.setAutoPause`，存在 `userData/fleet/settings.json`，默认开）关掉时不自动动手，并恢复内存守护暂停的标签；Nomi 暂停的不跟着恢复，照旧等内存正常后自动继续。
@@ -144,7 +144,7 @@ Mock CLI 模式（`NOMI_USE_MOCK_CLI=1`，演示截图与 E2E）下 `OwnProcsOnl
 
 ## Nomi 调度
 
-- 工具（`internal/core/fleet/tools.go`，注册进 Nomi 的工具表，说到 agent / 内存 / 卡 / 暂停 / 派出去的事时才提供）：
+- 工具（`internal/core/coding/fleet/tools.go`，注册进 Nomi 的工具表，说到 agent / 内存 / 卡 / 暂停 / 派出去的事时才提供）：
   `list_agents`（压力、可用比例、整机 CPU、Nomi 自己的占用与所有 agent，外部的标 `readOnly`）、`pause_agent` /
   `resume_agent`（只对纳管的、可暂停的；外部的、正在回答的对话、等用户处理的都拒绝并说明原因）。Nomi 暂停的 agent
   （`paused.by: nomi`）与内存守护暂停的一样，内存恢复正常后自动继续，不会被遗忘在暂停里；Nomi 暂停的后台运行等手动继续。

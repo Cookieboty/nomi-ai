@@ -7,14 +7,14 @@ import (
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract/gen"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/convstore"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/convstore"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/i18n"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/mainchat"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/onboarding"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/mainchat"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/app/onboarding"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/services"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/settings"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/startup"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/theme"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/app/settings"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/app/startup"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/app/theme"
 )
 
 type Deps struct {

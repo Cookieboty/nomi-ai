@@ -108,7 +108,7 @@ const endpointBrands = {
   antigravity: 'antigravity',
 };
 const ep = Object.fromEntries(Object.entries(endpointBrands).map(([key, id]) => [key, icons[id]]));
-const islandFile = repoPath('apps/desktop-go/internal/core/island/island.html');
+const islandFile = repoPath('apps/desktop-go/internal/core/companion/island/island.html');
 let island = fs.readFileSync(islandFile, 'utf8');
 const start = island.indexOf('      // agents 的图标块');
 const end = island.indexOf('      // 角标：', start);

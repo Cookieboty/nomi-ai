@@ -9,7 +9,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract/gen"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/i18n"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/theme"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/app/theme"
 )
 
 // ThemeDialogs：主题包导入 / 导出用的系统对话框（取消返回 ""）

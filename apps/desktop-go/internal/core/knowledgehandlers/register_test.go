@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/knowledge"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/intelligence/knowledge"
 )
 
 func callRouter(t *testing.T, r *contract.Router, name, inputJSON string) contract.ServerFrame {

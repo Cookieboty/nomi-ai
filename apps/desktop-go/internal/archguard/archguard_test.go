@@ -2,9 +2,12 @@
 // （docs/development/architecture.md）：
 //
 //  1. Wails 框架（github.com/wailsapp/wails/v3/...）只能出现在壳层 internal/shell/wailsshell，
-//     业务内核（core / gateway / ai / contract / procs / clisdk ...）一律不得依赖宿主框架；
-//  2. 壳层包 internal/shell/wailsshell 只能由仓库根的组合根（main.go 等 *_wiring.go）接线，
-//     internal/ 下任何包都不得 import 它——业务内核只依赖 hostports 端口，不依赖具体壳实现。
+//     业务内核（bootstrap / core / gateway / ai / contract / procs / clisdk ...）一律不得依赖宿主框架；
+//  2. 壳层包 internal/shell/wailsshell 只能由仓库根入口 main.go 注入，
+//     internal/ 下任何包都不得 import 它——组合根 internal/bootstrap 只依赖 internal/shell 接口；
+//  3. 底层基础包（jsutil / contract / clisdk / cliplugins / hostports / shell / procbox）严禁反向依赖 gateway 或 core；
+//  4. 全仓严禁重新引入已删除的 internal/jsrt 全局 GIL；
+//  5. 全仓所有契约过程必须使用强类型注册；internal/core 顶层目录严格受限于 8 个约定保留包与 9 个限界上下文。
 //
 // 该测试随 `go test ./...` 运行，无需 build tag 或前端产物；用 go/parser 直接解析，
 // 因此平台相关文件（*_windows.go / *_darwin.go / *_linux.go）同样受约束。
@@ -311,6 +314,52 @@ func TestNoNewUntypedContractCalls(t *testing.T) {
 
 	if count > maxLegacyUntypedContractCalls {
 		t.Errorf("无类型契约注册点（r.Call/r.Stream）从 %d 增长到了 %d：请改用 contract.CallTyped / contract.StreamTyped", maxLegacyUntypedContractCalls, count)
+	}
+}
+
+// TestCoreTopLevelLayout 守住 internal/core 的限界上下文分层：
+// 一级目录只允许 8 个顶层约定保留包（*handlers / i18n / projects / services）与 9 个限界上下文分组，
+// 禁止在 internal/core 根部新增散落文件或平铺包。
+func TestCoreTopLevelLayout(t *testing.T) {
+	modRoot := modRoot(t)
+	coreDir := filepath.Join(modRoot, "internal", "core")
+	entries, err := os.ReadDir(coreDir)
+	if err != nil {
+		t.Fatalf("read core dir: %v", err)
+	}
+	allowedDirs := map[string]bool{
+		// 8 个顶层约定保留目录
+		"codinghandlers":    true,
+		"knowledgehandlers": true,
+		"mascothandlers":    true,
+		"mediahandlers":     true,
+		"shellhandlers":     true,
+		"i18n":              true,
+		"projects":          true,
+		"services":          true,
+		// 9 个限界上下文分组
+		"foundation":   true,
+		"coding":       true,
+		"chat":         true,
+		"companion":    true,
+		"provider":     true,
+		"workspace":    true,
+		"intelligence": true,
+		"media":        true,
+		"app":          true,
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.HasPrefix(name, ".") {
+			continue
+		}
+		if !entry.IsDir() {
+			t.Errorf("internal/core 根部不得直接存放文件 %s：请归入对应限界上下文包", name)
+			continue
+		}
+		if !allowedDirs[name] {
+			t.Errorf("internal/core 出现未归类的顶层目录 %s：新包必须归入 9 个限界上下文（foundation/coding/chat/companion/provider/workspace/intelligence/media/app）之一", name)
+		}
 	}
 }
 

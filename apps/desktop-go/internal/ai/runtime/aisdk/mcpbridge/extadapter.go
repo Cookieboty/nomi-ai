@@ -5,7 +5,7 @@ import (
 	"sort"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/ai/bundleigbase/tools"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/extensions"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/intelligence/extensions"
 )
 
 // 扩展的 MCP 接入：ext.attach(() => ctx.inject(McpKey), registry) 的 Go 适配。

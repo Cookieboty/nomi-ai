@@ -33,5 +33,5 @@ Claude Code、Codex、dsh、Grok、Gemini CLI、Kimi Code、MiniMax Code，可�
 
 ## 实现
 
-- `apps/desktop-go/internal/core/agents`：进程检测 `processes.go`、会话扫描 `fsscan.go`、各工具的会话格式 `parsers.go`、默认值 `settings.go`。Grok 只根据文件更新时间与进程判断。
+- `apps/desktop-go/internal/core/coding/agents`：进程检测 `processes.go`、会话扫描 `fsscan.go`、各工具的会话格式 `parsers.go`、默认值 `settings.go`。Grok 只根据文件更新时间与进程判断。
 - 视图：`packages/ai-chat/src/components/CodingMonitor`。

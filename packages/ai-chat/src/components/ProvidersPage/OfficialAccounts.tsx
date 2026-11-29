@@ -49,7 +49,7 @@ const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 /**
  * 官方服务以 403 拒绝了登录（地区不受支持 / 代理没生效）：说清原因，按「沿用终端代理」的状态给出下一步。
- * Nomi 从 Finder / Dock 启动时拿不到 ~/.zshrc 里的代理变量，见 apps/desktop-go/internal/core/cli/shellproxy.go。
+ * Nomi 从 Finder / Dock 启动时拿不到 ~/.zshrc 里的代理变量，见 apps/desktop-go/internal/core/coding/cli/shellproxy.go。
  */
 const BlockedNotice: React.FC<{
   kind: AccountKind;

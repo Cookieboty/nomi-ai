@@ -9,7 +9,7 @@ import (
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract/gen"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/providerlink"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/provider/providerlink"
 )
 
 // ProviderLinkProcedures：本文件注册的过程

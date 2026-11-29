@@ -27,6 +27,6 @@
 
 ## 实现
 
-- 内核：`apps/desktop-go/internal/core/knowledge`（检索为 BM25 + 可选向量的融合排序），文件解析 `internal/core/desktop/parse`；数据保存在 `userData/knowledge`。
+- 内核：`apps/desktop-go/internal/core/intelligence/knowledge`（检索为 BM25 + 可选向量的融合排序），文件解析 `internal/core/workspace/desktop/parse`；数据保存在 `userData/knowledge`。
 - AI 工具 `kb_search` 可以在对话中只读检索知识库。
 - 视图：`packages/ai-chat/src/components/KnowledgePanel`。

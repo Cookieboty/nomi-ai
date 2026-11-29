@@ -2,16 +2,16 @@ package mediahandlers
 
 import (
 	"encoding/json"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chatnav"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/chatnav"
 	"path/filepath"
 	"time"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/security"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/foundation/security"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/services"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/tts"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/tts/edge"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/voice"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/media/tts"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/media/tts/edge"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/media/voice"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
