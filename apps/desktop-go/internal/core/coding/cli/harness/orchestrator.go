@@ -275,11 +275,11 @@ type Orchestrator struct {
 	writer                                                           *utils.FileWriter
 	sessionModels                                                    *cli.SessionModelTable
 	// autoMode：哪些端点 + 模型上「自动」档实测跑不通（cli.AutoModeTable）
-	autoMode        *cli.AutoModeTable
-	tabFileBytes    map[string]int
-	broadcastQueued bool
-	disposed        bool
-	sbx             sbxState
+	autoMode                         *cli.AutoModeTable
+	tabFileBytes                     map[string]int
+	broadcastRunning, broadcastDirty bool
+	disposed                         bool
+	sbx                              sbxState
 	// turnOrigin：标签当前这一轮是谁发起的（TabFinished.Origin）；nextOrigin：下一次 SendTab 的发起方（沙箱续跑）
 	turnOrigin, nextOrigin map[string]string
 	events                 *emitter

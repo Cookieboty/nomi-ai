@@ -82,6 +82,7 @@ type acpCloseReq struct {
 
 type autoTurnEffect struct {
 	tabID       string
+	noteFn      func()
 	postPayload *util.Obj
 	finish      *finishEffect
 }
@@ -123,19 +124,12 @@ func (a *teardownActions) mergeChanged(eff changedEffect) {
 		return
 	}
 	if a.changed == nil {
-		c := eff
-		a.changed = &c
-		return
+		a.changed = &changedEffect{}
 	}
-	if eff.tabsSnap != nil {
-		a.changed.tabsSnap = eff.tabsSnap
-	}
-	if eff.startBroadcast {
-		a.changed.startBroadcast = true
-	}
+	a.changed.merge(eff)
 }
 
-func (a *teardownActions) run(o *Orchestrator) {
+func (a *teardownActions) runCore(o *Orchestrator, dstChanged *changedEffect, dstFinishes *[]*finishEffect) {
 	for _, f := range a.thaws {
 		thawFrozenProcesses(f)
 	}
@@ -187,15 +181,40 @@ func (a *teardownActions) run(o *Orchestrator) {
 		o.post("harness.tabMessage", p)
 	}
 	for _, ae := range a.autoEnds {
+		if ae.noteFn != nil {
+			ae.noteFn()
+		}
 		if ae.postPayload != nil {
 			o.post("harness.tabMessage", ae.postPayload)
 		}
 		if ae.finish != nil {
-			ae.finish.run(o)
+			dstChanged.merge(ae.finish.changed)
+			ae.finish.changed = changedEffect{}
+			*dstFinishes = append(*dstFinishes, ae.finish)
 		}
 	}
 	if a.changed != nil {
-		o.flushChanged(*a.changed)
+		dstChanged.merge(*a.changed)
+		a.changed = nil
+	}
+}
+
+func (a *teardownActions) run(o *Orchestrator) {
+	var ch changedEffect
+	var finishes []*finishEffect
+	a.runCore(o, &ch, &finishes)
+	for _, fe := range finishes {
+		if fe != nil {
+			fe.syncBackgroundUnread(o)
+			ch.merge(fe.changed)
+			fe.changed = changedEffect{}
+		}
+	}
+	o.flushChanged(ch)
+	for _, fe := range finishes {
+		if fe != nil {
+			fe.emitEffects(o)
+		}
 	}
 }
 

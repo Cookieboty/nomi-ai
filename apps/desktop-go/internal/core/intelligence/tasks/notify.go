@@ -10,7 +10,7 @@ type notifyExecutor struct {
 	notifyTask NotifyTaskFunc
 }
 
-func NewNotifyExecutor(n NotifyFunc) Executor         { return &notifyExecutor{notify: n} }
+func NewNotifyExecutor(n NotifyFunc) Executor             { return &notifyExecutor{notify: n} }
 func NewNotifyExecutorWithTask(n NotifyTaskFunc) Executor { return &notifyExecutor{notifyTask: n} }
 
 func (e *notifyExecutor) Prepare(t Task) (ExecutionSnapshot, *TaskError) {

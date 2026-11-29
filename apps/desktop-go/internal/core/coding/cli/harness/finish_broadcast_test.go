@@ -9,7 +9,7 @@ import (
 )
 
 // 窗口不在前台、这一轮属于当前标签时，finishEffect.run 会补计 unread 并重新准备一次 changed：
-// 不能把 prepareFinishLocked 里已经排上的广播丢掉，否则 broadcastQueued 永远为 true，
+// 不能把 prepareFinishLocked 里已经排上的广播丢掉，否则 broadcastRunning 永远为 true，
 // 之后所有 harness.tabsChanged 都不再发出（界面停在「运行中」）。
 func TestFinishInBackgroundWindowKeepsQueuedBroadcast(t *testing.T) {
 	tmp := t.TempDir()
@@ -34,7 +34,7 @@ func TestFinishInBackgroundWindowKeepsQueuedBroadcast(t *testing.T) {
 		deadline := time.Now().Add(5 * time.Second)
 		for {
 			o.mu.Lock()
-			q := o.broadcastQueued
+			q := o.broadcastRunning || o.broadcastDirty
 			o.mu.Unlock()
 			if !q {
 				return

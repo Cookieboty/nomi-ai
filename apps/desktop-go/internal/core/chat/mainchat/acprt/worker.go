@@ -2,6 +2,7 @@ package acprt
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"strings"
 	"sync"
@@ -669,4 +670,77 @@ func (w *worker) fail(detail string) {
 	w.completed = false
 	w.mu.Unlock()
 	w.kill()
+}
+
+func asNonNegFloat(v any) (float64, bool) {
+	f, ok := v.(float64)
+	return f, ok && !math.IsInf(f, 0) && !math.IsNaN(f) && f >= 0
+}
+
+func asPosFloat(v any) (float64, bool) {
+	f, ok := v.(float64)
+	return f, ok && !math.IsInf(f, 0) && !math.IsNaN(f) && f > 0
+}
+
+func buildTurnUsage(raw any, ctxTok, ctxWin *int64, costUsd *float64, durationMs int64) *cr.TurnUsage {
+	u := util.AsObj(raw)
+	out := &cr.TurnUsage{}
+	hasMetric := false
+	pickInt := func(dst **int64, keys ...string) {
+		if u == nil {
+			return
+		}
+		for _, k := range keys {
+			if f, ok := asNonNegFloat(u.Get(k)); ok {
+				v := int64(f)
+				*dst = &v
+				hasMetric = true
+				return
+			}
+		}
+	}
+	pickInt(&out.InputTokens, "inputTokens", "input_tokens", "promptTokens", "prompt_tokens")
+	pickInt(&out.OutputTokens, "outputTokens", "output_tokens", "completionTokens", "completion_tokens")
+	pickInt(&out.CacheReadTokens, "cacheReadTokens", "cachedReadTokens", "cachedInputTokens", "cache_read_input_tokens", "cached_input_tokens", "cached_read_tokens")
+	pickInt(&out.CacheWriteTokens, "cacheWriteTokens", "cachedWriteTokens", "cache_creation_input_tokens", "cache_write_tokens", "cached_write_tokens")
+	pickInt(&out.ThoughtTokens, "thoughtTokens", "thought_tokens", "reasoningTokens", "reasoning_tokens")
+	pickInt(&out.TotalTokens, "totalTokens", "total_tokens")
+	pickInt(&out.ContextTokens, "contextTokens")
+	if out.ContextTokens == nil && ctxTok != nil {
+		v := *ctxTok
+		out.ContextTokens = &v
+		hasMetric = true
+	}
+	if u != nil {
+		if f, ok := asPosFloat(u.Get("contextWindow")); ok {
+			v := int64(f)
+			out.ContextWindow = &v
+			hasMetric = true
+		}
+	}
+	if out.ContextWindow == nil && ctxWin != nil {
+		v := *ctxWin
+		out.ContextWindow = &v
+		hasMetric = true
+	}
+	if u != nil {
+		if f, ok := asNonNegFloat(u.Get("costUsd")); ok {
+			v := f
+			out.CostUsd = &v
+			hasMetric = true
+		}
+	}
+	if out.CostUsd == nil && costUsd != nil {
+		v := *costUsd
+		out.CostUsd = &v
+		hasMetric = true
+	}
+	if !hasMetric {
+		return nil
+	}
+	if durationMs > 0 {
+		v := durationMs
+		out.DurationMs = &v
+	}
+	return out
 }

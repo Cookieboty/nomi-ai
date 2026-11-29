@@ -45,10 +45,13 @@ func (o *Orchestrator) SendTab(id, prompt string, images []any, userInitiated bo
 		// 上一轮运行时项目文件夹变了：这一轮发出前先按最新的项目同步（可能换工作目录、开新会话）
 		o.applyPendingProject(id)
 
-		o.mu.Lock()
-		tab := o.requireTabLocked(id)
-		tabSnap := tab.Clone()
-		o.mu.Unlock()
+		snapTab := func() (*util.Obj, *util.Obj) {
+			o.mu.Lock()
+			defer o.mu.Unlock()
+			t := o.requireTabLocked(id)
+			return t, t.Clone()
+		}
+		_, tabSnap := snapTab()
 
 		if tabSnap.Get("backend") == "nomi" {
 			throw(i18n.T("electron.common.nomi-backend-is-active-use-the-built-in"))
@@ -103,19 +106,13 @@ func (o *Orchestrator) SendTab(id, prompt string, images []any, userInitiated bo
 		var changedEff changedEffect
 
 		// 先持锁准备消息写入并校验来源（注意避免持锁调外部 Gateway/Accounts 时产生并发问题；reconcile 与 preflight 在锁外做完再持锁提交）
-		o.mu.Lock()
-		current := o.requireTabLocked(id)
-		currentSnap = current.Clone()
-		o.mu.Unlock()
+		current, currentSnap := snapTab()
 
 		// 检查并纠偏空标签来源与预检
 		reconcileRec := o.computeReconcileEmptyTab(currentSnap)
 		if reconcileRec != nil {
 			o.applyReconcileEmptyTab(id, reconcileRec)
-			o.mu.Lock()
-			current = o.requireTabLocked(id)
-			currentSnap = current.Clone()
-			o.mu.Unlock()
+			current, currentSnap = snapTab()
 		}
 		if msg := o.tabPreflightError(currentSnap); msg != "" {
 			throw(msg)
@@ -173,41 +170,48 @@ func (o *Orchestrator) SendTab(id, prompt string, images []any, userInitiated bo
 		var startedAt float64
 		var runEff changedEffect
 		var stored *string
+		var permMode string
+		var hasSID bool
 
+		var stoppedErr error
 		o.mu.Lock()
-		if !o.tabs.Has(id) {
-			o.releaseLocked()
-			o.mu.Unlock()
-			throw(i18n.T("electron.common.tab-was-closed"))
+		func() {
+			defer o.mu.Unlock()
+			if !o.tabs.Has(id) {
+				o.releaseLocked()
+				throw(i18n.T("electron.common.tab-was-closed"))
+			}
+			// Cancellation can arrive at the window above, before sendAborts is installed.
+			if task := o.taskSends[id]; task != nil && task.stopped {
+				o.releaseLocked()
+				stoppedErr = &StoppedError{Msg: "task stopped"}
+				return
+			}
+			current = o.requireTabLocked(id)
+			current.Set("status", "running")
+			if o.turnOrigin == nil {
+				o.turnOrigin = map[string]string{}
+			}
+			o.turnOrigin[id] = origin
+			abort = util.NewAbortController()
+			o.sendAborts[id] = abort
+			if stopBeforeStart {
+				o.stopRequested[id] = true
+				abort.Abort()
+			}
+			startedAt = nowMs()
+			delete(o.turnExits, id)
+			quality = o.qualityBaseLocked(current)
+			o.partial[id] = &partialTurn{text: "", breaks: []float64{}, events: []*util.Obj{}, q: &turnQuality{}}
+			runCwd = str(current, "cwd")
+			permMode = str(current, "permissionMode")
+			hasSID = truthy(current.Get("cliSessionId"))
+			currentSnap = current.Clone()
+			runEff = o.prepareChangedLocked(sbxStatus)
+		}()
+		if stoppedErr != nil {
+			return nil, stoppedErr
 		}
-		// Cancellation can arrive at the window above, before sendAborts is installed.
-		if task := o.taskSends[id]; task != nil && task.stopped {
-			o.releaseLocked()
-			o.mu.Unlock()
-			return nil, &StoppedError{Msg: "task stopped"}
-		}
-		current = o.requireTabLocked(id)
-		current.Set("status", "running")
-		if o.turnOrigin == nil {
-			o.turnOrigin = map[string]string{}
-		}
-		o.turnOrigin[id] = origin
-		abort = util.NewAbortController()
-		o.sendAborts[id] = abort
-		if stopBeforeStart {
-			o.stopRequested[id] = true
-			abort.Abort()
-		}
-		startedAt = nowMs()
-		delete(o.turnExits, id)
-		quality = o.qualityBaseLocked(current)
-		o.partial[id] = &partialTurn{text: "", breaks: []float64{}, events: []*util.Obj{}, q: &turnQuality{}}
-		runCwd = str(current, "cwd")
-		permMode := str(current, "permissionMode")
-		hasSID := truthy(current.Get("cliSessionId"))
-		currentSnap = current.Clone()
-		runEff = o.prepareChangedLocked(sbxStatus)
-		o.mu.Unlock()
 
 		o.flushChanged(runEff)
 
@@ -344,23 +348,17 @@ func (o *Orchestrator) turnOk(id string, tab, current *util.Obj, backend, runCwd
 		noteAccFn = o.bindCliSessionLocked(current, sid)
 	}
 	var servedSID string
-	var servedChanged *changedEffect
 	if servedRef != nil && *servedRef != "" && str(current, "backend") == backend && o.sourceOf(current) == "thirdParty" {
 		if current.Get("lastServedRef") != *servedRef {
 			current.Set("lastServedRef", *servedRef)
-			ce := o.prepareChangedLocked(sbxStatus)
-			servedChanged = &ce
 		}
 		servedSID, _ = current.Get("cliSessionId").(string)
 	}
 	if stored != nil {
 		o.setCarriedLocked(tab, nil, "")
 	}
-	var resumeCh *changedEffect
 	if current.Has("claudeResumeAt") && current.Get("claudeResumeAt") != nil {
 		current.Delete("claudeResumeAt")
-		ce := o.prepareChangedLocked(sbxStatus)
-		resumeCh = &ce
 	}
 	if l := o.live.claude[id]; l != nil && l.auto != nil {
 		current.Set("status", "running")
@@ -427,12 +425,6 @@ func (o *Orchestrator) turnOk(id string, tab, current *util.Obj, backend, runCwd
 	}
 	if servedSID != "" && servedRef != nil {
 		o.sessionModels.Note(backend, servedSID, *servedRef)
-	}
-	if servedChanged != nil {
-		o.flushChanged(*servedChanged)
-	}
-	if resumeCh != nil {
-		o.flushChanged(*resumeCh)
 	}
 	if msgPost != nil {
 		o.post("harness.tabMessage", msgPost)
@@ -761,46 +753,8 @@ func (o *Orchestrator) prepareFinishLocked(tab *util.Obj, ok bool, text string, 
 	if ok && tab.Get("permissionMode") == "plan" && builtin.PlanFollowUp(b) && util.JSTrim(text) != "" {
 		fe.offerPlan = true
 	}
-	fe.changed = o.prepareChangedLocked(sbxStatus)
+	o.recordChangedLocked(&fe.changed, sbxStatus)
 	return fe
-}
-
-func (e *finishEffect) run(o *Orchestrator) {
-	if e == nil {
-		return
-	}
-	if e.tab != nil && !e.bg && !o.appFocused() {
-		// 窗口不在前台：在锁外补计 unread（注意仅当 activeTabID == id 且 !appFocused 时）
-		sbxStatus := o.SandboxStatus()
-		o.mu.Lock()
-		id := str(e.tab, "id")
-		if tab := o.tabLocked(id); tab != nil && o.activeTabID == id {
-			e.bg = true
-			if id != MainTabID {
-				tab.Set("unread", jsToNumber(tab.Get("unread"))+1)
-				// 合并而不是覆盖：prepareFinishLocked 已排上的广播（startBroadcast）若被丢掉，
-				// broadcastQueued 会一直为 true，之后再也不发 harness.tabsChanged
-				e.changed.merge(o.prepareChangedLocked(sbxStatus))
-			}
-		}
-		o.mu.Unlock()
-	}
-	o.flushChanged(e.changed)
-	if e.tab == nil {
-		return
-	}
-	id := str(e.tab, "id")
-	if e.recoverTab {
-		go o.RecoverDelegatedTab(id, false)
-	}
-	if e.applyProject {
-		go o.applyPendingProject(id)
-	}
-	o.events.Emit("tab-finished", TabFinished{TabID: id, Title: str(e.tab, "title"), Backend: str(e.tab, "backend"), Ok: e.ok, Text: e.text,
-		Error: e.errStr, Background: e.bg, DurationMs: e.dur, Origin: e.origin})
-	if e.offerPlan {
-		o.offerExecutePlan(e.tab)
-	}
 }
 
 // finish = finish(tab, ok, text, error?)。

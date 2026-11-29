@@ -102,7 +102,7 @@ func (o *observedRuntime) flushAuthoritative() {
 // exactly like an event would; unproven preparation does not notify.
 func (o *observedRuntime) Recover(ctx context.Context, q cr.RecoveryRequest) cr.RecoveryResult {
 	r := o.Runtime.Recover(ctx, q)
-	if r.Lost {
+	if r.Lost && o.notify != nil {
 		o.notify()
 	}
 	return r

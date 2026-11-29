@@ -12,8 +12,8 @@ import (
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/builtin"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/coding/cli/sandbox"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/workspace/desktop"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/i18n"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/workspace/desktop"
 )
 
 // osSandboxSupported：系统级 agent 沙箱是否可用（目前仅 macOS 且内置执行文件在）。
@@ -367,13 +367,7 @@ func (e *cliExecutor) promptFor(ctx AttemptContext, reused bool) string {
 			return "用户退回了上次的结果，意见：" + note + "\n请按意见修改，完成后照原格式汇报。"
 		}
 		if c.Kind == "followup" || c.FollowUp != nil {
-			note := ""
-			if c.FollowUp != nil && c.FollowUp.Text != "" {
-				note = c.FollowUp.Text
-			} else if c.Note != nil {
-				note = *c.Note
-			}
-			if note != "" {
+			if note := followUpNote(c); note != "" {
 				return "用户看过上一次结果后发来新的追问与调整指令：\n" + note + "\n请基于工作目录中已有改动继续修改，不要从头重做，完成后照原格式汇报。"
 			}
 		}
@@ -397,13 +391,10 @@ func (e *cliExecutor) promptFor(ctx AttemptContext, reused bool) string {
 	}
 	extraCtx := ""
 	if c.Kind == "followup" || c.FollowUp != nil {
-		note := ""
+		note := followUpNote(c)
 		prevSummary := ""
 		if c.FollowUp != nil {
-			note = c.FollowUp.Text
 			prevSummary = c.FollowUp.PreviousSummary
-		} else if c.Note != nil {
-			note = *c.Note
 		}
 		if prevSummary == "" && ctx.Previous != nil && ctx.Previous.Result != nil {
 			prevSummary = ctx.Previous.Result.Summary
@@ -542,6 +533,7 @@ func (e *cliExecutor) start(ctx AttemptContext, p *cliPrep) {
 	}
 	var before []string
 	var iso *CliIsolation
+	var createdTab string
 	if !reused {
 		if !h.Bins()[cliName] {
 			// 解析后的 agent 不可用：失败并提示，不悄悄换别的（与 Prepare 的检查一致）
@@ -569,9 +561,7 @@ func (e *cliExecutor) start(ctx AttemptContext, p *cliPrep) {
 		}
 		// 准备期间被取消 / 撤销 / 换代：不建标签、不发提示词，拆掉没用上的 worktree
 		if e.prepCancelled(t.ID, p) {
-			if got.Kind == "worktree" && e.d.ReleaseIsolation != nil {
-				e.d.ReleaseIsolation(got)
-			}
+			e.cleanupPrep(h, "", &got)
 			return
 		}
 		iso = &got
@@ -603,33 +593,25 @@ func (e *cliExecutor) start(ctx AttemptContext, p *cliPrep) {
 				PermissionMode: mode, Goal: runeSlice(t.Goal, 200), TaskID: t.ID, ModelOverride: model, ReasoningEffort: effort,
 				GithubAccess: GithubAccess(t), SandboxGrants: SandboxGrants(t), CallID: strOr(t.Executor.CallID), ReuseKey: key})
 			if err != nil {
-				if got.Kind == "worktree" && e.d.ReleaseIsolation != nil {
-					e.d.ReleaseIsolation(got)
-				}
+				e.cleanupPrep(h, "", &got)
 				rep.Failed(TaskError{Code: "prepare_failed", Message: err.Error()})
+				return
+			}
+			createdTab = id
+			if e.prepCancelled(t.ID, p) {
+				e.cleanupPrep(h, createdTab, &got)
 				return
 			}
 		}
 		tabID = id
-		c := Carrier{TabID: ptr(id), Cwd: ptr(got.Cwd), SourceCwd: ptr(got.SourceCwd), BeforeFiles: before}
-		if got.WorktreePath != "" {
-			c.Worktree = ptr(got.WorktreePath)
-		}
-		if got.GitRoot != "" {
-			c.GitRoot = ptr(got.GitRoot)
-		}
+		c := Carrier{TabID: ptr(id), Cwd: ptr(got.Cwd), SourceCwd: ptr(got.SourceCwd), BeforeFiles: before,
+			Worktree: nonEmptyPtr(got.WorktreePath), GitRoot: nonEmptyPtr(got.GitRoot)}
 		rep.Carrier(c)
 	} else {
 		if prev != nil && prev.Carrier != nil && prev.Carrier.BeforeFiles != nil {
 			before = prev.Carrier.BeforeFiles
-		} else {
-			workDir := *ex.Cwd
-			if prev != nil && prev.Carrier != nil && prev.Carrier.Cwd != nil {
-				workDir = *prev.Carrier.Cwd
-			}
-			if e.d.GitChanged != nil {
-				before = e.d.GitChanged(workDir)
-			}
+		} else if e.d.GitChanged != nil {
+			before = e.d.GitChanged(prevCwd(*ex.Cwd, prev))
 		}
 		if k == "retry" && e.d.RecoverTab != nil {
 			// 重试前先拆掉可能半残的常驻 CLI 进程；前 2 次带原 cliSessionId 续接，第 3 次起清掉可能已损坏的会话开新会话续跑
@@ -656,6 +638,7 @@ func (e *cliExecutor) start(ctx AttemptContext, p *cliPrep) {
 	e.mu.Lock()
 	if p.cancelled || e.preparing[t.ID] != p {
 		e.mu.Unlock()
+		e.cleanupPrep(h, createdTab, iso)
 		return
 	}
 	delete(e.preparing, t.ID)
@@ -747,11 +730,9 @@ func (e *cliExecutor) start(ctx AttemptContext, p *cliPrep) {
 		rep.Usage(u)
 	}
 	parsed := e.d.ParseReport(r.Text)
-	workCwd := *ex.Cwd
+	workCwd := prevCwd(*ex.Cwd, prev)
 	if iso != nil {
 		workCwd = iso.Cwd
-	} else if prev != nil && prev.Carrier != nil && prev.Carrier.Cwd != nil {
-		workCwd = *prev.Carrier.Cwd
 	}
 	after := e.d.GitChanged(workCwd)
 	var edited []string
@@ -785,7 +766,11 @@ func (e *cliExecutor) start(ctx AttemptContext, p *cliPrep) {
 		}
 	} else {
 		inChanged := map[string]bool{}
-		add := func(list []string) {
+		var reportFiles []string
+		if parsed != nil {
+			reportFiles = parsed.ChangedFiles
+		}
+		for _, list := range [][]string{reportFiles, edited} {
 			for _, f := range list {
 				if f != "" && !inChanged[f] {
 					inChanged[f] = true
@@ -793,10 +778,6 @@ func (e *cliExecutor) start(ctx AttemptContext, p *cliPrep) {
 				}
 			}
 		}
-		if parsed != nil {
-			add(parsed.ChangedFiles)
-		}
-		add(edited)
 	}
 	changed, yielded := unclaim(changed)
 	parts := []string{}
@@ -842,15 +823,36 @@ func (e *cliExecutor) Resume(taskID string, gen int, answer Answer) {
 // Release：失败放弃后 worktree 不会再被用到（失败的执行没有可回填的结果）：拆掉，免得越积越多；
 // 用户已接管的标签，worktree 归用户（#118）
 func (e *cliExecutor) Release(_ Task, a Attempt) {
-	c := a.Carrier
-	if c == nil || c.Worktree == nil || *c.Worktree == "" || c.GitRoot == nil || *c.GitRoot == "" || e.d.ReleaseIsolation == nil {
+	if e.d.ReleaseIsolation == nil {
 		return
+	}
+	if iso, ok := e.claimCarrierIso(a.Carrier); ok {
+		go e.d.ReleaseIsolation(iso)
+	}
+}
+
+func (e *cliExecutor) cleanupPrep(h CliHarness, tabID string, iso *CliIsolation) {
+	if tabID != "" {
+		if closer, ok := h.(interface{ CloseTab(string) error }); ok {
+			_ = closer.CloseTab(tabID)
+		} else {
+			h.CancelTab(tabID)
+		}
+	}
+	if iso != nil && iso.Kind == "worktree" && e.d.ReleaseIsolation != nil && (iso.WorktreePath == "" || e.claimRelease(iso.WorktreePath)) {
+		e.d.ReleaseIsolation(*iso)
+	}
+}
+
+func (e *cliExecutor) claimCarrierIso(c *Carrier) (CliIsolation, bool) {
+	if c == nil || c.Worktree == nil || *c.Worktree == "" || c.GitRoot == nil || *c.GitRoot == "" {
+		return CliIsolation{}, false
 	}
 	if c.TabID != nil && *c.TabID != "" && e.d.Harness.TakenOver(*c.TabID) {
-		return
+		return CliIsolation{}, false
 	}
 	if !e.claimRelease(*c.Worktree) {
-		return
+		return CliIsolation{}, false
 	}
 	iso := CliIsolation{Kind: "worktree", Cwd: *c.Worktree, SourceCwd: *c.Worktree, GitRoot: *c.GitRoot, WorktreePath: *c.Worktree}
 	if c.Cwd != nil && *c.Cwd != "" {
@@ -859,7 +861,28 @@ func (e *cliExecutor) Release(_ Task, a Attempt) {
 	if c.SourceCwd != nil && *c.SourceCwd != "" {
 		iso.SourceCwd = *c.SourceCwd
 	}
-	go e.d.ReleaseIsolation(iso)
+	return iso, true
+}
+
+func followUpNote(c AttemptCause) string {
+	if c.FollowUp != nil && c.FollowUp.Text != "" {
+		return c.FollowUp.Text
+	}
+	return strOr(c.Note)
+}
+
+func nonEmptyPtr(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+func prevCwd(fallback string, prev *Attempt) string {
+	if prev != nil && prev.Carrier != nil && prev.Carrier.Cwd != nil {
+		return *prev.Carrier.Cwd
+	}
+	return fallback
 }
 
 // Retire：任务结束了（验收通过、取消、过期、失败放弃、删除），执行用过的 worktree 不会再用：
@@ -868,56 +891,33 @@ func (e *cliExecutor) Retire(t Task, attempts []Attempt, accepted bool) {
 	if e.d.ReleaseIsolation == nil {
 		return
 	}
-	type job struct {
-		iso   CliIsolation
-		files []string
-		land  bool
-	}
-	jobs := []job{}
-	seen := map[string]bool{}
+	seen, first := map[string]bool{}, true
 	for i := len(attempts) - 1; i >= 0; i-- {
 		a := attempts[i]
 		c := a.Carrier
-		if c == nil || c.Worktree == nil || *c.Worktree == "" || c.GitRoot == nil || *c.GitRoot == "" || seen[*c.Worktree] {
+		if c == nil || c.Worktree == nil || seen[*c.Worktree] {
 			continue
 		}
 		seen[*c.Worktree] = true
-		if c.TabID != nil && *c.TabID != "" && e.d.Harness.TakenOver(*c.TabID) {
+		iso, ok := e.claimCarrierIso(c)
+		if !ok {
 			continue
 		}
-		if !e.claimRelease(*c.Worktree) {
-			continue
-		}
-		iso := CliIsolation{Kind: "worktree", Cwd: *c.Worktree, SourceCwd: *c.Worktree, GitRoot: *c.GitRoot, WorktreePath: *c.Worktree}
-		if c.Cwd != nil && *c.Cwd != "" {
-			iso.Cwd = *c.Cwd
-		}
-		if c.SourceCwd != nil && *c.SourceCwd != "" {
-			iso.SourceCwd = *c.SourceCwd
-		}
-		iso.BaseBranch = strOr(t.Executor.BaseBranch)
-		iso.ProjectID = strOr(t.Executor.Project)
-		j := job{iso: iso}
+		iso.BaseBranch, iso.ProjectID = strOr(t.Executor.BaseBranch), strOr(t.Executor.Project)
 		// 只有最近一次有结果的执行要落地（更早的已被退回重做，改动就在同一个 worktree 里）
-		if accepted && len(jobs) == 0 && a.Result != nil && e.d.Land != nil {
-			j.land = true
-			for _, art := range a.Result.Artifacts {
-				if art.Kind == "file" {
-					j.files = append(j.files, art.Ref)
-				}
+		shouldLand := accepted && first && a.Result != nil && e.d.Land != nil
+		first = false
+		if !shouldLand {
+			e.d.ReleaseIsolation(iso)
+			continue
+		}
+		var files []string
+		for _, art := range a.Result.Artifacts {
+			if art.Kind == "file" {
+				files = append(files, art.Ref)
 			}
 		}
-		jobs = append(jobs, j)
-	}
-	if len(jobs) == 0 {
-		return
-	}
-	for _, j := range jobs {
-		if j.land {
-			e.d.Land(j.iso, j.files, t.Title)
-			continue
-		}
-		e.d.ReleaseIsolation(j.iso)
+		e.d.Land(iso, files, t.Title)
 	}
 }
 
@@ -944,9 +944,7 @@ func sameSnapshotValue(known *string, current string) bool {
 
 // carrierConfigChanged：续跑时上一次用的 agent / 来源 / 账号 / 模型与这次档位解析出的不一致。
 // 不说「已切换成 X」：首次执行若在 Prepare 后、标签建好前中断，快照也会是旧配置而标签可能已是新的
-func carrierConfigChanged() string {
-	return i18n.T("electron.common.task-config-carrier-cli-changed")
-}
+func carrierConfigChanged() string { return i18n.T("electron.common.task-config-carrier-cli-changed") }
 
 func presetUnavailable(presetID string) string {
 	return i18n.T("electron.common.task-config-preset-unavailable", presetID)

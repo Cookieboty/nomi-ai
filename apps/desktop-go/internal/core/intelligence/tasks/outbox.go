@@ -37,12 +37,14 @@ type OutboxDeps struct {
 }
 
 type Outbox struct {
-	d        OutboxDeps
-	mu       sync.Mutex
-	items    []OutboxItem
-	lastSent int64
-	failures int
-	cancel   func()
+	d          OutboxDeps
+	mu         sync.Mutex
+	items      []OutboxItem
+	lastSent   int64
+	failures   int
+	cancel     func()
+	flushing   bool
+	flushAgain bool
 }
 
 func NewOutbox(d OutboxDeps) *Outbox {
@@ -142,69 +144,107 @@ func (o *Outbox) scheduleLocked(ms int64) {
 	}, ms)
 }
 
-// Flush：把攒着的全部发出去（一条原样，多条合并）
+// Flush：把攒着的全部发出去（一条原样，多条合并）；同一时刻只允许一个调用者在锁外发送，
+// 并发到达的 Flush/定时器只置 flushAgain 标记，由当前发送者循环排空。
 func (o *Outbox) Flush() {
 	o.mu.Lock()
-	if len(o.items) == 0 {
+	if o.flushing {
+		o.flushAgain = true
 		o.mu.Unlock()
 		return
 	}
-	now := o.d.Now()
-	if q, ok := o.quietUntil(now); ok {
-		if o.cancel != nil {
-			o.cancel()
-			o.cancel = nil
+	o.flushing = true
+	finished := false
+	defer func() {
+		if !finished {
+			o.mu.Lock()
+			o.flushing = false
+			o.flushAgain = false
+			o.mu.Unlock()
 		}
-		o.scheduleLocked(q - now)
+	}()
+	for {
+		o.flushAgain = false
+		if len(o.items) == 0 {
+			o.flushing = false
+			finished = true
+			o.mu.Unlock()
+			return
+		}
+		now := o.d.Now()
+		if q, ok := o.quietUntil(now); ok {
+			if o.cancel != nil {
+				o.cancel()
+				o.cancel = nil
+			}
+			o.scheduleLocked(q - now)
+			o.flushing = false
+			finished = true
+			o.mu.Unlock()
+			return
+		}
+		batch := append([]OutboxItem{}, o.items...)
 		o.mu.Unlock()
-		return
+		err := o.sendBatch(batch)
+		o.mu.Lock()
+		if err != nil {
+			o.failures++
+			if o.failures >= 3 {
+				o.d.Log.Warn("任务投递连续失败", "failures", o.failures, "error", err.Error())
+			}
+			wait := int64(2000) << (o.failures - 1)
+			if wait > 60_000 || wait <= 0 {
+				wait = 60_000
+			}
+			if o.cancel != nil {
+				o.cancel()
+				o.cancel = nil
+			}
+			o.scheduleLocked(wait)
+			o.flushing = false
+			o.flushAgain = false
+			finished = true
+			o.mu.Unlock()
+			return
+		}
+		o.failures = 0
+		o.lastSent = now
+		sent := map[string]bool{}
+		for _, x := range batch {
+			sent[x.ID] = true
+		}
+		keep := o.items[:0:0]
+		for _, x := range o.items {
+			if !sent[x.ID] {
+				keep = append(keep, x)
+			}
+		}
+		o.items = keep
+		o.persistLocked()
+		o.mu.Unlock()
+		if o.d.Delivered != nil {
+			o.d.Delivered(batch)
+		}
+		o.mu.Lock()
+		if !o.flushAgain {
+			o.flushing = false
+			finished = true
+			o.mu.Unlock()
+			return
+		}
 	}
-	batch := append([]OutboxItem{}, o.items...)
-	o.mu.Unlock()
+}
+
+func (o *Outbox) sendBatch(batch []OutboxItem) error {
 	title, text := batch[0].Title, batch[0].Text
 	if len(batch) > 1 {
 		title, text = o.d.MergedText(batch)
 	}
-	var err error
 	if o.d.SendBatch != nil {
-		err = o.d.SendBatch(batch, title, text)
-	} else if o.d.Send != nil {
-		err = o.d.Send(title, text)
+		return o.d.SendBatch(batch, title, text)
 	}
-	o.mu.Lock()
-	if err != nil {
-		o.failures++
-		if o.failures >= 3 {
-			o.d.Log.Warn("任务投递连续失败", "failures", o.failures, "error", err.Error())
-		}
-		wait := int64(2000) << (o.failures - 1)
-		if wait > 60_000 || wait <= 0 {
-			wait = 60_000
-		}
-		if o.cancel != nil {
-			o.cancel()
-			o.cancel = nil
-		}
-		o.scheduleLocked(wait)
-		o.mu.Unlock()
-		return
+	if o.d.Send != nil {
+		return o.d.Send(title, text)
 	}
-	o.failures = 0
-	o.lastSent = now
-	sent := map[string]bool{}
-	for _, x := range batch {
-		sent[x.ID] = true
-	}
-	keep := o.items[:0:0]
-	for _, x := range o.items {
-		if !sent[x.ID] {
-			keep = append(keep, x)
-		}
-	}
-	o.items = keep
-	o.persistLocked()
-	o.mu.Unlock()
-	if o.d.Delivered != nil {
-		o.d.Delivered(batch)
-	}
+	return nil
 }

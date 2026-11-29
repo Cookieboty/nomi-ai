@@ -3,7 +3,6 @@ package acprt
 import (
 	"context"
 	"errors"
-	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -1092,7 +1091,7 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 	}
 	w.active = t
 	w.last = t
-	w.notify = accept
+	w.notify = nil
 	w.completed = false
 	t.started = true
 	drv = w.driver
@@ -1180,7 +1179,7 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 					denied = res.Get("denied") == true
 				}
 				pendingApprovals = len(t.approvals)
-				good = err == nil && w.failure == "" && pendingApprovals == 0 && w.sid == q.NativeSessionID && !denied && stopReason != "cancelled" && stopReason != "error"
+				good = err == nil && w.failure == "" && ctx.Err() == nil && pendingApprovals == 0 && w.sid == q.NativeSessionID && !denied && stopReason != "cancelled" && stopReason != "error"
 				text = t.text
 				if text == "" && res != nil {
 					text, _ = res.Get("text").(string)
@@ -1214,6 +1213,8 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 				}
 				if !good && failure == "" && err == nil {
 					switch {
+					case ctx.Err() != nil:
+						failure = ctx.Err().Error()
 					case denied:
 						failure = "native ACP permission denied"
 					case stopReason == "error" || stopReason == "cancelled":
@@ -1241,12 +1242,16 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 							return
 						}
 					}
-					unwatch()
+					stoppedWatch := unwatch()
 					var lateFailure, lateStderr string
 					w.mu.Lock()
 					if w.failure != "" {
 						good = false
 						lateFailure = w.failure
+						lateStderr = w.stderr
+					} else if !stoppedWatch && ctx.Err() != nil {
+						good = false
+						lateFailure = ctx.Err().Error()
 						lateStderr = w.stderr
 					} else {
 						w.completed = true
@@ -1270,85 +1275,18 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 				accepted := accept(e) == nil
 				if !good || !accepted {
 					w.fail("native completion unconfirmed")
+					return
 				}
+				w.mu.Lock()
+				if w.failure == "" && w.active == nil && w.last == t && w.completed {
+					w.notify = accept
+				}
+				w.mu.Unlock()
 				return
 			}
 		}
 	}()
 	return cr.SubmitResult{Kind: cr.SubmitAccepted}
-}
-
-func asNonNegFloat(v any) (float64, bool) {
-	f, ok := v.(float64)
-	return f, ok && !math.IsInf(f, 0) && !math.IsNaN(f) && f >= 0
-}
-
-func asPosFloat(v any) (float64, bool) {
-	f, ok := v.(float64)
-	return f, ok && !math.IsInf(f, 0) && !math.IsNaN(f) && f > 0
-}
-
-func buildTurnUsage(raw any, ctxTok, ctxWin *int64, costUsd *float64, durationMs int64) *cr.TurnUsage {
-	u := util.AsObj(raw)
-	out := &cr.TurnUsage{}
-	hasMetric := false
-	pickInt := func(dst **int64, keys ...string) {
-		if u == nil {
-			return
-		}
-		for _, k := range keys {
-			if f, ok := asNonNegFloat(u.Get(k)); ok {
-				v := int64(f)
-				*dst = &v
-				hasMetric = true
-				return
-			}
-		}
-	}
-	pickInt(&out.InputTokens, "inputTokens", "input_tokens", "promptTokens", "prompt_tokens")
-	pickInt(&out.OutputTokens, "outputTokens", "output_tokens", "completionTokens", "completion_tokens")
-	pickInt(&out.CacheReadTokens, "cacheReadTokens", "cachedReadTokens", "cachedInputTokens", "cache_read_input_tokens", "cached_input_tokens", "cached_read_tokens")
-	pickInt(&out.CacheWriteTokens, "cacheWriteTokens", "cachedWriteTokens", "cache_creation_input_tokens", "cache_write_tokens", "cached_write_tokens")
-	pickInt(&out.ThoughtTokens, "thoughtTokens", "thought_tokens", "reasoningTokens", "reasoning_tokens")
-	pickInt(&out.TotalTokens, "totalTokens", "total_tokens")
-	pickInt(&out.ContextTokens, "contextTokens")
-	if out.ContextTokens == nil && ctxTok != nil {
-		v := *ctxTok
-		out.ContextTokens = &v
-		hasMetric = true
-	}
-	if u != nil {
-		if f, ok := asPosFloat(u.Get("contextWindow")); ok {
-			v := int64(f)
-			out.ContextWindow = &v
-			hasMetric = true
-		}
-	}
-	if out.ContextWindow == nil && ctxWin != nil {
-		v := *ctxWin
-		out.ContextWindow = &v
-		hasMetric = true
-	}
-	if u != nil {
-		if f, ok := asNonNegFloat(u.Get("costUsd")); ok {
-			v := f
-			out.CostUsd = &v
-			hasMetric = true
-		}
-	}
-	if out.CostUsd == nil && costUsd != nil {
-		v := *costUsd
-		out.CostUsd = &v
-		hasMetric = true
-	}
-	if !hasMetric {
-		return nil
-	}
-	if durationMs > 0 {
-		v := durationMs
-		out.DurationMs = &v
-	}
-	return out
 }
 
 func event(t *turn, k cr.EventKind) cr.Event {

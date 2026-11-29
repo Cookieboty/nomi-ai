@@ -123,29 +123,46 @@ func (o *Orchestrator) prepareChangedLocked(sbxStatus string) changedEffect {
 	if o.events.ListenerCount("tabs") > 0 {
 		eff.tabsSnap = o.listTabsLocked(sbxStatus)
 	}
-	if !o.broadcastQueued {
-		o.broadcastQueued = true
+	o.broadcastDirty = true
+	if !o.broadcastRunning {
+		o.broadcastRunning = true
 		eff.startBroadcast = true
 	}
 	return eff
 }
 
-func (o *Orchestrator) flushChanged(eff changedEffect) {
-	if eff.tabsSnap != nil {
-		o.events.Emit("tabs", eff.tabsSnap)
-	}
-	if eff.startBroadcast {
-		go func() {
+func (o *Orchestrator) startBroadcastLoop() {
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				o.mu.Lock()
+				o.broadcastRunning = false
+				o.mu.Unlock()
+				panic(r)
+			}
+		}()
+		for {
 			o.mu.Lock()
-			o.broadcastQueued = false
-			disposed := o.disposed
-			o.mu.Unlock()
-			if disposed {
+			if !o.broadcastDirty || o.disposed {
+				o.broadcastRunning = false
+				o.mu.Unlock()
 				return
 			}
+			o.broadcastDirty = false
+			o.mu.Unlock()
+
 			o.post("harness.changed", o.State())
 			o.post("harness.tabsChanged", o.ListTabs())
-		}()
+		}
+	}()
+}
+
+func (o *Orchestrator) flushChanged(eff changedEffect) {
+	if eff.startBroadcast {
+		defer o.startBroadcastLoop()
+	}
+	if eff.tabsSnap != nil {
+		o.events.Emit("tabs", eff.tabsSnap)
 	}
 }
 

@@ -407,7 +407,7 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 	}
 	w.active = t
 	w.last = t
-	w.notify = accept
+	w.notify = nil
 	w.completed = false
 	drv = w.driver
 	w.mu.Unlock()
@@ -446,6 +446,16 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 					}
 				}
 			case <-p.Done():
+				if stText, stThink, thActive, ok := t.drainStream(); ok {
+					se := event(t, cr.EventStream)
+					se.Text = stText
+					se.Thinking = stThink
+					se.ThinkingActive = thActive
+					if accept(se) != nil {
+						w.fail("product rejected native stream event")
+						return
+					}
+				}
 				// Drain earlier delivery/approval events before the terminal transition.
 				for {
 					select {
@@ -465,7 +475,7 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 				var usage *cr.TurnUsage
 				durationMs := time.Since(t.startedAt).Milliseconds()
 				w.mu.Lock()
-				good = err == nil && w.failure == "" && t.success && len(t.approvals) == 0 && len(t.tools) == 0
+				good = err == nil && w.failure == "" && ctx.Err() == nil && t.success && len(t.approvals) == 0 && len(t.tools) == 0
 				text = t.text
 				acked = t.acked
 				failure = w.failure
@@ -505,7 +515,11 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 				}
 				w.mu.Unlock()
 				if failure == "" {
-					failure = retryErr
+					if ctx.Err() != nil {
+						failure = ctx.Err().Error()
+					} else {
+						failure = retryErr
+					}
 				}
 				e := event(t, cr.EventFailed)
 				e.Detail = formatFailureDetail(failure, err, stderr, "native turn failed/terminated without a validated success result; no automatic replay")
@@ -531,12 +545,16 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 					// Session cancels an idle completed attempt context. Remove ONLY
 					// this turn's watcher before publishing that transition;
 					// factory ownership still closes the warm process on release.
-					unwatch()
+					stoppedWatch := unwatch()
 					var lateFailure, lateStderr string
 					w.mu.Lock()
 					if w.failure != "" {
 						good = false
 						lateFailure = w.failure
+						lateStderr = w.stderr
+					} else if !stoppedWatch && ctx.Err() != nil {
+						good = false
+						lateFailure = ctx.Err().Error()
 						lateStderr = w.stderr
 					} else {
 						w.completed = true
@@ -557,7 +575,13 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 				accepted := accept(e) == nil
 				if !good || !accepted {
 					w.fail("native completion unconfirmed")
+					return
 				}
+				w.mu.Lock()
+				if w.failure == "" && w.active == nil && w.last == t && w.completed {
+					w.notify = accept
+				}
+				w.mu.Unlock()
 				return
 			}
 		}

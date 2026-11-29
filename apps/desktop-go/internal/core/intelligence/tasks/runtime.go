@@ -16,8 +16,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/intelligence/schedule"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/sidechat"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/intelligence/schedule"
 )
 
 const (
@@ -197,12 +197,8 @@ type Runtime struct {
 	prepFailed  map[string]TaskError
 	cancelTimer func()
 	started     bool
-	// cleanupNeeded / cleanupDone：要停掉执行者的那一刻（attempt 不再可能在跑）到执行者真正结束。
-	// 只有从这种被自己停下、结果不再落盘的执行里发不出的落盘才算落定，#419
-	cleanupNeeded map[string]bool
-	cleanupDone   map[string]chan struct{}
-	// activeGen：最近一次启动的执行编号（mu 保护；先后顺序有持有者，执行者的迟到退出不持持有者）
-	activeGen map[string]int
+	// cleanup：停掉执行者后的退出等待与并发安全结算（#419）
+	cleanup *cleanupTracker
 	// 调度策略（SetMaxConcurrent，Agent 看板）：> 0 时覆盖 RuntimeDeps 里的上限
 	limitConcurrent atomic.Int32
 	// running：占着名额的任务数（len(slots)），给委派那边合计上限用（不用拿锁）
@@ -241,8 +237,7 @@ func (r *Runtime) SetMaxConcurrent(n int) {
 
 func NewRuntime(d RuntimeDeps) *Runtime {
 	return &Runtime{d: d, recs: map[string]*Record{}, slots: map[string]bool{}, beats: map[string]int64{},
-		from: map[string]string{}, prepFailed: map[string]TaskError{},
-		cleanupNeeded: map[string]bool{}, cleanupDone: map[string]chan struct{}{}, activeGen: map[string]int{}}
+		from: map[string]string{}, prepFailed: map[string]TaskError{}, cleanup: newCleanupTracker()}
 }
 
 func (r *Runtime) max() int {
@@ -364,10 +359,7 @@ func without(xs []string, id string) []string {
 func (r *Runtime) save(rec Record) error {
 	saved, err := r.d.Store.Save(rec)
 	if err != nil {
-		if settle := r.awaitingCleanup(rec.Task.ID); settle != nil {
-			r.mu.Lock()
-			close(settle)
-			r.mu.Unlock()
+		if r.cleanup.settleIfNeeded(rec.Task.ID) {
 			return nil
 		}
 		r.d.Log.Warn("任务保存失败", "id", rec.Task.ID, "error", err.Error())
@@ -457,42 +449,7 @@ func (r *Runtime) ReleaseUnstarted(id string, gen int) (res CmdResult, await fun
 }
 
 func (r *Runtime) releaseUnstartedLocked(id string, gen int) (CmdResult, func() bool) {
-	rec := r.recs[id]
-	if rec == nil {
-		return CmdResult{Reason: "not_found"}, func() bool { return true }
-	}
-	stop := func() (string, func() bool) {
-		g := r.genOf(id)
-		if gen > 0 {
-			g = gen
-		}
-		res := r.command(id, Command{Type: "cancel", Gen: &g})
-		return res.Reason, r.TrackCleanup(id)
-	}
-	switch rec.Task.Status {
-	case StatusRunning:
-		if reason, await := stop(); !isStopped(reason) {
-			return CmdResult{Reason: reason, Gen: r.genOf(id)}, await
-		}
-	case StatusQueued:
-		// 排队里还没跑起来：没有执行者要停，放回 idle
-		if res := r.command(id, Command{Type: "back_to_idle"}); !res.OK {
-			return res, func() bool { return true }
-		}
-		return CmdResult{OK: true}, func() bool { return true }
-	default:
-		// idle / 已结束 / 等验收：没有执行者在跑
-		return CmdResult{OK: true}, func() bool { return true }
-	}
-	rec = r.recs[id]
-	if rec == nil || rec.Task.Status != StatusCancelled {
-		return CmdResult{OK: true}, func() bool { return true }
-	}
-	// 停执行者已经落盘：放回 idle（重试接着用同一个任务身份）。这一步没落成时状态仍是 cancelled，附件照常收拾
-	if res := r.command(id, Command{Type: "back_to_idle"}); !res.OK {
-		return res, func() bool { return true }
-	}
-	return CmdResult{OK: true}, r.TrackCleanup(id)
+	return r.rewindRunLocked(id, gen)
 }
 
 // DiscardHandoffRun：接管 / 启动态已经作废：按这次尝试的编号停掉已经启动的执行者、回到 idle，并返回 await
@@ -509,6 +466,10 @@ func (r *Runtime) DiscardHandoffRun(id string, gen int) (res CmdResult, await fu
 }
 
 func (r *Runtime) discardHandoffRunLocked(id string, gen int) (CmdResult, func() bool) {
+	return r.rewindRunLocked(id, gen)
+}
+
+func (r *Runtime) rewindRunLocked(id string, gen int) (CmdResult, func() bool) {
 	rec := r.recs[id]
 	if rec == nil {
 		return CmdResult{Reason: "not_found"}, func() bool { return true }
@@ -524,14 +485,31 @@ func (r *Runtime) discardHandoffRunLocked(id string, gen int) (CmdResult, func()
 		// idle / 已结束 / 等验收：没有执行者在跑
 		return CmdResult{OK: true}, func() bool { return true }
 	}
-	res := r.command(id, Command{Type: "cancel", Gen: ptr(r.genOf(id))})
-	if !res.OK && !isStopped(res.Reason) {
-		// 停执行者没落盘：状态没动，交给调用方按 Gen 再停一次
-		return CmdResult{Reason: res.Reason, Gen: r.genOf(id)}, r.TrackCleanup(id)
+	cur := r.genOf(id)
+	if gen > 0 && cur != gen {
+		// 指定代次已经不在跑（已换代或已结束），不误停当前执行者也不阻塞等待
+		return CmdResult{OK: true}, func() bool { return true }
+	}
+	g := cur
+	if gen > 0 {
+		g = gen
+	}
+	await := r.cleanup.prepare(id)
+	res := r.command(id, Command{Type: "cancel", Gen: &g})
+	if !res.OK {
+		if !isStopped(res.Reason) {
+			// 停执行者没落盘：状态没动，交给调用方按 Gen 再停一次
+			return CmdResult{Reason: res.Reason, Gen: g}, r.TrackCleanup(id)
+		}
+		if res.Reason == "stale" {
+			// 目标代次已经不在跑（可能已被更早结束或已换代），不等待当前别的代次
+			return CmdResult{OK: true}, func() bool { return true }
+		}
 	}
 	if rec := r.recs[id]; rec != nil && rec.Task.Status == StatusCancelled {
+		// 停执行者已经落盘：放回 idle（重试接着用同一个任务身份）。这一步没落成时状态仍是 cancelled，附件照常收拾
 		if res := r.command(id, Command{Type: "back_to_idle"}); !res.OK {
-			return res, func() bool { return true }
+			return res, await
 		}
 	}
 	return CmdResult{OK: true}, r.TrackCleanup(id)
@@ -545,64 +523,13 @@ func isStopped(reason string) bool {
 // TrackCleanup：停执行者的那一刻（状态已经落定、这次尝试不会再跑）：之后它的回报不算落盘失败。
 // 返回 await：等执行者真正退出（并且从它发起的落盘都处理完）；不等待时 Stop 完即可
 func (r *Runtime) TrackCleanup(id string) (await func() bool) {
-	ch := make(chan struct{})
-	r.mu.Lock()
-	r.cleanupNeeded[id] = true
-	r.cleanupDone[id] = ch
-	r.mu.Unlock()
-	return func() bool {
-		select {
-		case <-ch:
-			return true
-		case <-time.After(CleanupWait):
-			return false
-		}
-	}
-}
-
-// awaitingCleanup：这个任务正处於「执行者已停下、还在退出」的落盘：返回下一次要关闭的信号
-func (r *Runtime) awaitingCleanup(id string) chan struct{} {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if !r.cleanupNeeded[id] {
-		return nil
-	}
-	if r.cleanupDone[id] == nil {
-		r.cleanupDone[id] = make(chan struct{})
-	}
-	return r.cleanupDone[id]
+	return r.cleanup.track(id)
 }
 
 // ExecutorExited：执行者报告这次执行（gen）的协程退出了（执行者实现里自己调，别的 goroutine）：
 // 运行时据此知道之后的回报都不会再来
 func (r *Runtime) ExecutorExited(id string, gen int) {
-	r.mu.Lock()
-	cur, ok := r.activeGen[id]
-	r.mu.Unlock()
-	if ok && gen > 0 && cur != gen {
-		// 不是现在这次：之前那次的迟到退出，与现在的执行无关
-		return
-	}
-	r.executorExited(id)
-}
-
-// executorExited：执行者退出了（不管是从 Start 里同步停下还是之后才停）：停止之后迟到的回报也按已落定处理，
-// 然后忘掉这个任务（执行者退出后它不该再落盘）
-func (r *Runtime) executorExited(id string) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if !r.cleanupNeeded[id] {
-		return
-	}
-	if ch := r.cleanupDone[id]; ch != nil {
-		select {
-		case <-ch:
-		default:
-			close(ch)
-		}
-	}
-	delete(r.cleanupNeeded, id)
-	delete(r.cleanupDone, id)
+	r.cleanup.markExited(id, gen)
 }
 
 // ---------- 前台转后台：接管（#413） ----------
@@ -1467,10 +1394,7 @@ func (r *Runtime) run(id string, e Effect, task Task, attempt *Attempt) {
 			return
 		}
 		// 新的一次执行从这里开始：此前停下的那些执行都已退出（停下后同一次执行不会再发 start）
-		r.executorExited(id)
-		r.mu.Lock()
-		r.activeGen[id] = gen
-		r.mu.Unlock()
+		r.cleanup.startAttempt(id, gen)
 		func() {
 			defer func() {
 				if p := recover(); p != nil {
@@ -1500,21 +1424,7 @@ func (r *Runtime) run(id string, e Effect, task Task, attempt *Attempt) {
 	case "stop_attempt":
 		// 先标记再停：执行者停下之后才发来的回报（本次已作废）不算落盘失败。本次执行会再发 start，那里清掉标记；
 		// 执行者停了之后不再回来、或者从一开始就没启动的，由 TrackCleanup 的等多久兜底
-		r.mu.Lock()
-		r.cleanupNeeded[id] = true
-		ch, done := r.cleanupDone[id], false
-		if ch != nil {
-			select {
-			case <-ch:
-				done = true
-			default:
-			}
-		}
-		r.mu.Unlock()
-		if done {
-			// 已经退出过又被停：这次执行本来就不会再落盘
-			r.executorExited(id)
-		}
+		r.cleanup.beginStop(id)
 		if ex := r.executor(task); ex != nil {
 			ex.Stop(id, gen, e.Reason)
 		}
@@ -1773,6 +1683,7 @@ func (r *Runtime) watch(now int64) {
 			beat = a.StartedAt
 		}
 		if now-beat > timeout {
+			r.cleanup.beginStop(id)
 			if ex := r.executor(task); ex != nil {
 				ex.Stop(id, task.Gen, "cancel")
 			}

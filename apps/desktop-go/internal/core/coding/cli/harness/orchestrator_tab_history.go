@@ -15,12 +15,16 @@ import (
 // ClearTabCarry = clearTabCarry。
 func (o *Orchestrator) ClearTabCarry(id string) *util.Obj {
 	sbxStatus := o.SandboxStatus()
+	var eff changedEffect
+	var res *util.Obj
 	o.mu.Lock()
-	tab := o.requireTabLocked(id)
-	o.setCarriedLocked(tab, nil, "")
-	eff := o.prepareChangedLocked(sbxStatus)
-	res := tab.Clone()
-	o.mu.Unlock()
+	func() {
+		defer o.mu.Unlock()
+		tab := o.requireTabLocked(id)
+		o.setCarriedLocked(tab, nil, "")
+		eff = o.prepareChangedLocked(sbxStatus)
+		res = tab.Clone()
+	}()
 	o.flushChanged(eff)
 	return res
 }
@@ -409,23 +413,27 @@ func (o *Orchestrator) SeedTabMessages(id string, messages []any) *util.Obj {
 	}
 
 	sbxStatus := o.SandboxStatus()
+	var eff changedEffect
+	var res *util.Obj
 	o.mu.Lock()
-	tab = o.requireTabLocked(id)
-	o.messages[id] = seeded
-	o.persistMessagesLocked(id)
-	if len(seeded) > 0 {
-		tab.Set("updatedAt", seeded[len(seeded)-1].Get("timestamp"))
-	}
-	if !truthy(tab.Get("cliSessionId")) {
+	func() {
+		defer o.mu.Unlock()
+		tab = o.requireTabLocked(id)
+		o.messages[id] = seeded
+		o.persistMessagesLocked(id)
 		if len(seeded) > 0 {
-			o.setCarriedLocked(tab, seeded, "")
-		} else {
-			o.setCarriedLocked(tab, nil, "")
+			tab.Set("updatedAt", seeded[len(seeded)-1].Get("timestamp"))
 		}
-	}
-	eff := o.prepareChangedLocked(sbxStatus)
-	res := tab.Clone()
-	o.mu.Unlock()
+		if !truthy(tab.Get("cliSessionId")) {
+			if len(seeded) > 0 {
+				o.setCarriedLocked(tab, seeded, "")
+			} else {
+				o.setCarriedLocked(tab, nil, "")
+			}
+		}
+		eff = o.prepareChangedLocked(sbxStatus)
+		res = tab.Clone()
+	}()
 	o.flushChanged(eff)
 	return res
 }

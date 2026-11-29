@@ -156,9 +156,12 @@ func (o *Orchestrator) SetTabSource(id string, source any, model *string) *util.
 		if ref != "" {
 			return o.SetTabModel(id, ref, "")
 		}
+		var res *util.Obj
 		o.mu.Lock()
-		res := o.requireTabLocked(id).Clone()
-		o.mu.Unlock()
+		func() {
+			defer o.mu.Unlock()
+			res = o.requireTabLocked(id).Clone()
+		}()
 		return res
 	}
 	if source == "thirdParty" && ref == "" {
@@ -378,9 +381,12 @@ func (o *Orchestrator) ApplyTabPermissionMode(id string, mode any, opts PermOpts
 				o.replyPermission(id, rid, true)
 			}
 		}
+		var res *util.Obj
 		o.mu.Lock()
-		res := o.requireTabLocked(id).Clone().Set("degraded", r.Get("degraded"))
-		o.mu.Unlock()
+		func() {
+			defer o.mu.Unlock()
+			res = o.requireTabLocked(id).Clone().Set("degraded", r.Get("degraded"))
+		}()
 		return res, nil
 	})
 }

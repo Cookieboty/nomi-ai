@@ -22,10 +22,10 @@ import (
 	"unicode/utf8"
 
 	blm "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/ai/bundleigbase/llm"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/coding/codingcli"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/intelligence/connections"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/foundation/prompts"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/sidechat"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/coding/codingcli"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/foundation/prompts"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/intelligence/connections"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
@@ -162,9 +162,9 @@ type NomiDeps struct {
 	Route func() (providerID, model string)
 	// RouteFor：按模型角色解析供应商与模型（未配置时回退 Route）
 	RouteFor func(role string) (providerID, model string)
-	CostOf func(model string, input, output int64) (float64, bool)
-	Trace  func(taskID, attemptID string, line map[string]any)
-	Now    func() int64
+	CostOf   func(model string, input, output int64) (float64, bool)
+	Trace    func(taskID, attemptID string, line map[string]any)
+	Now      func() int64
 	// ToolNames：Nomi 已注册的全部工具名（派给 Nomi 的执行用对话的工具集）
 	ToolNames func() []string
 	// Every：周期定时器（测试注入）；返回取消函数

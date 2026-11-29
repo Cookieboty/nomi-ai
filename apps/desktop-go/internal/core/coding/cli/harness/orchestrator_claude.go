@@ -775,14 +775,7 @@ func (o *Orchestrator) onClaudeLine(tabID string, live *claudeLiveSession, line 
 	metaDone, metaFinish, metaCh := o.onClaudeMetaLocked(tabID, live, line, sbxStatus)
 	if metaDone {
 		o.mu.Unlock()
-		if metaFinish != nil {
-			if metaFinish.postPayload != nil {
-				o.post("harness.tabMessage", metaFinish.postPayload)
-			}
-			if metaFinish.finish != nil {
-				metaFinish.finish.run(o)
-			}
-		}
+		metaFinish.run(o)
 		if metaCh != nil {
 			o.flushChanged(*metaCh)
 		}
@@ -800,14 +793,7 @@ func (o *Orchestrator) onClaudeLine(tabID string, live *claudeLiveSession, line 
 	permTimeoutMs := o.permissionTimeoutMsLocked(tabID)
 	o.mu.Unlock()
 
-	if metaFinish != nil {
-		if metaFinish.postPayload != nil {
-			o.post("harness.tabMessage", metaFinish.postPayload)
-		}
-		if metaFinish.finish != nil {
-			metaFinish.finish.run(o)
-		}
-	}
+	metaFinish.run(o)
 	if metaCh != nil {
 		o.flushChanged(*metaCh)
 	}
@@ -980,14 +966,7 @@ func (o *Orchestrator) onClaudeLine(tabID string, live *claudeLiveSession, line 
 					dropAfter = true
 				}
 				o.mu.Unlock()
-				if ae != nil {
-					if ae.postPayload != nil {
-						o.post("harness.tabMessage", ae.postPayload)
-					}
-					if ae.finish != nil {
-						ae.finish.run(o)
-					}
-				}
+				ae.run(o)
 				continue
 			}
 			isUserTurn := live.turn == turn
@@ -1153,9 +1132,9 @@ func (o *Orchestrator) finishAutoTurnLocked(tabID string, live *claudeLiveSessio
 	if tab == nil {
 		return nil
 	}
+	var noteFn func()
 	if s, _ := auto.sessionID.(string); s != "" && tab.Get("backend") == "claude" {
-		// noteFn 在外部或异步
-		o.bindCliSessionLocked(tab, s)
+		noteFn = o.bindCliSessionLocked(tab, s)
 	}
 	trace := clisdk.BuildTrace(auto.events)
 	usage := clisdk.MergeUsage(auto.events)
@@ -1194,15 +1173,16 @@ func (o *Orchestrator) finishAutoTurnLocked(tabID string, live *claudeLiveSessio
 		tab.Set("status", "idle")
 	}
 	if stopped {
-		eff := o.prepareChangedLocked(sbxStatus)
-		return &autoTurnEffect{tabID: tabID, postPayload: postPayload, finish: &finishEffect{changed: eff}}
+		fin := &finishEffect{}
+		o.recordChangedLocked(&fin.changed, sbxStatus)
+		return &autoTurnEffect{tabID: tabID, noteFn: noteFn, postPayload: postPayload, finish: fin}
 	}
 	var e *string
 	if errStr != nil && *errStr != "" {
 		e = errStr
 	}
 	fin := o.prepareFinishLocked(tab, true && e == nil, content, e, sbxStatus)
-	return &autoTurnEffect{tabID: tabID, postPayload: postPayload, finish: fin}
+	return &autoTurnEffect{tabID: tabID, noteFn: noteFn, postPayload: postPayload, finish: fin}
 }
 
 // interruptClaudeTurn：打断进行中的一轮。
@@ -1288,12 +1268,16 @@ func (o *Orchestrator) collectTeardownClaudeLiveLocked(tabID string, act *teardo
 			act.autoEnds = append(act.autoEnds, *ae)
 		}
 	}
+	bgChanged := false
 	if len(live.bgTasks) > 0 {
 		live.bgTasks = map[string]bool{}
 		live.bgOrder = nil
-		act.mergeChanged(o.prepareChangedLocked(sbxStatus))
+		bgChanged = true
 	}
 	if o.clearBackgroundAgentsLocked(tabID) {
+		bgChanged = true
+	}
+	if bgChanged {
 		act.mergeChanged(o.prepareChangedLocked(sbxStatus))
 	}
 	o.live.delClaude(tabID)

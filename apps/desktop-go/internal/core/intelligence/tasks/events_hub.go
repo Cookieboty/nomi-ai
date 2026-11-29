@@ -234,15 +234,17 @@ func (h *EventHub) Validate(t Task) string {
 }
 
 func (h *EventHub) Start(tasks []Task) {
-	h.syncMu.Lock()
-	h.mu.Lock()
-	h.stopped = false
-	h.ctx, h.cancel = context.WithCancel(context.Background())
-	h.mu.Unlock()
-	for _, t := range tasks {
-		h.syncLocked(t)
-	}
-	h.syncMu.Unlock()
+	func() {
+		h.syncMu.Lock()
+		defer h.syncMu.Unlock()
+		h.mu.Lock()
+		h.stopped = false
+		h.ctx, h.cancel = context.WithCancel(context.Background())
+		h.mu.Unlock()
+		for _, t := range tasks {
+			h.syncLocked(t)
+		}
+	}()
 	h.arm(-1)
 }
 
@@ -276,10 +278,22 @@ func (h *EventHub) SyncAsync(t Task) {
 	h.draining = true
 	h.qmu.Unlock()
 	go func() {
+		drained := false
+		defer func() {
+			if p := recover(); p != nil && h.d.Log != nil {
+				h.d.Log.Warn("event sync panic", "error", fmt.Sprint(p))
+			}
+			if !drained {
+				h.qmu.Lock()
+				h.draining = false
+				h.qmu.Unlock()
+			}
+		}()
 		for {
 			h.qmu.Lock()
 			if len(h.queue) == 0 {
 				h.draining = false
+				drained = true
 				h.qmu.Unlock()
 				return
 			}
@@ -293,16 +307,26 @@ func (h *EventHub) SyncAsync(t Task) {
 
 // Sync：任务变化时调用：该订阅的订阅、该退订的退订；任务空闲了就把攒着的窗口开出去；执行失败释放 key
 func (h *EventHub) Sync(t Task) {
-	h.syncMu.Lock()
-	h.syncLocked(t)
-	h.syncMu.Unlock()
+	func() {
+		h.syncMu.Lock()
+		defer h.syncMu.Unlock()
+		h.syncLocked(t)
+	}()
 	h.arm(-1)
 }
 
 func (h *EventHub) syncLocked(task Task) {
 	h.mu.Lock()
+	muLocked := true
+	unlockMu := func() {
+		if muLocked {
+			muLocked = false
+			h.mu.Unlock()
+		}
+	}
+	defer unlockMu()
 	if h.stopped {
-		h.mu.Unlock()
+		unlockMu()
 		return
 	}
 	tr := eventTriggerOf(task)
@@ -312,7 +336,7 @@ func (h *EventHub) syncLocked(task Task) {
 		if sub != nil {
 			h.dropSubLocked(task.ID)
 		}
-		h.mu.Unlock()
+		unlockMu()
 		if sub != nil {
 			sub.dispose()
 		}
@@ -323,12 +347,12 @@ func (h *EventHub) syncLocked(task Task) {
 	}
 	source := h.source(triggerSource(tr))
 	if source == nil {
-		h.mu.Unlock()
+		unlockMu()
 		return
 	}
 	if sub != nil && sameTrigger(eventTriggerOf(sub.task), tr) {
 		sub.task = task
-		h.mu.Unlock()
+		unlockMu()
 	} else {
 		if sub != nil {
 			h.dropSubLocked(task.ID)
@@ -336,7 +360,7 @@ func (h *EventHub) syncLocked(task Task) {
 		next := &eventSub{task: task, source: source, dispose: func() {}}
 		h.subs[task.ID] = next
 		h.order = append(h.order, task.ID)
-		h.mu.Unlock()
+		unlockMu()
 		if sub != nil {
 			sub.dispose()
 		}
@@ -440,29 +464,49 @@ func withoutEvents(events []SourceEvent, drop map[string]bool) []SourceEvent {
 func (h *EventHub) ProcessObserved(taskID string) CmdResult {
 	h.mu.Lock()
 	s := h.state(taskID)
-	if len(s.Observed) == 0 || h.flushing[taskID] {
+	empty := len(s.Observed) == 0
+	if empty || h.flushing[taskID] {
 		h.mu.Unlock()
-		if len(s.Observed) == 0 {
+		if empty {
 			return CmdResult{Reason: "empty"}
 		}
 		return CmdResult{Reason: "busy"}
 	}
 	events := append([]SourceEvent{}, s.Observed[:min(len(s.Observed), MaxEventBatch)]...)
 	key := h.newBatchLocked(s, events)
+	return h.fireTaskLocked(taskID, key, s, func(r CmdResult) bool {
+		if !r.OK {
+			delete(s.Batches, key)
+			return false
+		}
+		s.Observed = withoutEvents(s.Observed, eventKeys(events))
+		h.saveLocked(taskID)
+		return true
+	})
+}
+
+// fireTaskLocked 在持 h.mu 锁时进入：登记 flushing 并释放锁后调用 fire，通过 defer 保证清理 flushing，
+// 重新加锁后仅在状态尚未被 Remove 删除时才执行 commit 回写。
+func (h *EventHub) fireTaskLocked(taskID, key string, s *EventState, commit func(r CmdResult) bool) CmdResult {
 	h.flushing[taskID] = true
 	h.mu.Unlock()
+	cleaned := false
+	defer func() {
+		if !cleaned {
+			h.mu.Lock()
+			delete(h.flushing, taskID)
+			h.mu.Unlock()
+		}
+	}()
 	r := h.fire(taskID, key)
 	h.mu.Lock()
 	delete(h.flushing, taskID)
-	if !r.OK {
-		delete(s.Batches, key)
-		h.mu.Unlock()
-		return r
-	}
-	s.Observed = withoutEvents(s.Observed, eventKeys(events))
-	h.saveLocked(taskID)
+	cleaned = true
+	notify := h.states[taskID] == s && commit(r)
 	h.mu.Unlock()
-	h.changed(taskID)
+	if notify {
+		h.changed(taskID)
+	}
 	return r
 }
 
@@ -580,27 +624,24 @@ func (h *EventHub) maybeFlush(taskID string) {
 	}
 	events := append([]SourceEvent{}, s.Window.Events[:min(len(s.Window.Events), MaxEventBatch)]...)
 	key := h.newBatchLocked(s, events)
-	h.flushing[taskID] = true
-	h.mu.Unlock()
-	r := h.fire(taskID, key)
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	delete(h.flushing, taskID)
-	if !r.OK {
-		// 还在忙（或暂停）：窗口留着，空闲后合并开下一次
-		delete(s.Batches, key)
-		return
-	}
-	rest := []SourceEvent{}
-	if s.Window != nil {
-		rest = withoutEvents(s.Window.Events, eventKeys(events))
-	}
-	if len(rest) > 0 {
-		s.Window = &eventWindow{OpenedAt: h.d.Now(), Events: rest}
-	} else {
-		s.Window = nil
-	}
-	h.saveLocked(taskID)
+	h.fireTaskLocked(taskID, key, s, func(r CmdResult) bool {
+		if !r.OK {
+			// 还在忙（或暂停）：窗口留着，空闲后合并开下一次
+			delete(s.Batches, key)
+			return false
+		}
+		rest := []SourceEvent{}
+		if s.Window != nil {
+			rest = withoutEvents(s.Window.Events, eventKeys(events))
+		}
+		if len(rest) > 0 {
+			s.Window = &eventWindow{OpenedAt: h.d.Now(), Events: rest}
+		} else {
+			s.Window = nil
+		}
+		h.saveLocked(taskID)
+		return false
+	})
 }
 
 func (h *EventHub) newBatchLocked(s *EventState, events []SourceEvent) string {
@@ -751,7 +792,7 @@ func (h *EventHub) pollOne(id string, sub *eventSub) {
 	r, err := safePoll(sub.source, ctx, tr.Filter, cursor, task)
 	h.mu.Lock()
 	if err != nil {
-		if h.stopped {
+		if h.stopped || h.subs[id] != sub || h.states[id] != s {
 			h.mu.Unlock()
 			return
 		}
@@ -768,7 +809,7 @@ func (h *EventHub) pollOne(id string, sub *eventSub) {
 		}
 		return
 	}
-	if h.subs[id] != sub {
+	if h.subs[id] != sub || h.states[id] != s {
 		h.mu.Unlock()
 		return
 	}

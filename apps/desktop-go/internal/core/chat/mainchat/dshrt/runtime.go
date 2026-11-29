@@ -494,6 +494,19 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 					}
 				}
 			case err := <-doneCh:
+				if stText, stThink, thActive, ok := drainStream(); ok {
+					if accept(cr.Event{
+						Token:           q.Token,
+						NativeSessionID: q.NativeSessionID,
+						Kind:            cr.EventStream,
+						Text:            stText,
+						Thinking:        stThink,
+						ThinkingActive:  thActive,
+					}) != nil {
+						w.fail("product rejected native stream event")
+						return
+					}
+				}
 				for {
 					select {
 					case e := <-events:
@@ -561,17 +574,22 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 							return
 						}
 					}
-					unwatch()
-					_ = accept(cr.Event{
-						Token:           q.Token,
-						NativeSessionID: q.NativeSessionID,
-						Kind:            cr.EventCompleted,
-						Work:            cr.Activity{Known: true},
-						Model:           modelName,
-						DurationMs:      durationMs,
-						Usage:           finalUsage,
-					})
-					return
+					if !unwatch() && ctx.Err() != nil {
+						if failure == "" {
+							failure = ctx.Err().Error()
+						}
+					} else {
+						_ = accept(cr.Event{
+							Token:           q.Token,
+							NativeSessionID: q.NativeSessionID,
+							Kind:            cr.EventCompleted,
+							Work:            cr.Activity{Known: true},
+							Model:           modelName,
+							DurationMs:      durationMs,
+							Usage:           finalUsage,
+						})
+						return
+					}
 				}
 				_ = accept(cr.Event{
 					Token:           q.Token,

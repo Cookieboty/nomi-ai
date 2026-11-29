@@ -165,9 +165,12 @@ func (o *Orchestrator) cleanupChildStage(tabID, threadID string) {
 // not_found（找不到这个子代理的会话记录）/ error（message 里是原因）。
 func (o *Orchestrator) MessageAgent(tabID, callID, agentID, text string, images []any, mode string) *util.Future[*util.Obj] {
 	return util.AsyncFuture(func() (*util.Obj, error) {
+		var tab *util.Obj
 		o.mu.Lock()
-		tab := o.requireTabLocked(tabID).Clone()
-		o.mu.Unlock()
+		func() {
+			defer o.mu.Unlock()
+			tab = o.requireTabLocked(tabID).Clone()
+		}()
 		body := clisdk.Slice0(text, 100_000)
 		normalized, rejected := cli.InspectImages(images, 8)
 		if len(rejected) > 0 {

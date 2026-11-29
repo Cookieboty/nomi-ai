@@ -171,20 +171,19 @@ func (o *Orchestrator) RebindDelegation(id string, del *util.Obj) bool {
 		d.Delete("sandboxGrants")
 	}
 	d.Set("approvals", util.NewObj("asked", 0.0, "denied", 0.0, "timedOut", 0.0))
-	var pmEff *modeChangeActions
+	var batch effectBatch
 	if pm, ok := del.Get("permissionMode").(string); ok && pm != "" && pm != str(tab, "permissionMode") {
 		o.tryWarn("harness rebind permission mode failed", func() {
-			_, pmEff = o.setTabPermissionModeWithStatusLocked(id, pm, PermOpts{Confirmed: true}, sbxStatus)
+			pmCh, pmEff := o.setTabPermissionModeWithStatusLocked(id, pm, PermOpts{Confirmed: true}, sbxStatus)
+			batch.addChanged(pmCh)
+			batch.addMode(pmEff)
 		})
 	}
 	d.Delete("lastError")
 	o.delegatedUnsent[id] = true
-	eff := o.prepareChangedLocked(sbxStatus)
+	o.recordChangedLocked(&batch.changed, sbxStatus)
 	o.mu.Unlock()
-	if pmEff != nil {
-		pmEff.run(o)
-	}
-	o.flushChanged(eff)
+	batch.run(o)
 	return true
 }
 

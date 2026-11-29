@@ -412,10 +412,15 @@ func (o *Orchestrator) SetTabAccount(id string, accountID *string) *util.Obj {
 		}
 	}
 	o.RecycleBackend(backend, func(x *util.Obj) bool { return x.Get("id") == id })
+	var eff changedEffect
+	var res *util.Obj
 	o.mu.Lock()
-	eff := o.prepareChangedLocked(sbxStatus)
-	res := o.requireTabLocked(id).Clone()
-	o.mu.Unlock()
+	func() {
+		defer o.mu.Unlock()
+		tab := o.requireTabLocked(id)
+		eff = o.prepareChangedLocked(sbxStatus)
+		res = tab.Clone()
+	}()
 	o.flushChanged(eff)
 	return res
 }

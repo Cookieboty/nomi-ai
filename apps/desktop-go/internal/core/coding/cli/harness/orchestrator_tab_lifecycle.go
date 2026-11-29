@@ -356,15 +356,13 @@ func (o *Orchestrator) CloseTab(id string) *util.Obj {
 	o.thawIfFrozen(id)
 	sbxStatus := o.SandboxStatus()
 	var armWatch, finishClose func()
-	var cl tabRemovalCleanup
-	var taskEff *taskStopEffect
-	var eff changedEffect
+	var batch effectBatch
 	var listSnap *util.Obj
 
 	o.mu.Lock()
 	func() {
 		defer o.mu.Unlock()
-		_, taskEff = o.stopTaskSendLocked(id)
+		_, taskEff := o.stopTaskSendLocked(id)
 		tab := o.requireTabLocked(id)
 		armWatch, finishClose = o.beginHistoryCloseLocked(tab)
 		order := o.tabs.Keys()
@@ -376,7 +374,8 @@ func (o *Orchestrator) CloseTab(id string) *util.Obj {
 		}
 		// Closing a tab ends its process, rather than only interrupting a turn.
 		// Abort setup too: an awaited launch must not spawn after the tab is gone.
-		cl = o.collectTabRemovalLocked(id, tab, sbxStatus, false)
+		batch.addTaskStop(taskEff)
+		batch.addRemoval(o.collectTabRemovalLocked(id, tab, sbxStatus, false))
 		if o.activeTabID == id {
 			rest := removeS(order, id)
 			i := idx - 1
@@ -389,7 +388,7 @@ func (o *Orchestrator) CloseTab(id string) *util.Obj {
 				o.activeTabID = MainTabID
 			}
 		}
-		eff = o.prepareChangedLocked(sbxStatus)
+		o.recordChangedLocked(&batch.changed, sbxStatus)
 		listSnap = o.listTabsLocked(sbxStatus)
 	}()
 	if finishClose != nil {
@@ -398,11 +397,7 @@ func (o *Orchestrator) CloseTab(id string) *util.Obj {
 	if armWatch != nil {
 		armWatch()
 	}
-	if taskEff != nil {
-		taskEff.run(o)
-	}
-	cl.run(o)
-	o.flushChanged(eff)
+	batch.run(o)
 	return listSnap
 }
 
@@ -416,13 +411,17 @@ func (o *Orchestrator) RenameTab(id string, title any) *util.Obj {
 		throw(i18n.T("electron.common.title-cannot-be-empty"))
 	}
 	sbxStatus := o.SandboxStatus()
+	var eff changedEffect
+	var res *util.Obj
 	o.mu.Lock()
-	tab := o.requireTabLocked(id)
-	tab.Set("title", next)
-	delete(o.autoTitlePending, id)
-	eff := o.prepareChangedLocked(sbxStatus)
-	res := tab.Clone()
-	o.mu.Unlock()
+	func() {
+		defer o.mu.Unlock()
+		tab := o.requireTabLocked(id)
+		tab.Set("title", next)
+		delete(o.autoTitlePending, id)
+		eff = o.prepareChangedLocked(sbxStatus)
+		res = tab.Clone()
+	}()
 	o.flushChanged(eff)
 	return res
 }
@@ -482,10 +481,8 @@ func (o *Orchestrator) SetActiveTab(id string) *util.Obj {
 	reconcileRec := o.computeReconcileEmptyTab(curSnap)
 
 	sbxStatus := o.SandboxStatus()
-	var td teardownActions
-	var dropPrev *tabRemovalCleanup
+	var batch effectBatch
 	var dropReconcile func()
-	var eff changedEffect
 	var listSnap *util.Obj
 	var noChange bool
 
@@ -498,15 +495,16 @@ func (o *Orchestrator) SetActiveTab(id string) *util.Obj {
 			if prevTab := o.tabLocked(prev); prevTab != nil {
 				pTr, pNeed := o.isTransientEmptyMemLocked(prevTab)
 				if pTr || pNeed {
-					cl := o.collectTabRemovalLocked(prev, prevTab, sbxStatus, true)
-					dropPrev = &cl
+					batch.addRemoval(o.collectTabRemovalLocked(prev, prevTab, sbxStatus, true))
 					dirty = true
 				}
 			}
 		}
 		if reconcileRec != nil {
+			var td teardownActions
 			var ch bool
 			ch, dropReconcile = o.applyReconcileEmptyTabLocked(id, reconcileRec, &td, sbxStatus)
+			batch.addTeardown(td)
 			if ch {
 				dirty = true
 			}
@@ -522,19 +520,18 @@ func (o *Orchestrator) SetActiveTab(id string) *util.Obj {
 		o.activeTabID = str(tab, "id")
 		tab.Set("unread", 0.0)
 		tab.Delete("finished")
-		eff = o.prepareChangedLocked(sbxStatus)
+		o.recordChangedLocked(&batch.changed, sbxStatus)
 		listSnap = o.listTabsLocked(sbxStatus)
 	}()
 
-	if dropPrev != nil {
-		dropPrev.run(o)
-	}
 	if dropReconcile != nil {
 		dropReconcile()
 	}
-	td.run(o)
 	if !noChange {
-		o.flushChanged(eff)
+		batch.run(o)
+	} else {
+		// noChange 时仍可能有空待处理 teardown（理论上 dirty 为 false 时 td 为空，防御性处理）
+		batch.teardown.run(o)
 	}
 	o.prewarm(id)
 	return listSnap

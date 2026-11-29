@@ -52,8 +52,7 @@ func (o *Orchestrator) SetTabModel(id, model, expectSource string) *util.Obj {
 	}
 
 	sbxStatus := o.SandboxStatus()
-	var td teardownActions
-	var eff changedEffect
+	var batch effectBatch
 	var res *util.Obj
 	changed := false
 
@@ -72,8 +71,10 @@ func (o *Orchestrator) SetTabModel(id, model, expectSource string) *util.Obj {
 				tab.Set("modelOverride", nil)
 				tab.Set("reasoningEffort", nil)
 				o.rememberSettingsLocked(tab)
-				eff = o.prepareChangedLocked(sbxStatus)
+				var td teardownActions
 				o.collectRecycleLiveForOverrideLocked(tab, &td, sbxStatus)
+				batch.addTeardown(td)
+				o.recordChangedLocked(&batch.changed, sbxStatus)
 				changed = true
 			}
 			res = tab.Clone()
@@ -111,17 +112,18 @@ func (o *Orchestrator) SetTabModel(id, model, expectSource string) *util.Obj {
 					tab.Set("reasoningEffort", nil)
 				}
 				o.rememberSettingsLocked(tab)
-				eff = o.prepareChangedLocked(sbxStatus)
+				var td teardownActions
 				o.collectRecycleLiveForOverrideLocked(tab, &td, sbxStatus)
+				batch.addTeardown(td)
+				o.recordChangedLocked(&batch.changed, sbxStatus)
 				changed = true
 			}
 			res = tab.Clone()
 		}()
 	}
 
-	td.run(o)
 	if changed {
-		o.flushChanged(eff)
+		batch.run(o)
 	}
 	return res
 }
@@ -129,8 +131,7 @@ func (o *Orchestrator) SetTabModel(id, model, expectSource string) *util.Obj {
 // SetTabReasoningEffort = setTabReasoningEffort（effort nil = null）。
 func (o *Orchestrator) SetTabReasoningEffort(id string, effort any) *util.Obj {
 	sbxStatus := o.SandboxStatus()
-	var td teardownActions
-	var eff changedEffect
+	var batch effectBatch
 	var res *util.Obj
 	var pushSnap *util.Obj
 	changed := false
@@ -143,16 +144,17 @@ func (o *Orchestrator) SetTabReasoningEffort(id string, effort any) *util.Obj {
 			if truthy(tab.Get("reasoningEffort")) {
 				tab.Set("reasoningEffort", nil)
 				o.rememberSettingsLocked(tab)
-				eff = o.prepareChangedLocked(sbxStatus)
+				var td teardownActions
 				o.collectRecycleLiveForOverrideLocked(tab, &td, sbxStatus)
+				batch.addTeardown(td)
+				o.recordChangedLocked(&batch.changed, sbxStatus)
 				pushSnap = tab.Clone()
 				changed = true
 			}
 			res = tab.Clone()
 		}()
-		td.run(o)
 		if changed {
-			o.flushChanged(eff)
+			batch.run(o)
 			o.pushTabEffort(pushSnap)
 		}
 		return res
@@ -195,14 +197,14 @@ func (o *Orchestrator) SetTabReasoningEffort(id string, effort any) *util.Obj {
 			if tab.Get("reasoningEffort") != e {
 				tab.Set("reasoningEffort", e)
 				o.rememberSettingsLocked(tab)
-				eff = o.prepareChangedLocked(sbxStatus)
+				o.recordChangedLocked(&batch.changed, sbxStatus)
 				pushSnap = tab.Clone()
 				changed = true
 			}
 			res = tab.Clone()
 		}()
 		if changed {
-			o.flushChanged(eff)
+			batch.run(o)
 			o.pushTabEffort(pushSnap)
 		}
 		return res
@@ -234,29 +236,32 @@ func (o *Orchestrator) SetTabReasoningEffort(id string, effort any) *util.Obj {
 		if tab.Get("reasoningEffort") != effort {
 			tab.Set("reasoningEffort", effort)
 			o.rememberSettingsLocked(tab)
-			eff = o.prepareChangedLocked(sbxStatus)
+			var td teardownActions
 			o.collectRecycleLiveForOverrideLocked(tab, &td, sbxStatus)
+			batch.addTeardown(td)
+			o.recordChangedLocked(&batch.changed, sbxStatus)
 			changed = true
 		}
 		res = tab.Clone()
 	}()
-	td.run(o)
 	if changed {
-		o.flushChanged(eff)
+		batch.run(o)
 	}
 	return res
 }
 
 // SetTabLongContext = setTabLongContext（on nil = null）。
 func (o *Orchestrator) SetTabLongContext(id string, on *bool) *util.Obj {
+	var tabSnap *util.Obj
 	o.mu.Lock()
-	tab := o.requireTabLocked(id)
-	if o.sourceOf(tab) != "thirdParty" {
-		o.mu.Unlock()
-		throw(i18n.T("electron.common.long-context-is-only-for-third-party-models"))
-	}
-	tabSnap := tab.Clone()
-	o.mu.Unlock()
+	func() {
+		defer o.mu.Unlock()
+		tab := o.requireTabLocked(id)
+		if o.sourceOf(tab) != "thirdParty" {
+			throw(i18n.T("electron.common.long-context-is-only-for-third-party-models"))
+		}
+		tabSnap = tab.Clone()
+	}()
 
 	model := o.effectiveOverrides(tabSnap).model
 	if model == nil || *model == "" {
