@@ -2,7 +2,28 @@
 
 package sandbox
 
-import "os/exec"
+import (
+	"os/exec"
+	"strings"
+	"sync"
+)
+
+var permsOnce sync.Once
+var permsOK bool
+
+func init() {
+	bwrapHasPerms = func() bool {
+		permsOnce.Do(func() {
+			p := bwrapPath()
+			if p == "" {
+				return
+			}
+			out, _ := exec.Command(p, "--help").CombinedOutput()
+			permsOK = strings.Contains(string(out), "--perms")
+		})
+		return permsOK
+	}
+}
 
 func bwrapPath() string {
 	p, err := exec.LookPath("bwrap")

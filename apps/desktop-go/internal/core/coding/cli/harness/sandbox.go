@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -273,6 +274,12 @@ func (o *Orchestrator) spawnCLI(tab *util.Obj, command string, args []string, cw
 		throw(i18n.T("electron.common.tab-was-closed"))
 	}
 	spec := o.sandboxSpec(tab, cwd, env)
+	if msg := sandboxCwdBlockedError(spec); msg != "" {
+		o.mu.Lock()
+		delete(o.sbx.tokens, spec.Token)
+		o.mu.Unlock()
+		throw(msg)
+	}
 	if spec != nil {
 		env = env.Clone()
 		dropAgentEnv(spec, env)
@@ -316,7 +323,7 @@ func (o *Orchestrator) claudeSandboxArgs() []string {
 	if !o.SandboxActive() {
 		return nil
 	}
-	return []string{"--settings", `{"sandbox":{"enabled":false}}`, "--append-system-prompt", prompts.Text("cli-sandbox")}
+	return []string{"--settings", `{"sandbox":{"enabled":false}}`, "--append-system-prompt", sandboxPrompt()}
 }
 
 // withSandboxNote：别的 CLI 没有附加系统提示的参数：CLI 会话的第一条消息前面带上沙箱说明
@@ -325,7 +332,15 @@ func (o *Orchestrator) withSandboxNote(tab *util.Obj, backend, toCli string) str
 	if backend == "claude" || builtin.InteractiveOnly(backend) || !o.SandboxActive() || truthy(tab.Get("cliSessionId")) {
 		return toCli
 	}
-	return prompts.Text("cli-sandbox") + "\n\n" + toCli
+	return sandboxPrompt() + "\n\n" + toCli
+}
+
+// sandboxPrompt：沙箱说明。Linux（bwrap）被挡下时看到的是 Permission denied，不是 macOS 的 Operation not permitted
+func sandboxPrompt() string {
+	if runtime.GOOS == "linux" {
+		return prompts.Text("cli-sandbox-linux")
+	}
+	return prompts.Text("cli-sandbox")
 }
 
 func (o *Orchestrator) ensureSandboxMonitor() {
@@ -367,9 +382,23 @@ func (o *Orchestrator) onSandboxDeny(d sandbox.Denial) {
 		return
 	}
 	id := o.sbx.tokens[d.Token]
+	o.mu.Unlock()
+	if id == "" {
+		return
+	}
+	o.onSandboxDenyFor(id, d)
+}
+
+// onSandboxDenyFor：已经知道是哪个标签的一条拒绝（macOS 由违规日志的 token 找到；Linux 由这个标签的工具输出认出）
+func (o *Orchestrator) onSandboxDenyFor(id string, d sandbox.Denial) {
+	o.mu.Lock()
+	if o.disposed {
+		o.mu.Unlock()
+		return
+	}
 	tab := o.tabLocked(id)
 	o.mu.Unlock()
-	if id == "" || tab == nil {
+	if tab == nil {
 		return
 	}
 	if sandbox.RoutineRead(d, o.home) {
@@ -437,6 +466,69 @@ func (o *Orchestrator) onSandboxDeny(d sandbox.Denial) {
 	o.events.Emit("permission-needed", util.NewObj("tabId", id, "title", emitTitle, "backend", emitBackend,
 		"summary", i18n.T("electron.common.sandbox-needs-permission", grantLabel(req)),
 		"background", isNotActive || !o.appFocused()))
+}
+
+// bwrapDenialScan：Linux 的 bwrap 沙箱没有违规日志，靠扫工具输出认出被挡下的访问（见 sandbox.DetectBwrapDenials）
+var bwrapDenialScan = runtime.GOOS == "linux"
+
+// sandboxMaskSpec：这个标签当前的遮盖范围（主目录、数据目录、受保护文件夹、已授权的类别），只用来认拒绝，不起进程
+func (o *Orchestrator) sandboxMaskSpec(id string) sandbox.Spec {
+	spec := sandbox.Spec{Home: o.home, NomiData: filepath.Dir(o.d.Root), Granted: map[string]bool{}}
+	if o.d.Sandbox != nil && o.d.Sandbox.Protected != nil {
+		spec.Protected = o.d.Sandbox.Protected()
+	}
+	for _, g := range o.grantedFor(id) {
+		if g.Kind == "category" {
+			spec.Granted[g.Value] = true
+		}
+	}
+	return spec
+}
+
+// scanSandboxOutput：Linux 沙箱开着时，一条工具输出里被 bwrap 挡下的访问 → 标签上的授权请求（与 macOS 共用 onSandboxDenyFor）
+func (o *Orchestrator) scanSandboxOutput(tabID string, ev *util.Obj) {
+	if !bwrapDenialScan || ev.Get("type") != "tool" {
+		return
+	}
+	output, _ := ev.Get("output").(string)
+	if output == "" || !o.SandboxActive() {
+		return
+	}
+	o.mu.Lock()
+	tab := o.tabLocked(tabID)
+	backend := ""
+	if tab != nil {
+		backend = str(tab, "backend")
+	}
+	o.mu.Unlock()
+	if tab == nil || builtin.InteractiveOnly(backend) {
+		return
+	}
+	for _, d := range sandbox.DetectBwrapDenials(output, o.sandboxMaskSpec(tabID)) {
+		o.onSandboxDenyFor(tabID, d)
+	}
+}
+
+// sandboxCwdBlockedError：Linux bwrap 下工作目录落在被遮盖处（数据目录 / 受保护文件夹 / 未授权的凭据类别）时，
+// 进程根本起不来（--chdir 失败）。起之前给出能看懂的报错，而不是「退出码 1」。遮盖不放松
+func sandboxCwdBlockedError(spec *sandbox.Spec) string {
+	if spec == nil || runtime.GOOS != "linux" {
+		return ""
+	}
+	m, ok := sandbox.CwdBlocked(*spec)
+	if !ok {
+		return ""
+	}
+	var where string
+	switch {
+	case m.Rule == "read:nomi":
+		where = i18n.T("electron.common.app-private-data-folder")
+	case m.Rule == "read:protected":
+		where = i18n.T("electron.common.protected-by-you", m.Path)
+	default:
+		where = grantLabel(sandbox.Request{Kind: "category", Value: strings.TrimPrefix(m.Rule, "read:")})
+	}
+	return i18n.T("electron.common.sandbox-cwd-blocked", spec.Cwd, where)
 }
 
 // sandboxPendingOfLocked：须持 o.mu，标签状态里的待授权列表（不落盘）

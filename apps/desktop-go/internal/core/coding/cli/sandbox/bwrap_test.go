@@ -120,6 +120,17 @@ func TestBuildBwrapArgsPolicy(t *testing.T) {
 		}
 	}
 
+	// 可授权的遮盖处（类别、受保护文件夹）在支持 --perms 时用 0000 的 tmpfs；数据目录仍是普通 tmpfs（里面要挂回子目录）
+	if bwrapHasPerms() {
+		for _, masked := range []string{filepath.Join(home, ".ssh"), protected} {
+			if i := hasPair(args, "--tmpfs", masked); i < 2 || args[i-2] != "--perms" || args[i-1] != "0000" {
+				t.Fatalf("--perms 0000 must precede --tmpfs %s: %v", masked, args)
+			}
+		}
+		if i := hasPair(args, "--tmpfs", nomi); i >= 2 && args[i-2] == "--perms" {
+			t.Fatalf("NomiData tmpfs must stay traversable: %v", args)
+		}
+	}
 	// 敏感目录遮盖：存在的生成 --tmpfs，不存在的（.gnupg）不生成
 	for _, masked := range []string{
 		filepath.Join(home, ".ssh"),

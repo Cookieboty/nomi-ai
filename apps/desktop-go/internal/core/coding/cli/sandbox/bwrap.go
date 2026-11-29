@@ -122,12 +122,18 @@ func BuildBwrapArgs(s Spec, file string, args []string) []string {
 	}
 
 	// 遮盖未授权的敏感目录（仅对真实存在的目录/文件生效）。
-	maskPath := func(raw string) {
+	// deny：可授权的位置（类别、受保护文件夹）用权限 0000 的空 tmpfs：沙箱里访问得到 EACCES（Permission denied），
+	// 而不是「不存在」——CLI 知道是被挡下了，Nomi 也能从工具输出里认出这次拒绝（DetectBwrapDenials）。
+	// NomiData 不可授权且要在里面重新挂回子目录（需要可进入），仍用普通 tmpfs
+	maskPath := func(raw string, deny bool) {
 		p, isDir, ok := statExisting(raw)
 		if !ok || p == "/" {
 			return
 		}
 		if isDir {
+			if deny && bwrapHasPerms() {
+				out = append(out, "--perms", "0000")
+			}
 			out = append(out, "--tmpfs", p)
 			return
 		}
@@ -142,7 +148,7 @@ func BuildBwrapArgs(s Spec, file string, args []string) []string {
 				continue
 			}
 			for _, d := range c.Dirs {
-				maskPath(filepath.Join(homeResolved, d))
+				maskPath(filepath.Join(homeResolved, d), true)
 			}
 		}
 	}
@@ -169,7 +175,7 @@ func BuildBwrapArgs(s Spec, file string, args []string) []string {
 
 	// 受保护目录最后再遮盖一次，优先级最高。
 	for _, p := range s.Protected {
-		maskPath(p)
+		maskPath(p, true)
 	}
 
 	if s.Cwd != "" {
@@ -181,6 +187,9 @@ func BuildBwrapArgs(s Spec, file string, args []string) []string {
 	out = append(out, "--", file)
 	return append(out, args...)
 }
+
+// bwrapHasPerms：bwrap 认不认 --perms（0.5+）；Linux 上按 bwrap --help 判断，其它平台（只生成参数做测试）为 false
+var bwrapHasPerms = func() bool { return false }
 
 func statExisting(raw string) (resolved string, isDir bool, ok bool) {
 	if raw == "" {

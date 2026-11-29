@@ -104,7 +104,9 @@ Linux 下当系统 `PATH` 存在 `bwrap`（bubblewrap）时，`internal/core/cod
 
 - **基础只读根与生命周期绑定**：`bwrap --ro-bind / / --dev /dev --proc /proc --die-with-parent`，父进程退出时自动销毁容器内进程。
 - **按需读写 `--bind`**：仅对非 `plan` 模式的 `Cwd`、真实存在的临时目录与可写家目录（CLI 自有目录、包管理器缓存、`.config` 等）及 `Writable` 开放 `--bind`；在可写家目录之后再用 `--ro-bind` 将高危配置（`execConfigHome`、`homeExecConfig`、`neverGrantHome`、`neverGrantFiles`）重锁为只读，防止篡改 hooks / 启动脚本导致沙箱外代码执行。
-- **敏感目录 `--tmpfs` 遮盖**：在 `--bind` 之后对真实存在的未授权类别目录（`Categories.Dirs`，普通凭据文件以 `--ro-bind /dev/null` 遮盖）、`NomiData` 及用户受保护目录 `Protected` 施加 `--tmpfs` 遮盖（`NomiData` 下明确放行的 `ReadAllow` / `Writable` 子路径随后单独重绑恢复，受保护目录最后再次遮盖）。
+- **敏感目录 `--tmpfs` 遮盖**：在 `--bind` 之后对真实存在的未授权类别目录（`Categories.Dirs`）、`NomiData` 及用户受保护目录 `Protected` 施加 `--tmpfs` 遮盖（受保护的单个文件以 `--ro-bind /dev/null` 遮盖；`NomiData` 下明确放行的 `ReadAllow` / `Writable` 子路径随后单独重绑恢复，受保护目录最后再次遮盖）。可授权的位置（类别目录、受保护目录）在 bwrap 支持 `--perms`（0.5+）时挂权限 `0000` 的空 tmpfs，沙箱里读写得到 `EACCES`（Permission denied）而不是「不存在」；`NomiData` 不可授权、且要在里面重绑子目录，仍是普通 tmpfs。类别里按文件名匹配的规则（`Categories.Files`，如 `.netrc`、`.env`、私钥）目前只在 macOS Seatbelt 下生效，bwrap 不遮盖。
+- **违规 → 授权请求**：Linux 没有 macOS `log stream` 那样带 Nomi 标记的违规日志。`harness.emitEvent` 在 Linux 沙箱开着时把每条工具输出交给 `sandbox.DetectBwrapDenials`：同一行既有拒绝报错（Permission denied / Operation not permitted / EACCES / EPERM / PermissionError）、又有落在当前遮盖处的路径，才归成一条 `Denial`，之后与 macOS 共用 `Classify` → 标签上的授权请求 → 授权后下一轮按新配置重开。来源是 CLI 的输出而不是内核日志：伪造只会多弹一条仍需用户点允许的请求，`NomiData` 永不可授权。
+- **工作目录在遮盖处**：工作目录落在 `NomiData`（重绑回来的子目录除外）、受保护目录或未授权的类别目录里时，bwrap 会先挂工作目录、再被遮盖盖掉，`--chdir` 失败。`spawnCLI` 起进程前用 `sandbox.CwdBlocked` 判断并报 `electron.common.sandbox-cwd-blocked`（遮盖不放松）；工作目录是数据目录的上级（如主目录）不受影响。
 
 ### Windows 进程边界加固（`internal/procbox`）
 

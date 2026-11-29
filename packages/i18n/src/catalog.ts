@@ -703,6 +703,7 @@ export type TranslationKey =
   | 'electron.common.sandbox-category-personal'
   | 'electron.common.sandbox-category-secret-files'
   | 'electron.common.sandbox-needs-permission'
+  | 'electron.common.sandbox-cwd-blocked'
   | 'electron.common.auto-continue-stopped-no-progress'
   | 'electron.common.cli-did-not-confirm-the-permission-mode-change'
   | 'electron.common.cli-did-not-confirm-the-permission-mode-so'

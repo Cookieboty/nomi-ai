@@ -972,6 +972,7 @@ func (o *Orchestrator) emitEvent(tabID string, ev *util.Obj) {
 	}
 	o.mu.Unlock()
 
+	o.scanSandboxOutput(tabID, outgoing)
 	b := outgoing.Clone()
 	b.Set("tabId", tabID)
 	o.eventBatcher.Push(b)

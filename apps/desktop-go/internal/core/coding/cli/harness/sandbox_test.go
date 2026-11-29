@@ -579,7 +579,13 @@ func TestSandboxAllowsTabAgentDir(t *testing.T) {
 
 // 沙箱说明放在第一条消息前面；标题与历史要能认出来去掉：开头与 clisdk.SandboxNoteStart 一致，中间不能有空行
 func TestSandboxNoteIsStrippable(t *testing.T) {
-	note := prompts.Text("cli-sandbox")
+	for _, name := range []string{"cli-sandbox", "cli-sandbox-linux"} {
+		checkSandboxNote(t, prompts.Text(name))
+	}
+}
+
+func checkSandboxNote(t *testing.T, note string) {
+	t.Helper()
 	if !strings.HasPrefix(note, clisdk.SandboxNoteStart) || strings.Contains(strings.TrimSpace(note), "\n\n") {
 		t.Fatalf("cli-sandbox note must start with %q and be one paragraph", clisdk.SandboxNoteStart)
 	}

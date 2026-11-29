@@ -9,6 +9,10 @@ All notable changes to Nomi. Generated from [changesets](.changeset/) by
 
 - **providers:** 新增 RouterOne 第三方供应商预设与官方标识 (`@nomi-ai/ui` patch, `@nomi-ai/i18n` patch)
 
+### Fixes
+
+- **sandbox:** Linux 沙箱挡下的访问也弹授权请求；项目在数据目录里时给出明确报错 (`@nomi-ai/i18n` patch)
+
 ### Maintenance
 
 - **release:** empty changeset after archiving 2.5.5
