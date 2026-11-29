@@ -5,6 +5,12 @@ import 'package:material_ui/material_ui.dart';
 // [NomiColors] (a ThemeExtension, tuned per brightness), text from [NomiType], and sizes from
 // [Space] / [Radii] / [Motion] / [IconSizes]. No page hard-codes a colour or a magic number.
 
+/// Fixed brand colours (docs/BRAND.md §5); the logo's own colours never follow the theme.
+abstract final class BrandColors {
+  /// Cream tile behind the Nomi mark (app-icon plate, Nomi agent tile).
+  static const cream = Color(0xFFFCEFE1);
+}
+
 /// 4/8 grid.
 abstract final class Space {
   static const double x1 = 4;

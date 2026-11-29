@@ -165,6 +165,23 @@ FakeServer _moreSessions() {
   return srv;
 }
 
+/// One session per agent the desktop knows, plus Nomi itself and an unknown backend.
+FakeServer _everyAgent() {
+  final srv = fakeComputer();
+  int ago(int m) => DateTime.now().subtract(Duration(minutes: m)).millisecondsSinceEpoch;
+  srv.handlers['sessions.list'] = (_) => {
+    'sessions': [
+      {'id': 'c:b', 'title': '修复登录超时', 'status': 'waitingApproval', 'backend': 'codex', 'updatedAt': ago(4)},
+      {'id': 't:c', 'title': '跑一遍端到端测试', 'status': 'running', 'backend': 'claude', 'updatedAt': ago(1)},
+      {'id': 'c:g', 'title': '翻译帮助文档', 'status': 'running', 'backend': 'gemini', 'updatedAt': ago(9)},
+      {'id': 'c:k', 'title': '整理竞品资料', 'status': 'idle', 'backend': 'grok', 'updatedAt': ago(60 * 5)},
+      {'id': 'c:n', 'title': '今天的待办', 'status': 'idle', 'backend': 'nomi', 'updatedAt': ago(60 * 26)},
+      {'id': 'c:x', 'title': '自定义脚本代理', 'status': 'idle', 'backend': 'my-agent', 'updatedAt': ago(60 * 24 * 3)},
+    ],
+  };
+  return srv;
+}
+
 void main() {
   setUpAll(() async {
     if (_skip) return;
@@ -374,5 +391,26 @@ void main() {
     final h3 = await boot(t, server: _englishComputer(), language: 'en', boundary: _shot);
     await _snap(t, '09-home-mascot-off-en-dark', 'v3b');
     await h3.close(t);
+  }, skip: _skip);
+
+  // v3c (user, 11/29): official brand mark and the desktop's agent icon set.
+  testWidgets('v3c: brand logo and agent icons', (t) async {
+    final h = await boot(t, paired: false, boundary: _shot);
+    await _snap(t, '01-welcome-logo-zh-light', 'v3c');
+    await h.close(t);
+    final h2 = await boot(t, server: _everyAgent(), boundary: _shot);
+    await _snap(t, '03-home-mascot-off-zh-light', 'v3c');
+    await _tap(t, 'tab-tasks');
+    await _snap(t, '04-agents-icons-zh-light', 'v3c');
+    await h2.close(t);
+    _dark(t);
+    final h3 = await boot(t, paired: false, language: 'en', boundary: _shot);
+    await _snap(t, '02-welcome-logo-en-dark', 'v3c');
+    await h3.close(t);
+    final h4 = await boot(t, server: _everyAgent(), language: 'en', boundary: _shot);
+    await _snap(t, '06-home-mascot-off-en-dark', 'v3c');
+    await _tap(t, 'tab-tasks');
+    await _snap(t, '05-agents-icons-en-dark', 'v3c');
+    await h4.close(t);
   }, skip: _skip);
 }

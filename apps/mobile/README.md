@@ -35,8 +35,13 @@
 - 第三版（2026-11-29，按用户设计稿）的页面：`home_screen.dart`（三栏外壳与首页）、`sessions_screen.dart`（任务页）、
   `settings_screen.dart`（我的）、`devices_screen.dart`（我的设备、设备详情）、`features_screen.dart`（文件传输、任务同步、
   连接指南、通用设置、关于）；`widgets.dart` 里有暖色背景、卡片、按钮、底部导航、「即将支持」页与代码画的笔记本 / 手机。
-- `assets/placeholder/`：**占位素材**，从设计稿裁出（logo、欢迎页插画、三个小人物、头像），自带桃色底，不是透明图；
-  正式发布前必须换成正式稿。人物插画默认只在欢迎页显示，其余页面由「通用设置 → 显示诺米形象」开关控制（默认关闭，存在 `prefs.json`）。界面里不用任何第三方商标图标，Agent 用两字母图标。
+- `assets/placeholder/`：**占位素材**，从设计稿裁出（欢迎页插画、三个小人物、头像），自带桃色底，不是透明图；
+  正式发布前必须换成正式稿。人物插画默认只在欢迎页显示，其余页面由「通用设置 → 显示诺米形象」开关控制（默认关闭，存在 `prefs.json`）。Logo 已换成正式品牌标，不再用占位图。
+- `lib/ui/brand_svgs.dart`：**生成文件**（`scripts/brand/build-mobile-icons.py`），内含 Nomi 标 / 字标（`docs/brand`，MIT）
+  与 Agent 图标 SVG。Agent 图标取自 `packages/ui/src/brand/icons.ts`（@lobehub/icons-static-svg，MIT，
+  Copyright (c) 2023 LobeHub），和桌面端同一套，映射同 `endpointGlyphs.ts`：claude → claudecode、codex → codex-color、
+  gemini → gemini（彩色）、grok → grok（单色，跟随文字色）、nomi / 空 → 官方 N 标（奶油底 `#FCEFE1`）、
+  未知 → 通用图标（不编造第三方商标）。
 - `lib/main.dart`：组装客户端、偏好与深链接流，启动 App。
 - `tool/e2e_client.dart`：给桌面 Go 测试 `TestDartClientEndToEnd` 用的集成脚本。
 
@@ -51,6 +56,20 @@
   （Apple 的 Bundle ID 不允许下划线）；Dart 包名 `nomi_mobile`（Dart 包名不能带点）；钥匙串 service /
   Android 存储命名空间 `agents.nomi.nomi_mobile`。
 
+## 应用图标与启动画面
+
+全部由 `python3 scripts/brand/build-mobile-icons.py [预览目录]` 从仓库品牌资源生成（需要 Pillow + headless Chrome），
+默认变体 B · ink，与桌面一致（`docs/brand/icon-variants/README.md`、`docs/BRAND.md` §4）：
+
+- iOS `AppIcon.appiconset`：满版不透明方图（ink 渐变铺满、无圆角、无 alpha，系统自己切圆角），N + 星按 ink-flat 的位置；
+  ≤58px 用 flat-small 的加粗图形。
+- Android：adaptive icon（`mipmap-anydpi-v26/ic_launcher(_round).xml`，背景 = ink 渐变，前景 = N + 星，整个图形落在
+  66dp 安全圆内，圆形 / 方圆 / 水滴遮罩都不会切到）；各密度的传统 `ic_launcher` / `ic_launcher_round`（48 / 72px 用
+  flat-small）。
+- 启动画面：Android `launch_background`（奶油底 `#FDEADB` / 深色 `#2A1C16` + 居中 N 标，`drawable-night-*` 是奶油色 N），
+  Android 12+ 闪屏底色（`values-v31`）；iOS `LaunchImage`（浅 / 深两套）+ `LaunchBackground` 颜色。
+- 不改 N 的颜色、不旋转、不拉伸、不加描边阴影、不拆星光。
+
 ## 构建与测试（Linux 盒子上）
 
 ```sh
@@ -58,8 +77,11 @@
 flutter pub get
 flutter analyze
 flutter test                            # 协议、共用加密向量、客户端状态机、存储、界面 widget 测试
-flutter build apk --debug               # build/app/outputs/flutter-apk/app-debug.apk
-# 主要界面截图（真字体渲染，输出 v3-*.png；字体目录里要有 NotoSansSC-Regular.otf / -Bold.otf、RobotoMono.ttf）：
+flutter build apk --debug               # build/app/outputs/flutter-apk/app-debug.apk（开发用，三套 ABI + JIT，约 210MB）
+# 试装包：只要 arm64，约 26MB；x86_64 / armeabi-v7a 的第三方 .so（ML Kit 扫码）由 build.gradle.kts 按
+# target-platform 排除。release 目前用 debug 签名（盒子上的 ~/.android/debug.keystore），没有正式密钥，不能上架。
+flutter build apk --release --target-platform android-arm64
+# 主要界面截图（真字体渲染，输出 v3- / v3b- / v3c-*.png；字体目录里要有 NotoSansSC-Regular.otf / -Bold.otf、RobotoMono.ttf）：
 NOMI_SHOT_FONTS=/workspace/toolchains/shot-fonts NOMI_SHOTS=/workspace/nomi-mobile-artifacts/screenshots \
   flutter test test/screenshots_test.dart --update-goldens
 # 真实控制服务 + 中继跑 Dart 客户端（在 apps/desktop-go 下）：

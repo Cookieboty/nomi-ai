@@ -1,3 +1,4 @@
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:nomi_mobile/core/client.dart';
@@ -6,6 +7,7 @@ import 'package:nomi_mobile/ui/markdown.dart';
 import 'package:nomi_mobile/ui/session_screen.dart';
 import 'package:nomi_mobile/ui/features_screen.dart';
 import 'package:nomi_mobile/ui/prefs.dart';
+import 'package:nomi_mobile/ui/theme.dart';
 import 'package:nomi_mobile/ui/widgets.dart';
 
 import 'ui_harness.dart';
@@ -458,7 +460,7 @@ void main() {
       expect(find.byKey(const Key('home-greeting')), findsNothing);
       expect(artShown(Art.homeMascot), isFalse);
       expect(artShown(Art.avatar), isFalse);
-      expect(find.byKey(const Key('avatar-initial')), findsOneWidget);
+      expect(find.byKey(const Key('avatar-mark')), findsOneWidget);
       expect(find.text('2 个任务正在运行'), findsOneWidget);
       await t.tap(find.byKey(const Key('tab-me')));
       await settle(t);
@@ -477,8 +479,61 @@ void main() {
       expect(find.byKey(const Key('home-greeting')), findsOneWidget);
       expect(artShown(Art.homeMascot), isTrue);
       expect(artShown(Art.avatar), isTrue);
-      expect(find.byKey(const Key('avatar-initial')), findsNothing);
+      expect(find.byKey(const Key('avatar-mark')), findsNothing);
       await h.close(t);
+    });
+
+    testWidgets('agent tiles use the desktop icon set, never letter tiles', (t) async {
+      const cases = {
+        'claude': 'agent-brand-claudecode',
+        'codex': 'agent-brand-codex-color',
+        'gemini': 'agent-brand-gemini',
+        'grok': 'agent-brand-grok',
+        'nomi': 'agent-brand-nomi',
+        '': 'agent-brand-nomi',
+        'someday-agent': 'agent-brand-generic',
+      };
+      for (final dark in [false, true]) {
+        await t.pumpWidget(
+          MaterialApp(
+            theme: buildTheme(dark ? Brightness.dark : Brightness.light),
+            home: Scaffold(
+              body: Column(
+                children: [
+                  for (final b in cases.keys)
+                    AgentIcon(key: Key('tile-$b'), backend: b, fallback: Icons.chat_bubble_outline_rounded),
+                ],
+              ),
+            ),
+          ),
+        );
+        await t.pump(const Duration(seconds: 1)); // let the theme cross-fade finish
+        for (final MapEntry(key: b, value: k) in cases.entries) {
+          final tile = find.byKey(Key('tile-$b'));
+          expect(
+            find.descendant(of: tile, matching: find.byKey(Key(k))),
+            findsOneWidget,
+            reason: b,
+          );
+          expect(
+            find.descendant(of: tile, matching: find.byType(Text)),
+            findsNothing,
+            reason: b,
+          );
+        }
+        for (final b in ['claude', 'codex', 'gemini', 'grok']) {
+          final svg = find.descendant(of: find.byKey(Key('tile-$b')), matching: find.byType(SvgPicture));
+          expect(svg, findsOneWidget, reason: b);
+        }
+      }
+      // grok is a monochrome mark: it takes the theme's text colour so it reads on dark tiles too.
+      final grok = t.widget<SvgPicture>(
+        find.descendant(of: find.byKey(const Key('tile-grok')), matching: find.byType(SvgPicture)),
+      );
+      expect(
+        grok.colorFilter,
+        ColorFilter.mode(buildTheme(Brightness.dark).extension<NomiColors>()!.text, BlendMode.srcIn),
+      );
     });
 
     test('the character preference persists and defaults to off', () async {

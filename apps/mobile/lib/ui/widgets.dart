@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/client.dart';
+import 'brand_svgs.dart';
 import 'scope.dart';
 import 'strings.dart';
 import 'theme.dart';
@@ -13,13 +15,12 @@ import 'theme.dart';
 /// Placeholder illustrations cut from the design draft (peach backgrounds, not transparent).
 /// They must be replaced with final artwork before release; see apps/mobile/README.md.
 abstract final class Art {
-  static const logo = 'assets/placeholder/logo.png';
   static const hero = 'assets/placeholder/hero.png';
   static const homeMascot = 'assets/placeholder/home_mascot.png';
   static const agentsMascot = 'assets/placeholder/agents_mascot.png';
   static const devicesMascot = 'assets/placeholder/devices_mascot.png';
   static const avatar = 'assets/placeholder/settings_avatar.png';
-  static const all = [logo, hero, homeMascot, agentsMascot, devicesMascot, avatar];
+  static const all = [hero, homeMascot, agentsMascot, devicesMascot, avatar];
 }
 
 /// An illustration on its own peach backdrop, clipped (circle / rounded) and optionally
@@ -81,26 +82,39 @@ class ArtImage extends StatelessWidget {
   }
 }
 
-/// The "Nomi 诺米" wordmark. Its peach backdrop melts into the light page; on dark it sits on a
-/// rounded peach chip so the brown ink stays readable.
+/// The official Nomi mark + "Nomi" wordmark (docs/brand), ink on light, cream on dark.
 class NomiLogo extends StatelessWidget {
   const NomiLogo({super.key, this.height = 40});
   final double height;
   @override
   Widget build(BuildContext context) {
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final w = height * 168 / 76;
-    return dark
-        ? ArtImage(Art.logo, height: height, width: w, radius: Radii.sm)
-        : ArtImage(Art.logo, height: height, width: w, feather: 0.12);
+    return SvgPicture.string(
+      dark ? nomiWordmarkLightSvg : nomiWordmarkSvg,
+      key: const Key('nomi-logo'),
+      height: height,
+      width: height * 634 / 256,
+      excludeFromSemantics: true,
+    );
   }
 }
 
-/// Round avatar: the character art when "Show Nomi" is on, otherwise a neutral initial.
-class MeAvatar extends StatelessWidget {
-  const MeAvatar({super.key, this.size = Sizes.avatar, this.initial = 'N'});
+/// The official Nomi mark alone (N + sparkle). [onDark] switches to the cream N.
+class NomiMark extends StatelessWidget {
+  const NomiMark({super.key, this.size = 24, this.onDark = false});
   final double size;
-  final String initial;
+  final bool onDark;
+  @override
+  Widget build(BuildContext context) =>
+      SvgPicture.string(onDark ? nomiMarkLightSvg : nomiMarkSvg, width: size, height: size, excludeFromSemantics: true);
+}
+
+/// Round avatar: the character art when "Show Nomi" is on; otherwise the official mark on cream, or
+/// [initial] (the phone's first letter) on dark brown when given.
+class MeAvatar extends StatelessWidget {
+  const MeAvatar({super.key, this.size = Sizes.avatar, this.initial});
+  final double size;
+  final String? initial;
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
@@ -111,12 +125,19 @@ class MeAvatar extends StatelessWidget {
       decoration: BoxDecoration(color: c.surface, shape: BoxShape.circle, boxShadow: c.cardShadow),
       child: mascotOn(context)
           ? ArtImage(Art.avatar, circle: true, width: size, height: size)
+          : initial == null
+          ? Container(
+              key: const Key('avatar-mark'),
+              alignment: Alignment.center,
+              decoration: const BoxDecoration(color: BrandColors.cream, shape: BoxShape.circle),
+              child: NomiMark(size: size * 0.62),
+            )
           : Container(
               key: const Key('avatar-initial'),
               alignment: Alignment.center,
               decoration: BoxDecoration(color: c.brand, shape: BoxShape.circle),
               child: Text(
-                initial,
+                initial!,
                 style: TextStyle(color: c.onBrand, fontSize: size * 0.4, fontWeight: FontWeight.w700, height: 1),
               ),
             ),
@@ -920,42 +941,32 @@ class GradientButton extends StatelessWidget {
   }
 }
 
-/// Tint pair for an agent backend tile; warm variations only.
-({Color bg, Color fg}) agentTint(NomiColors c, String backend) {
-  final tints = [
-    (bg: c.accentSoft, fg: c.accentText),
-    (bg: Color.lerp(c.surfaceMuted, c.brand, 0.10)!, fg: c.text),
-    (bg: Color.lerp(c.accentSoft, c.warning, 0.22)!, fg: c.text),
-    (bg: Color.lerp(c.surfaceMuted, c.success, 0.14)!, fg: c.text),
-  ];
-  return switch (backend.toLowerCase()) {
-    'claude' => tints[0],
-    'codex' => tints[1],
-    'gemini' => tints[2],
-    'grok' => tints[3],
-    _ => tints[backend.codeUnits.fold<int>(0, (a, b) => a + b) % tints.length],
-  };
-}
-
-/// Product name for a backend id, plain text (no third-party marks).
+/// Product name for a backend id, plain text.
 String backendName(String backend) => switch (backend.toLowerCase()) {
   'claude' => 'Claude Code',
   'codex' => 'Codex',
   'gemini' => 'Gemini',
   'grok' => 'Grok',
+  'nomi' => 'Nomi',
   '' => '',
   _ => backend,
 };
 
-/// Two-letter monogram for a backend tile: Cl, Cx, Ge, Gr …
-String backendMonogram(String backend) {
-  final b = backend.trim();
-  if (b.isEmpty) return '';
-  if (b.toLowerCase() == 'codex') return 'Cx';
-  return b.length == 1 ? b.toUpperCase() : b[0].toUpperCase() + b[1].toLowerCase();
-}
+/// The same backend → icon mapping as the desktop (packages/ui/src/brand/endpointGlyphs.ts), colour
+/// variants where the desktop sidebar uses them. Null for "nomi" / empty (the Nomi mark) and for
+/// anything unknown (a generic glyph: no made-up third-party marks).
+String? agentBrand(String backend) => switch (backend.toLowerCase()) {
+  'claude' => 'claudecode',
+  'codex' => 'codex-color',
+  'gemini' => 'gemini',
+  'grok' => 'grok',
+  _ => null,
+};
 
-/// 44pt rounded-square agent tile: monogram (or a generic glyph), plus an optional status dot.
+bool isNomiBackend(String backend) => backend.isEmpty || backend.toLowerCase() == 'nomi';
+
+/// 44pt rounded-square agent tile: the agent's product icon (LobeHub, as on the desktop), the Nomi
+/// mark for Nomi itself, or a generic glyph; plus an optional status dot.
 class AgentIcon extends StatelessWidget {
   const AgentIcon({
     super.key,
@@ -973,8 +984,24 @@ class AgentIcon extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
-    final tint = agentTint(c, backend);
-    final mono = backendMonogram(backend);
+    final brand = agentBrand(backend);
+    final icon = brand == null ? null : brandIcons[brand];
+    final nomi = isNomiBackend(backend);
+    final Widget glyph;
+    if (icon != null) {
+      glyph = SvgPicture.string(
+        icon.svg,
+        key: Key('agent-brand-$brand'),
+        width: size * 0.56,
+        height: size * 0.56,
+        colorFilter: icon.mono ? ColorFilter.mode(c.text, BlendMode.srcIn) : null,
+        excludeFromSemantics: true,
+      );
+    } else if (nomi) {
+      glyph = NomiMark(key: const Key('agent-brand-nomi'), size: size * 0.66);
+    } else {
+      glyph = Icon(fallback, key: const Key('agent-brand-generic'), size: IconSizes.md, color: c.textSecondary);
+    }
     return SizedBox(
       width: size,
       height: size,
@@ -982,14 +1009,12 @@ class AgentIcon extends StatelessWidget {
         clipBehavior: Clip.none,
         children: [
           Container(
-            decoration: BoxDecoration(color: tint.bg, borderRadius: BorderRadius.circular(Radii.md)),
+            decoration: BoxDecoration(
+              color: nomi ? BrandColors.cream : c.surfaceMuted,
+              borderRadius: BorderRadius.circular(Radii.md),
+            ),
             alignment: Alignment.center,
-            child: mono.isEmpty
-                ? Icon(fallback, size: IconSizes.md, color: tint.fg)
-                : Text(
-                    mono,
-                    style: context.type.label.copyWith(color: tint.fg, fontSize: size * 0.36, letterSpacing: -0.3),
-                  ),
+            child: glyph,
           ),
           if (dot != null)
             Positioned(
@@ -1010,7 +1035,7 @@ class AgentIcon extends StatelessWidget {
   }
 }
 
-/// The Nomi agent tile: orange gradient square with a sparkle.
+/// The Nomi tile: the official mark on the brand cream square (same as the desktop's Nomi glyph).
 class NomiTile extends StatelessWidget {
   const NomiTile({super.key, this.size = Sizes.avatar});
   final double size;
@@ -1018,21 +1043,23 @@ class NomiTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.colors;
     return Container(
+      key: const Key('nomi-tile'),
       width: size,
       height: size,
+      alignment: Alignment.center,
       decoration: BoxDecoration(
-        gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [c.accentEnd, c.accent]),
+        color: BrandColors.cream,
         borderRadius: BorderRadius.circular(Radii.md),
         boxShadow: [
           BoxShadow(
-            color: c.accent.withValues(alpha: 0.3),
+            color: c.accent.withValues(alpha: 0.22),
             blurRadius: 12,
             spreadRadius: -3,
             offset: const Offset(0, 4),
           ),
         ],
       ),
-      child: Icon(Icons.auto_awesome_rounded, color: c.onAccent, size: size * 0.5),
+      child: NomiMark(size: size * 0.66),
     );
   }
 }

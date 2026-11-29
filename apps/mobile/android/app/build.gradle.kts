@@ -29,6 +29,20 @@ android {
         versionName = flutter.versionName
     }
 
+    // Ship third-party native libraries (ML Kit's barcode scanner) only for the ABIs Flutter is
+    // building: `flutter build apk --release --target-platform android-arm64` then gives an arm64-only
+    // APK instead of one that still carries x86_64 / armeabi-v7a copies of them. (Flutter's Gradle
+    // plugin resets defaultConfig abiFilters to all three ABIs, so this uses packaging excludes.)
+    val abiOf = mapOf("android-arm" to "armeabi-v7a", "android-arm64" to "arm64-v8a", "android-x64" to "x86_64")
+    val targets = (project.findProperty("target-platform") as String?)?.split(",")?.mapNotNull { abiOf[it.trim()] }
+    if (!targets.isNullOrEmpty()) {
+        packaging {
+            jniLibs {
+                for (abi in abiOf.values - targets.toSet()) excludes += "lib/$abi/**"
+            }
+        }
+    }
+
     buildTypes {
         release {
             // TODO: Add your own signing config for the release build.
