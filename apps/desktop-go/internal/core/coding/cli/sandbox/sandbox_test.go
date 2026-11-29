@@ -84,9 +84,7 @@ func TestClassify(t *testing.T) {
 
 // 真跑 sandbox-exec：拒读敏感位置、按类别授权、只写项目、受保护文件夹与 Nomi 数据
 func TestProfileEnforced(t *testing.T) {
-	if !Supported() {
-		t.Skip("sandbox-exec not available")
-	}
+	requireSandboxExec(t)
 	tmp := t.TempDir()
 	home := filepath.Join(tmp, "home")
 	proj := filepath.Join(tmp, "proj")

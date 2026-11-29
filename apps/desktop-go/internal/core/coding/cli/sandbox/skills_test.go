@@ -15,9 +15,7 @@ import (
 // 注意：脚本没有执行位时直接运行报 "permission denied"（EACCES），那是文件权限，与沙箱无关
 // （沙箱拒绝是 "operation not permitted"，并会在标签上弹授权请求）。
 func TestCLISkillsUsable(t *testing.T) {
-	if !Supported() {
-		t.Skip("sandbox-exec not available")
-	}
+	requireSandboxExec(t)
 	tmp := t.TempDir()
 	home := filepath.Join(tmp, "home")
 	dirs := append(catalog.HostListAll("homeDirs"), ".agents")

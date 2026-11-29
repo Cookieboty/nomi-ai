@@ -40,7 +40,7 @@ func initTestRepo(t *testing.T) string {
 		t.Fatal(err)
 	}
 	runGit("add", ".gitignore", "README.md")
-	runGit("commit", "-m", "initial")
+	runGit("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-m", "initial")
 	return dir
 }
 

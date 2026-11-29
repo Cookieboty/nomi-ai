@@ -12,9 +12,7 @@ import (
 // 真跑 sandbox-exec：补上的凭据位置拒读；CLI 的钩子与配置、PATH 可执行目录拒写（CLI 自己的会话照写）；
 // ssh-agent / Docker 的 socket 没授权对应类别时连不上；Apple Events 一律拒
 func TestProfileClosesGaps(t *testing.T) {
-	if !Supported() {
-		t.Skip("sandbox-exec not available")
-	}
+	requireSandboxExec(t)
 	tmp := t.TempDir()
 	home := filepath.Join(tmp, "home")
 	for p, v := range map[string]string{
