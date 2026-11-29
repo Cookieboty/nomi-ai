@@ -322,8 +322,6 @@ func newHelperRuntime(t *testing.T, backendID, mode string) (*Runtime, func()) {
 }
 
 func TestRecoverClassification(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
 	token := cr.AttemptToken{ConversationID: "conv", AttemptID: "a1", Generation: 1}
 	cases := []struct {
 		mode string
@@ -344,12 +342,12 @@ func TestRecoverClassification(t *testing.T) {
 		t.Run(c.mode+"_"+string(c.want), func(t *testing.T) {
 			r, release := newHelperRuntime(t, "gemini", c.mode)
 			defer release()
-			cctx := ctx
+			timeout := 15 * time.Second
 			if c.mode == "hang" {
-				var cancel2 context.CancelFunc
-				cctx, cancel2 = context.WithTimeout(ctx, 300*time.Millisecond)
-				defer cancel2()
+				timeout = 300 * time.Millisecond
 			}
+			cctx, cancel := context.WithTimeout(context.Background(), timeout)
+			defer cancel()
 			got := r.Recover(cctx, cr.RecoveryRequest{Token: token, Previous: c.prev})
 			if got.Kind != c.want {
 				t.Fatalf("mode %s: got %s (%s), want %s", c.mode, got.Kind, got.Detail, c.want)
