@@ -267,16 +267,16 @@ func Spawn(file string, args []string, o Options) *Child {
 		e := &SpawnError{Code: code, Errno: errno, Syscall: "spawn", Path: file}
 		runFail := func() {
 			v := errno
-			c.Stdin.End()
 			c.mu.Lock()
 			c.exitCode = &v
 			c.errVal = e
 			c.errFired = true
+			errs := append([]func(error){}, c.onError...)
+			c.mu.Unlock()
+			dispatchOne(errs, error(e))
+			c.Stdin.End()
+			c.mu.Lock()
 			c.closeFired = true
-			for _, fn := range c.onError {
-				errFn := fn
-				c.queueReplayLocked(func() { errFn(e) })
-			}
 			for _, fn := range c.onClose {
 				closeFn := fn
 				c.queueReplayLocked(func() { closeFn(&v, "") })
