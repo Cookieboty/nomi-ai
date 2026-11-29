@@ -8,11 +8,12 @@ import 'format.dart';
 import 'scope.dart';
 import 'session_screen.dart';
 import 'settings_screen.dart';
-import 'status_line.dart';
 import 'strings.dart';
 import 'theme.dart';
+import 'widgets.dart';
 
-/// Home: the status line plus the session list, needs-you first (principles 1, 2 and 4).
+/// Home: computer name + thin status line, then the sessions — waiting-on-you first, in their
+/// own short section (principles 1, 2 and 4).
 class SessionsScreen extends StatefulWidget {
   const SessionsScreen({super.key});
   @override
@@ -50,17 +51,17 @@ class _SessionsScreenState extends State<SessionsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final c = AppScope.of(context).client;
+    final client = AppScope.of(context).client;
     final s = S.of(context);
-    final t = Theme.of(context);
+    final t = context.type;
     return Scaffold(
       appBar: AppBar(
-        titleSpacing: 20,
-        toolbarHeight: 64,
+        toolbarHeight: 60,
         title: SignalBuilder(
-          signal: c.changed,
+          signal: client.changed,
           builder: (context) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(c.conn?.hostname.isNotEmpty == true ? c.conn!.hostname : s.sessions, style: t.textTheme.titleMedium),
+            Text(client.conn?.hostname.isNotEmpty == true ? client.conn!.hostname : s.sessions,
+                maxLines: 1, overflow: TextOverflow.ellipsis, style: t.headline),
             const SizedBox(height: 2),
             const StatusLine(),
           ]),
@@ -72,34 +73,61 @@ class _SessionsScreenState extends State<SessionsScreen> {
             icon: const Icon(Icons.settings_outlined),
             onPressed: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SettingsScreen())),
           ),
-          const SizedBox(width: 4),
+          const SizedBox(width: Space.x1),
         ],
       ),
       body: SignalBuilder(
-        signal: c.changed,
+        signal: client.changed,
         builder: (context) {
-          final list = c.sessions;
+          final list = client.sessions;
+          if (list.isEmpty) {
+            if (client.phase == Phase.connecting || client.phase == Phase.loading) return const _ListSkeleton();
+            return RefreshIndicator(
+              onRefresh: _refresh,
+              color: context.colors.accent,
+              backgroundColor: context.colors.surface,
+              child: LayoutBuilder(
+                builder: (context, box) => ListView(children: [
+                  SizedBox(
+                    height: box.maxHeight * 0.85,
+                    child: client.phase == Phase.offline
+                        ? EmptyState(
+                            icon: Icons.wifi_off_rounded,
+                            title: s.cannotReach,
+                            body: s.cannotReachBody,
+                            action: OutlinedButton(onPressed: client.resume, child: Text(s.retryNow)),
+                          )
+                        : EmptyState(icon: Icons.forum_outlined, title: s.noSessions, body: s.noSessionsBody),
+                  ),
+                ]),
+              ),
+            );
+          }
+          final waiting = list.where((x) => x.needsYou).toList();
+          final rest = list.where((x) => !x.needsYou).toList();
+          final items = <Object>[
+            if (waiting.isNotEmpty) ...[s.sectionWaiting, ...waiting],
+            if (waiting.isNotEmpty && rest.isNotEmpty) s.sectionRecent,
+            ...rest,
+            if (client.sessionsFromCache) const _CacheNote(),
+          ];
           return RefreshIndicator(
             onRefresh: _refresh,
-            child: list.isEmpty
-                ? ListView(children: [
-                    const SizedBox(height: 120),
-                    Center(child: Text(c.phase == Phase.online ? s.noSessions : s.fromCache, style: t.textTheme.bodySmall)),
-                  ])
-                : ListView.separated(
-                    key: const Key('session-list'),
-                    itemCount: list.length + (c.sessionsFromCache ? 1 : 0),
-                    separatorBuilder: (_, _) => const Divider(indent: 20),
-                    itemBuilder: (context, i) {
-                      if (i == list.length) {
-                        return Padding(
-                          padding: const EdgeInsets.all(20),
-                          child: Center(child: Text(s.fromCache, style: t.textTheme.bodySmall)),
-                        );
-                      }
-                      return SessionRow(session: list[i]);
-                    },
-                  ),
+            color: context.colors.accent,
+            backgroundColor: context.colors.surface,
+            child: ListView.builder(
+              key: const Key('session-list'),
+              padding: const EdgeInsets.only(bottom: Space.x8),
+              itemCount: items.length,
+              itemBuilder: (context, i) {
+                final it = items[i];
+                if (it is String) return _SectionHeader(it, first: i == 0);
+                if (it is _CacheNote) return it;
+                final x = it as SessionSummary;
+                final next = i + 1 < items.length ? items[i + 1] : null;
+                return SessionRow(session: x, divider: next is SessionSummary);
+              },
+            ),
           );
         },
       ),
@@ -107,50 +135,123 @@ class _SessionsScreenState extends State<SessionsScreen> {
   }
 }
 
+class _SectionHeader extends StatelessWidget {
+  const _SectionHeader(this.text, {this.first = false});
+  final String text;
+  final bool first;
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: EdgeInsets.fromLTRB(Space.page, first ? Space.x2 : Space.x5, Space.page, Space.x1),
+        child: Text(text, style: context.type.footnote.copyWith(fontWeight: FontWeight.w600)),
+      );
+}
+
+class _CacheNote extends StatelessWidget {
+  const _CacheNote();
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.all(Space.x6),
+        child: Center(child: Text(S.of(context).fromCache, style: context.type.caption)),
+      );
+}
+
+class _ListSkeleton extends StatelessWidget {
+  const _ListSkeleton();
+  @override
+  Widget build(BuildContext context) => Skeleton(
+        child: ListView.builder(
+          key: const Key('session-skeleton'),
+          physics: const NeverScrollableScrollPhysics(),
+          padding: const EdgeInsets.only(top: Space.x2),
+          itemCount: 6,
+          itemBuilder: (context, i) => Padding(
+            padding: const EdgeInsets.symmetric(horizontal: Space.page, vertical: Space.x3),
+            child: Row(children: [
+              const Bone(width: Sizes.avatar, height: Sizes.avatar, radius: Radii.pill),
+              const SizedBox(width: Space.x3),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Bone(width: 120.0 + (i % 3) * 40, height: 14),
+                  const SizedBox(height: Space.x2),
+                  Bone(width: 80.0 + (i % 2) * 50, height: 11),
+                ]),
+              ),
+              const Bone(width: 32, height: 10),
+            ]),
+          ),
+        ),
+      );
+}
+
+IconData sessionIcon(SessionSummary x) => x.id.startsWith('t:') ? Icons.terminal_rounded : Icons.chat_bubble_outline_rounded;
+
 class SessionRow extends StatelessWidget {
-  const SessionRow({super.key, required this.session});
+  const SessionRow({super.key, required this.session, this.divider = true});
   final SessionSummary session;
+  final bool divider;
 
   @override
   Widget build(BuildContext context) {
     final s = S.of(context);
-    final t = Theme.of(context);
+    final c = context.colors;
+    final t = context.type;
     final x = session;
-    final meta = [statusLabel(s, x), if (x.backend.isNotEmpty) x.backend].join(' · ');
+    final dot = x.needsYou
+        ? c.accent
+        : switch (x.status) {
+            SessionStatus.running => c.success,
+            SessionStatus.error => c.danger,
+            _ => null,
+          };
+    final status = statusLabel(s, x);
     return InkWell(
       key: Key('session-${x.id}'),
       onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => SessionScreen(summary: x))),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 14, 20, 14),
-        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Padding(
-            padding: const EdgeInsets.only(top: 7, right: 10),
-            child: Container(
-              key: x.needsYou ? Key('needs-you-${x.id}') : null,
-              width: 8,
-              height: 8,
-              decoration: BoxDecoration(shape: BoxShape.circle, color: x.needsYou ? accent : Colors.transparent),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: Sizes.rowMin),
+        child: Padding(
+          padding: const EdgeInsets.only(left: Space.page),
+          child: Row(children: [
+            SessionAvatar(
+              icon: sessionIcon(x),
+              dot: dot,
+              dotKey: x.needsYou ? Key('needs-you-${x.id}') : null,
             ),
-          ),
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(x.title.isEmpty ? s.untitled : x.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: t.textTheme.bodyLarge?.copyWith(fontWeight: FontWeight.w500)),
-              const SizedBox(height: 2),
-              Text(meta,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: t.textTheme.bodySmall?.copyWith(color: x.needsYou ? accent : null)),
-            ]),
-          ),
-          const SizedBox(width: 12),
-          Padding(
-            padding: const EdgeInsets.only(top: 3),
-            child: Text(ago(s, x.updatedAt), style: t.textTheme.bodySmall),
-          ),
-        ]),
+            const SizedBox(width: Space.x3),
+            Expanded(
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(0, Space.x3, Space.page, Space.x3),
+                constraints: const BoxConstraints(minHeight: Sizes.rowMin),
+                decoration: BoxDecoration(
+                  border: divider ? Border(bottom: BorderSide(color: c.separator, width: Sizes.hairline)) : null,
+                ),
+                child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Row(children: [
+                    Expanded(
+                      child: Text(x.title.isEmpty ? s.untitled : x.title,
+                          maxLines: 1, overflow: TextOverflow.ellipsis, style: t.rowTitle),
+                    ),
+                    const SizedBox(width: Space.x2),
+                    Text(listTime(s, x.updatedAt), style: t.footnote.copyWith(color: c.textTertiary)),
+                  ]),
+                  const SizedBox(height: 3),
+                  Text.rich(
+                    TextSpan(children: [
+                      TextSpan(
+                        text: status,
+                        style: x.needsYou ? TextStyle(color: c.accentText, fontWeight: FontWeight.w600) : null,
+                      ),
+                      if (x.backend.isNotEmpty) TextSpan(text: ' · ${x.backend}'),
+                    ]),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: t.subhead,
+                  ),
+                ]),
+              ),
+            ),
+          ]),
+        ),
       ),
     );
   }

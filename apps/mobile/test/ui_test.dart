@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:nomi_mobile/core/client.dart';
 import 'package:nomi_mobile/core/store.dart';
+import 'package:nomi_mobile/ui/markdown.dart';
 import 'package:nomi_mobile/ui/session_screen.dart';
 import 'package:nomi_mobile/ui/settings_screen.dart';
 
@@ -174,16 +175,16 @@ void main() {
         'message': {'id': 'm5', 'role': 'assistant', 'text': '正在', 'partial': true}
       });
       await settle(t);
-      expect(find.text('正在 ▍'), findsOneWidget);
-      final before = t.state<State>(find.byKey(const ValueKey('m1')));
+      expect(find.text('正在 ●'), findsOneWidget);
+      final before = t.state<State>(find.byKey(const ValueKey('m:m1')));
       h.server.push('session.message', {
         'sessionId': 't:c',
         'seq': 6,
         'message': {'id': 'm5', 'role': 'assistant', 'text': '正在跑测试', 'partial': true}
       });
       await settle(t);
-      expect(find.text('正在跑测试 ▍'), findsOneWidget);
-      expect(identical(before, t.state<State>(find.byKey(const ValueKey('m1')))), isTrue);
+      expect(find.text('正在跑测试 ●'), findsOneWidget);
+      expect(identical(before, t.state<State>(find.byKey(const ValueKey('m:m1')))), isTrue);
       expect(find.byType(MessageTile), findsWidgets);
 
       await t.tap(find.byKey(const Key('composer-stop')));
@@ -191,7 +192,7 @@ void main() {
       expect(h.server.calls, contains('sessions.cancel'));
 
       await t.enterText(find.byKey(const Key('composer')), '顺便看下覆盖率');
-      await t.pump();
+      await settle(t);
       await t.tap(find.byKey(const Key('composer-send')));
       await settle(t);
       expect(h.server.calls, contains('sessions.send'));
@@ -222,6 +223,87 @@ void main() {
       await settle(t, 12);
       expect(find.text('第 59 条消息'), findsOneWidget);
       expect(find.byKey(const Key('back-to-latest')), findsNothing);
+      await h.close(t);
+    });
+
+    testWidgets('scrolled up: a growing reply and a new message do not move what you are reading', (t) async {
+      final srv = fakeComputer();
+      srv.handlers['sessions.history'] = (p) => {
+            'session': {'id': p['sessionId'], 'status': 'running'},
+            'events': [
+              for (var i = 0; i < 40; i++) {'id': 'x$i', 'role': i.isEven ? 'user' : 'assistant', 'text': '第 $i 条消息', 'partial': i == 39}
+            ],
+            'approvals': [],
+            'watermark': 40,
+          };
+      srv.handlers['sessions.subscribe'] = (p) => {'session': {'id': p['sessionId'], 'status': 'running'}, 'watermark': 40};
+      final h = await boot(t, server: srv);
+      await t.tap(find.byKey(const Key('session-t:c')));
+      await settle(t, 12);
+      await t.drag(find.byKey(const Key('transcript')), const Offset(0, 260));
+      await settle(t);
+      final probe = find.text('第 30 条消息');
+      expect(probe, findsOneWidget);
+      final y0 = t.getTopLeft(probe).dy;
+
+      h.server.push('session.message', {
+        'sessionId': 't:c',
+        'seq': 41,
+        'message': {'id': 'x39', 'role': 'assistant', 'text': '第 39 条消息\n\n多了一段\n\n又多了一段，而且这一段比较长，会在手机屏幕上折成两行甚至三行来显示。', 'partial': true}
+      });
+      await settle(t);
+      expect(t.getTopLeft(probe).dy, moreOrLessEquals(y0, epsilon: 0.5));
+
+      h.server.push('session.message', {
+        'sessionId': 't:c',
+        'seq': 42,
+        'message': {'id': 'x40', 'role': 'user', 'text': '新的一条'}
+      });
+      await settle(t);
+      expect(t.getTopLeft(probe).dy, moreOrLessEquals(y0, epsilon: 0.5));
+
+      await t.tap(find.byKey(const Key('back-to-latest')));
+      await settle(t, 12);
+      expect(find.text('新的一条'), findsOneWidget);
+      await h.close(t);
+    });
+
+    testWidgets('at the bottom, new output is followed', (t) async {
+      final h = await boot(t);
+      await t.tap(find.byKey(const Key('session-c:b')));
+      await settle(t, 12);
+      h.server.push('session.message', {
+        'sessionId': 'c:b',
+        'seq': 5,
+        'message': {'id': 'm5', 'role': 'assistant', 'text': '好的，改完了。'}
+      });
+      await settle(t);
+      expect(find.text('好的，改完了。'), findsOneWidget);
+      expect(find.byKey(const Key('back-to-latest')), findsNothing);
+      await h.close(t);
+    });
+
+    testWidgets('code fences render as a code block; tool rows expand', (t) async {
+      final srv = fakeComputer();
+      srv.handlers['sessions.history'] = (p) => {
+            'session': {'id': p['sessionId'], 'status': 'idle'},
+            'events': [
+              {'id': 'a', 'role': 'assistant', 'text': '改成这样：\n\n```go\npool.Max = 16\n```'},
+              {'id': 'b', 'role': 'tool', 'text': 'Bash  go test ./...\nok  server/auth 0.41s'},
+            ],
+            'approvals': [],
+            'watermark': 2,
+          };
+      srv.handlers['sessions.subscribe'] = (p) => {'session': {'id': p['sessionId'], 'status': 'idle'}, 'watermark': 2};
+      final h = await boot(t, server: srv);
+      await t.tap(find.byKey(const Key('session-c:a')));
+      await settle(t, 12);
+      expect(find.byType(CodeBlock), findsOneWidget);
+      expect(find.text('pool.Max = 16'), findsOneWidget);
+      expect(find.text('ok  server/auth 0.41s', findRichText: true), findsNothing);
+      await t.tap(find.text('Bash  go test ./...'));
+      await settle(t);
+      expect(find.textContaining('ok  server/auth 0.41s'), findsOneWidget);
       await h.close(t);
     });
 
@@ -262,7 +344,7 @@ void main() {
       expect(find.byKey(const Key('device-dev1')), findsOneWidget);
       expect(find.byKey(const Key('device-dev2')), findsOneWidget);
       expect(find.descendant(of: find.byKey(const Key('device-dev1')), matching: find.byKey(const Key('this-phone'))), findsOneWidget);
-      expect(find.text('abab abab abab abab abab abab abab abab'), findsOneWidget);
+      expect(find.text('abab abab abab abab\nabab abab abab abab'), findsOneWidget);
       await t.ensureVisible(find.byKey(const Key('revoke')));
       await t.tap(find.byKey(const Key('revoke')));
       await settle(t);

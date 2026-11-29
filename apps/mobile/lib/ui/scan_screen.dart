@@ -3,8 +3,9 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 
 import 'format.dart';
 import 'strings.dart';
+import 'theme.dart';
 
-/// Full-screen QR scanner; pops with the first nomi-phone://pair value it sees.
+/// Full-screen QR scanner with a rounded viewfinder; pops with the first nomi-phone://pair value.
 class ScanScreen extends StatefulWidget {
   const ScanScreen({super.key});
   @override
@@ -36,25 +37,64 @@ class _ScanScreenState extends State<ScanScreen> {
   @override
   Widget build(BuildContext context) {
     final s = S.of(context);
+    final t = context.type;
+    const fg = Colors.white;
     return Scaffold(
       backgroundColor: Colors.black,
-      appBar: AppBar(backgroundColor: Colors.black, foregroundColor: Colors.white, title: Text(s.scan)),
       body: Stack(fit: StackFit.expand, children: [
         MobileScanner(
           controller: _controller,
           onDetect: _onDetect,
           errorBuilder: (context, error) => Center(
             child: Padding(
-              padding: const EdgeInsets.all(24),
-              child: Text(s.cameraUnavailable, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white)),
+              padding: const EdgeInsets.all(Space.x6),
+              child: Text(s.cameraUnavailable, textAlign: TextAlign.center, style: t.callout.copyWith(color: fg)),
             ),
           ),
         ),
-        Align(
-          alignment: const Alignment(0, 0.8),
-          child: Text(s.scanHint, style: const TextStyle(color: Colors.white, fontSize: 15)),
+        const CustomPaint(painter: _Viewfinder()),
+        SafeArea(
+          child: Column(children: [
+            Align(
+              alignment: Alignment.centerLeft,
+              child: IconButton(
+                tooltip: s.cancel,
+                onPressed: () => Navigator.of(context).pop(),
+                icon: const Icon(Icons.close_rounded, color: fg),
+              ),
+            ),
+            const Spacer(),
+            Padding(
+              padding: const EdgeInsets.only(bottom: Space.x12),
+              child: Text(s.scanHint, style: t.callout.copyWith(color: fg)),
+            ),
+          ]),
         ),
       ]),
     );
   }
+}
+
+class _Viewfinder extends CustomPainter {
+  const _Viewfinder();
+  @override
+  void paint(Canvas canvas, Size size) {
+    final side = size.shortestSide * 0.68;
+    final rect = Rect.fromCenter(center: size.center(Offset.zero), width: side, height: side);
+    final hole = RRect.fromRectAndRadius(rect, const Radius.circular(Radii.xl));
+    canvas.drawPath(
+      Path.combine(PathOperation.difference, Path()..addRect(Offset.zero & size), Path()..addRRect(hole)),
+      Paint()..color = const Color(0x99000000),
+    );
+    canvas.drawRRect(
+      hole,
+      Paint()
+        ..color = const Color(0xE6FFFFFF)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_Viewfinder old) => false;
 }

@@ -29,7 +29,15 @@ class S {
   // ---- session list ----
   String get sessions => _t('会话', 'Sessions');
   String get settings => _t('设置', 'Settings');
-  String get noSessions => _t('电脑上还没有会话', 'No sessions on the computer yet');
+  String get noSessions => _t('还没有会话', 'No sessions yet');
+  String get noSessionsBody => _t('在电脑上开始一个会话，这里会同步出现。', 'Start a session on your computer and it shows up here.');
+  String get cannotReach => _t('连不上电脑', 'Can\'t reach your computer');
+  String get cannotReachBody => _t('电脑要开着并联网，手机和它在同一网络，或走你自己的通道 / 中继。',
+      'Keep the computer on and online, on the same network as this phone, or reachable through your tunnel or relay.');
+  String get sectionWaiting => _t('待处理', 'Waiting on you');
+  String get sectionRecent => _t('最近', 'Recent');
+  String get yesterday => _t('昨天', 'Yesterday');
+  List<String> get weekdays => zh ? const ['周一', '周二', '周三', '周四', '周五', '周六', '周日'] : const ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
   String get needsYou => _t('等你批准', 'Needs you');
   String get running => _t('运行中', 'Running');
   String get idle => _t('空闲', 'Idle');
@@ -45,7 +53,14 @@ class S {
   String get earlierOnComputer => _t('更早的消息在电脑上', 'Earlier messages are on the computer');
   String images(int n) => _t('[$n 张图片，请在电脑上查看]', '[$n image(s), view on the computer]');
   String get emptySession => _t('还没有消息', 'No messages yet');
-  String get noCache => _t('离线，这个会话还没有缓存', 'Offline, and nothing cached for this session yet');
+  String get noCache => _t('这个会话还没有缓存', 'Nothing cached yet');
+  String get noCacheBody => _t('连上电脑后会同步这个会话。', 'This session syncs once the computer is reachable.');
+  String get emptySessionBody => _t('发一条消息，电脑上的这个会话会接着做。', 'Send a message and the session on your computer picks it up.');
+  String get code => _t('代码', 'Code');
+  String get copy => _t('复制', 'Copy');
+  String get copied => _t('已复制', 'Copied');
+  String get approvalEyebrow => _t('需要你批准', 'NEEDS YOUR APPROVAL');
+  String get planTitle => _t('执行计划', 'Plan');
   String get composerHint => _t('发给电脑上的这个会话', 'Message this session on the computer');
   String get composerOffline => _t('离线时只能看缓存', 'Offline: read-only cache');
   String get send => _t('发送', 'Send');
@@ -68,6 +83,14 @@ class S {
       'On the computer, open Settings → Privacy & permissions → Phone, turn on "Allow phone connections" and choose "Pair a new phone". '
       'Pair on the same local network or your own tunnel.');
   String get scan => _t('扫码配对', 'Scan to pair');
+  String get scanInstead => _t('改用扫码', 'Scan instead');
+  String get pasteFromClipboard => _t('从剪贴板粘贴', 'Paste from clipboard');
+  String get pairTagline => _t('在手机上看会话、批准操作、随时叫停。\n一切仍在你的电脑上运行。',
+      'Follow sessions, approve actions and stop runs from your phone. Everything still runs on your computer.');
+  String get pairStep1 => _t('在电脑上打开 设置 → 隐私与权限 → 手机', 'On your computer, open Settings → Privacy & permissions → Phone');
+  String get pairStep2 => _t('打开「允许手机连接」，\n再点「配对新手机」', 'Turn on "Allow phone connections" and choose "Pair a new phone"');
+  String get pairStep3 => _t('用这台手机扫描屏幕上的二维码', 'Scan the QR code on screen with this phone');
+  String get pairFootnote => _t('只在局域网或你自己的通道上配对 · 凭据只存在系统钥匙串', 'Pair on your network or tunnel · credentials stay in the system keychain');
   String get paste => _t('粘贴配对链接', 'Paste a pairing link');
   String get pasteHint => _t('nomi-phone://pair#…', 'nomi-phone://pair#…');
   String get pair => _t('配对', 'Pair');
@@ -95,6 +118,12 @@ class S {
   // ---- settings ----
   String get computer => _t('电脑', 'Computer');
   String get name => _t('名称', 'Name');
+  String get fingerprintFooter => _t('和电脑设置页上显示的指纹一致，才说明连的是你的电脑。', 'Matches the fingerprint shown in the computer\'s settings when it is really your computer.');
+  String get devicesFooter => _t('在电脑上也可以随时撤销任何一台。', 'You can revoke any of them on the computer as well.');
+  String get revokeAction => _t('撤销', 'Revoke');
+  String get forgetAction => _t('忘记', 'Forget');
+  String get revokeFooter => _t('撤销会删除电脑上这台手机的凭据；忘记只清掉手机上的数据。', 'Revoke deletes this phone\'s credential on the computer; Forget only clears this phone.');
+  String get about => _t('Nomi 手机 App · 1.0.0', 'Nomi for phone · 1.0.0');
   String get route => _t('连接', 'Connection');
   String get fingerprint => _t('证书指纹', 'Certificate fingerprint');
   String get devices => _t('已配对的设备', 'Paired devices');

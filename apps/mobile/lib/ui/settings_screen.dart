@@ -5,10 +5,11 @@ import 'package:material_ui/material_ui.dart';
 import '../core/client.dart';
 import 'format.dart';
 import 'scope.dart';
-import 'status_line.dart';
 import 'strings.dart';
+import 'theme.dart';
+import 'widgets.dart';
 
-/// Computer, connection, fingerprint, paired devices, language, revoke and forget (principle 9).
+/// Grouped settings (principle 9): computer, paired devices, language, and the two ways out.
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
   @override
@@ -31,19 +32,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final s = S.of(context);
     final ok = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: Text(title),
-        content: Text(body),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: Text(s.cancel)),
-          TextButton(
-            key: const Key('confirm-action'),
-            onPressed: () => Navigator.pop(context, true),
-            style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
-            child: Text(action),
-          ),
-        ],
-      ),
+      builder: (context) {
+        final c = context.colors;
+        return AlertDialog(
+          title: Text(title),
+          content: Text(body),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              style: TextButton.styleFrom(foregroundColor: c.text),
+              child: Text(s.cancel),
+            ),
+            TextButton(
+              key: const Key('confirm-action'),
+              onPressed: () => Navigator.pop(context, true),
+              style: TextButton.styleFrom(foregroundColor: c.danger),
+              child: Text(action),
+            ),
+          ],
+        );
+      },
     );
     return ok == true;
   }
@@ -53,7 +61,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final c = AppScope.of(context).client;
     final nav = Navigator.of(context);
     final messenger = ScaffoldMessenger.of(context);
-    if (!await _confirm(s.revoke, s.revokeBody, s.revoke)) return;
+    if (!await _confirm(s.revoke, s.revokeBody, s.revokeAction)) return;
     try {
       await c.revokeSelf();
       nav.popUntil((r) => r.isFirst);
@@ -66,7 +74,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final s = S.of(context);
     final c = AppScope.of(context).client;
     final nav = Navigator.of(context);
-    if (!await _confirm(s.forget, s.forgetBody, s.forget)) return;
+    if (!await _confirm(s.forget, s.forgetBody, s.forgetAction)) return;
     await c.forget();
     nav.popUntil((r) => r.isFirst);
   }
@@ -74,87 +82,97 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final scope = AppScope.of(context);
-    final c = scope.client;
+    final client = scope.client;
     final s = S.of(context);
-    final t = Theme.of(context);
-    Widget header(String text) => Padding(
-          padding: const EdgeInsets.fromLTRB(20, 24, 20, 6),
-          child: Text(text, style: t.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600)),
-        );
-    Widget row(String label, Widget value, {Key? key}) => Padding(
-          key: key,
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            SizedBox(width: 96, child: Text(label, style: t.textTheme.bodyMedium?.copyWith(color: t.colorScheme.onSurfaceVariant))),
-            Expanded(child: value),
-          ]),
-        );
+    final c = context.colors;
+    final t = context.type;
+    const iconInset = Space.x4 + IconSizes.md + Space.x3;
     return Scaffold(
-      appBar: AppBar(title: Text(s.settings, style: t.textTheme.titleMedium)),
+      backgroundColor: c.bgGrouped,
+      appBar: AppBar(backgroundColor: c.bgGrouped, title: Text(s.settings)),
       body: SignalBuilder(
-        signal: c.changed,
+        signal: client.changed,
         builder: (context) {
-          final conn = c.conn;
-          final online = c.phase == Phase.online;
-          return ListView(children: [
-            header(s.computer),
-            row(s.name, Text(conn?.hostname.isNotEmpty == true ? conn!.hostname : (conn?.host ?? ''))),
-            row(s.route, const Align(alignment: Alignment.centerLeft, child: StatusLine())),
-            row(s.fingerprint, Text(shortPin(conn?.tlsPin ?? ''), style: t.textTheme.bodyMedium?.copyWith(fontFeatures: const [FontFeature.tabularFigures()]))),
-            header(s.devices),
-            if (c.devices.isEmpty)
+          final conn = client.conn;
+          final online = client.phase == Phase.online;
+          return ListView(padding: const EdgeInsets.only(top: Space.x2, bottom: Space.x10), children: [
+            GroupedSection(header: s.computer, footer: s.fingerprintFooter, inset: iconInset, children: [
+              GroupedRow(
+                icon: Icons.laptop_mac_rounded,
+                title: s.name,
+                value: conn?.hostname.isNotEmpty == true ? conn!.hostname : (conn?.host ?? ''),
+              ),
+              GroupedRow(icon: Icons.wifi_tethering_rounded, title: s.route, valueWidget: const StatusLine()),
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-                child: Text(online ? '—' : s.noDevices, style: t.textTheme.bodySmall),
-              )
-            else
-              for (final d in c.devices)
-                Padding(
-                  key: Key('device-${d.id}'),
-                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-                  child: Row(children: [
-                    Expanded(child: Text(d.name.isEmpty ? d.id : d.name, style: t.textTheme.bodyMedium)),
-                    if (d.id == conn?.deviceId)
-                      Text(s.thisPhone, key: const Key('this-phone'), style: t.textTheme.bodySmall)
-                    else if (d.lastSeenAt > 0)
-                      Text(ago(s, d.lastSeenAt), style: t.textTheme.bodySmall),
-                  ]),
-                ),
-            header(s.language),
+                padding: const EdgeInsets.fromLTRB(Space.x4, Space.x3, Space.x4, Space.x3),
+                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Icon(Icons.verified_user_outlined, size: IconSizes.md, color: c.textSecondary),
+                  const SizedBox(width: Space.x3),
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(s.fingerprint, style: t.body.copyWith(height: 1.3)),
+                      const SizedBox(height: Space.x1),
+                      Text(shortPin(conn?.tlsPin ?? ''), style: t.mono.copyWith(color: c.textSecondary, fontSize: 13, letterSpacing: 0.3)),
+                    ]),
+                  ),
+                ]),
+              ),
+            ]),
+            GroupedSection(
+              header: s.devices,
+              footer: s.devicesFooter,
+              inset: iconInset,
+              children: client.devices.isEmpty
+                  ? [GroupedRow(title: online ? '—' : s.noDevices, enabled: false)]
+                  : [
+                      for (final d in client.devices)
+                        GroupedRow(
+                          key: Key('device-${d.id}'),
+                          icon: Icons.smartphone_rounded,
+                          title: d.name.isEmpty ? d.id : d.name,
+                          valueWidget: d.id == conn?.deviceId
+                              ? Container(
+                                  key: const Key('this-phone'),
+                                  padding: const EdgeInsets.symmetric(horizontal: Space.x2, vertical: 2),
+                                  decoration: BoxDecoration(color: c.accentSoft, borderRadius: BorderRadius.circular(Radii.pill)),
+                                  child: Text(s.thisPhone, style: t.caption.copyWith(color: c.accentText, fontWeight: FontWeight.w600)),
+                                )
+                              : (d.lastSeenAt > 0 ? Text(ago(s, d.lastSeenAt), style: t.subhead) : null),
+                        ),
+                    ],
+            ),
             SignalBuilder(
               signal: scope.prefs.changed,
-              builder: (context) => Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
-                child: SegmentedButton<String>(
-                  key: const Key('language'),
-                  showSelectedIcon: false,
-                  segments: [
-                    ButtonSegment(value: '', label: Text(s.followSystem)),
-                    const ButtonSegment(value: 'zh', label: Text('中文')),
-                    const ButtonSegment(value: 'en', label: Text('English')),
-                  ],
-                  selected: {scope.prefs.language},
-                  onSelectionChanged: (v) => scope.prefs.setLanguage(v.first),
-                ),
+              builder: (context) => GroupedSection(header: s.language, children: [
+                for (final (value, label) in [('', s.followSystem), ('zh', '中文'), ('en', 'English')])
+                  GroupedRow(
+                    key: Key('language-${value.isEmpty ? 'system' : value}'),
+                    title: label,
+                    onTap: () => scope.prefs.setLanguage(value),
+                    trailing: scope.prefs.language == value
+                        ? Icon(Icons.check_rounded, size: IconSizes.md, color: c.accent)
+                        : const SizedBox(width: IconSizes.md),
+                  ),
+              ]),
+            ),
+            GroupedSection(footer: online ? s.revokeFooter : s.revokeNeedsOnline, inset: iconInset, children: [
+              GroupedRow(
+                key: const Key('revoke'),
+                icon: Icons.phonelink_erase_rounded,
+                title: s.revoke,
+                destructive: true,
+                enabled: online,
+                onTap: _revoke,
               ),
-            ),
-            const SizedBox(height: 24),
-            const Divider(),
-            ListTile(
-              key: const Key('revoke'),
-              enabled: online,
-              contentPadding: const EdgeInsets.symmetric(horizontal: 20),
-              title: Text(s.revoke, style: TextStyle(color: online ? t.colorScheme.error : null)),
-              subtitle: online ? null : Text(s.revokeNeedsOnline, style: t.textTheme.bodySmall),
-              onTap: _revoke,
-            ),
-            ListTile(
-              key: const Key('forget'),
-              contentPadding: const EdgeInsets.symmetric(horizontal: 20),
-              title: Text(s.forget),
-              onTap: _forget,
-            ),
-            const SizedBox(height: 32),
+              GroupedRow(
+                key: const Key('forget'),
+                icon: Icons.logout_rounded,
+                title: s.forget,
+                destructive: true,
+                onTap: _forget,
+              ),
+            ]),
+            Center(child: Text(s.about, style: t.caption)),
           ]);
         },
       ),
