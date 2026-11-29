@@ -100,7 +100,7 @@ Agents 以用户身份运行。Nomi 在 `internal/core/coding/cli/harness` 加�
 
 ### 系统级沙箱（Linux `bwrap`）
 
-Linux 下当系统 `PATH` 存在 `bwrap`（bubblewrap）时，`internal/core/coding/cli/sandbox` 通过 `bwrap_linux.go` / `bwrap.go`（`WrapSpec` → `BuildBwrapArgs`）提供文件系统挂载命名空间隔离（未检测到 `bwrap` 时 `Supported()` 为假，退回上述非沙箱确认策略）：
+Linux 下当系统 `PATH` 存在 `bwrap`（bubblewrap）时，`internal/core/coding/cli/sandbox` 通过 `bwrap_linux.go` / `bwrap.go`（`WrapSpec` → `BuildBwrapArgs`）提供文件系统挂载命名空间隔离。未检测到 `bwrap`，或探测发现它起不来（启动时用基础参数跑一次 `bwrap --ro-bind / / --dev /dev --proc /proc --die-with-parent true`，限时 5 秒并缓存结果；例如 Ubuntu 24.04 默认 `kernel.apparmor_restrict_unprivileged_userns=1` 限制非特权用户命名空间，bwrap 报 `setting up uid map: Permission denied`）时 `Supported()` 为假，并打一行告警说明退回上述非沙箱确认策略：
 
 - **基础只读根与生命周期绑定**：`bwrap --ro-bind / / --dev /dev --proc /proc --die-with-parent`，父进程退出时自动销毁容器内进程。
 - **按需读写 `--bind`**：仅对非 `plan` 模式的 `Cwd`、真实存在的临时目录与可写家目录（CLI 自有目录、包管理器缓存、`.config` 等）及 `Writable` 开放 `--bind`；在可写家目录之后再用 `--ro-bind` 将高危配置（`execConfigHome`、`homeExecConfig`、`neverGrantHome`、`neverGrantFiles`）重锁为只读，防止篡改 hooks / 启动脚本导致沙箱外代码执行。

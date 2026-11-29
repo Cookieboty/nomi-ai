@@ -118,6 +118,10 @@ func TestSandboxRequests(t *testing.T) {
 // 沙箱配置：计划模式项目只读、CLI 的账号目录可写、授权的类别与文件夹进配置
 func TestSandboxSpec(t *testing.T) {
 	if !sandbox.Supported() {
+		// CI 的 Linux go test 设 NOMI_REQUIRE_LINUX_SANDBOX=1：沙箱测试不许静默 skip，跑不起来就红
+		if runtime.GOOS == "linux" && os.Getenv("NOMI_REQUIRE_LINUX_SANDBOX") == "1" {
+			t.Fatal("NOMI_REQUIRE_LINUX_SANDBOX=1 but the Linux bwrap sandbox is not usable")
+		}
 		t.Skip("sandbox not supported here")
 	}
 	tmp := t.TempDir()
@@ -170,6 +174,10 @@ func TestSandboxSpec(t *testing.T) {
 // 沙箱开着时真起（假的）CLI：Claude 常驻进程、Codex app-server、Grok 每轮一个进程都能在 sandbox-exec 里跑完一轮
 func TestSandboxedTurns(t *testing.T) {
 	if !sandbox.Supported() {
+		// CI 的 Linux go test 设 NOMI_REQUIRE_LINUX_SANDBOX=1：沙箱测试不许静默 skip，跑不起来就红
+		if runtime.GOOS == "linux" && os.Getenv("NOMI_REQUIRE_LINUX_SANDBOX") == "1" {
+			t.Fatal("NOMI_REQUIRE_LINUX_SANDBOX=1 but the Linux bwrap sandbox is not usable")
+		}
 		t.Skip("sandbox not supported here")
 	}
 	// 与真实应用一致：数据目录（Root 的上级）与主目录、工作目录分开。数据目录包住工作目录时，
@@ -501,6 +509,10 @@ func TestSandboxAlwaysRevoked(t *testing.T) {
 // 沙箱说明：Claude 走附加系统提示；别的 CLI 只在 CLI 会话的第一条消息前带上
 func TestSandboxNote(t *testing.T) {
 	if !sandbox.Supported() {
+		// CI 的 Linux go test 设 NOMI_REQUIRE_LINUX_SANDBOX=1：沙箱测试不许静默 skip，跑不起来就红
+		if runtime.GOOS == "linux" && os.Getenv("NOMI_REQUIRE_LINUX_SANDBOX") == "1" {
+			t.Fatal("NOMI_REQUIRE_LINUX_SANDBOX=1 but the Linux bwrap sandbox is not usable")
+		}
 		t.Skip("sandbox not supported here")
 	}
 	tmp := t.TempDir()

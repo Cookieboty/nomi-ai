@@ -21,6 +21,7 @@ All notable changes to Nomi. Generated from [changesets](.changeset/) by
 - **acp:** 审批 optionId 必须是本次下发的选项且与允许/拒绝一致；启动续接失败会上报原因；权限请求参数预览先打码凭据
 - **permissions:** 受管会话未指定权限档时默认 auto（含 Antigravity 等仅交互底座），未知档位回落逐项确认；Kimi 与 Grok 的档位名称和原生含义对齐 (`@nomi-ai/i18n` patch)
 - **sandbox:** Linux 沙箱挡下的访问也弹授权请求；项目在数据目录里时给出明确报错 (`@nomi-ai/i18n` patch)
+- **sandbox:** Linux 上装了 `bwrap` 但起不来时（如 Ubuntu 24.04 默认限制非特权用户命名空间）自动不启用沙箱、按无沙箱的确认策略运行，CLI 不再直接退出
 
 ### Maintenance
 
