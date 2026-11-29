@@ -256,6 +256,11 @@ func createJobObject(policy WindowsPolicy) (windows.Handle, error) {
 	ext.BasicLimitInformation.LimitFlags = policy.JobLimitFlags
 	ext.BasicLimitInformation.ActiveProcessLimit = policy.ActiveProcessLimit
 	ext.JobMemoryLimit = policy.JobMemoryBytes
+	// -race 构建里 TSan 的影子内存也计入 Job 提交内存，加余量免得抢在程序自己的上限之前 OOM（正式构建余量为 0）。
+	// 只在这里加：BuildWindowsPolicy 仍是纯函数，box_plan_test 的精确字节期望不变。
+	if policy.JobMemoryBytes > 0 {
+		ext.JobMemoryLimit += raceJobMemorySlack
+	}
 	if _, err := windows.SetInformationJobObject(
 		job,
 		windows.JobObjectExtendedLimitInformation,
