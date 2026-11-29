@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/procbox"
 )
 
 // Options：spawn 的 options 子集。
@@ -82,6 +83,7 @@ type Child struct {
 	termSignal string // Windows：libuv 记下发出的信号，退出时报 (null, signal)
 	Stdin      *Stdin
 	cmd        *exec.Cmd
+	box        *procbox.Box
 
 	onStdout, onStderr []func(string)
 	onStdoutBytes      []func([]byte)
@@ -147,33 +149,59 @@ func Spawn(file string, args []string, o Options) *Child {
 			return fail(errnoOf(errENOENT), "ENOENT")
 		}
 	}
-	cmd := exec.Command(path, args...)
-	cmd.Args = append([]string{file}, args...)
-	cmd.Dir = o.Cwd
-	cmd.Env = env
-	setSysProcAttr(cmd, file, path, args, o)
 	var stdinW io.WriteCloser
 	var stdoutR, stderrR io.ReadCloser
-	var err error
-	if !o.IgnoreStdin {
-		if stdinW, err = cmd.StdinPipe(); err != nil {
-			return fail(errnoOf(err), codeOf(err))
+	buildCmd := func() (*exec.Cmd, error) {
+		cmd := exec.Command(path, args...)
+		cmd.Args = append([]string{file}, args...)
+		cmd.Dir = o.Cwd
+		cmd.Env = env
+		setSysProcAttr(cmd, file, path, args, o)
+		var inW io.WriteCloser
+		var outR, errR io.ReadCloser
+		var err error
+		if !o.IgnoreStdin {
+			if inW, err = cmd.StdinPipe(); err != nil {
+				return nil, err
+			}
 		}
-	}
-	if !o.IgnoreStdout {
-		if stdoutR, err = cmd.StdoutPipe(); err != nil {
-			return fail(errnoOf(err), codeOf(err))
+		if !o.IgnoreStdout {
+			if outR, err = cmd.StdoutPipe(); err != nil {
+				if inW != nil {
+					_ = inW.Close()
+				}
+				return nil, err
+			}
 		}
-	}
-	if !o.IgnoreStderr {
-		if stderrR, err = cmd.StderrPipe(); err != nil {
-			return fail(errnoOf(err), codeOf(err))
+		if !o.IgnoreStderr {
+			if errR, err = cmd.StderrPipe(); err != nil {
+				if inW != nil {
+					_ = inW.Close()
+				}
+				if outR != nil {
+					_ = outR.Close()
+				}
+				return nil, err
+			}
 		}
+		stdinW, stdoutR, stderrR = inW, outR, errR
+		return cmd, nil
 	}
-	if err := cmd.Start(); err != nil {
+	cmd, box, err := startChildCmd(buildCmd)
+	if err != nil {
+		if stdinW != nil {
+			_ = stdinW.Close()
+		}
+		if stdoutR != nil {
+			_ = stdoutR.Close()
+		}
+		if stderrR != nil {
+			_ = stderrR.Close()
+		}
 		return fail(errnoOf(err), codeOf(err))
 	}
 	c.cmd = cmd
+	c.box = box
 	c.Pid = cmd.Process.Pid
 	c.Stdin = &Stdin{c: c, w: stdinW, writable: stdinW != nil, queue: make(chan []byte, 4096)}
 	if stdinW != nil {
@@ -227,11 +255,12 @@ func Spawn(file string, args []string, o Options) *Child {
 	}
 	go func() {
 		wg.Wait()
-		werr := cmd.Wait()
+		werr := waitCmd(c.box, cmd)
 		jsrt.Run(func() {
 			code, sig := exitStatus(cmd, werr, c.termSignal)
 			c.exitCode = code
 			c.signalCode = sig
+			releaseCmdBox(c.box, cmd)
 			if c.Stdin.writable {
 				c.Stdin.writable = false
 				close(c.Stdin.queue)

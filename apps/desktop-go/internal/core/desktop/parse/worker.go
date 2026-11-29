@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"runtime/debug"
@@ -11,6 +12,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/procbox"
 )
 
 // 解析用的工具子进程：
@@ -106,12 +109,38 @@ func parseInWorker(filePath string, maxBytes int64, memMb int, timeoutMs float64
 	workerMu.RUnlock()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	cmd := exec.CommandContext(ctx, exe)
-	cmd.Env = append(os.Environ(), workerEnv+"=1", workerEnv+"_MEM_MB="+strconv.Itoa(memMb))
-	hideWindow(cmd)
-	stdin, _ := cmd.StdinPipe()
-	stdout, _ := cmd.StdoutPipe()
-	if err := cmd.Start(); err != nil {
+
+	jobMemMb := memMb + 128
+	if jobMemMb < 128 {
+		jobMemMb = 128
+	}
+	box := procbox.New(procbox.Config{
+		Profile:        procbox.ProfileStrict,
+		MaxProcesses:   4,
+		JobMemoryBytes: uintptr(jobMemMb) << 20,
+	})
+	defer box.Close()
+
+	var stdin io.WriteCloser
+	var stdout io.ReadCloser
+	cmd, err := box.StartFactory(func() (*exec.Cmd, error) {
+		c := exec.CommandContext(ctx, exe)
+		c.Env = append(os.Environ(), workerEnv+"=1", workerEnv+"_MEM_MB="+strconv.Itoa(memMb))
+		hideWindow(c)
+		in, err := c.StdinPipe()
+		if err != nil {
+			return nil, err
+		}
+		out, err := c.StdoutPipe()
+		if err != nil {
+			_ = in.Close()
+			return nil, err
+		}
+		stdin = in
+		stdout = out
+		return c, nil
+	})
+	if err != nil {
 		return ParseResult{Code: "crashed", Message: "解析进程异常退出（null），可能超出内存限制"}
 	}
 	_ = json.NewEncoder(stdin).Encode(workerReq{filePath, maxBytes})
@@ -144,19 +173,21 @@ func parseInWorker(filePath string, maxBytes int64, memMb int, timeoutMs float64
 	select {
 	case m := <-got:
 		if m.ok {
+			_ = box.Terminate()
 			cancel()
-			_ = cmd.Wait()
+			_ = box.Wait()
 			return m.r
 		}
-		_ = cmd.Wait()
+		_ = box.Wait()
 		code := "null"
 		if cmd.ProcessState != nil && cmd.ProcessState.ExitCode() >= 0 {
 			code = strconv.Itoa(cmd.ProcessState.ExitCode())
 		}
 		return ParseResult{Code: "crashed", Message: "解析进程异常退出（" + code + "），可能超出内存限制"}
 	case <-timer.C:
+		_ = box.Terminate()
 		cancel()
-		_ = cmd.Wait()
+		_ = box.Wait()
 		return ParseResult{Code: "timeout", Message: "解析超时（" + strconv.FormatFloat(timeoutMs/1000, 'f', -1, 64) + "s）"}
 	}
 }

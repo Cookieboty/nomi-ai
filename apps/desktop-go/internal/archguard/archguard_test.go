@@ -181,6 +181,7 @@ func TestLowerLayerDependencies(t *testing.T) {
 		"internal/cliplugins",
 		"internal/hostports",
 		"internal/shell",
+		"internal/procbox",
 	}
 
 	walkNonTestGo(t, filepath.Join(modRoot, "internal"), func(path, _ string) {

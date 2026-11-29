@@ -108,11 +108,13 @@ func RunShellCommand(command string, o RunShellOpts) RunOutcome {
 	}
 	// 命令把子进程放进新会话（setsid / 守护化）时 killTree 杀不到，它仍占着输出管道：超时 / 中止后最多再等 2 秒
 	cmd.WaitDelay = 2 * time.Second
-	if err := cmd.Start(); err != nil {
+	box, err := startShellCmd(cmd)
+	if err != nil {
 		return finish(spawnErr(err, sh.File))
 	}
+	defer closeShellBox(box)
 	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
+	go func() { done <- waitShellCmd(box, cmd) }()
 	timer := time.NewTimer(time.Duration(o.TimeoutMs) * time.Millisecond)
 	defer timer.Stop()
 	var abort <-chan struct{}
@@ -129,13 +131,13 @@ loop:
 			mu.Lock()
 			out.TimedOut = true
 			mu.Unlock()
-			killTree(cmd)
+			killTree(box, cmd)
 		case <-abort:
 			mu.Lock()
 			out.Aborted = true
 			mu.Unlock()
 			abort = nil
-			killTree(cmd)
+			killTree(box, cmd)
 		}
 	}
 	if st, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); ok && exitSignal(st) != "" {

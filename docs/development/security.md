@@ -94,19 +94,38 @@ Agents 以用户身份运行。Nomi 在 `internal/core/cli/harness` 加下面几
   运行脚本报 "Permission denied" / 退出码 126 是脚本没有执行位，不是沙箱（沙箱拒绝是 "Operation not permitted"），
   改用解释器运行接着做，别当成沙箱拦截停下（`internal/core/cli/sandbox/skills_test.go` 守住各内置 CLI 的技能目录）。
 - 开关（`cliSandboxOff`，缺省开）、受保护文件夹、「始终允许」变了：`watchSandboxPolicy` → `SandboxPolicyChanged` 让常驻 CLI 按新配置重开。
-- 其他平台 `sandbox.Supported()` 为假，CLI 照旧运行（状态 `unsupported`，界面提示）；工作目录检查与环境变量清理照常。
-  **没有系统沙箱时，普通（非委派）L3 后台任务不会切到 auto**：agent 权限档停在 `acceptEdits`（可自动改文件，命令仍要确认），「按风险自动判断」和前台「全部自动」也不会自动放行命令，保持逐条确认（不要在 Windows / Linux 上静默沿用 macOS 的自动执行）。对于 **Nomi 对话委派的子 agent**，同步与后台均按 `DelegatePermissionMode(cli)` 取该 CLI 支持的最高档（通常为 `bypass`），且必须在批准确认卡上直接展示实际权限档与当前适用的宿主保护（系统沙箱开启/关闭/不支持、工作目录校验与环境变量清理）。
+- 其他平台 / 未启用系统级 FS 沙箱时 `sandbox.Supported()` 为假，CLI 照旧运行（状态 `unsupported`，界面提示）；工作目录检查与环境变量清理照常。
+  **Windows `sandbox.Supported()` 必须始终返回 `false`**（Windows 下 `internal/procbox` 提供 Job Object 与 Restricted Token 进程边界加固，但不构成任意路径级文件系统沙箱）。
+  **没有系统 FS 沙箱时，普通（非委派）L3 后台任务不会切到 auto**：agent 权限档停在 `acceptEdits`（可自动改文件，命令仍要确认），「按风险自动判断」和前台「全部自动」也不会自动放行命令，保持逐条确认（不要在 Windows 或未安装 `bwrap` 的 Linux 上静默沿用 macOS 的自动执行）。对于 **Nomi 对话委派的子 agent**，同步与后台均按 `DelegatePermissionMode(cli)` 取该 CLI 支持的最高档（通常为 `bypass`），且必须在批准确认卡上直接展示实际权限档与当前适用的宿主保护（系统沙箱开启/关闭/不支持、工作目录校验与环境变量清理）。
+
+### 系统级沙箱（Linux `bwrap`）
+
+Linux 下当系统 `PATH` 存在 `bwrap`（bubblewrap）时，`internal/core/cli/sandbox` 通过 `bwrap_linux.go` / `bwrap.go`（`WrapSpec` → `BuildBwrapArgs`）提供文件系统挂载命名空间隔离（未检测到 `bwrap` 时 `Supported()` 为假，退回上述非沙箱确认策略）：
+
+- **基础只读根与生命周期绑定**：`bwrap --ro-bind / / --dev /dev --proc /proc --die-with-parent`，父进程退出时自动销毁容器内进程。
+- **按需读写 `--bind`**：仅对非 `plan` 模式的 `Cwd`、真实存在的临时目录与可写家目录（CLI 自有目录、包管理器缓存、`.config` 等）及 `Writable` 开放 `--bind`；在可写家目录之后再用 `--ro-bind` 将高危配置（`execConfigHome`、`homeExecConfig`、`neverGrantHome`、`neverGrantFiles`）重锁为只读，防止篡改 hooks / 启动脚本导致沙箱外代码执行。
+- **敏感目录 `--tmpfs` 遮盖**：在 `--bind` 之后对真实存在的未授权类别目录（`Categories.Dirs`，普通凭据文件以 `--ro-bind /dev/null` 遮盖）、`NomiData` 及用户受保护目录 `Protected` 施加 `--tmpfs` 遮盖（`NomiData` 下明确放行的 `ReadAllow` / `Writable` 子路径随后单独重绑恢复，受保护目录最后再次遮盖）。
+
+### Windows 进程边界加固（`internal/procbox`）
+
+`apps/desktop-go/internal/procbox` 为 Windows 子进程提供 Job Object 与 Restricted Token 原生边界，与上层工作区/路径守卫协同（**非**文件系统路径白名单沙箱）：
+
+- **Job Object 策略**（纯函数 `BuildWindowsPolicy` 校验）：强制开启 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` 与 `JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION`（绝不设置 `BREAKAWAY_OK` / `SILENT_BREAKAWAY_OK`），按档位施加活跃进程数与作业内存上限，支持 `TerminateJobObject` 瞬间原子强杀整棵进程树（防孤儿孙进程残留）。
+  - `ProfileStrict`（代码执行 `CodeSandbox`、文档解析 `parse` worker）：全 8 项 UI 隔离（含句柄与剪贴板读写拦截 `UILimitHandles | UILimitReadClipboard | UILimitWriteClipboard | ...`），默认活跃进程上限 `16`（`parse` 收紧为 `4`）、内存上限（Python `512 MiB`、Node V8 `1024 MiB`、`parse` `memMb + 128 MiB`）。
+  - `ProfileCLI`（`nodeproc`、`igtools/deskshell`）：保留剪贴板与句柄交互，开启 5 项系统级 UI 隔离（`SystemParameters | DisplaySettings | GlobalAtoms | Desktop | ExitWindows`），默认活跃进程上限 `256`。
+- **Restricted Token 与零竞态挂起入组**：通过 `advapi32!CreateRestrictedToken`（`DISABLE_MAX_PRIVILEGE | LUA_TOKEN`，绝不加 `SANDBOX_INERT`）派生降权主令牌，剥离高危特权并将管理员 SID 转为 `deny-only`；子进程以 `CREATE_SUSPENDED` 创建并在主线程恢复前完成 `AssignProcessToJobObject`（入组失败立即 fail-closed 强杀），父进程启动后立即关闭持有的令牌句柄。极少数宿主拒绝 `CreateProcessAsUser`（`ERROR_PRIVILEGE_NOT_HELD` / `ERROR_ACCESS_DENIED`）时记录日志并清空 `Token` 优雅降级为纯 Job Object 隔离。
+- **安全红线**：Job Object + Restricted Token 不提供任意路径级 FS / 网络隔离，因此 `internal/core/cli/sandbox.Supported()` 在 Windows 恒返回 `false`（L3 后台任务继续逐条确认），`internal/core/sandbox.PythonPlatformSandboxAvailable("win32").Available` 恒保持 `false`。
 
 ## 代码执行沙箱
 
 `apps/desktop-go/internal/core/sandbox`：
 
-| 语言 / 平台      | 隔离                                                                     | 回落                             |
-| ---------------- | ------------------------------------------------------------------------ | -------------------------------- |
-| JavaScript       | 本机 `node --permission`，只能读写临时目录，禁止由字符串生成代码，限内存 | —                                |
-| Python · macOS   | `sandbox-exec` + 内置 Seatbelt 配置（只写临时目录，默认禁网）            | 找不到二进制 → 裸 `python -I`    |
-| Python · Linux   | `bwrap`（只读系统目录、可写临时目录、`--unshare-net`）                   | 没装 bubblewrap → 裸 `python -I` |
-| Python · Windows | 无文件系统隔离                                                           | —                                |
+| 语言 / 平台      | 隔离                                                                                                                         | 回落                             |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
+| JavaScript       | 本机 `node --permission`，只能读写临时目录，禁止由字符串生成代码，限内存；Windows 另加 `procbox` (`ProfileStrict`, 1024 MiB) | —                                |
+| Python · macOS   | `sandbox-exec` + 内置 Seatbelt 配置（只写临时目录，默认禁网）                                                                | 找不到二进制 → 裸 `python -I`    |
+| Python · Linux   | `bwrap`（只读系统目录、可写临时目录、`--unshare-net`）                                                                       | 没装 bubblewrap → 裸 `python -I` |
+| Python · Windows | 无文件系统隔离（`Available == false`），由 `procbox` (`ProfileStrict`, 512 MiB) 限制特权/UI/进程树/内存                      | —                                |
 
 结果里的 `sandbox` 字段说明实际用了哪种隔离，界面据此提示；没有隔离时确认更严格。
 

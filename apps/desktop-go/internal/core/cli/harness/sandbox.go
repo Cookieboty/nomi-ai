@@ -274,7 +274,7 @@ func spawnHarness(command string, args []string, cwd string, env *util.Obj, tabI
 	l := cli.ResolveHarnessLaunch(command, args, env, usage.Platform(), nil)
 	file, argv, verbatim := l.File, l.Args, l.Verbatim
 	if spec != nil {
-		file, argv = sandbox.Wrap(file, argv, sandbox.Profile(*spec))
+		file, argv = sandbox.WrapSpec(file, argv, *spec)
 		verbatim = false
 	}
 	ch := clisdk.ProcChild{Child: nodeproc.Spawn(file, argv, nodeproc.Options{Cwd: cwd, Env: usage.EnvSlice(l.Env), Verbatim: verbatim})}

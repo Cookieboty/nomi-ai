@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"os/exec"
+	"runtime"
 	"sync"
 )
 
@@ -21,9 +22,9 @@ type Monitor struct {
 // logPredicate：只要 Sandbox 发的、带 Nomi 标记的消息（其他应用的沙箱日志不进来）
 const logPredicate = `sender == "Sandbox" AND eventMessage CONTAINS "` + Tag + `"`
 
-// Ensure：确保在读日志（不支持的平台什么也不做）
+// Ensure：确保在读日志（仅 macOS 支持 log stream，其它平台什么也不做）
 func (m *Monitor) Ensure() {
-	if !Supported() {
+	if runtime.GOOS != "darwin" || !Supported() {
 		return
 	}
 	m.mu.Lock()

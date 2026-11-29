@@ -348,3 +348,27 @@ export const SharedWorkspaceScopeProvider: React.FC<{
 export function useSharedWorkspaceScope(): SharedWorkspaceScopeValue | undefined {
   return useContext(SharedWorkspaceScopeContext) ?? undefined;
 }
+
+export interface FocusedSessionInfo {
+  focusedPaneKey: string | null;
+  focusedTab: HarnessTabMeta | null;
+  sessionKey: string | null;
+  nomiSessionId: string | undefined;
+  activeCliTab: HarnessTabMeta | null;
+  paneTabOf: (sessionKey: string | null) => PaneTabInfo | undefined;
+}
+
+const FocusedSessionContext = createContext<FocusedSessionInfo | null>(null);
+
+export const FocusedSessionProvider: React.FC<{
+  value: FocusedSessionInfo;
+  children: React.ReactNode;
+}> = ({ value, children }) => (
+  <FocusedSessionContext.Provider value={value}>{children}</FocusedSessionContext.Provider>
+);
+
+export function useFocusedSession(): FocusedSessionInfo {
+  const ctx = useContext(FocusedSessionContext);
+  if (!ctx) throw new Error('useFocusedSession must be used within FocusedSessionProvider');
+  return ctx;
+}

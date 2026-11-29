@@ -4,9 +4,10 @@ package igtools
 
 import (
 	"os/exec"
-	"strconv"
 	"strings"
 	"syscall"
+
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/procbox"
 )
 
 func setProcAttrs(cmd *exec.Cmd, sh ShellSpec, command string) {
@@ -20,14 +21,36 @@ func setProcAttrs(cmd *exec.Cmd, sh ShellSpec, command string) {
 
 func syscallEscape(s string) string { return syscall.EscapeArg(s) }
 
-// killProcessTree（Windows：taskkill /T /F）
-func killTree(cmd *exec.Cmd) {
-	if cmd.Process == nil {
-		return
+func startShellCmd(cmd *exec.Cmd) (*procbox.Box, error) {
+	box := procbox.New(procbox.Config{Profile: procbox.ProfileCLI})
+	if err := box.Start(cmd); err != nil {
+		_ = box.Close()
+		return nil, err
 	}
-	tk := exec.Command("taskkill", "/pid", strconv.Itoa(cmd.Process.Pid), "/T", "/F")
-	tk.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNoWindow}
-	if err := tk.Run(); err != nil {
+	return box, nil
+}
+
+func waitShellCmd(box *procbox.Box, cmd *exec.Cmd) error {
+	if box != nil {
+		return box.Wait()
+	}
+	return cmd.Wait()
+}
+
+func closeShellBox(box *procbox.Box) {
+	if box != nil {
+		_ = box.Close()
+	}
+}
+
+// killTree（Windows：Job Object TerminateJobObject 原子强杀进程树）
+func killTree(box *procbox.Box, cmd *exec.Cmd) {
+	if box != nil {
+		if err := box.Terminate(); err == nil {
+			return
+		}
+	}
+	if cmd.Process != nil {
 		_ = cmd.Process.Kill()
 	}
 }

@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/procbox"
 )
 
 // lookPath = libuv uv__spawn 的 PATH 查找：用子进程 env 的 PATH（没有则 /usr/bin:/bin），
@@ -114,6 +116,27 @@ func SignalName(s syscall.Signal) string {
 	}
 	return "SIG" + strings.ToUpper(s.String())
 }
+
+func startChildCmd(build func() (*exec.Cmd, error)) (*exec.Cmd, *procbox.Box, error) {
+	cmd, err := build()
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := cmd.Start(); err != nil {
+		return nil, nil, err
+	}
+	return cmd, nil, nil
+}
+
+func startSyncCmd(cmd *exec.Cmd) (*procbox.Box, error) {
+	return nil, cmd.Start()
+}
+
+func waitCmd(_ *procbox.Box, cmd *exec.Cmd) error {
+	return cmd.Wait()
+}
+
+func releaseCmdBox(*procbox.Box, *exec.Cmd) {}
 
 func killProcess(p *os.Process, signal string) error {
 	s, ok := sigByName[signal]

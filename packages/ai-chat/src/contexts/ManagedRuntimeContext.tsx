@@ -11,10 +11,8 @@ import React, {
 
 import { confirmDialog } from '../components/ConfirmDialog';
 import type {
-  ManagedRuntimeSource,
   ManagedRuntimeView,
   ManagedSwitchInput,
-  RuntimeChoiceView,
 } from '../components/ManagedRuntimeDock/types';
 import { useNomiProject } from '../hooks/useNomiProject';
 import { api, hasTransport } from '../services/api';
@@ -25,6 +23,15 @@ import { formatManagedRuntimeError, isAutoAbandonableState } from '../services/m
 import { isInteractiveOnly } from '../utils/cliCaps';
 
 import { selectIpcClient, selectMessageCount, useAiChatSelector } from './aiChatStore';
+import {
+  adoptWithFallback,
+  fetchManagedView,
+  getManagedViewCache,
+  IDLE_PHASES,
+  mergeRunningRuntimeState,
+  readCachedView,
+  rememberManagedState,
+} from './managedRuntimeView';
 
 export interface ManagedRuntimeContextValue {
   conversationId?: string;
@@ -49,125 +56,6 @@ export interface ManagedRuntimeContextValue {
 }
 
 const ManagedRuntimeContext = createContext<ManagedRuntimeContextValue | null>(null);
-
-const IDLE_PHASES = new Set(['idle', 'completed', 'canceled', 'failed-pre-submit']);
-
-const managedViewCacheByTransport = new WeakMap<object, Map<string, ManagedRuntimeView>>();
-
-function getManagedViewCache(): Map<string, ManagedRuntimeView> | null {
-  const fn = api.conversations?.runtimeState;
-  if (!hasTransport() || typeof fn !== 'function') return null;
-  let map = managedViewCacheByTransport.get(fn);
-  if (!map) {
-    map = new Map<string, ManagedRuntimeView>();
-    managedViewCacheByTransport.set(fn, map);
-  }
-  return map;
-}
-
-function readCachedView(
-  conversationId: string | undefined,
-  hidden: boolean | undefined,
-  store?: ConversationStore,
-): ManagedRuntimeView | null {
-  if (hidden || !conversationId) return null;
-  const cache = getManagedViewCache();
-  const cached = cache?.get(conversationId) ?? null;
-  if (!cached) return null;
-  if (
-    store &&
-    typeof store.isManaged === 'function' &&
-    store.isManaged(conversationId) !== cached.managed
-  ) {
-    cache?.delete(conversationId);
-    return null;
-  }
-  return cached;
-}
-
-function rememberManagedState(
-  state:
-    | {
-        backend?: string;
-        source?: string;
-        model?: string;
-        effort?: string;
-        accountId?: string;
-        permissionMode?: string;
-      }
-    | null
-    | undefined,
-): void {
-  if (!state || typeof state !== 'object' || !state.backend) return;
-  saveManagedDefaultRuntime({
-    backend: state.backend,
-    ...(state.source ? { source: state.source } : {}),
-    ...(state.model ? { model: state.model } : {}),
-    ...(state.effort ? { effort: state.effort } : {}),
-    ...(state.accountId ? { accountId: state.accountId } : {}),
-    ...(state.permissionMode ? { permissionMode: state.permissionMode } : {}),
-  });
-}
-
-async function fetchManagedView(conversationId?: string): Promise<ManagedRuntimeView | null> {
-  if (!hasTransport() || typeof api.conversations?.runtimeCapabilities !== 'function') {
-    return null;
-  }
-  const caps = await api.conversations.runtimeCapabilities(
-    conversationId ? { id: conversationId } : undefined,
-  );
-  let managed = false;
-  if (conversationId) {
-    const snapshot = await api.conversations.state();
-    managed = (snapshot.managed ?? []).includes(conversationId);
-  }
-  let next: ManagedRuntimeView = {
-    supported: caps.supported,
-    managed,
-    backend: '',
-    phase: 'idle',
-    recovery: 'none',
-    generation: 0,
-    detail: caps.detail,
-    choices: caps.choices as RuntimeChoiceView[],
-    busy: false,
-  };
-  if (managed && conversationId) {
-    const state = await api.conversations.runtimeState({ id: conversationId });
-    next = {
-      ...next,
-      backend: state.backend,
-      source: state.source as ManagedRuntimeSource | undefined,
-      phase: state.phase,
-      recovery: state.recovery,
-      generation: state.generation,
-      detail: state.detail,
-      model: state.model,
-      accountId: state.accountId,
-      permissionMode: state.permissionMode,
-      effort: state.effort,
-      longContext: state.longContext,
-      partial: state.partial,
-      thinking: state.thinking,
-      thinkingActive: state.thinkingActive,
-      contextTokens: state.contextTokens,
-      contextWindow: state.contextWindow,
-      status: state.status,
-      notice: state.notice,
-      commands: state.commands,
-      token: state.token,
-      approvals: state.approvals,
-      approvalDetails: state.approvalDetails,
-      trace: state.trace,
-      failedRequest: state.failedRequest,
-      pendingSwitch: state.pendingSwitch,
-      lastSwitch: state.lastSwitch,
-      capabilities: state.capabilities,
-      busy: !IDLE_PHASES.has(state.phase),
-    };
-  }
-  return next;
-}
 
 export const ManagedRuntimeProvider: React.FC<{
   conversationId?: string;
@@ -249,48 +137,7 @@ export const ManagedRuntimeProvider: React.FC<{
                 cur.backend === state.backend &&
                 cur.generation === state.generation
               ) {
-                setView((prev) => {
-                  if (
-                    prev &&
-                    prev.managed &&
-                    prev.backend === state.backend &&
-                    prev.generation === state.generation
-                  ) {
-                    const updated: ManagedRuntimeView = {
-                      ...prev,
-                      source: (state.source as ManagedRuntimeSource | undefined) ?? prev.source,
-                      phase: state.phase,
-                      recovery: state.recovery,
-                      generation: state.generation,
-                      detail: state.detail,
-                      model: state.model,
-                      accountId: state.accountId,
-                      permissionMode: state.permissionMode,
-                      effort: state.effort,
-                      longContext: state.longContext,
-                      partial: state.partial,
-                      thinking: state.thinking,
-                      thinkingActive: state.thinkingActive,
-                      contextTokens: state.contextTokens,
-                      contextWindow: state.contextWindow,
-                      status: state.status,
-                      notice: state.notice,
-                      commands: state.commands,
-                      token: state.token,
-                      approvals: state.approvals,
-                      approvalDetails: state.approvalDetails,
-                      trace: state.trace,
-                      failedRequest: state.failedRequest,
-                      pendingSwitch: state.pendingSwitch,
-                      lastSwitch: state.lastSwitch,
-                      capabilities: state.capabilities,
-                      busy: true,
-                    };
-                    getManagedViewCache()?.set(conversationId, updated);
-                    return updated;
-                  }
-                  return prev;
-                });
+                setView((prev) => mergeRunningRuntimeState(prev, state, conversationId));
                 return;
               }
             }
@@ -382,7 +229,7 @@ export const ManagedRuntimeProvider: React.FC<{
             )
           : undefined;
       const effectiveInit = init ?? fallbackInit;
-      const initPayload = {
+      const initPayload: Partial<Omit<ManagedSwitchInput, 'backend'>> = {
         ...(effectiveInit?.source ? { source: effectiveInit.source } : {}),
         ...(effectiveInit?.model ? { model: effectiveInit.model } : {}),
         ...(effectiveInit?.accountId ? { accountId: effectiveInit.accountId } : {}),
@@ -391,30 +238,10 @@ export const ManagedRuntimeProvider: React.FC<{
           ? { permissionMode: effectiveInit.permissionMode }
           : {}),
       };
-      const hasInitExtras = Object.keys(initPayload).length > 0;
       if (!view.managed) {
-        const ok = await act(async () => {
-          let state;
-          try {
-            state = await api.conversations.runtimeAdopt({
-              id: targetId,
-              backend,
-              confirm: true,
-              ...initPayload,
-            });
-          } catch (err) {
-            if (!hasInitExtras) throw err;
-            state = await api.conversations.runtimeAdopt({
-              id: targetId,
-              backend,
-              confirm: true,
-            });
-          }
-          rememberManagedState(state);
-          await store?.refreshManaged?.(targetId);
-        });
-        return ok;
+        return act(() => adoptWithFallback(targetId, backend, initPayload, store));
       }
+      const hasInitExtras = Object.keys(initPayload).length > 0;
       return act(async () => {
         let expectedGeneration = view.generation;
         if (autoAbandonable && typeof api.conversations.runtimeResolve === 'function') {
@@ -513,27 +340,7 @@ export const ManagedRuntimeProvider: React.FC<{
         targetChoice,
         { includePermissionMode: false },
       );
-      const hasInitExtras = Object.keys(initPayload).length > 0;
-      const ok = await act(async () => {
-        let state;
-        try {
-          state = await api.conversations.runtimeAdopt({
-            id: targetId,
-            backend: targetBackend,
-            confirm: true,
-            ...initPayload,
-          });
-        } catch (err) {
-          if (!hasInitExtras) throw err;
-          state = await api.conversations.runtimeAdopt({
-            id: targetId,
-            backend: targetBackend,
-            confirm: true,
-          });
-        }
-        rememberManagedState(state);
-        await store?.refreshManaged?.(targetId);
-      });
+      const ok = await act(() => adoptWithFallback(targetId, targetBackend, initPayload, store));
       if (ok && mountedRef.current) {
         setPendingProjectBackend(null);
       }

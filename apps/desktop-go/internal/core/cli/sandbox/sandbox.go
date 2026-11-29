@@ -14,7 +14,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"sort"
 	"strings"
 
@@ -27,13 +26,9 @@ const Exec = "/usr/bin/sandbox-exec"
 // Tag：违规日志里认 Nomi 规则的前缀
 const Tag = "nomi-sbx:"
 
-// Supported：当前平台能不能用沙箱
+// Supported：当前平台能不能用沙箱（macOS sandbox-exec / Linux bwrap；Windows 恒为 false）
 func Supported() bool {
-	if runtime.GOOS != "darwin" {
-		return false
-	}
-	_, err := os.Stat(Exec)
-	return err == nil
+	return platformSupported()
 }
 
 // Category：一类拒读的敏感位置；用户可以按类别授权（本会话 / 始终）

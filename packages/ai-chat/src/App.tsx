@@ -3,47 +3,39 @@ import * as AISdkReact from '@nomi-ai/ai-sdk-client/react';
 import { t, usePresence } from '@nomi-ai/ui';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 
+import { ActiveChatColumn } from './app/ActiveChatColumn';
 import { AppOverlays, useToast } from './app/AppOverlays';
-import { ChatBody } from './app/ChatBody';
 import {
+  FocusedSessionProvider,
   SessionPanesHost,
   SharedWorkspaceScopeProvider,
   useActiveSessionInfo,
-  usePaneTabLookup,
+  useFocusedSession,
   useSharedWorkspaceScope,
+  type FocusedSessionInfo,
 } from './app/SessionPanesHost';
 import { useAppCommands } from './app/useAppCommands';
 import { useAppPanels } from './app/useAppPanels';
 import { useAppSlash } from './app/useAppSlash';
 import { useCliContext } from './app/useCliContext';
+import { useComposerModeProps } from './app/useComposerModeProps';
 import { usePaneDraftKey } from './app/usePaneComposerDrafts';
 import { useRail } from './app/useRail';
 import { useSelectionActions } from './app/useSelectionActions';
-import { tabOfSessionKey, useSessionPaneLayout } from './app/useSessionPanes';
+import { paneTabInfo, tabOfSessionKey, useSessionPaneLayout } from './app/useSessionPanes';
 import { useSplitWidths } from './app/useSplitWidths';
 import { StartupReady } from './components/BrandIntro/StartupReady';
 import { ChatBackgroundLayer } from './components/ChatBackground/ChatBackgroundLayer';
-import { ChatHeader } from './components/ChatHeader';
-import { ComputerActivityBar } from './components/ComputerActivityBar';
-import { ForkFromMessageContext } from './components/Conversation/forkContext';
-import { CliWelcomeActions } from './components/ConversationWelcome/CliWelcomeActions';
-import { WelcomeActions } from './components/ConversationWelcome/WelcomeActions';
-import { DesktopConfirmDock } from './components/DesktopConfirmDock';
-import { NewChatContext, SessionControls } from './components/EndpointControls';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { prefetchPanels, SettingsView } from './components/lazyPanels';
-import { ManagedRuntimeDock } from './components/ManagedRuntimeDock';
-import { MessageInput } from './components/MessageInput';
-import { SendBlockedHint } from './components/MessageInput/SendBlockedHint';
 import { onboardingClient } from './components/Onboarding/client';
 import { OnboardingHost } from './components/Onboarding/host';
-import { PendingDock } from './components/PendingDock';
 import { PREVIEW_CHAT_OPEN } from './components/PreviewChat/dismiss';
 import { ProviderLinkHost } from './components/ProviderLink';
 import { ReleaseNotesHost } from './components/ReleaseNotesModal';
 import { RestartUpdateButton } from './components/RestartUpdateButton';
 import { SelectionToolbar } from './components/SelectionToolbar';
-import { SessionDetailsDock, useSessionDetails } from './components/SessionDetails';
+import { useSessionDetails } from './components/SessionDetails';
 import { SessionPane } from './components/SessionPane';
 import { ChatColumn } from './components/SessionPane/ChatColumn';
 import {
@@ -72,13 +64,12 @@ import {
 } from './components/SubagentPane';
 import { AppTitleBar, hasAppTitleBar } from './components/TitleBar';
 import { TitlebarPanelsProvider } from './components/TitleBar/panels';
-import { SessionTitle, SessionTools, TitleBarTitle } from './components/TitleBar/SessionTitle';
-import { UserQuestionDock } from './components/UserQuestionCard/dock';
+import { SessionTools, TitleBarTitle } from './components/TitleBar/SessionTitle';
 import { AiChatContextProvider } from './contexts/AiChatContext';
 import type { AiChatState } from './contexts/AiChatContext';
 import {
-  selectFirstMessageId,
   selectBusyHere,
+  selectFirstMessageId,
   selectIpcClient,
   selectIsLoading,
   selectViewConvoId,
@@ -88,16 +79,14 @@ import {
 } from './contexts/aiChatStore';
 import {
   HarnessTabsProvider,
-  useHarnessTabs,
   useHarnessTabMessages,
+  useHarnessTabs,
   useHarnessTabsCore,
 } from './contexts/HarnessTabsContext';
-import { ManagedRuntimeProvider } from './contexts/ManagedRuntimeContext';
 import { ResourceScopeProvider } from './contexts/ResourceContext';
 import { SelectionActionsContext } from './contexts/SelectionActionsContext';
 import { useSessionPanes } from './contexts/SessionPanesContext';
 import { useChatMode } from './hooks/useChatMode';
-import { useCliTabReadiness } from './hooks/useCliTabReadiness';
 import { useComposerPending } from './hooks/useComposerPending';
 import { useHarnessState } from './hooks/useHarnessState';
 import { useIslandOpenItem } from './hooks/useIslandOpenItem';
@@ -108,19 +97,11 @@ import { useSessionComposerDrafts } from './hooks/useSessionComposerDrafts';
 import { useWorkspaceLayoutMotion } from './hooks/useTabMotion';
 import { useMigrateCliTranscriptView } from './hooks/useTranscriptView';
 import { useWindowEvent } from './hooks/useWindowEvent';
-import { toHarnessImages } from './services/chatImages';
 import { watchCliPresence } from './services/cliPresence';
-import { smartTitleOnFirstSend } from './services/cliSmartTitle';
 import { notifyConversationsChanged, type ConversationStore } from './services/conversationStore';
-import { openModelMenu } from './services/modelMenu';
 import { watchNomiModel } from './services/nomiModel';
-import type { ImageAttachment } from './services/screenClient';
-import { reportedModel } from './slash/tokens';
 import { CHAT_COL_RATIO_MAX, CHAT_COL_RATIO_MIN } from './utils/chatColumnWidth';
-import { useCliImageSupport } from './utils/cliImageSupport';
-import { cliTabPlaceholder } from './utils/cliTabPlaceholder';
 import { fromHarnessMessage, nomiConvMessages, settledNomiMessages } from './utils/convAdapters';
-import { CHAT_DROP_FILE_PATH_EVENT } from './utils/filePathDrag';
 import { aggregateSessionChanges } from './utils/sessionChanges';
 import { PANE_RATIO_MAX, PANE_RATIO_MIN } from './utils/sessionPanes';
 import { CHANGES_SIDE_TAB, MAIN_SIDE_TAB, OPEN_FILE_SIDE_TAB } from './utils/sideTabs';
@@ -147,24 +128,10 @@ const AiChatContent: React.FC = () => {
   const tabs = useHarnessTabsCore();
   const { isDev } = useChatMode();
   const harness = useHarnessState();
-  // ───── 主区的会话面板：并排时焦点面板就是「当前会话」 ─────
-  const allTabs = useHarnessTabs();
+  // ───── 主区的会话面板：焦点会话信息与标签反查由外层 ScopedWorkspacePanes 统一下传 ─────
   const sessionPanes = useSessionPanes();
   const sharedWorkspace = useSharedWorkspaceScope();
-  // 面板标题要的 CLI 标签：会话键 → 标签（cli:<backend>:<会话 id> 按会话 id 反查）
-  const paneTabOf = usePaneTabLookup();
-  // 焦点面板绑定的 CLI 标签（并排时它可能还不是 harness 的当前标签）：标题、右栏、文件根都按它
-  const focusedPaneKey = sessionPanes?.focusedKey ?? null;
-  const focusedTab = useMemo(
-    () => tabOfSessionKey(allTabs.state?.tabs, focusedPaneKey) ?? null,
-    [allTabs.state?.tabs, focusedPaneKey],
-  );
-  // 当前会话的键：CLI 标签与 Nomi 对话统一使用实时响应的 sessionKey，
-  // 并排时以焦点面板的会话与标签为准（见 useActiveSessionInfo）。
-  const { sessionKey, nomiSessionId, activeCliTab } = useActiveSessionInfo({
-    focusedPaneKey,
-    ...(sessionPanes ? { focusedTab } : {}),
-  });
+  const { focusedTab, sessionKey, nomiSessionId, activeCliTab, paneTabOf } = useFocusedSession();
   // agent 标签拿到会话 id 后，把按标签存的 Transcript view 覆盖搬到会话键（关标签、从历史重开也在）
   useMigrateCliTranscriptView(activeCliTab);
   // ───── 统一会话视图的数据：Nomi 主对话与 agent 标签走同一个 ConversationView ─────
@@ -457,81 +424,14 @@ const AiChatContent: React.FC = () => {
   );
 
   // ───── stable props for the memoized composer ─────
-  const cliActive = isDev && tabs.isCliTab ? tabs.activeTab : null;
-  const cliReadiness = useCliTabReadiness(cliActive);
-  const cliEmpty = chatEmpty && !!cliActive;
-  // 能不能附图看这个会话当前用的模型（dsh 例外：命令行没有图片输入）
-  const cliImages = useCliImageSupport(cliActive);
-  const tabSend = tabs.send;
-  // 只依赖用到的原始字段：当前标签的 updatedAt / unread 等变化不重建 props，MessageInput 的 memo 才守得住
-  const cliBusy = !!cliActive && (cliActive.status === 'running' || cliActive.status === 'queued');
-  const cliPlaceholder = cliActive ? cliTabPlaceholder(cliActive) : undefined;
-  const hasCliActive = !!cliActive;
-  const cliReadinessStatus = cliReadiness.status;
-  const cliReadinessReason = cliReadiness.reason;
-  const onCliBeforeSend = useMemo(() => {
-    if (!hasCliActive || !cliTabId) return undefined;
-    return () => {
-      if (cliReadinessStatus === 'needs-model') {
-        openModelMenu(cliTabId);
-        setToast(t('ui.models.cli-pick-model-before-send'));
-        return false;
-      }
-      if (cliReadinessStatus === 'needs-setup') {
-        document.querySelector<HTMLElement>('[data-testid="cli-welcome-configure"]')?.focus();
-        setToast(cliReadinessReason ?? t('ui.models.cli-welcome-setup-title'));
-        return false;
-      }
-      return true;
-    };
-  }, [hasCliActive, cliTabId, cliReadinessStatus, cliReadinessReason, setToast]);
-  // First CLI send (no messages yet): arm smart title for third-party gateway models.
-  const cliFresh = hasCliActive && tabs.messages.length === 0;
-  const inputModeProps = useMemo(
-    () =>
-      hasCliActive
-        ? {
-            onBeforeSend: onCliBeforeSend,
-            onSend: (text: string, images?: ImageAttachment[]) => {
-              void (async () => {
-                const imgs = images?.length ? await toHarnessImages(images) : undefined;
-                let failed = false;
-                await tabSend(text, imgs, undefined, (msg) => {
-                  failed = true;
-                  setToast(msg);
-                });
-                if (!failed && cliActive && cliFresh) void smartTitleOnFirstSend(cliActive, text);
-              })();
-            },
-            busyOverride: cliBusy,
-            imageCapability: cliImages.capability,
-            imageUnsupportedReason: cliImages.reason,
-            placeholder: cliPlaceholder,
-            queue: pending.queueProps,
-          }
-        : {
-            queue: pending.queueProps,
-            // 空会话主对话：把「输入 / 查看命令 · 点击 + 添加更多」当缺省展示值
-            ...(nomiEmpty
-              ? {
-                  placeholder: t('ui.foundation.type-for-commands-for-knowledge-base-voice-models'),
-                }
-              : {}),
-          },
-    [
-      hasCliActive,
-      onCliBeforeSend,
-      cliActive,
-      cliFresh,
-      cliBusy,
-      cliPlaceholder,
-      cliImages,
-      tabSend,
-      setToast,
-      pending.queueProps,
-      nomiEmpty,
-    ],
-  );
+  const { cliActive, cliReadiness, cliEmpty, inputModeProps } = useComposerModeProps({
+    isDev,
+    tabs,
+    chatEmpty,
+    nomiEmpty,
+    queueProps: pending.queueProps,
+    setToast,
+  });
 
   // 详情与文件栏开关：桌面应用在标题栏右侧，更多操作与详细程度归入左侧标题下拉
   const titleBar = hasAppTitleBar();
@@ -578,7 +478,6 @@ const AiChatContent: React.FC = () => {
     />
   );
   const mainContentRef = useRef<HTMLDivElement>(null);
-  const chatColumnRef = useRef<HTMLDivElement>(null);
   useWorkspaceLayoutMotion({
     mainRef: mainContentRef,
     maximized: sideMax,
@@ -587,144 +486,6 @@ const AiChatContent: React.FC = () => {
     closing: centerP.closing,
     chatRatio: split.chatColumn.ratio,
   });
-  /**
-   * 一列会话（对话头 / 待带入前文条 / 会话主体 / 输入框）。单面板时是唯一的一列；
-   * 并排时左右各一列，焦点那一列（owned）带整列级的窗口组件：提交按钮下面的授权卡、会话详情、
-   * ManagedRuntime 的按当前会话的观察——它们都只认一个「当前会话」，不能两边各挂一份。
-   */
-  const renderChatColumn = (opts: {
-    hidden: boolean;
-    withSidePane: boolean;
-    /** 并排会话：列更窄，最小宽度比单面板时小 */
-    splitPanes?: boolean;
-  }): React.ReactNode => {
-    const inner = (
-      <>
-        {/* 桌面应用里会话名与工具在标题栏（与对话卡片对齐）；浏览器里没有标题栏，留一行顶栏 */}
-        {!titleBar && (
-          <ChatHeader
-            title={<SessionTitle onFork={commands.onForkRequest} />}
-            trailing={sessionTools}
-          />
-        )}
-        {/* 待带入的新会话前文属于当前对话状态，放在对话区顶部，避免和输入工具混在一起。 */}
-        <div className="session-bar chat-session-bar">
-          <SessionControls />
-        </div>
-        {/* 会话详情始终浮在对话列右上角，不参与分栏 */}
-        {!mainHidden && <SessionDetailsDock overlay messages={rail.messages} cwd={rail.cwd} />}
-        <ManagedRuntimeProvider conversationId={nomiSessionId} hidden={Boolean(activeCliTab)}>
-          <main className="chat-container">
-            {/* 每条回复末尾的「分叉」：从这条回复往前分叉，之后的消息不带 */}
-            <ForkFromMessageContext.Provider value={commands.forkFromMessage}>
-              <ChatBody
-                tabs={tabs}
-                isDev={isDev}
-                sessionKey={sessionKey}
-                workspaceCwd={rail.cwd}
-                cliMessages={cliConvMessages}
-                nomiMessages={nomiMessages}
-                slash={slash}
-              />
-            </ForkFromMessageContext.Provider>
-          </main>
-
-          <footer className="input-container" ref={resourcePreview.composerRef}>
-            {/* 正在操作桌面（Nomi / agents）：紧急停止 */}
-            <ComputerActivityBar />
-            {/* Nomi 桌面工具的授权卡片：对话窗口开着时确认请求只发到这里（整个窗口一份，归当前会话那一列） */}
-            <DesktopConfirmDock />
-            <UserQuestionDock
-              conversationId={tabs.isCliTab ? undefined : nomiSessionId}
-              tabId={tabs.isCliTab ? tabs.activeTab?.id : undefined}
-            />
-            <PendingDock
-              items={pending.items}
-              onWithdraw={pending.onWithdraw}
-              onRemove={pending.onRemove}
-              onFlush={pending.canFlush ? pending.onFlush : undefined}
-              failure={pending.failure}
-              failedText={pending.failedText}
-              failedId={pending.failedId}
-              onRetry={pending.onRetry}
-              onSendTextOnly={pending.onSendTextOnly}
-            />
-            {/* 新会话：输入框上方的项目 · 分支，可以自由切换 */}
-            <NewChatContext />
-            <ManagedRuntimeDock />
-            {/* 预览属于别的会话 / 工作区时输入框不能用：必须说明原因，并能一键回到原会话（空会话时贴在输入框下沿） */}
-            {resourcePreview.sendBlocked && (
-              <SendBlockedHint
-                reason={resourcePreview.sendBlocked}
-                floating={chatEmpty}
-                onReturn={returnToPreviewScope}
-              />
-            )}
-            <MessageInput
-              {...inputModeProps}
-              disabled={resourcePreview.sendMismatch}
-              cwd={rail.cwd ?? undefined}
-              roots={rail.roots}
-              endpointTab={paneLayout.split ? activeCliTab : undefined}
-              delegate={slashBackend === 'nomi'}
-              contextMessages={tabs.isCliTab ? cliContextMessages : nomiMessages}
-              contextModel={
-                tabs.isCliTab
-                  ? (tabs.activeTab?.modelOverride ??
-                    liveContext?.model ??
-                    reportedModel(cliConvMessages) ??
-                    tabs.activeTab?.backend)
-                  : undefined
-              }
-              slash={slash.bridge}
-              fill={composerFill}
-              dropZoneRef={chatColumnRef}
-              dropEvent={CHAT_DROP_FILE_PATH_EVENT}
-              draftStore={drafts.draftStore}
-              draftKey={paneLayout.split ? focusedPaneDraftKey : drafts.draftKey}
-              // 只在 agent 标签里：Nomi 自己的 Skills / MCP 在「扩展」里管理
-              onPluginsClick={slashBackend !== 'nomi' ? panels.openPlugins : undefined}
-              onProvidersClick={panels.openProviders}
-              onSettingsClick={panels.onInputSettings}
-              onDesktopClick={panels.openDesktop}
-              onHubClick={panels.openHub}
-              onExtClick={panels.openExt}
-              onLocalClick={panels.openLocal}
-            />
-            {/* 空会话主对话、输入框下方：缺模型时常驻「添加 / 选择模型」引导卡，否则是示例问题卡片；
-                      Agents 标签未选模型或未配置账号时在对应位置展示引导卡 */}
-            {nomiEmpty && <WelcomeActions onOpenModels={panels.openProviders} />}
-            {cliEmpty && cliActive && (
-              <CliWelcomeActions
-                tab={cliActive}
-                readiness={cliReadiness}
-                onPickModel={() => {
-                  if (!openModelMenu(cliActive.id)) {
-                    setToast(t('ui.models.cli-pick-model-before-send'));
-                  }
-                }}
-                onOpenSetup={() => panels.onInputSettings('ai', cliActive.backend, 'assistants')}
-                onOpenProviders={panels.openProviders}
-              />
-            )}
-          </footer>
-        </ManagedRuntimeProvider>
-      </>
-    );
-    return (
-      <ChatColumn
-        key="chat-column"
-        columnRef={chatColumnRef}
-        hidden={opts.hidden}
-        // 空会话：整块居中（欢迎区 + 输入框），见 App.css 的 [data-empty]
-        empty={chatEmpty && mainShown}
-        withSidePane={opts.withSidePane}
-        minWidth={opts.splitPanes ? 'var(--cd-chat-col-min-split)' : undefined}
-      >
-        {inner}
-      </ChatColumn>
-    );
-  };
 
   // ───── 并排会话的布局 ─────
   // 单面板时与原来一致（有中栏 / 文件时才分栏）；并排时总是 [会话 | 会话] 再与唯一的文件区分栏
@@ -877,12 +638,45 @@ const AiChatContent: React.FC = () => {
                         onNewChat={() => void handleNewChat()}
                       />
                     ) : focused ? (
-                      renderChatColumn({
-                        hidden: !mainShown,
-                        withSidePane: paneLayout.withSidePane,
-                        // 并排时每列只占一半宽，用较小的最小宽度避免两列撑爆主区
-                        splitPanes: paneLayout.split,
-                      })
+                      <ActiveChatColumn
+                        key="chat-column"
+                        hidden={!mainShown}
+                        withSidePane={paneLayout.withSidePane}
+                        splitPanes={paneLayout.split}
+                        mainShown={mainShown}
+                        mainHidden={mainHidden}
+                        titleBar={titleBar}
+                        sessionTools={sessionTools}
+                        isDev={isDev}
+                        tabs={tabs}
+                        sessionKey={sessionKey}
+                        nomiSessionId={nomiSessionId}
+                        activeCliTab={activeCliTab}
+                        rail={rail}
+                        cliConvMessages={cliConvMessages}
+                        nomiMessages={nomiMessages}
+                        liveContext={liveContext}
+                        cliContextMessages={cliContextMessages}
+                        slash={slash}
+                        slashBackend={slashBackend}
+                        commands={commands}
+                        pending={pending}
+                        composerRef={resourcePreview.composerRef}
+                        sendBlocked={resourcePreview.sendBlocked}
+                        sendMismatch={resourcePreview.sendMismatch}
+                        returnToPreviewScope={returnToPreviewScope}
+                        composerFill={composerFill}
+                        drafts={drafts}
+                        focusedPaneDraftKey={focusedPaneDraftKey}
+                        panels={panels}
+                        chatEmpty={chatEmpty}
+                        nomiEmpty={nomiEmpty}
+                        cliEmpty={cliEmpty}
+                        cliActive={cliActive}
+                        cliReadiness={cliReadiness}
+                        inputModeProps={inputModeProps}
+                        setToast={setToast}
+                      />
                     ) : (
                       <PaneSessionView sessionKey={column.key}>
                         {(view) => (
@@ -1009,18 +803,39 @@ const ScopedWorkspacePanes: React.FC<{ children: React.ReactNode }> = ({ childre
   const panes = useSessionPanes();
   const allTabs = useHarnessTabs();
   const focusedPaneKey = panes?.focusedKey ?? null;
+  const tabList = allTabs.state?.tabs;
   const focusedTab = useMemo(
-    () => tabOfSessionKey(allTabs.state?.tabs, focusedPaneKey) ?? null,
-    [allTabs.state?.tabs, focusedPaneKey],
+    () => tabOfSessionKey(tabList, focusedPaneKey) ?? null,
+    [tabList, focusedPaneKey],
   );
-  const { sessionKey } = useActiveSessionInfo({
+  const { sessionKey, nomiSessionId, activeCliTab } = useActiveSessionInfo({
     focusedPaneKey,
     ...(panes ? { focusedTab } : {}),
   });
+  const paneTabOf = useCallback(
+    (key: string | null) => {
+      if (!key || !tabList) return undefined;
+      return paneTabInfo(tabOfSessionKey(tabList, key));
+    },
+    [tabList],
+  );
+  const focusedSession = useMemo<FocusedSessionInfo>(
+    () => ({
+      focusedPaneKey,
+      focusedTab,
+      sessionKey,
+      nomiSessionId,
+      activeCliTab,
+      paneTabOf,
+    }),
+    [focusedPaneKey, focusedTab, sessionKey, nomiSessionId, activeCliTab, paneTabOf],
+  );
   return (
-    <SharedWorkspaceScopeProvider sessionKey={sessionKey}>
-      <ScopedWorkspaceInner sessionKey={sessionKey}>{children}</ScopedWorkspaceInner>
-    </SharedWorkspaceScopeProvider>
+    <FocusedSessionProvider value={focusedSession}>
+      <SharedWorkspaceScopeProvider sessionKey={sessionKey}>
+        <ScopedWorkspaceInner sessionKey={sessionKey}>{children}</ScopedWorkspaceInner>
+      </SharedWorkspaceScopeProvider>
+    </FocusedSessionProvider>
   );
 };
 

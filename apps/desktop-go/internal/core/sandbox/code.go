@@ -3,6 +3,7 @@ package sandbox
 import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/outcap"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/nodeproc"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/procbox"
 
 	"bytes"
 	"context"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -228,21 +230,38 @@ func (s *CodeSandbox) Run(ctx context.Context, lang, code string, opts RunOpts) 
 	var mu sync.Mutex
 	stdout := &capBuf{truncated: &res.Truncated}
 	stderr := &capBuf{truncated: &res.Truncated}
-	cmd := exec.Command(cmdName, args...)
-	cmd.Dir = tmp
-	cmd.Env = make([]string, 0, len(env))
+	baseEnv := make([]string, 0, len(env))
 	for _, e := range env {
-		cmd.Env = append(cmd.Env, e.Key+"="+e.Value)
+		baseEnv = append(baseEnv, e.Key+"="+e.Value)
 	}
 	// 同 libuv spawn：Windows 上补齐 HOMEDRIVE/USERNAME 等必需变量
-	cmd.Env = nodeproc.LibuvEnv(cmd.Env)
-	hideWindow(cmd)
-	cmd.Stdout = chunkWriter{&mu, stdout}
-	cmd.Stderr = chunkWriter{&mu, stderr}
-	stdin, perr := cmd.StdinPipe()
-	if perr == nil {
-		perr = cmd.Start()
+	baseEnv = nodeproc.LibuvEnv(baseEnv)
+
+	memBytes := uintptr(512 << 20)
+	if lang == "javascript" {
+		memBytes = 1024 << 20
 	}
+	box := procbox.New(procbox.Config{
+		Profile:        procbox.ProfileStrict,
+		JobMemoryBytes: memBytes,
+	})
+	defer box.Close()
+
+	var stdin io.WriteCloser
+	cmd, perr := box.StartFactory(func() (*exec.Cmd, error) {
+		c := exec.Command(cmdName, args...)
+		c.Dir = tmp
+		c.Env = baseEnv
+		hideWindow(c)
+		c.Stdout = chunkWriter{&mu, stdout}
+		c.Stderr = chunkWriter{&mu, stderr}
+		p, err := c.StdinPipe()
+		if err != nil {
+			return nil, err
+		}
+		stdin = p
+		return c, nil
+	})
 	if perr != nil {
 		// spawn 失败：stderr 追加错误消息，退出码为负 errno
 		res.Stderr = stderr.String() + spawnErrorMessage(cmdName, perr)
@@ -263,7 +282,15 @@ func (s *CodeSandbox) Run(ctx context.Context, lang, code string, opts RunOpts) 
 		killMu.Lock()
 		killed = true
 		killMu.Unlock()
-		_ = cmd.Process.Kill()
+		if runtime.GOOS == "windows" {
+			if err := box.Terminate(); err != nil && cmd != nil && cmd.Process != nil {
+				_ = cmd.Process.Kill()
+			}
+			return
+		}
+		if cmd != nil && cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
 	}
 	timer := time.AfterFunc(time.Duration(opts.TimeoutMs)*time.Millisecond, func() {
 		mu.Lock()
@@ -279,7 +306,7 @@ func (s *CodeSandbox) Run(ctx context.Context, lang, code string, opts RunOpts) 
 		case <-done:
 		}
 	}()
-	werr := cmd.Wait()
+	werr := box.Wait()
 	close(done)
 	timer.Stop()
 	mu.Lock()
