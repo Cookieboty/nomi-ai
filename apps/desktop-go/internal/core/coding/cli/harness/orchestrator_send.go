@@ -778,7 +778,9 @@ func (e *finishEffect) run(o *Orchestrator) {
 			e.bg = true
 			if id != MainTabID {
 				tab.Set("unread", jsToNumber(tab.Get("unread"))+1)
-				e.changed = o.prepareChangedLocked(sbxStatus)
+				// 合并而不是覆盖：prepareFinishLocked 已排上的广播（startBroadcast）若被丢掉，
+				// broadcastQueued 会一直为 true，之后再也不发 harness.tabsChanged
+				e.changed.merge(o.prepareChangedLocked(sbxStatus))
 			}
 		}
 		o.mu.Unlock()

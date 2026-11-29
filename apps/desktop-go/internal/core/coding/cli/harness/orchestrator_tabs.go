@@ -103,6 +103,17 @@ type changedEffect struct {
 	startBroadcast bool
 }
 
+// merge：把后一次准备的效果并进来（较新的快照覆盖旧的；任何一次排上的广播都保留）。
+// 同一路径上 prepareChangedLocked 调了两次时必须合并，丢掉 startBroadcast 会让广播永久停摆。
+func (e *changedEffect) merge(next changedEffect) {
+	if next.tabsSnap != nil {
+		e.tabsSnap = next.tabsSnap
+	}
+	if next.startBroadcast {
+		e.startBroadcast = true
+	}
+}
+
 func (o *Orchestrator) prepareChangedLocked(sbxStatus string) changedEffect {
 	if o.disposed {
 		return changedEffect{}
