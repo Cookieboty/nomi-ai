@@ -12,6 +12,7 @@ class AppScope extends InheritedWidget {
     required this.prefs,
     required this.scanner,
     this.onLink,
+    this.showMascot = false,
     required super.child,
   });
   final NomiClient client;
@@ -23,11 +24,17 @@ class AppScope extends InheritedWidget {
   /// The app's pairing-link handler (asks before replacing a paired computer).
   final Future<void> Function(String raw)? onLink;
 
+  /// Mirrors [Prefs.showMascot] so pages that draw the character rebuild when it flips.
+  final bool showMascot;
+
   static AppScope of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<AppScope>()!;
 
   @override
-  bool updateShouldNotify(AppScope old) => client != old.client || prefs != old.prefs;
+  bool updateShouldNotify(AppScope old) => client != old.client || prefs != old.prefs || showMascot != old.showMascot;
 }
+
+/// Whether to draw the Nomi character (the welcome page ignores this and always shows it).
+bool mascotOn(BuildContext context) => context.dependOnInheritedWidgetOfExactType<AppScope>()?.showMascot ?? false;
 
 /// Rebuilds when a core [Signal] fires.
 class SignalBuilder extends StatefulWidget {

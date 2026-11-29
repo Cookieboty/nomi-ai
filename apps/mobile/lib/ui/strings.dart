@@ -153,6 +153,12 @@ class S {
   String get thisPhone => _t('本机', 'This phone');
   String get language => _t('语言', 'Language');
   String get followSystem => _t('跟随系统', 'System');
+  String get appearance => _t('外观', 'Appearance');
+  String get showMascot => _t('显示诺米形象', 'Show Nomi character');
+  String get showMascotFooter => _t(
+    '打开后首页、Agents、设备等页面会显示诺米的插画。欢迎页始终显示。',
+    'Shows Nomi illustrations on Home, Agents, devices and other pages. The welcome page always shows it.',
+  );
   String get revoke => _t('撤销这台手机', 'Revoke this phone');
   String get revokeBody => _t(
     '电脑会删除这台手机的凭据，手机上的缓存也会清掉。之后要重新配对。',

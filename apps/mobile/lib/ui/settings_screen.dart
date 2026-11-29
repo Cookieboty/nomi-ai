@@ -54,7 +54,10 @@ class MeTab extends StatelessWidget {
                   padding: const EdgeInsets.all(Space.x4),
                   child: Row(
                     children: [
-                      const MeAvatar(size: 60),
+                      MeAvatar(
+                        size: 60,
+                        initial: initialOf(conn?.deviceName.isNotEmpty == true ? conn!.deviceName : client.deviceName),
+                      ),
                       const SizedBox(width: Space.x4),
                       Expanded(
                         child: Column(

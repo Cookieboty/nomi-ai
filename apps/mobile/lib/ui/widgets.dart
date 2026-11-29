@@ -96,22 +96,38 @@ class NomiLogo extends StatelessWidget {
   }
 }
 
-/// Round avatar for this phone (placeholder art).
+/// Round avatar: the character art when "Show Nomi" is on, otherwise a neutral initial.
 class MeAvatar extends StatelessWidget {
-  const MeAvatar({super.key, this.size = Sizes.avatar});
+  const MeAvatar({super.key, this.size = Sizes.avatar, this.initial = 'N'});
   final double size;
+  final String initial;
   @override
-  Widget build(BuildContext context) => Container(
-    width: size,
-    height: size,
-    padding: const EdgeInsets.all(2),
-    decoration: BoxDecoration(
-      color: context.colors.surface,
-      shape: BoxShape.circle,
-      boxShadow: context.colors.cardShadow,
-    ),
-    child: ArtImage(Art.avatar, circle: true, width: size, height: size),
-  );
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    return Container(
+      width: size,
+      height: size,
+      padding: const EdgeInsets.all(2),
+      decoration: BoxDecoration(color: c.surface, shape: BoxShape.circle, boxShadow: c.cardShadow),
+      child: mascotOn(context)
+          ? ArtImage(Art.avatar, circle: true, width: size, height: size)
+          : Container(
+              key: const Key('avatar-initial'),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(color: c.brand, shape: BoxShape.circle),
+              child: Text(
+                initial,
+                style: TextStyle(color: c.onBrand, fontSize: size * 0.4, fontWeight: FontWeight.w700, height: 1),
+              ),
+            ),
+    );
+  }
+}
+
+/// First letter of a name, upper-cased, for [MeAvatar].
+String initialOf(String name) {
+  final n = name.trim();
+  return n.isEmpty ? 'N' : String.fromCharCode(n.runes.first).toUpperCase();
 }
 
 /// "Direct · local network" / "Via relay · end-to-end encrypted" / "Offline · retry in 4s".
@@ -289,7 +305,7 @@ class EmptyState extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (art != null)
+            if (art != null && mascotOn(context))
               Container(
                 padding: const EdgeInsets.all(3),
                 decoration: BoxDecoration(color: c.surface, shape: BoxShape.circle, boxShadow: c.cardShadow),
@@ -1249,40 +1265,48 @@ class ComingSoonScreen extends StatelessWidget {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Stack(
-                        clipBehavior: Clip.none,
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(4),
-                            decoration: BoxDecoration(
-                              color: c.surface,
-                              shape: BoxShape.circle,
-                              boxShadow: c.cardShadow,
-                            ),
-                            child: const ArtImage(
-                              Art.homeMascot,
-                              width: 128,
-                              height: 128,
-                              circle: true,
-                              alignment: Alignment(0.3, 0),
-                            ),
-                          ),
-                          Positioned(
-                            right: -4,
-                            bottom: 4,
-                            child: Container(
-                              width: 40,
-                              height: 40,
+                      if (!mascotOn(context))
+                        Container(
+                          width: 96,
+                          height: 96,
+                          decoration: BoxDecoration(color: c.surface, shape: BoxShape.circle, boxShadow: c.cardShadow),
+                          child: Icon(icon, size: 40, color: c.accent),
+                        )
+                      else
+                        Stack(
+                          clipBehavior: Clip.none,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(4),
                               decoration: BoxDecoration(
                                 color: c.surface,
                                 shape: BoxShape.circle,
                                 boxShadow: c.cardShadow,
                               ),
-                              child: Icon(icon, size: IconSizes.md, color: c.accent),
+                              child: const ArtImage(
+                                Art.homeMascot,
+                                width: 128,
+                                height: 128,
+                                circle: true,
+                                alignment: Alignment(0.3, 0),
+                              ),
                             ),
-                          ),
-                        ],
-                      ),
+                            Positioned(
+                              right: -4,
+                              bottom: 4,
+                              child: Container(
+                                width: 40,
+                                height: 40,
+                                decoration: BoxDecoration(
+                                  color: c.surface,
+                                  shape: BoxShape.circle,
+                                  boxShadow: c.cardShadow,
+                                ),
+                                child: Icon(icon, size: IconSizes.md, color: c.accent),
+                              ),
+                            ),
+                          ],
+                        ),
                       const SizedBox(height: Space.x6),
                       Text(s.comingSoon, style: t.title),
                       const SizedBox(height: Space.x2),

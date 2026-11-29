@@ -36,7 +36,7 @@
   `settings_screen.dart`（我的）、`devices_screen.dart`（我的设备、设备详情）、`features_screen.dart`（文件传输、任务同步、
   连接指南、通用设置、关于）；`widgets.dart` 里有暖色背景、卡片、按钮、底部导航、「即将支持」页与代码画的笔记本 / 手机。
 - `assets/placeholder/`：**占位素材**，从设计稿裁出（logo、欢迎页插画、三个小人物、头像），自带桃色底，不是透明图；
-  正式发布前必须换成正式稿。界面里不用任何第三方商标图标，Agent 用两字母图标。
+  正式发布前必须换成正式稿。人物插画默认只在欢迎页显示，其余页面由「通用设置 → 显示诺米形象」开关控制（默认关闭，存在 `prefs.json`）。界面里不用任何第三方商标图标，Agent 用两字母图标。
 - `lib/main.dart`：组装客户端、偏好与深链接流，启动 App。
 - `tool/e2e_client.dart`：给桌面 Go 测试 `TestDartClientEndToEnd` 用的集成脚本。
 

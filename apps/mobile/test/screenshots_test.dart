@@ -27,14 +27,14 @@ Future<void> _load(String family, List<String> files) async {
 
 /// Decode the placeholder art for real (the fake clock never finishes image decoding), then
 /// write the PNG.
-Future<void> _snap(WidgetTester t, String name) async {
+Future<void> _snap(WidgetTester t, String name, [String prefix = 'v3']) async {
   await t.runAsync(() async {
     for (final e in find.byType(Image).evaluate()) {
       await precacheImage((e.widget as Image).image, e);
     }
   });
   await t.pump(const Duration(milliseconds: 60));
-  await expectLater(find.byKey(_shot), matchesGoldenFile('${Uri.directory(_out)}v3-$name.png'));
+  await expectLater(find.byKey(_shot), matchesGoldenFile('${Uri.directory(_out)}$prefix-$name.png'));
 }
 
 Future<void> _tap(WidgetTester t, String key, [int frames = 12]) async {
@@ -182,22 +182,22 @@ void main() {
   });
 
   testWidgets('welcome', (t) async {
-    final h = await boot(t, paired: false, boundary: _shot);
+    final h = await boot(t, paired: false, boundary: _shot, mascot: true);
     await _snap(t, '01-welcome-zh-light');
     await h.close(t);
     _dark(t);
-    final h2 = await boot(t, paired: false, language: 'en', boundary: _shot);
+    final h2 = await boot(t, paired: false, language: 'en', boundary: _shot, mascot: true);
     await _snap(t, '02-welcome-en-dark');
     await h2.close(t);
   }, skip: _skip);
 
   testWidgets('pairing', (t) async {
-    final h = await boot(t, paired: false, boundary: _shot);
+    final h = await boot(t, paired: false, boundary: _shot, mascot: true);
     await _tap(t, 'welcome-start');
     await _snap(t, '03-pairing-zh-light');
     await h.close(t);
     _dark(t);
-    final h2 = await boot(t, paired: false, language: 'en', reachable: false, boundary: _shot);
+    final h2 = await boot(t, paired: false, language: 'en', reachable: false, boundary: _shot, mascot: true);
     await _tap(t, 'welcome-start');
     await _tap(t, 'pair-paste');
     await t.enterText(find.byKey(const Key('pair-field')), pairLink());
@@ -210,29 +210,29 @@ void main() {
   }, skip: _skip);
 
   testWidgets('home', (t) async {
-    final h = await boot(t, server: _moreSessions(), boundary: _shot);
+    final h = await boot(t, server: _moreSessions(), boundary: _shot, mascot: true);
     await _snap(t, '05-home-zh-light');
     await h.close(t);
     _dark(t);
-    final h2 = await boot(t, server: _englishComputer(), language: 'en', boundary: _shot);
+    final h2 = await boot(t, server: _englishComputer(), language: 'en', boundary: _shot, mascot: true);
     await _snap(t, '06-home-en-dark');
     await h2.close(t);
   }, skip: _skip);
 
   testWidgets('agents', (t) async {
-    final h = await boot(t, server: _moreSessions(), boundary: _shot);
+    final h = await boot(t, server: _moreSessions(), boundary: _shot, mascot: true);
     await _tap(t, 'tab-tasks');
     await _snap(t, '07-agents-zh-light');
     await h.close(t);
     _dark(t);
-    final h2 = await boot(t, server: _englishComputer(), language: 'en', boundary: _shot);
+    final h2 = await boot(t, server: _englishComputer(), language: 'en', boundary: _shot, mascot: true);
     await _tap(t, 'tab-tasks');
     await _snap(t, '08-agents-en-dark');
     await h2.close(t);
   }, skip: _skip);
 
   testWidgets('file transfer, devices, sync, coming soon', (t) async {
-    final h = await boot(t, server: _moreSessions(), boundary: _shot);
+    final h = await boot(t, server: _moreSessions(), boundary: _shot, mascot: true);
     await _tap(t, 'quick-transfer');
     await _snap(t, '09-transfer-zh-light');
     await _tap(t, 'page-back', 16);
@@ -250,43 +250,43 @@ void main() {
   }, skip: _skip);
 
   testWidgets('me', (t) async {
-    final h = await boot(t, boundary: _shot);
+    final h = await boot(t, boundary: _shot, mascot: true);
     await _tap(t, 'tab-me');
     await _snap(t, '12-me-zh-light');
     await h.close(t);
     _dark(t);
-    final h2 = await boot(t, language: 'en', boundary: _shot);
+    final h2 = await boot(t, language: 'en', boundary: _shot, mascot: true);
     await _tap(t, 'tab-me');
     await _snap(t, '13-me-en-dark');
     await h2.close(t);
   }, skip: _skip);
 
   testWidgets('device detail', (t) async {
-    final h = await boot(t, server: _moreSessions(), boundary: _shot);
+    final h = await boot(t, server: _moreSessions(), boundary: _shot, mascot: true);
     await _tap(t, 'computer-card');
     await _snap(t, '14-device-detail-zh-light');
     await h.close(t);
     _dark(t);
-    final h2 = await boot(t, server: _englishComputer(), language: 'en', boundary: _shot);
+    final h2 = await boot(t, server: _englishComputer(), language: 'en', boundary: _shot, mascot: true);
     await _tap(t, 'computer-card');
     await _snap(t, '21-device-detail-en-dark');
     await h2.close(t);
   }, skip: _skip);
 
   testWidgets('session + approval', (t) async {
-    final h = await boot(t, server: _richComputer(), boundary: _shot);
+    final h = await boot(t, server: _richComputer(), boundary: _shot, mascot: true);
     await _tap(t, 'tab-tasks');
     await _tap(t, 'session-c:b');
     await _snap(t, '15-session-approval-zh-light');
     await h.close(t);
     _dark(t);
-    final h2 = await boot(t, server: _richComputer(), boundary: _shot);
+    final h2 = await boot(t, server: _richComputer(), boundary: _shot, mascot: true);
     await _tap(t, 'tab-tasks');
     await _tap(t, 'session-c:b');
     await _snap(t, '16-session-approval-zh-dark');
     await h2.close(t);
     t.platformDispatcher.clearPlatformBrightnessTestValue();
-    final h3 = await boot(t, server: _englishComputer(), language: 'en', boundary: _shot);
+    final h3 = await boot(t, server: _englishComputer(), language: 'en', boundary: _shot, mascot: true);
     await _tap(t, 'tab-tasks');
     await _tap(t, 'session-c:b');
     await _snap(t, '17-session-approval-en-light');
@@ -294,7 +294,7 @@ void main() {
   }, skip: _skip);
 
   testWidgets('session streaming with stop, tool expanded', (t) async {
-    final h = await boot(t, server: _richComputer(approvals: false, streaming: true), boundary: _shot);
+    final h = await boot(t, server: _richComputer(approvals: false, streaming: true), boundary: _shot, mascot: true);
     await _tap(t, 'tab-tasks');
     await _tap(t, 'session-c:b');
     await t.tap(find.text('Read  server/auth/pool.go'));
@@ -307,7 +307,7 @@ void main() {
   }, skip: _skip);
 
   testWidgets('offline session and list', (t) async {
-    final h = await boot(t, server: _richComputer(), boundary: _shot);
+    final h = await boot(t, server: _richComputer(), boundary: _shot, mascot: true);
     await _tap(t, 'tab-tasks');
     await _tap(t, 'session-c:b');
     h.dialer.directResults.clear();
@@ -324,24 +324,55 @@ void main() {
   testWidgets('empty, unreachable and loading', (t) async {
     final srv = fakeComputer();
     srv.handlers['sessions.list'] = (_) => {'sessions': []};
-    final h = await boot(t, server: srv, boundary: _shot);
+    final h = await boot(t, server: srv, boundary: _shot, mascot: true);
     await _tap(t, 'tab-tasks');
     await _snap(t, '24-agents-empty-zh-light');
     await h.close(t);
 
-    final h2 = await boot(t, reachable: false, boundary: _shot);
+    final h2 = await boot(t, reachable: false, boundary: _shot, mascot: true);
     expect(h2.client.phase, Phase.offline);
     await _tap(t, 'tab-tasks');
     await _snap(t, '25-agents-unreachable-zh-light');
     await h2.close(t);
 
-    final h3 = await boot(t, boundary: _shot, reachable: false);
+    final h3 = await boot(t, boundary: _shot, reachable: false, mascot: true);
     await _tap(t, 'tab-tasks');
     // Hold the client in "connecting" to show the skeleton.
     h3.client.phase = Phase.connecting;
     h3.client.changed.notify();
     await t.pump(const Duration(milliseconds: 550));
     await _snap(t, '26-agents-loading-zh-light');
+    await h3.close(t);
+  }, skip: _skip);
+
+  // v3b (user, 11/29): the Nomi character is off by default outside the welcome page.
+  testWidgets('v3b: character off by default, then on', (t) async {
+    final h = await boot(t, server: _moreSessions(), boundary: _shot);
+    await _snap(t, '01-home-mascot-off-zh-light', 'v3b');
+    await _tap(t, 'tab-tasks');
+    await _snap(t, '02-agents-mascot-off-zh-light', 'v3b');
+    await _tap(t, 'tab-me');
+    await _snap(t, '03-me-mascot-off-zh-light', 'v3b');
+    await _tap(t, 'open-general');
+    await _snap(t, '04-general-mascot-off-zh-light', 'v3b');
+    await _tap(t, 'mascot-switch');
+    await _snap(t, '05-general-mascot-on-zh-light', 'v3b');
+    await _tap(t, 'page-back', 16);
+    await _tap(t, 'tab-home');
+    await _snap(t, '06-home-mascot-on-zh-light', 'v3b');
+    await h.close(t);
+    final h2 = await boot(t, server: _moreSessions(), boundary: _shot);
+    await _tap(t, 'tab-me');
+    await _tap(t, 'open-devices');
+    await _snap(t, '07-devices-mascot-off-zh-light', 'v3b');
+    await _tap(t, 'page-back', 16);
+    await _tap(t, 'tab-home');
+    await _tap(t, 'quick-assist');
+    await _snap(t, '08-coming-soon-mascot-off-zh-light', 'v3b');
+    await h2.close(t);
+    _dark(t);
+    final h3 = await boot(t, server: _englishComputer(), language: 'en', boundary: _shot);
+    await _snap(t, '09-home-mascot-off-en-dark', 'v3b');
     await h3.close(t);
   }, skip: _skip);
 }

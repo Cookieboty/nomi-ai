@@ -109,8 +109,10 @@ class HomeTab extends StatelessWidget {
                   padded: false,
                 ),
                 const SizedBox(height: Space.x2),
-                _Greeting(text: s.greeting),
-                const SizedBox(height: Space.x6),
+                if (mascotOn(context)) ...[
+                  _Greeting(key: const Key('home-greeting'), text: s.greeting),
+                  const SizedBox(height: Space.x6),
+                ],
                 SectionHeader(
                   title: s.myAgents,
                   trailing: LinkText(key: const Key('view-all'), label: s.viewAll, onTap: onOpenTasks),
@@ -183,7 +185,7 @@ class HomeTab extends StatelessWidget {
 
 /// Mascot on the right with a speech bubble to its left.
 class _Greeting extends StatelessWidget {
-  const _Greeting({required this.text});
+  const _Greeting({super.key, required this.text});
   final String text;
   @override
   Widget build(BuildContext context) {

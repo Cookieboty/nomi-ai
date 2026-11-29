@@ -129,6 +129,7 @@ Future<Harness> boot(
   bool reachable = true,
   FakeServer? server,
   Key? boundary,
+  bool mascot = false,
 }) async {
   // A phone-sized surface (390×844 pt at 3×) instead of the 800×600 default.
   t.view.physicalSize = const Size(1170, 2532);
@@ -165,7 +166,9 @@ Future<Harness> boot(
     random: Random(1),
     deviceName: 'Pixel 9',
   );
-  final prefs = Prefs(MemoryPrefsStore())..language = language;
+  final prefs = Prefs(MemoryPrefsStore())
+    ..language = language
+    ..showMascot = mascot;
   final h = Harness(srv, dialer, client, prefs, secrets);
   await t.pumpWidget(
     RepaintBoundary(

@@ -5,6 +5,8 @@ import 'package:nomi_mobile/core/store.dart';
 import 'package:nomi_mobile/ui/markdown.dart';
 import 'package:nomi_mobile/ui/session_screen.dart';
 import 'package:nomi_mobile/ui/features_screen.dart';
+import 'package:nomi_mobile/ui/prefs.dart';
+import 'package:nomi_mobile/ui/widgets.dart';
 
 import 'ui_harness.dart';
 
@@ -448,6 +450,53 @@ void main() {
   });
 
   group('home and new pages', () {
+    testWidgets('the Nomi character is off by default and the General switch brings it back', (t) async {
+      bool artShown(String asset) =>
+          find.byWidgetPredicate((w) => w is ArtImage && w.asset == asset).evaluate().isNotEmpty;
+      final h = await boot(t);
+      expect(h.prefs.showMascot, isFalse);
+      expect(find.byKey(const Key('home-greeting')), findsNothing);
+      expect(artShown(Art.homeMascot), isFalse);
+      expect(artShown(Art.avatar), isFalse);
+      expect(find.byKey(const Key('avatar-initial')), findsOneWidget);
+      expect(find.text('2 个任务正在运行'), findsOneWidget);
+      await t.tap(find.byKey(const Key('tab-me')));
+      await settle(t);
+      await t.tap(find.byKey(const Key('open-general')));
+      await settle(t);
+      expect(find.text('显示诺米形象'), findsOneWidget);
+      expect(t.widget<Switch>(find.byKey(const Key('mascot-switch'))).value, isFalse);
+      await t.tap(find.byKey(const Key('mascot-switch')));
+      await settle(t);
+      expect(h.prefs.showMascot, isTrue);
+      expect((h.prefs.store as MemoryPrefsStore).value, contains('"mascot":true'));
+      await t.tap(find.byKey(const Key('page-back')));
+      await settle(t, 16);
+      await t.tap(find.byKey(const Key('tab-home')));
+      await settle(t);
+      expect(find.byKey(const Key('home-greeting')), findsOneWidget);
+      expect(artShown(Art.homeMascot), isTrue);
+      expect(artShown(Art.avatar), isTrue);
+      expect(find.byKey(const Key('avatar-initial')), findsNothing);
+      await h.close(t);
+    });
+
+    test('the character preference persists and defaults to off', () async {
+      final store = MemoryPrefsStore();
+      final fresh = Prefs(store);
+      await fresh.load();
+      expect(fresh.showMascot, isFalse);
+      await fresh.setShowMascot(true);
+      final again = Prefs(store);
+      await again.load();
+      expect(again.showMascot, isTrue);
+      store.value = '{"language":"en"}';
+      final old = Prefs(store);
+      await old.load();
+      expect(old.showMascot, isFalse);
+      expect(old.language, 'en');
+    });
+
     testWidgets('home counts running tasks and opens the tasks tab', (t) async {
       final h = await boot(t);
       expect(find.text('2 个任务正在运行'), findsOneWidget);

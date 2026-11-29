@@ -421,10 +421,12 @@ class GuideScreen extends StatelessWidget {
                 key: const Key('guide'),
                 padding: const EdgeInsets.fromLTRB(Space.page, Space.x2, Space.page, Space.x8),
                 children: [
-                  const Center(
-                    child: ArtImage(Art.devicesMascot, width: 120, height: 136, radius: Radii.xl, feather: 0.1),
-                  ),
-                  const SizedBox(height: Space.x5),
+                  if (mascotOn(context)) ...[
+                    const Center(
+                      child: ArtImage(Art.devicesMascot, width: 120, height: 136, radius: Radii.xl, feather: 0.1),
+                    ),
+                    const SizedBox(height: Space.x5),
+                  ],
                   Text(s.pairTitle, style: t.title),
                   const SizedBox(height: Space.x2),
                   Text(s.pairTagline, style: t.subhead),
@@ -442,7 +444,7 @@ class GuideScreen extends StatelessWidget {
   }
 }
 
-/// General settings: language.
+/// General settings: language and whether to show the Nomi character.
 class GeneralScreen extends StatelessWidget {
   const GeneralScreen({super.key});
   @override
@@ -473,6 +475,26 @@ class GeneralScreen extends StatelessWidget {
                                 ? Icon(Icons.check_rounded, size: IconSizes.md, color: c.accent)
                                 : const SizedBox(width: IconSizes.md),
                           ),
+                      ],
+                    ),
+                  ),
+                  SignalBuilder(
+                    signal: scope.prefs.changed,
+                    builder: (context) => GroupedSection(
+                      header: s.appearance,
+                      footer: s.showMascotFooter,
+                      children: [
+                        GroupedRow(
+                          key: const Key('mascot-row'),
+                          title: s.showMascot,
+                          onTap: () => scope.prefs.setShowMascot(!scope.prefs.showMascot),
+                          trailing: Switch.adaptive(
+                            key: const Key('mascot-switch'),
+                            value: scope.prefs.showMascot,
+                            activeTrackColor: c.accent,
+                            onChanged: scope.prefs.setShowMascot,
+                          ),
+                        ),
                       ],
                     ),
                   ),

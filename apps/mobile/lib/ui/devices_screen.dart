@@ -239,7 +239,19 @@ class MyDevicesScreen extends StatelessWidget {
                             ],
                           ),
                         ),
-                        const ArtImage(Art.devicesMascot, width: 104, height: 118, radius: Radii.lg, feather: 0.1),
+                        if (mascotOn(context))
+                          const ArtImage(Art.devicesMascot, width: 104, height: 118, radius: Radii.lg, feather: 0.1)
+                        else
+                          Container(
+                            width: 52,
+                            height: 52,
+                            decoration: BoxDecoration(
+                              color: c.surface,
+                              borderRadius: BorderRadius.circular(Radii.md),
+                              boxShadow: c.cardShadow,
+                            ),
+                            child: Icon(Icons.menu_book_rounded, color: c.accent, size: IconSizes.lg),
+                          ),
                       ],
                     ),
                   ),

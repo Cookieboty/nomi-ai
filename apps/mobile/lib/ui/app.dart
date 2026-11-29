@@ -128,6 +128,7 @@ class _NomiAppState extends State<NomiApp> {
       prefs: widget.prefs,
       scanner: widget.scanner ?? (_) => const ScanScreen(),
       onLink: _onLink,
+      showMascot: widget.prefs.showMascot,
       child: MaterialApp(
         navigatorKey: _nav,
         title: 'Nomi',

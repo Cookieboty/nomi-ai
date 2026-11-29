@@ -235,7 +235,10 @@ class _Promo extends StatelessWidget {
                 ],
               ),
             ),
-            const ArtImage(Art.agentsMascot, width: 76, height: 76, circle: true),
+            if (mascotOn(context))
+              const ArtImage(Art.agentsMascot, width: 76, height: 76, circle: true)
+            else
+              const NomiTile(size: 48),
           ],
         ),
       ),

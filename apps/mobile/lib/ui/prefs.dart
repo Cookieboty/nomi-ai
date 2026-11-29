@@ -5,7 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/signal.dart';
 
-/// Non-secret UI preferences (only the language today). Lives in the app-support directory,
+/// Non-secret UI preferences (language, whether to show the Nomi character). Lives in the app-support directory,
 /// never in the keychain and never in the transcript cache.
 abstract class PrefsStore {
   Future<String?> read();
@@ -41,6 +41,9 @@ class Prefs {
   /// '' follows the system; otherwise 'zh' or 'en'.
   String language = '';
 
+  /// The Nomi character art outside the first-run welcome page. Off by default (user, 11/29).
+  bool showMascot = false;
+
   Locale? get locale => language.isEmpty ? null : Locale(language);
 
   Future<void> load() async {
@@ -48,16 +51,26 @@ class Prefs {
       final raw = await store.read();
       if (raw == null) return;
       final j = jsonDecode(raw);
-      final l = j is Map ? j['language'] : null;
+      if (j is! Map) return;
+      final l = j['language'];
       if (l == 'zh' || l == 'en') language = l as String;
+      if (j['mascot'] == true) showMascot = true;
     } on Object {
-      // A broken prefs file only resets the language.
+      // A broken prefs file only resets to the defaults.
     }
   }
 
   Future<void> setLanguage(String l) async {
     language = (l == 'zh' || l == 'en') ? l : '';
     changed.notify();
-    await store.write(jsonEncode({'language': language}));
+    await _save();
   }
+
+  Future<void> setShowMascot(bool on) async {
+    showMascot = on;
+    changed.notify();
+    await _save();
+  }
+
+  Future<void> _save() => store.write(jsonEncode({'language': language, 'mascot': showMascot}));
 }
