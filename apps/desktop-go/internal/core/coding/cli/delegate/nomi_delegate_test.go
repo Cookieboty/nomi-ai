@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/ai/bundleigbase/tools"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/workspace/desktop"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/intelligence/tasks"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/workspace/desktop"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 

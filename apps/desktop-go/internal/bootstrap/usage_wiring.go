@@ -12,8 +12,8 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/coding/agents"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/coding/cli"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/coding/cli/accounts"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/workspace/desktop"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/provider/gwstore"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/workspace/desktop"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/foundation/deps"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/provider/usage"

@@ -9,8 +9,8 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/companion/character"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/companion/charcontract"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/i18n"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/companion/persona"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/i18n"
 )
 
 // newPersona：当前包 → 内置包 → 中性兜底；换包 / 换语言时有变化才发 persona.changed

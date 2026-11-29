@@ -11,13 +11,13 @@ import (
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/ai/bundleigbase/tools"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/ai/runtime/igtools"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/coding/cli/harness"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/workspace/computer/mcpserve"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/workspace/desktop"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/intelligence/knowledge"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/mainchat"
 	mainchathost "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/mainchat/host"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/coding/cli/harness"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/intelligence/knowledge"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/intelligence/memory"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/workspace/computer/mcpserve"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/workspace/desktop"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/hostports"
 	util "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )

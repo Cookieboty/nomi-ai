@@ -7,13 +7,15 @@
 //     internal/ 下任何包都不得 import 它——组合根 internal/bootstrap 只依赖 internal/shell 接口；
 //  3. 底层基础包（jsutil / contract / clisdk / cliplugins / hostports / shell / procbox）严禁反向依赖 gateway 或 core；
 //  4. 全仓严禁重新引入已删除的 internal/jsrt 全局 GIL；
-//  5. 全仓所有契约过程必须使用强类型注册；internal/core 顶层目录严格受限于 8 个约定保留包与 9 个限界上下文。
+//  5. 全仓所有契约过程必须使用强类型注册；internal/core 顶层目录严格受限于 8 个约定保留包与 9 个限界上下文；
+//  6. 非生成非测试 Go 源码单文件默认不超过 1000 行（存量超大文件受 shrink-only 棘轮表约束，只减不增）。
 //
 // 该测试随 `go test ./...` 运行，无需 build tag 或前端产物；用 go/parser 直接解析，
 // 因此平台相关文件（*_windows.go / *_darwin.go / *_linux.go）同样受约束。
 package archguard_test
 
 import (
+	"bytes"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -361,6 +363,100 @@ func TestCoreTopLevelLayout(t *testing.T) {
 			t.Errorf("internal/core 出现未归类的顶层目录 %s：新包必须归入 9 个限界上下文（foundation/coding/chat/companion/provider/workspace/intelligence/media/app）之一", name)
 		}
 	}
+}
+
+const maxGoFileLines = 1000
+
+// legacyGoFileSizeLimits 为存量超大 Go 文件的 shrink-only 棘轮上限表（只减不增）。
+// 新建文件或已拆至 ≤ 1000 行的文件均不得再入表；存量文件回落至 ≤ 1000 行后必须立即移出本表。
+var legacyGoFileSizeLimits = map[string]int{
+	"internal/gateway/server/gateway.go":                      2347,
+	"internal/core/intelligence/tasks/runtime.go":             1964,
+	"internal/core/intelligence/extensions/service.go":        1776,
+	"internal/core/coding/cli/accounts/accountservice.go":     1704,
+	"internal/core/coding/cli/cli_update_service.go":          1688,
+	"internal/core/coding/agents/service.go":                  1672,
+	"internal/core/coding/cli/harness/orchestrator.go":        1657,
+	"internal/core/chat/mainchat/acprt/runtime.go":            1627,
+	"internal/core/provider/usage/ledger.go":                  1497,
+	"internal/core/chat/mainchat/registry.go":                 1460,
+	"internal/clisdk/drivers/acpevents.go":                    1435,
+	"internal/core/intelligence/tasks/service.go":             1394,
+	"internal/core/intelligence/knowledge/service.go":         1373,
+	"internal/core/provider/gwstore/service_write.go":         1372,
+	"internal/core/coding/cli/session_history_service.go":     1368,
+	"internal/core/coding/cli/harness/orchestrator_claude.go": 1321,
+	"internal/core/coding/cli/harness/orchestrator_acp.go":    1312,
+	"internal/core/workspace/desktop/permission_broker.go":    1281,
+	"internal/core/workspace/desktop/parse/pdfjs_text.go":     1270,
+	"internal/core/workspace/desktop/parse/pdfjs_font.go":     1253,
+	"internal/core/coding/cli/delegate/core.go":               1220,
+	"internal/clisdk/drivers/acp.go":                          1220,
+	"internal/core/coding/cli/harness/orchestrator_send.go":   1164,
+	"internal/core/coding/cli/gitops.go":                      1149,
+	"internal/core/intelligence/memory/service.go":            1148,
+	"internal/ai/runtime/aisdk/provider.go":                   1130,
+	"internal/core/chat/mainchat/host/wiring.go":              1083,
+	"internal/ai/runtime/igtools/deskfs.go":                   1054,
+	"internal/core/intelligence/tasks/executor_cli.go":        1042,
+	"internal/core/workspace/desktop/desktop_service.go":      1039,
+}
+
+// TestGoFileSizeLimits 守住 Go 非生成非测试文件的行数上限（默认 1000 行，存量文件受棘轮表锁定）。
+func TestGoFileSizeLimits(t *testing.T) {
+	modRoot := modRoot(t)
+	seen := make(map[string]bool, len(legacyGoFileSizeLimits))
+
+	walkNonTestGo(t, filepath.Join(modRoot, "internal"), func(path, _ string) {
+		base := filepath.Base(path)
+		if strings.HasSuffix(base, "_gen.go") {
+			return
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		if bytes.HasPrefix(b, []byte("// Code generated")) {
+			return
+		}
+		rel, err := filepath.Rel(modRoot, path)
+		if err != nil {
+			t.Fatalf("rel %s: %v", path, err)
+		}
+		relFile := filepath.ToSlash(rel)
+		lines := countGoFileLines(b)
+
+		legacyLimit, isLegacy := legacyGoFileSizeLimits[relFile]
+		if isLegacy {
+			seen[relFile] = true
+			if lines > legacyLimit {
+				t.Errorf("%s 行数为 %d，超过存量棘轮上限 %d：请拆分子模块，禁止继续膨胀", relFile, lines, legacyLimit)
+			} else if lines <= maxGoFileLines {
+				t.Errorf("%s 已降至 %d 行（≤ %d），请从 legacyGoFileSizeLimits 移除该豁免条目", relFile, lines, maxGoFileLines)
+			}
+			return
+		}
+		if lines > maxGoFileLines {
+			t.Errorf("%s 行数为 %d，超过单文件上限 %d 行：请按职责拆分为 ≤ %d 行的同包文件", relFile, lines, maxGoFileLines, maxGoFileLines)
+		}
+	})
+
+	for relFile := range legacyGoFileSizeLimits {
+		if !seen[relFile] {
+			t.Errorf("legacyGoFileSizeLimits 包含不存在的文件 %s，请清理过时条目", relFile)
+		}
+	}
+}
+
+func countGoFileLines(b []byte) int {
+	if len(b) == 0 {
+		return 0
+	}
+	n := bytes.Count(b, []byte{'\n'})
+	if b[len(b)-1] != '\n' {
+		n++
+	}
+	return n
 }
 
 func modRoot(t *testing.T) string {

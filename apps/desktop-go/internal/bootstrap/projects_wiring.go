@@ -10,13 +10,13 @@ import (
 	"strings"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/convstore"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/coding/cli/harness"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/codinghandlers"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/convstore"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/workspace/desktop"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/projects"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/intelligence/tasks"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/foundation/utils"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/intelligence/tasks"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/projects"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/workspace/desktop"
 )
 
 // wireProjects：建项目存储，注册 project.*，把项目接到 Nomi 的权限 broker 上

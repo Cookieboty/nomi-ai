@@ -8,11 +8,11 @@ import (
 	"time"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/codinghandlers"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/convstore"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/workspace/desktop"
 	mainchathost "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/mainchat/host"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/coding/shadowgit"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/codinghandlers"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/workspace/desktop"
 	util "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 

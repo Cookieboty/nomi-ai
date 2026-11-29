@@ -15,7 +15,7 @@ import (
 // hardcodedAllow：允许出现内置 CLI 名单的地方（文件 → 那一行里的片段 → 原因）。这些不是「每加一个助手都要登记」
 // 的名单，而是某几个 CLI 各自的实现（额度查询、日志解析……）；新加的内置助手要用其中的能力时，在那里补实现。
 var hardcodedAllow = map[string]map[string]string{
-	"internal/core/provider/usage/usageservice.go": {
+	"internal/core/provider/usage/usageservice_quota_refresh.go": {
 		"QuotaPlaceholder{{ID: \"claude\"":                                   "额度面板的占位：只有实现了额度查询的才有",
 		"range []string{\"claude\", \"codex\", \"dsh\", \"grok\", \"nomi\"}": "各自实现的额度来源",
 	},

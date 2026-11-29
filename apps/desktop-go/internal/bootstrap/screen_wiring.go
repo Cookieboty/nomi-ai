@@ -4,10 +4,10 @@ import (
 	"path/filepath"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/workspace/desktop"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/app/pendingevents"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/workspace/screen"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/services"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/workspace/desktop"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/workspace/screen"
 )
 
 type screenLog struct{ l *services.LoggerService }
