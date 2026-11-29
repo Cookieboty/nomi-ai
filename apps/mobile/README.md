@@ -25,7 +25,9 @@
   `nomi-phone://pair` 深链接由 app_links 处理（关掉 Flutter 自带的深链接路由）。
 - iOS（Info.plist）：相机、本地网络用途说明，`NSBonjourServices = _nomimobilecp._tcp`，
   `nomi-phone` URL scheme。没有放宽 ATS：Dart 的 socket 不经过 ATS，连接安全靠证书固定。
-- 包名 / Bundle ID 现在是占位（`ai.nomi.nomi_mobile`），等定下商店包名再改。
+- 包名：Android `agents.nomi.nomi_mobile`（applicationId 与 namespace）；iOS Bundle ID `agents.nomi.nomi-mobile`
+  （Apple 的 Bundle ID 不允许下划线）；Dart 包名 `nomi_mobile`（Dart 包名不能带点）；钥匙串 service /
+  Android 存储命名空间 `agents.nomi.nomi_mobile`。
 
 ## 构建与测试（Linux 盒子上）
 

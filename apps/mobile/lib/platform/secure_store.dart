@@ -14,12 +14,21 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../core/store.dart';
 
+/// Keychain service (iOS kSecAttrService) / Android storage namespace: the app's package name, so
+/// the items are grouped under this app and never collide with another app's defaults.
+const secretService = 'agents.nomi.nomi_mobile';
+
 const iosSecretOptions = IOSOptions(
+  accountName: secretService,
   accessibility: KeychainAccessibility.first_unlock_this_device,
   synchronizable: false,
 );
 
-const androidSecretOptions = AndroidOptions(resetOnError: true, migrateWithBackup: false);
+const androidSecretOptions = AndroidOptions(
+  resetOnError: true,
+  migrateWithBackup: false,
+  storageNamespace: secretService,
+);
 
 class KeychainSecretStore implements SecretStore {
   KeychainSecretStore([FlutterSecureStorage? storage])

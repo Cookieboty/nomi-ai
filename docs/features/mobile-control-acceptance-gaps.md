@@ -67,7 +67,7 @@
 - 已做：Dart 客户端（`lib/core`）、系统钥匙串与文件缓存（`lib/platform`）、Android / iOS 应用配置；`flutter test` 与 Go 侧 `TestDartClientEndToEnd` 通过。
 - **界面还没做**：等界面原则确认，现在只有启动页。
 - **iOS 没有构建**：Linux 上编不了 iOS，Info.plist 只做了静态检查；要在 macOS + Xcode 上构建、签名、真机运行。
-- **没有签名、没有上架**：包名 / Bundle ID 还是占位（`ai.nomi.nomi_mobile`），等定下商店包名；Android 只编了 debug APK（调试签名）。
+- **没有签名、没有上架**：包名已定（Android `agents.nomi.nomi_mobile`，iOS `agents.nomi.nomi-mobile`，Bundle ID 不允许下划线），但还没有上架配置与发布签名；Android 只编了 debug APK（调试签名）。
 - **没有系统推送**：APNs / FCM 没有实现（见上一节）。
 - 之前用浏览器打开手机页的用户：电脑升级后那个页面没有了，要装 App、重新配对一次（浏览器里存的设备凭据不会迁移到 App）。
 

@@ -15,12 +15,14 @@ void main() {
       final m = iosSecretOptions.toMap();
       expect(m['accessibility'], 'first_unlock_this_device');
       expect(m['synchronizable'], 'false');
+      expect(m['accountName'], 'agents.nomi.nomi_mobile');
     });
 
     test('Android: no migration through backups', () {
       final m = androidSecretOptions.toMap();
       expect(m['migrateWithBackup'], 'false');
       expect(m['resetOnError'], 'true');
+      expect(m['storageNamespace'], 'agents.nomi.nomi_mobile');
     });
 
     test('round-trips the one credential blob', () async {

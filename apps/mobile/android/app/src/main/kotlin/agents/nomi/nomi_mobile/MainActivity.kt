@@ -1,4 +1,4 @@
-package ai.nomi.nomi_mobile
+package agents.nomi.nomi_mobile
 
 import android.content.Context
 import android.net.wifi.WifiManager
