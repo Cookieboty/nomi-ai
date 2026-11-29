@@ -85,6 +85,8 @@ class Rpc {
   Future<void> close() async {
     await link.close();
     _onDone();
-    await _sub.cancel();
+    // The subscription stops at once; its future only reports cleanup. Not awaiting it also keeps
+    // Flutter's fake-clock widget tests from waiting on a root-zone future that never runs there.
+    unawaited(_sub.cancel());
   }
 }

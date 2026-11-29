@@ -15,7 +15,20 @@
     原子写入，只保留最近 30 个会话的记录；本地回显（还没到电脑的消息）不落盘。没有任何凭据。
   - `multicast.dart`：Android 上 mDNS 查找期间持有 WifiManager.MulticastLock（见 MainActivity.kt）。
   - `bootstrap.dart`：把上面这些接到 `NomiClient`。
-- `lib/main.dart`：目前只是启动页（界面等原则确认后再做）。
+- `lib/ui/`：界面（按 `docs/design/mobile-control-plane.md` 的 9 条界面原则）：
+  - `app.dart`：一条导航栈；没凭据时是配对页，有就是会话列表；`nomi-phone://pair` 深链接（app_links，
+    冷启动的那条也收得到）；回到前台立刻重连。已配对时再打开配对链接会先问要不要换电脑。
+  - `pair_screen.dart` / `scan_screen.dart`：扫码（mobile_scanner）、粘贴链接、深链接三种配对方式，错误用人话说。
+  - `sessions_screen.dart`：顶部是电脑名和连接状态行（直连 · 局域网 / 你的通道 / 本机，经中继 · 端到端加密，
+    离线 · 倒计时与「重试」）；等你批准的会话排最前、带唯一的强调色圆点；下拉刷新，20 秒轻量轮询。
+  - `session_screen.dart`：倒序虚拟列表，用户消息靠右浅底、助手全宽、工具 / 系统一行灰字；流式输出时只有那一行重绘
+    （按消息的修订号）；离开底部出现「回到最新」；审批卡固定在输入框上方（拒绝描边、批准实心，计划只能拒绝，
+    「还有 n 张」）；输入框带发送与停止。离线时输入框和审批卡都不可用并说明原因，只看缓存。
+  - `settings_screen.dart`：电脑名、连接、证书指纹、已配对设备（标出本机）、语言（跟随系统 / 中文 / English）、
+    撤销这台手机（调 `devices.revoke` 并清本地）、忘记这台电脑（只清本地）。
+  - `strings.dart`：中英文全部文案；`theme.dart`：黑白灰加一个强调色，浅色 / 深色；`prefs.dart`：只存语言，
+    放在 App 数据目录，不进钥匙串。
+- `lib/main.dart`：组装客户端、偏好与深链接流，启动 App。
 - `tool/e2e_client.dart`：给桌面 Go 测试 `TestDartClientEndToEnd` 用的集成脚本。
 
 ## 平台配置
@@ -35,10 +48,19 @@
 . /workspace/toolchains/env.sh          # Flutter 3.50 + JDK 17 + Android SDK 36 / NDK 28
 flutter pub get
 flutter analyze
-flutter test                            # 协议、共用加密向量、客户端状态机、存储、启动页
+flutter test                            # 协议、共用加密向量、客户端状态机、存储、界面 widget 测试
 flutter build apk --debug               # build/app/outputs/flutter-apk/app-debug.apk
+# 主要界面截图（真字体渲染，输出 PNG；字体目录里要有 NotoSansSC-Regular.otf / -Bold.otf）：
+NOMI_SHOT_FONTS=/workspace/toolchains/shot-fonts NOMI_SHOTS=/workspace/nomi-mobile-artifacts/screenshots \
+  flutter test test/screenshots_test.dart --update-goldens
 # 真实控制服务 + 中继跑 Dart 客户端（在 apps/desktop-go 下）：
 go test -race ./internal/core/mobilecp -run TestDartClientEndToEnd
 ```
+
+截图测试不是 golden 对比（各平台字体渲染不同），平时 `flutter test` 会跳过它。
+
+widget 测试用内存里的假电脑（`test/fake_server.dart`、`test/ui_harness.dart`）。Flutter 的假时钟不会跑根 zone 的
+microtask，所以核心代码里取消订阅不去 `await`（`Rpc.close`、`NomiClient._drop`），否则测试会卡住；
+取消本身是立即生效的。
 
 iOS 只能在 macOS + Xcode 上构建与签名，Linux 上没有验证。

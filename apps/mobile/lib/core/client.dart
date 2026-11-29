@@ -299,7 +299,7 @@ class NomiClient {
   Future<void> _drop() async {
     final rpc = _rpc;
     _rpc = null;
-    await _events?.cancel();
+    unawaited(_events?.cancel()); // stops at once; see Rpc.close
     _events = null;
     open?.endLive();
     if (rpc != null) await rpc.close();

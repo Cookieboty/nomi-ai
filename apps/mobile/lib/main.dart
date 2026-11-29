@@ -1,17 +1,20 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:app_links/app_links.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
 
-// Launch-only shell: proves the toolchain, plugins and platform config build. The real screens
-// (list, session, approvals, settings, pairing) wait for the UI principles to be confirmed.
-void main() => runApp(const NomiApp());
+import 'platform/bootstrap.dart';
+import 'ui/app.dart';
+import 'ui/prefs.dart';
 
-class NomiApp extends StatelessWidget {
-  const NomiApp({super.key});
-
-  @override
-  Widget build(BuildContext context) => MaterialApp(
-    title: 'Nomi',
-    debugShowCheckedModeBanner: false,
-    theme: ThemeData(colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF111111)), useMaterial3: true),
-    home: const Scaffold(body: Center(child: Text('Nomi', style: TextStyle(fontSize: 28, letterSpacing: 1)))),
-  );
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final client = await createClient();
+  final support = await getApplicationSupportDirectory();
+  final prefs = Prefs(FilePrefsStore(File('${support.path}${Platform.pathSeparator}prefs.json')));
+  await prefs.load();
+  runApp(NomiApp(client: client, prefs: prefs, links: AppLinks().uriLinkStream));
+  unawaited(client.start());
 }

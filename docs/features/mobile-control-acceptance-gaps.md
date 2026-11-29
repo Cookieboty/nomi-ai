@@ -38,11 +38,12 @@
 
 ### 3. 真机上的手机 App
 
-手机 App（`apps/mobile`）**没有在任何真机或模拟器上运行过**，只在 Linux 上编出了 Android debug APK（目前只有启动页）。
+手机 App（`apps/mobile`）**没有在任何真机上运行过**，只在 Linux 上编出了 Android debug APK，界面只在 widget 测试里验证过。
 没验过：扫码 / 深链接配对、Keychain / Keystore 的真实读写（含 iOS 删 App 重装后清掉残留凭据）、Android 的 MulticastLock 与 iOS
 本地网络权限弹窗下的 mDNS、证书固定回调在真机 TLS 栈上的行为、切后台 / 锁屏后的重连、Wi-Fi 与蜂窝网络之间切换。
 
-验收：界面做完后在 iPhone 与 Android 真机上各装一次，按「配对 → 局域网 → 换网络走中继 → 撤销」走一遍。
+验收：在 iPhone 与 Android 真机上各装一次，按「扫码配对 → 局域网 → 换网络走中继 → 批准 / 拒绝 / 停止 → 撤销」走一遍；
+另外用浏览器或相册打开一条 `nomi-phone://pair#…` 链接，确认深链接能拉起 App 并配对。
 
 ### 4. 真实网络
 
@@ -65,7 +66,12 @@
 之前基于 WebView 的原生外壳与桌面端自带的手机网页（PWA）都已删除，手机只用 Flutter 原生渲染的 App。现状：
 
 - 已做：Dart 客户端（`lib/core`）、系统钥匙串与文件缓存（`lib/platform`）、Android / iOS 应用配置；`flutter test` 与 Go 侧 `TestDartClientEndToEnd` 通过。
-- **界面还没做**：等界面原则确认，现在只有启动页。
+- 界面已按 9 条原则做完（`lib/ui`）：会话列表带连接状态行、等批准的排最前；会话流按消息增量重绘、「回到最新」；
+  审批卡固定在输入框上方；输入框带停止；设置里有设备列表、撤销本机、忘记电脑、语言；扫码 / 粘贴 / 深链接配对；中英文。
+  这些只在 widget 测试（内存里的假电脑）和截图测试里验证过。
+- **界面没在真机上验过**：相机扫码、深链接冷启动、键盘遮挡与安全区、系统字体缩放、VoiceOver / TalkBack 朗读、
+  长会话的滚动流畅度、切后台回来的重连，都要真机看。
+- 已知限制：滚到上面看旧消息时，最下面那条还在流式变长会让视图跟着轻微上移（倒序列表的特性），还没做锚定。
 - **iOS 没有构建**：Linux 上编不了 iOS，Info.plist 只做了静态检查；要在 macOS + Xcode 上构建、签名、真机运行。
 - **没有签名、没有上架**：包名已定（Android `agents.nomi.nomi_mobile`，iOS `agents.nomi.nomi-mobile`，Bundle ID 不允许下划线），但还没有上架配置与发布签名；Android 只编了 debug APK（调试签名）。
 - **没有系统推送**：APNs / FCM 没有实现（见上一节）。
