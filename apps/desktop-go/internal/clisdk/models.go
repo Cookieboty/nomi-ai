@@ -3,7 +3,7 @@ package clisdk
 import (
 	"regexp"
 
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // ReasoningEfforts：推理强度档位。

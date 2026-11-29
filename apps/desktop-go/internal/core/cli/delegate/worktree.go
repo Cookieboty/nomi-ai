@@ -18,7 +18,7 @@ import (
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/desktop"
 	tr "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/i18n"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/hostports"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/nodepath"
 )
@@ -276,8 +276,12 @@ func PrepareIsolation(sourceCwd, taskKey, baseBranch string) (*IsolationHandle, 
 	if _, err := git(root, "worktree", "add", "--detach", wt, commit); err != nil {
 		return nil, fmt.Errorf("无法创建委派 worktree：%s", err.Error())
 	}
+	note := "在独立的 git worktree 里改：" + wt
+	if base != "" {
+		note = "基于分支 " + base + " 在独立的 git worktree 里改：" + wt
+	}
 	return &IsolationHandle{Kind: IsoWorktree, Cwd: wt, SourceCwd: sourceCwd, GitRoot: root, WorktreePath: wt,
-		BaseBranch: base, BaseCommit: commit, Note: "基于分支 " + base + " 在独立的 git worktree 里改：" + wt}, nil
+		BaseBranch: base, BaseCommit: commit, Note: note}, nil
 }
 
 // ReleaseIsolation：拆除 worktree；shared-cwd 无操作。失败只记日志。

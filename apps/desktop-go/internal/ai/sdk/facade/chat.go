@@ -12,7 +12,7 @@ import (
 
 	blm "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/ai/bundleigbase/llm"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/ai/bundleigbase/tools"
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 	"github.com/google/uuid"
 )
 

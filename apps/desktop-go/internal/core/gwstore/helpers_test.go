@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/ai/providers"
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // 测试用的确定性假 safeStorage：base64("ss:"+明文)

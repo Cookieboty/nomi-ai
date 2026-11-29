@@ -3,7 +3,7 @@ package delegate
 import (
 	"unicode/utf8"
 
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // 工具入参：AI SDK 交给模型的是 asSchema(zod).jsonSchema（draft-07）。

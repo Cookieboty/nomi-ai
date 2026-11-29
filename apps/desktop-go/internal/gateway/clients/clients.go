@@ -11,7 +11,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/config"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/spec"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/stream/sse"
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // SessionKeyRule is SessionKeyRule.
@@ -87,10 +87,10 @@ var PluginSpecs = []*Spec{
 	{ID: "claude", Strictness: "lenient", BuiltinModels: []BuiltinModelRule{tier("opus"), tier("sonnet"), tier("haiku"), tier("fable"), {Pattern: claudeGate, Slot: "main"}},
 		SessionKey: DefaultSessionKey, Heartbeat: "ping", Legacy: &Legacy{Ingress: "messages"}, SynthesizedReasoning: []string{"thinking.budget_tokens"}},
 	{ID: "codex", Strictness: "lenient", UnknownToMain: true, SessionKey: DefaultSessionKey, Heartbeat: "comment", Legacy: &Legacy{UserAgent: "codex"}},
-	{ID: "grok", Strictness: "strict", AcceptSpec: true, HelperModels: []string{`^grok-4\.6`}, BuiltinModels: []BuiltinModelRule{{Pattern: "^nomi$", Slot: "main"}},
+	{ID: "grok", Strictness: "strict", AcceptSpec: true, HelperModels: []string{`^grok-4\.6`, `mini|fast`}, BuiltinModels: []BuiltinModelRule{{Pattern: "^nomi$", Slot: "main"}},
 		UnknownToMain: true, SessionKey: DefaultSessionKey, Heartbeat: "comment", Legacy: &Legacy{UserAgent: "grok"}},
 	{ID: "dsh", Strictness: "lenient", UnknownToMain: true, SessionKey: DefaultSessionKey, Heartbeat: "comment", Legacy: &Legacy{UserAgent: "dsh"}},
-	{ID: "gemini", Strictness: "lenient", UnknownToMain: true, SessionKey: DefaultSessionKey, Heartbeat: "comment", Legacy: &Legacy{Ingress: "gemini"}},
+	{ID: "gemini", Strictness: "lenient", HelperModels: []string{`^gemini-.*flash`}, UnknownToMain: true, SessionKey: DefaultSessionKey, Heartbeat: "comment", Legacy: &Legacy{Ingress: "gemini"}},
 }
 
 var (

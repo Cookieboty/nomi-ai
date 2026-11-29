@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 func TestComputerMcpInjection(t *testing.T) {
@@ -53,5 +53,51 @@ func TestComputerMcpInjection(t *testing.T) {
 	if off.claudeComputerArgs(tab) != nil || off.codexComputerArgs(tab) != nil || off.acpComputerServers(tab) != nil ||
 		off.computerMcpFiles(tab) != nil {
 		t.Fatal("no injection without ComputerMcp")
+	}
+}
+
+func TestMultiMcpInjectionWithContextBridge(t *testing.T) {
+	o := &Orchestrator{d: Deps{
+		Root: "/ud/harness",
+		ComputerMcp: func(tabID, label string, readOnly bool) *McpLaunch {
+			return &McpLaunch{Name: "nomi-computer", Command: "/bin/nomi", Args: []string{"--computer-mcp", "/ud/harness/computer-mcp/a.json"},
+				File: "/ud/harness/computer-mcp/a.json"}
+		},
+		ContextMcp: func(tabID, label string, readOnly bool) *McpLaunch {
+			return &McpLaunch{Name: "nomi-context", Command: "/bin/nomi", Args: []string{"--context-mcp", "/ud/harness/context-mcp/a.json"},
+				File: "/ud/harness/context-mcp/a.json"}
+		},
+	}}
+	tab := util.NewObj("id", "t2", "backend", "claude", "permissionMode", "ask")
+
+	ca := o.claudeComputerArgs(tab)
+	if len(ca) != 6 || ca[0] != "--mcp-config" || ca[2] != "--allowedTools" || ca[3] != "mcp__nomi-computer" ||
+		ca[4] != "--allowedTools" || ca[5] != "mcp__nomi-context" {
+		t.Fatalf("claude multi args = %v", ca)
+	}
+	var cfg struct {
+		McpServers map[string]struct {
+			Type, Command string
+			Args          []string
+		}
+	}
+	if err := json.Unmarshal([]byte(ca[1]), &cfg); err != nil || len(cfg.McpServers) != 2 ||
+		cfg.McpServers["nomi-context"].Args[0] != "--context-mcp" {
+		t.Fatalf("claude multi mcp-config = %s err=%v", ca[1], err)
+	}
+	cx := strings.Join(o.codexComputerArgs(tab), " ")
+	if !strings.Contains(cx, "mcp_servers.nomi-computer.command=") || !strings.Contains(cx, "mcp_servers.nomi-context.command=") {
+		t.Fatalf("codex multi args = %s", cx)
+	}
+	if acp := o.acpComputerServers(tab); len(acp) != 2 {
+		t.Fatalf("acp multi len = %d", len(acp))
+	}
+	if files := o.computerMcpFiles(tab); len(files) != 2 {
+		t.Fatalf("sandbox files = %v", files)
+	}
+
+	ag := util.NewObj("id", "t3", "backend", "antigravity", "permissionMode", "ask")
+	if got := o.acpComputerServers(ag); len(got) != 1 {
+		t.Fatalf("interactiveOnly antigravity must skip ContextMcp, got len=%d", len(got))
 	}
 }

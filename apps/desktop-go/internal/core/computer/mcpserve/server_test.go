@@ -12,7 +12,7 @@ import (
 	"testing"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/ai/bundleigbase/tools"
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 type labelKey struct{}
@@ -263,5 +263,68 @@ func TestReadOnlyFollowsMode(t *testing.T) {
 	// 重新 Launch（换模式后进程没重启也可能再次注入）：token 不变
 	if again, _ := s.Launch("tab1", "Codex", true); again != file {
 		t.Fatal("token file must not rotate on a mode change")
+	}
+}
+
+func TestCustomContextServerOptions(t *testing.T) {
+	avail := false
+	s := New(Options{
+		Dir:                t.TempDir() + "/ctx-mcp",
+		ServerName:         ContextServerName,
+		Instructions:       "context instructions",
+		UnavailableMessage: "context bridge off",
+		IsReadTool:         func(name string) bool { return name == "memory_search" || name == "kb_search" },
+		Tools: []tools.Definition{
+			{
+				Name:      "memory_search",
+				Available: func() bool { return avail },
+				Execute:   func(context.Context, any, tools.ExecContext) (any, error) { return u.NewObj("ok", true), nil },
+			},
+			{
+				Name:      "memory_remember",
+				Available: func() bool { return avail },
+				Execute:   func(context.Context, any, tools.ExecContext) (any, error) { return u.NewObj("ok", true), nil },
+			},
+		},
+	})
+	if err := s.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+
+	roFile, err := s.Launch("mainchat:c1", "Claude Code", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	url, tok := readCfg(t, roFile)
+
+	_, initResp := post(t, url, tok, `{"jsonrpc":"2.0","id":1,"method":"initialize"}`, nil)
+	res := initResp["result"].(map[string]any)
+	info := res["serverInfo"].(map[string]any)
+	if info["name"] != ContextServerName || res["instructions"] != "context instructions" {
+		t.Fatalf("unexpected initialize: %v", res)
+	}
+
+	_, listResp := post(t, url, tok, `{"jsonrpc":"2.0","id":2,"method":"tools/list"}`, nil)
+	toolList := listResp["result"].(map[string]any)["tools"].([]any)
+	if len(toolList) != 1 || toolList[0].(map[string]any)["name"] != "memory_search" {
+		t.Fatalf("readOnly mode must keep only read tools, got %v", toolList)
+	}
+
+	// Custom UnavailableMessage when tool Available() returns false.
+	_, callResp := post(t, url, tok, `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"memory_search","arguments":{}}}`, nil)
+	callResult := callResp["result"].(map[string]any)
+	if callResult["isError"] != true {
+		t.Fatalf("expected error result when unavailable: %v", callResult)
+	}
+	text := callResult["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(text, "context bridge off") {
+		t.Fatalf("expected custom UnavailableMessage, got %s", text)
+	}
+
+	avail = true
+	_, okResp := post(t, url, tok, `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"memory_search","arguments":{}}}`, nil)
+	if okResp["result"].(map[string]any)["isError"] == true {
+		t.Fatalf("expected memory_search to succeed when available: %v", okResp)
 	}
 }

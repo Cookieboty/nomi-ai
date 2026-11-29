@@ -7,18 +7,41 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/deps"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/hostports"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/shell"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/shell/wailsshell"
 )
 
-// hostPorts：对话框 / shell / 电源等宿主端口，外壳晚于服务创建，按需取 *wailsshell.Wails
+// hostPorts：对话框 / shell / 电源等宿主端口，外壳晚于服务创建，按需取 shell 端口接口
 type hostPorts struct{ sh *shell.Shell }
 
-func (p hostPorts) w() *wailsshell.Wails {
+func (p hostPorts) dialogs() shell.Dialogs {
 	if p.sh == nil || *p.sh == nil {
 		return nil
 	}
-	w, _ := (*p.sh).(*wailsshell.Wails)
-	return w
+	d, _ := (*p.sh).(shell.Dialogs)
+	return d
+}
+
+func (p hostPorts) env() shell.HostEnv {
+	if p.sh == nil || *p.sh == nil {
+		return nil
+	}
+	e, _ := (*p.sh).(shell.HostEnv)
+	return e
+}
+
+func (p hostPorts) icons() shell.AppIcons {
+	if p.sh == nil || *p.sh == nil {
+		return nil
+	}
+	a, _ := (*p.sh).(shell.AppIcons)
+	return a
+}
+
+func (p hostPorts) focus() shell.WindowFocus {
+	if p.sh == nil || *p.sh == nil {
+		return nil
+	}
+	f, _ := (*p.sh).(shell.WindowFocus)
+	return f
 }
 
 var _ deps.Ports = hostPorts{}
@@ -29,42 +52,42 @@ func (p hostPorts) PickDirectory(_ context.Context, title, buttonLabel string) (
 
 // PickDir：desktop.Ports.PickDirectory 的签名
 func (p hostPorts) PickDir(title, buttonLabel, defaultPath string) (string, error) {
-	if w := p.w(); w != nil {
-		return w.PickDirectory(title, buttonLabel, defaultPath, false)
+	if d := p.dialogs(); d != nil {
+		return d.PickDirectory(title, buttonLabel, defaultPath, false)
 	}
 	return "", nil
 }
 
 func (p hostPorts) SaveFile(_ context.Context, title, defaultName string, filters []deps.FileFilter) (string, error) {
-	w := p.w()
-	if w == nil {
+	d := p.dialogs()
+	if d == nil {
 		return "", nil
 	}
-	fs := make([]wailsshell.SaveFileFilter, 0, len(filters))
+	fs := make([]shell.FileFilter, 0, len(filters))
 	for _, f := range filters {
-		fs = append(fs, wailsshell.SaveFileFilter{Name: f.Name, Extensions: f.Extensions})
+		fs = append(fs, shell.FileFilter{Name: f.Name, Extensions: f.Extensions})
 	}
-	return w.SaveFile(title, defaultName, fs)
+	return d.SaveFile(title, defaultName, fs)
 }
 
 func (p hostPorts) OpenPath(path string) string {
-	if w := p.w(); w != nil {
-		return w.OpenPath(path)
+	if e := p.env(); e != nil {
+		return e.OpenPath(path)
 	}
 	return "no shell"
 }
 
 // OpenExternal：用系统默认程序打开链接
 func (p hostPorts) OpenExternal(url string) error {
-	if w := p.w(); w != nil {
-		return w.OpenExternal(url)
+	if e := p.env(); e != nil {
+		return e.OpenExternal(url)
 	}
 	return errors.New("no shell")
 }
 
 func (p hostPorts) ShowItemInFolder(path string) {
-	if w := p.w(); w != nil {
-		w.ShowItemInFolder(path)
+	if e := p.env(); e != nil {
+		e.ShowItemInFolder(path)
 	}
 }
 
@@ -72,15 +95,15 @@ func (p hostPorts) IdleSeconds() int { return hostports.IdleSeconds() }
 
 // ClipboardRead / ClipboardWrite：剪贴板（desktop.Ports 用）
 func (p hostPorts) ClipboardRead() (string, error) {
-	if w := p.w(); w != nil {
-		return w.ClipboardText(), nil
+	if e := p.env(); e != nil {
+		return e.ClipboardText(), nil
 	}
 	return "", nil
 }
 
 func (p hostPorts) ClipboardWrite(text string) error {
-	if w := p.w(); w != nil {
-		w.ClipboardSetText(text)
+	if e := p.env(); e != nil {
+		e.ClipboardSetText(text)
 	}
 	return nil
 }

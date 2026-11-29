@@ -8,7 +8,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/knowledge"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/mediahandlers"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/memory"
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // 知识库的云端供应商：listProviders / credentials（走网关）与 chatProvider（desktop.providerFor('chat')）

@@ -9,9 +9,7 @@ import type { ConvMessage } from '../../types/conversation';
 import type { PendingMode } from '../../utils/pendingSends';
 import type { SettingsSectionInput } from '../SettingsView/sections';
 
-export type ComposerDraftLock = ReturnType<
-  ReturnType<typeof createComposerDraftStore>['lock']
->;
+export type ComposerDraftLock = ReturnType<ReturnType<typeof createComposerDraftStore>['lock']>;
 
 export interface MessageInputProps {
   /** 发送前守卫（返回 false 时中止发送并保留草稿；不拦截斜杠命令） */

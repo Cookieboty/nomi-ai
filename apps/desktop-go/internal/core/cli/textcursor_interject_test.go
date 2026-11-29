@@ -3,7 +3,7 @@ package cli
 import (
 	"testing"
 
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // interject 与 tool / thinking 一样记下当时回复正文的位置（textAt = prev.length，UTF-16）

@@ -151,6 +151,8 @@ type Service struct {
 	last      KbProgress
 	downloads map[string]*dl
 	started   bool
+	disposed  bool
+	bgWg      sync.WaitGroup
 	stop      chan struct{}
 	offBroker func()
 }
@@ -193,8 +195,32 @@ func New(d Deps) *Service {
 	}
 	s := &Service{d: d, downloads: map[string]*dl{}, last: KbProgress{Phase: "idle"}}
 	s.settings = s.load()
-	s.Index = NewIndex(filepath.Join(d.Root, "index.json"))
+	s.Index = NewIndex(filepath.Join(d.Root, "index.db"))
 	return s
+}
+
+func (s *Service) spawnBg(fn func()) {
+	s.mu.Lock()
+	if s.disposed {
+		s.mu.Unlock()
+		return
+	}
+	s.bgWg.Add(1)
+	s.mu.Unlock()
+	go func() {
+		defer s.bgWg.Done()
+		fn()
+	}()
+}
+
+func chunkCountOf(d *DocRec) int {
+	if d == nil {
+		return 0
+	}
+	if len(d.Chunks) > d.ChunkCount {
+		return len(d.Chunks)
+	}
+	return d.ChunkCount
 }
 
 func (s *Service) settingsFile() string { return filepath.Join(s.d.Root, "settings.json") }
@@ -231,6 +257,19 @@ func (s *Service) GetSettings() KbSettings {
 	return s.settings
 }
 
+func (s *Service) IsCliEnabled() bool {
+	st := s.GetSettings()
+	if st.CliEnabled != nil && !*st.CliEnabled {
+		return false
+	}
+	for _, src := range st.Sources {
+		if src.Enabled {
+			return true
+		}
+	}
+	return false
+}
+
 func embedKey(r KbModelRef) string {
 	b := "false"
 	if r.Enabled {
@@ -262,7 +301,7 @@ func (s *Service) SetSettings(patch any) KbSettings {
 	st := s.settings
 	s.mu.Unlock()
 	if prev != embedKey(st.Embed) && st.Embed.Enabled {
-		go s.Reindex(context.Background(), nil, false)
+		s.spawnBg(func() { s.Reindex(context.Background(), nil, false) })
 	}
 	return st
 }
@@ -331,7 +370,7 @@ func (s *Service) AddFolderPath(ctx context.Context, picked string) (KbSource, e
 	s.saveLocked()
 	s.mu.Unlock()
 	s.audit("kb_add_source", deps.O("path", g.Real), "user", "ok", nil, "", "settings")
-	go s.Reindex(context.Background(), []string{src.ID}, false)
+	s.spawnBg(func() { s.Reindex(context.Background(), []string{src.ID}, false) })
 	return src, nil
 }
 
@@ -992,7 +1031,7 @@ func (s *Service) Search(ctx context.Context, query string, limit int) SearchRes
 	enabled := s.enabledSourceIDs()
 	revoked := s.revokedSourceIDs(ctx, enabled)
 	if len(revoked) > 0 {
-		go s.pruneRevoked(context.Background())
+		s.spawnBg(func() { s.pruneRevoked(context.Background()) })
 	}
 	allowed := []string{}
 	for _, id := range enabled {
@@ -1156,7 +1195,7 @@ func (s *Service) State() KbState {
 			by[d.SourceID] = x
 		}
 		x.Docs++
-		x.Chunks += len(d.Chunks)
+		x.Chunks += chunkCountOf(d)
 		if d.Status == "error" {
 			x.Errors++
 		}
@@ -1218,7 +1257,7 @@ func (s *Service) Docs(sourceID, filter string) []DocRow {
 	}
 	out := make([]DocRow, len(list))
 	for i, d := range list {
-		out[i] = DocRow{d.ID, d.Path, d.Title, d.Ext, d.Status, d.Error, len(d.Chunks), d.Ocr, d.EmbedModel != "", d.IndexedAt, d.Size}
+		out[i] = DocRow{d.ID, d.Path, d.Title, d.Ext, d.Status, d.Error, chunkCountOf(d), d.Ocr, d.EmbedModel != "", d.IndexedAt, d.Size}
 	}
 	return out
 }
@@ -1226,15 +1265,17 @@ func (s *Service) Docs(sourceID, filter string) []DocRow {
 // Start：幂等；20 秒后首次增量索引，之后每 30 分钟
 func (s *Service) Start() {
 	s.mu.Lock()
-	if s.started {
+	if s.started || s.disposed {
 		s.mu.Unlock()
 		return
 	}
 	s.started = true
 	stop := make(chan struct{})
 	s.stop = stop
+	s.bgWg.Add(1)
 	s.mu.Unlock()
 	go func() {
+		defer s.bgWg.Done()
 		select {
 		case <-stop:
 			return
@@ -1263,7 +1304,7 @@ func (s *Service) Start() {
 
 func (s *Service) Dispose() {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.disposed = true
 	s.started = false
 	if s.stop != nil {
 		close(s.stop)
@@ -1279,12 +1320,27 @@ func (s *Service) Dispose() {
 	for _, d := range s.downloads {
 		d.cancel()
 	}
+	s.mu.Unlock()
+	s.bgWg.Wait()
+	if s.Index != nil {
+		_ = s.Index.Close()
+	}
 }
 
 // StartReindex：后台开始，立即返回当前进度
 func (s *Service) StartReindex(force bool) KbProgress {
 	ch := make(chan struct{})
-	go s.reindex(context.Background(), nil, force, func() { close(ch) })
+	s.mu.Lock()
+	if s.disposed {
+		s.mu.Unlock()
+		return s.Progress()
+	}
+	s.bgWg.Add(1)
+	s.mu.Unlock()
+	go func() {
+		defer s.bgWg.Done()
+		s.reindex(context.Background(), nil, force, func() { close(ch) })
+	}()
 	<-ch // 同步进入 scan
 	return s.Progress()
 }

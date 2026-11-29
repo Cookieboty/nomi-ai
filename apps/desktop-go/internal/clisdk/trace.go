@@ -1,6 +1,6 @@
 package clisdk
 
-import "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+import "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 
 // Trace limits.
 const (

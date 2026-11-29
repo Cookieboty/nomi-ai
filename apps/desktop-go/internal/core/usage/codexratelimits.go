@@ -21,7 +21,7 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/nodefs"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/nodeproc"

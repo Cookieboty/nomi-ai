@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // AgentProc：agent 进程（Cwd "" = undefined）。Ppid / RSS 0 = 不知道；RSS 是这个进程自己的常驻内存（字节）。

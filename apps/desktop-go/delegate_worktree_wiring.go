@@ -8,18 +8,113 @@ package main
 
 import (
 	"log"
+	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/cli/delegate"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/cli/harness"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/mainchat"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/tasks"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
-var delegateClaims = delegate.NewClaims()
-var delegateEdits = delegate.NewEditLog()
+var (
+	delegateClaims      = delegate.NewClaims()
+	delegateEdits       = delegate.NewEditLog()
+	worktreeMainchatRef atomic.Pointer[mainchat.Registry]
+)
+
+func realGitRootOf(cwd string) string {
+	root := delegate.ResolveGitRoot(cwd)
+	if root == "" {
+		return ""
+	}
+	if r, err := filepath.EvalSymlinks(root); err == nil && r != "" {
+		return r
+	}
+	return root
+}
+
+// externalGitRepoBusy 检查指定 realGitRoot 下是否另有正在改写的 CLI 标签、主对话或后台 CLI 任务；
+// 会严格排除调用方自身的 conversationId 与 taskId（含 parentTaskId），避免主对话或父任务自锁。
+func externalGitRepoBusy(realRoot, excludeConvID, excludeTabID, excludeTaskID string) bool {
+	if realRoot == "" {
+		return false
+	}
+	if r, err := filepath.EvalSymlinks(realRoot); err == nil && r != "" {
+		realRoot = r
+	}
+	if o := harnessOrch; o != nil {
+		tabs, _ := jsrt.Call(o.ListTabs).Get("tabs").([]any)
+		for _, item := range tabs {
+			x, _ := item.(*util.Obj)
+			if x == nil {
+				continue
+			}
+			id := util.Str(x.Get("id"))
+			if excludeTabID != "" && id == excludeTabID {
+				continue
+			}
+			if util.Str(x.Get("status")) != "running" || util.Str(x.Get("permissionMode")) == "plan" {
+				continue
+			}
+			if d, _ := x.Get("delegation").(*util.Obj); d != nil && excludeTaskID != "" {
+				if util.Str(d.Get("taskId")) == excludeTaskID || util.Str(d.Get("parentTaskId")) == excludeTaskID {
+					continue
+				}
+			}
+			cwd := util.Str(x.Get("cwd"))
+			if cwd == "" || delegate.IsDelegateWorktree(cwd) {
+				continue
+			}
+			if realGitRootOf(cwd) == realRoot {
+				return true
+			}
+		}
+	}
+	if mc := worktreeMainchatRef.Load(); mc != nil {
+		for _, conv := range mc.ActiveWritingConversations() {
+			if excludeConvID != "" && conv.ConversationID == excludeConvID {
+				continue
+			}
+			if realGitRootOf(conv.Cwd) == realRoot {
+				return true
+			}
+		}
+	}
+	if ts := b8Tasks; ts != nil && ts.Runtime != nil {
+		for _, tk := range ts.Runtime.List() {
+			if tk.ID == "" || tk.ID == excludeTaskID || tk.Status != tasks.StatusRunning || tk.Executor.Kind != "cli" {
+				continue
+			}
+			rec := ts.Runtime.Get(tk.ID)
+			cwd := ""
+			if tk.Executor.Cwd != nil {
+				cwd = *tk.Executor.Cwd
+			}
+			if rec != nil && len(rec.Attempts) > 0 {
+				if last := rec.Attempts[len(rec.Attempts)-1]; last.Carrier != nil {
+					if last.Carrier.Worktree != nil && *last.Carrier.Worktree != "" {
+						continue
+					}
+					if last.Carrier.Cwd != nil && *last.Carrier.Cwd != "" {
+						cwd = *last.Carrier.Cwd
+					}
+				}
+			}
+			if cwd == "" || delegate.IsDelegateWorktree(cwd) {
+				continue
+			}
+			if realGitRootOf(cwd) == realRoot {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // wireDelegateClaims：编排器就绪后接上插话与工具事件
 func wireDelegateClaims(o *harness.Orchestrator) {

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // 上一轮工具记录里的 agent 输出：不允许发给当前模型时同样替换；允许时记录原样不动（字节不变，前缀缓存不断）

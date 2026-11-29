@@ -8,7 +8,7 @@ package delegate
 import (
 	"strings"
 
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // ReuseWindowMs：多久之内用过的会话才复用（再久提示词缓存早过期了，旧上下文只是负担）

@@ -12,7 +12,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/tts"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/tts/edge"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/voice"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // ConfigAdapter：ConfigService 的 voiceSettings 读写（原样对象：未知键 / 键序保留）

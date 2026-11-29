@@ -13,7 +13,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk/drivers"
 	cr "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/conversationruntime"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/nodeproc"
 	"github.com/google/uuid"
 )
@@ -33,6 +33,32 @@ type worker struct {
 	// methods records JSON-RPC methods the driver sent during recovery; ACK
 	// evidence requires only initialize plus exactly one thread frame.
 	methods map[string]bool
+}
+
+func appendCodexMcpArgs(args []string, servers []McpServerConfig) []string {
+	for _, m := range servers {
+		if m.Name == "" || m.Command == "" {
+			continue
+		}
+		cmd, _ := json.Marshal(m.Command)
+		mArgs, _ := json.Marshal(m.Args)
+		k := "mcp_servers." + m.Name + "."
+		args = append(args,
+			"-c", k+"command="+string(cmd),
+			"-c", k+"args="+string(mArgs),
+			"-c", k+"startup_timeout_sec=20",
+			"-c", k+"tool_timeout_sec=600",
+		)
+	}
+	return args
+}
+
+func isReadOnlyContextMcpTool(server, tool string) bool {
+	return server == "nomi-context" && (tool == "memory_search" || tool == "kb_search")
+}
+
+func isReadOnlyContextMcpToolName(name string) bool {
+	return name == "nomi-context.memory_search" || name == "nomi-context.kb_search"
 }
 
 // officialArgs assembles the official app-server argv matching the selected permission policy.
@@ -59,6 +85,7 @@ func officialArgs(cfg Config) []string {
 		if model != "" && !cfg.ModelInConfig {
 			args = append(args, "-c", `model="`+model+`"`)
 		}
+		args = appendCodexMcpArgs(args, cfg.McpServers)
 		args = append(args, "app-server")
 		return args
 	}
@@ -77,6 +104,7 @@ func officialArgs(cfg Config) []string {
 	}
 	args = append(args, launch.Args...)
 	args = append(args, cfg.ExtraArgs...)
+	args = appendCodexMcpArgs(args, cfg.McpServers)
 	args = append(args, "app-server")
 	return args
 }
@@ -350,8 +378,12 @@ func (w *worker) inspectItem(phase string, item drivers.Json) {
 		}
 	case "collabAgentToolCall", "subAgentActivity", "subagent":
 		w.fail("unsupported native subagent/collab tool")
-	case "commandExecution", "fileChange", "mcpToolCall", "dynamicToolCall", "webSearch":
+	case "commandExecution", "fileChange", "dynamicToolCall", "webSearch":
 		if w.permissionMode == "deny" {
+			w.fail("unsupported native tool; never auto-approved")
+		}
+	case "mcpToolCall":
+		if w.permissionMode == "deny" && !isReadOnlyContextMcpTool(util.Str(item.Get("server")), util.Str(item.Get("tool"))) {
 			w.fail("unsupported native tool; never auto-approved")
 		}
 	}
@@ -398,13 +430,13 @@ func (w *worker) parsed(ev *util.Obj) {
 		w.fail("unsupported native approval/tool; never auto-approved")
 		return
 	case "tool":
-		if w.permissionMode == "deny" {
+		name := util.Str(ev.Get("name"))
+		if w.permissionMode == "deny" && !isReadOnlyContextMcpToolName(name) {
 			t.unsupported = true
 			w.fail("unsupported native approval/tool; never auto-approved")
 			return
 		}
 		t.clearThinking()
-		name := util.Str(ev.Get("name"))
 		id := util.Str(ev.Get("id"))
 		if id == "" {
 			id = util.Str(ev.Get("detail"))

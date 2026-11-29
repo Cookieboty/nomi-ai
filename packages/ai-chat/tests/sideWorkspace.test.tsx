@@ -1347,7 +1347,13 @@ describe('side tabs workspace', () => {
       const fake = setup((name, input) => {
         if (name === 'sideTerminal.open') {
           callOrder.push(`open:${(input as { replace?: boolean }).replace ? 'replace' : 'normal'}`);
-          return { ok: true, cwd: '/w', shell: 'zsh', generation: callOrder.filter((c) => c.startsWith('open:')).length, replayOffset: 0 };
+          return {
+            ok: true,
+            cwd: '/w',
+            shell: 'zsh',
+            generation: callOrder.filter((c) => c.startsWith('open:')).length,
+            replayOffset: 0,
+          };
         }
         if (name === 'sideTerminal.close') {
           callOrder.push('close');

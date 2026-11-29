@@ -9,7 +9,7 @@ import (
 	"math"
 	"strings"
 
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // undef：undefined 的统一表示（入参缺省、对象里的 undefined 槽位）

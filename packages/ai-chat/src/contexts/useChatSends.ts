@@ -855,7 +855,11 @@ function useStreamSend({
                 steps = s;
               },
               signal: controller.signal,
-              conversation: { id: turn.convoId, projectId: turn.projectId },
+              conversation: {
+                id: turn.convoId,
+                projectId: turn.projectId,
+                userMessageId: userMessage.id,
+              },
               onThinking: (active) => {
                 thinking = active;
                 scheduleUi();

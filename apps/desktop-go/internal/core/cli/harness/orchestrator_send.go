@@ -8,6 +8,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/builtin"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/shared"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk"
@@ -16,7 +17,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/cli/gemini"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/i18n"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/usage"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
@@ -144,6 +145,21 @@ func (o *Orchestrator) SendTab(id, prompt string, images []any, userInitiated bo
 		o.partial[id] = &partialTurn{text: "", breaks: []float64{}, events: []*util.Obj{}, q: &turnQuality{}}
 		o.changed()
 		runCwd := str(current, "cwd")
+		if userInitiated && str(current, "permissionMode") != "plan" && runCwd != "" && o.d.BeforeTurnSnapshot != nil {
+			snap := o.d.BeforeTurnSnapshot
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				snap(id, userMessageID, runCwd)
+			}()
+			_, _ = jsrt.Await(jsrt.Async(func() (struct{}, error) {
+				select {
+				case <-done:
+				case <-time.After(900 * time.Millisecond):
+				}
+				return struct{}{}, nil
+			}))
+		}
 		var stored *string
 		if !builtin.InteractiveOnly(backend) && !truthy(tab.Get("cliSessionId")) {
 			stored = o.carriedText(id)

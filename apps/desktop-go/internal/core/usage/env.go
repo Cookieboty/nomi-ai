@@ -6,7 +6,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // ProcessEnv 返回 process.env 的快照（Object.entries 顺序 = environ 顺序；Windows 跳过 `=C:` 这类隐藏变量）。

@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // HTTP 传输的请求头

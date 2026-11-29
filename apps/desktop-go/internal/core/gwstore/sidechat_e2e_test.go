@@ -18,7 +18,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/ai/sdk/facade"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/sidechat"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/models"
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // 侧边聊天端到端：界面发出的 agentStream（extra.sideChat + sideChatModel + reasoningEffort）

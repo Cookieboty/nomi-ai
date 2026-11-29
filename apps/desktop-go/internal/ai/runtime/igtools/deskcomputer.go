@@ -17,7 +17,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/ai/runtime/aifacade"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/computer"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/desktop"
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // ComputerUse：computer_* 依赖的执行器（*computer.Service）
@@ -129,6 +129,11 @@ func requesterOf(ctx context.Context) string {
 	}
 	s, _ := ctx.Value(requesterKey{}).(string)
 	return s
+}
+
+// RequesterOf returns the requester label carried on ctx, or empty when unset.
+func RequesterOf(ctx context.Context) string {
+	return requesterOf(ctx)
 }
 
 // ComputerTools：只有 computer_*（给 agent 的 MCP 端点用；d.Computer 不能为 nil）

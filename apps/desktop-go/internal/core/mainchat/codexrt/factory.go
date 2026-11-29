@@ -101,6 +101,12 @@ const OfficialMissingThread = "thread not found"
 // keep sandbox read-only, never auto-approve, and disable analytics.
 var OfficialAppServerArgs = []string{"-s", "read-only", "-a", "never", "-c", "analytics.enabled=false", "app-server"}
 
+type McpServerConfig struct {
+	Name    string
+	Command string
+	Args    []string
+}
+
 type Config struct {
 	Executable, Cwd, ConfigDir string
 	Model                      string
@@ -114,6 +120,7 @@ type Config struct {
 	ModelInConfig              bool
 	LaunchSig                  string
 	OnRelease                  func()
+	McpServers                 []McpServerConfig
 }
 type Factory struct {
 	mu        sync.Mutex
@@ -207,6 +214,11 @@ func (f *Factory) runtime(id string) (*Runtime, error) {
 
 func identityFor(cfg Config, bin, dir os.FileInfo) cr.NativeIdentity {
 	fp := "read-only-never-approve-v1:" + directoryIdentity(cfg.Cwd, dir)
+	for _, m := range cfg.McpServers {
+		if m.Name != "" {
+			fp += ":mcp:" + m.Name
+		}
+	}
 	if cfg.LaunchSig != "" {
 		fp += ":" + cfg.LaunchSig
 	}

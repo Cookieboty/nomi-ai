@@ -18,7 +18,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/i18n"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/usage"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/models"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
@@ -628,6 +628,9 @@ func (o *Orchestrator) CloseTab(id string) *util.Obj {
 	delete(o.progress, id)
 	o.writer.Cancel(o.messagesPath(id))
 	_ = os.RemoveAll(o.messagesPath(id))
+	if o.d.CloseTabCleanup != nil {
+		go o.d.CloseTabCleanup(id)
+	}
 	_ = os.RemoveAll(o.carryPath(id))
 	if b := str(tab, "backend"); isBuiltin(b) {
 		o.dropTabBinding(tab)
@@ -1075,6 +1078,9 @@ func (o *Orchestrator) discardEmptyTab(id string) {
 	delete(o.autoTitlePending, id)
 	o.writer.Cancel(o.messagesPath(id))
 	_ = os.RemoveAll(o.messagesPath(id))
+	if o.d.CloseTabCleanup != nil {
+		go o.d.CloseTabCleanup(id)
+	}
 	_ = os.RemoveAll(o.carryPath(id))
 	if b := str(tab, "backend"); isBuiltin(b) {
 		o.dropTabBinding(tab)

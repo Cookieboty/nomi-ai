@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // Register 接上事件总线的 pending.offer，并挂 nav.takePending：

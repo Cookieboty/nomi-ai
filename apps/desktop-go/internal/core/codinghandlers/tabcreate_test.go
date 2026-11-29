@@ -3,7 +3,7 @@ package codinghandlers
 import (
 	"testing"
 
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // 视图建标签带来的内部字段（委派、沙箱预授权、账号、会话）一律丢掉，只留契约声明的

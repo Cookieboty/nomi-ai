@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // #164：清空之前拍下的快照不能在清空写盘之后才落盘（把旧记录写回去）

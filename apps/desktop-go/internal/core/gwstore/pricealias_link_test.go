@@ -4,7 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 func newPriceAliasService(t *testing.T) *Service {

@@ -689,6 +689,23 @@ const PanelBody: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                     <div className={styles.item}>
                       <div className={styles.itemText}>
                         <span className={styles.itemTitle}>
+                          {tr('ui.knowledge-local.share-memory-with-cli-agents')}
+                        </span>
+                        <p className={styles.hint}>
+                          {tr('ui.knowledge-local.share-memory-with-cli-agents-hint')}
+                        </p>
+                      </div>
+                      <Switch
+                        checked={st.settings.cliEnabled !== false}
+                        disabled={!st.settings.enabled}
+                        onChange={(v) => void memClient.setSettings({ cliEnabled: v })}
+                        aria-label={tr('ui.knowledge-local.share-memory-with-cli-agents')}
+                        data-testid="mem-cli-enabled"
+                      />
+                    </div>
+                    <div className={styles.item}>
+                      <div className={styles.itemText}>
+                        <span className={styles.itemTitle}>
                           {tr('ui.knowledge-local.recall-at-most')}
                         </span>
                       </div>

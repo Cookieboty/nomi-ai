@@ -80,6 +80,8 @@ type Registry struct {
 	releasing              map[string]chan struct{}
 	probe                  func(string) []RuntimeChoice
 	permModes              func(string) []string
+	bridgesLookup          func(string, string) *cr.CapabilityBridges
+	beforeTurnCapture      func(convID, turnID, cwd string)
 	liveModes              map[string][]string
 }
 
@@ -261,6 +263,20 @@ func (r *Registry) SetPermissionModesLookup(fn func(backend string) []string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.permModes = fn
+}
+
+// SetBridgesLookup 注册纯内存的能力桥接查询函数，用于在展示态实时反映开关状态。
+func (r *Registry) SetBridgesLookup(fn func(backend, convID string) *cr.CapabilityBridges) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.bridgesLookup = fn
+}
+
+// SetBeforeTurnCapture 注册发送用户轮次前的工作区快照钩子（失败不阻断对话）。
+func (r *Registry) SetBeforeTurnCapture(fn func(convID, turnID, cwd string)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.beforeTurnCapture = fn
 }
 func (r *Registry) Choices(id string) []RuntimeChoice {
 	r.mu.Lock()
@@ -691,6 +707,7 @@ func (r *Registry) State(id string) (cr.SessionState, error) {
 	st := a.session.State()
 	r.mu.Lock()
 	lookup := r.permModes
+	bridgesLookup := r.bridgesLookup
 	var live []string
 	if m := r.liveModes[id]; len(m) > 0 {
 		live = append([]string(nil), m...)
@@ -715,6 +732,11 @@ func (r *Registry) State(id string) (cr.SessionState, error) {
 			st.Capabilities.PermissionModes = append([]string(nil), modes...)
 		}
 	}
+	if bridgesLookup != nil && st.Backend != "" {
+		if b := bridgesLookup(st.Backend, id); b != nil {
+			st.Capabilities.Bridges = b
+		}
+	}
 	return st, nil
 }
 func (r *Registry) Send(ctx context.Context, id string, request cr.Request, expected uint64) (cr.AttemptToken, error) {
@@ -737,6 +759,16 @@ func (r *Registry) Send(ctx context.Context, id string, request cr.Request, expe
 	if a.session.NeedsRuntime() {
 		if e = a.session.Reattach(t); e != nil {
 			return cr.AttemptToken{}, e
+		}
+	}
+
+	r.mu.Lock()
+	captureFn := r.beforeTurnCapture
+	r.mu.Unlock()
+	if captureFn != nil && request.MessageID != "" && t.Identity.Cwd != "" {
+		st := a.session.State()
+		if st.PermissionMode != "deny" && st.PermissionMode != "plan" {
+			captureFn(id, request.MessageID, t.Identity.Cwd)
 		}
 	}
 
@@ -1379,4 +1411,50 @@ func (r *Registry) CancelTurn(ctx context.Context, id, turn string, before uint6
 	result, err := a.session.CancelTurn(ctx, turn, before)
 	r.changed(id)
 	return result, err
+}
+
+// ActiveWriteConversation describes an active main-chat CLI session running in a non-read-only mode.
+type ActiveWriteConversation struct {
+	ConversationID string
+	Cwd            string
+}
+
+// ActiveWritingConversations returns active non-read-only mainchat conversations with a bound workspace directory.
+func (r *Registry) ActiveWritingConversations() []ActiveWriteConversation {
+	type item struct {
+		id      string
+		session *cr.Session
+	}
+	r.mu.Lock()
+	if r.closed {
+		r.mu.Unlock()
+		return nil
+	}
+	snap := make([]item, 0, len(r.actors))
+	for id, a := range r.actors {
+		if a != nil && a.session != nil {
+			snap = append(snap, item{id: id, session: a.session})
+		}
+	}
+	r.mu.Unlock()
+
+	var out []ActiveWriteConversation
+	for _, x := range snap {
+		st := x.session.State()
+		if st.Phase != cr.PhasePreparing && st.Phase != cr.PhaseRunning && st.Phase != cr.PhaseCanceling {
+			continue
+		}
+		if st.PermissionMode == "deny" || st.PermissionMode == "plan" {
+			continue
+		}
+		cwd := x.session.Checkpoint().Selected.Identity.Cwd
+		if cwd == "" {
+			continue
+		}
+		out = append(out, ActiveWriteConversation{
+			ConversationID: x.id,
+			Cwd:            cwd,
+		})
+	}
+	return out
 }

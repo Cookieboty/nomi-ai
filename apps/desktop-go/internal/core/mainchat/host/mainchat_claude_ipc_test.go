@@ -1,4 +1,4 @@
-package main
+package host
 
 import (
 	"context"
@@ -88,7 +88,7 @@ func openClaudeIPC(t *testing.T, s *convstore.Store, p *projects.Store) (*mainch
 	t.Helper()
 	router := contract.NewRouter()
 	r := shellhandlers.InstallConversationRuntime(router, s)
-	wireManagedClaude(r, s, p)
+	WireManagedClaude(r, s, p)
 	ch := make(chan contract.ServerFrame, 64)
 	sess := router.NewSession(context.Background(), contract.Caller{Surface: "chat"}, func(f contract.ServerFrame) { ch <- f })
 	t.Cleanup(func() { r.Close(); sess.Close() })

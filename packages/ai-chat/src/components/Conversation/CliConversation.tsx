@@ -5,6 +5,7 @@
 import React, { useCallback, useLayoutEffect, useMemo, useRef } from 'react';
 
 import { useHarnessLive, useHarnessTabsCore } from '../../contexts/HarnessTabsContext';
+import { confirmRestoreCheckpoint } from '../../services/checkpointRestoreFlow';
 import { harnessClient } from '../../services/harnessClient';
 import { modelSwitchTipFor, useModelSwitch } from '../../services/modelSwitchTip';
 import { refLabel, useGatewayState } from '../../services/nomiModel';
@@ -16,10 +17,10 @@ import { ConversationView } from './index';
 
 type Props = Omit<
   React.ComponentProps<typeof ConversationView>,
-  'live' | 'onPermission' | 'onRetry' | 'onEdit' | 'onStopAgent'
->;
+  'live' | 'onPermission' | 'onRetry' | 'onEdit' | 'onRestoreCheckpoint' | 'onStopAgent'
+> & { cwd?: string };
 
-export const CliConversation: React.FC<Props> = (props) => {
+export const CliConversation: React.FC<Props> = ({ cwd, ...props }) => {
   const tabs = useHarnessTabsCore();
   const tabLive = useHarnessLive((l) => l[props.scopeId]);
   const live = useMemo(() => tabLiveToConv(tabLive), [tabLive]);
@@ -30,9 +31,11 @@ export const CliConversation: React.FC<Props> = (props) => {
     tabsRef.current = tabs;
   });
   const scopeRef = useRef(props.scopeId);
+  const cwdRef = useRef(cwd);
   const messagesRef = useRef(props.messages);
   useLayoutEffect(() => {
     scopeRef.current = props.scopeId;
+    cwdRef.current = cwd;
     messagesRef.current = props.messages;
   });
   const onPermission = useCallback(
@@ -61,6 +64,12 @@ export const CliConversation: React.FC<Props> = (props) => {
   const onEdit = useCallback((id: string, text: string) => {
     void tabsRef.current.resendFromTab(scopeRef.current, id, text).catch(() => undefined);
   }, []);
+  const onRestoreCheckpoint = useCallback((messageId: string) => {
+    const tabId = scopeRef.current;
+    const tabCwd = cwdRef.current;
+    if (!tabCwd) return;
+    void confirmRestoreCheckpoint({ scopeId: `tab:${tabId}`, turnId: messageId, cwd: tabCwd });
+  }, []);
   const scopeId = props.scopeId;
   // 会话中途换了模型、还没发送：弱提示（发送后消失，切回原模型也消失）
   const gateway = useGatewayState();
@@ -87,6 +96,7 @@ export const CliConversation: React.FC<Props> = (props) => {
       onPermission={onPermission}
       onRetry={onRetry}
       onEdit={onEdit}
+      onRestoreCheckpoint={onRestoreCheckpoint}
       onStopAgent={onStopAgent}
       modelSwitchTip={modelSwitchTip}
     />

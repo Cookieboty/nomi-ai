@@ -7,7 +7,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/spec"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/stream/events"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/stream/sse"
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 type ev = events.NormEvent

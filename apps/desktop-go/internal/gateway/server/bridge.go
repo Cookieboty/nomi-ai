@@ -5,7 +5,7 @@ import (
 	resp "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/models/rules/response"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/stream"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/stream/sse"
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // BridgeMode is 'passthrough' | 'convert'.

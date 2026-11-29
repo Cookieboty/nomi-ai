@@ -57,11 +57,16 @@ type Fact struct {
 }
 
 type Settings struct {
-	Enabled       bool `json:"enabled"`
-	AutoSummarize bool `json:"autoSummarize"`
-	Recall        bool `json:"recall"`
-	TopK          int  `json:"topK"`
-	MinMessages   int  `json:"minMessages"`
+	Enabled       bool  `json:"enabled"`
+	AutoSummarize bool  `json:"autoSummarize"`
+	Recall        bool  `json:"recall"`
+	TopK          int   `json:"topK"`
+	MinMessages   int   `json:"minMessages"`
+	CliEnabled    *bool `json:"cliEnabled,omitempty"`
+}
+
+func (s Settings) IsCliEnabled() bool {
+	return s.Enabled && (s.CliEnabled == nil || *s.CliEnabled)
 }
 
 var DefaultSettings = Settings{Enabled: true, AutoSummarize: true, Recall: true, TopK: 3, MinMessages: 4}
@@ -87,6 +92,11 @@ func SanitizeSettings(raw any) Settings {
 		}
 		return d
 	}
+	var cliEnabled *bool
+	if x, ok := o["cliEnabled"].(bool); ok {
+		v := x
+		cliEnabled = &v
+	}
 	d := DefaultSettings
 	return Settings{
 		Enabled:       b(o["enabled"], d.Enabled),
@@ -94,6 +104,7 @@ func SanitizeSettings(raw any) Settings {
 		Recall:        b(o["recall"], d.Recall),
 		TopK:          n(o["topK"], d.TopK, 1, 8),
 		MinMessages:   n(o["minMessages"], d.MinMessages, 2, 40),
+		CliEnabled:    cliEnabled,
 	}
 }
 

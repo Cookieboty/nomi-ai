@@ -1,6 +1,6 @@
 package voice
 
-import "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+import "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 
 // MascotConfig：config.json 的 voiceSettings 读写（ConfigService 适配）
 type MascotConfig interface {

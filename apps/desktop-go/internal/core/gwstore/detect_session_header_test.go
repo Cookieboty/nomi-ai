@@ -3,7 +3,7 @@ package gwstore
 import (
 	"testing"
 
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 func TestServiceDetectForwardsSessionHeader(t *testing.T) {

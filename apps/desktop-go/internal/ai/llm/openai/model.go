@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/ai/llm"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 func (m *ResponsesModel) post(ctx context.Context, o llm.CallOptions, body any) (*llm.Response, string, error) {

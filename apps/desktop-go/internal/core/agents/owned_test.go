@@ -3,7 +3,7 @@ package agents
 import (
 	"testing"
 
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // Nomi 标签用过的会话：标签关掉、会话 id 换掉之后仍认得；重开应用后也认得；太久没见的丢掉

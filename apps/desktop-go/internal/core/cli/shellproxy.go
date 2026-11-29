@@ -7,7 +7,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // 终端里的代理：从 Finder / Dock 启动时，Nomi 拿不到 ~/.zshrc 里 export 的 https_proxy 等变量，

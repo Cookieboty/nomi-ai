@@ -11,7 +11,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/cli/harness"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/desktop"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/island"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/shell"
 )
@@ -62,7 +62,7 @@ func islandScreenOf(sh shell.Shell) island.Screen {
 	if !sc.WorkbenchVisible {
 		return sc
 	}
-	if f, ok := sh.(WindowFocus); ok && f.AnyFocused() {
+	if f, ok := sh.(shell.WindowFocus); ok && f.AnyFocused() {
 		sc.ForegroundSession = islandCurrentTab()
 	}
 	return sc

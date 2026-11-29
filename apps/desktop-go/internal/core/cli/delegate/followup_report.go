@@ -1,6 +1,6 @@
 package delegate
 
-import "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+import "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 
 // NomiTaskOf：标签是 Nomi 委派的就返回它的委派任务 id（tabs = harness 的 ListTabs）
 func NomiTaskOf(tabs *util.Obj, tabID string) string {

@@ -1,4 +1,4 @@
-package main
+package host
 
 import (
 	"context"
@@ -25,13 +25,23 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/mainchat/dshrt"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/projects"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/usage"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
-type managedDeps struct {
-	Gateway  *gwstore.Service
-	Accounts *accounts.AccountService
+type McpServerSpec struct {
+	Name      string
+	Command   string
+	Args      []string
+	OnRelease func()
+}
+
+type Deps struct {
+	Gateway             *gwstore.Service
+	Accounts            *accounts.AccountService
+	AskBroker           *askuser.Broker
+	ContextMcp          func(convID, label string, readOnly bool) *McpServerSpec
+	ContextBridgeStatus func() (memEnabled, kbEnabled bool)
 }
 
 type cachedTabLaunch struct {
@@ -210,7 +220,7 @@ func defaultThirdPartyModel(gw *gwstore.Service, cliID string) string {
 	return ""
 }
 
-func defaultManagedSource(cliID string, deps managedDeps) string {
+func defaultManagedSource(cliID string, deps Deps) string {
 	if cli.DetectLocalLogin(cliID, "") {
 		return "local"
 	}
@@ -229,7 +239,7 @@ func defaultManagedSource(cliID string, deps managedDeps) string {
 	return "local"
 }
 
-func applyManagedSource(cliID, convID, defaultDir string, pref mainchat.RuntimeConfig, deps managedDeps, cache *managedLaunchCache) (resolvedSourceConfig, error) {
+func applyManagedSource(cliID, convID, defaultDir string, pref mainchat.RuntimeConfig, deps Deps, cache *managedLaunchCache) (resolvedSourceConfig, error) {
 	if pref.Source == "" && deps.Gateway == nil && deps.Accounts == nil {
 		return resolvedSourceConfig{
 			Source:    "",
@@ -365,8 +375,8 @@ func applyManagedSource(cliID, convID, defaultDir string, pref mainchat.RuntimeC
 // Registration does not execute the CLI or inspect a login. A missing executable
 // is not advertised as installed or logged-in. Adoption stays explicit and platform-gated.
 // All builtin CLIs register independently: one failing discovery never suppresses another.
-func wireManagedClaude(r *mainchat.Registry, s *convstore.Store, p *projects.Store) {
-	_ = wireManagedCLIs(r, s, p, managedDeps{})
+func WireManagedClaude(r *mainchat.Registry, s *convstore.Store, p *projects.Store) {
+	_ = WireManagedCLIs(r, s, p, Deps{})
 }
 
 var apiManagedPermissionModes = []string{"deny", "ask", "acceptEdits", "auto", "bypass"}
@@ -392,9 +402,14 @@ func managedPermissionModesLookup(backend string) []string {
 	}
 }
 
-func wireManagedCLIs(r *mainchat.Registry, s *convstore.Store, p *projects.Store, deps managedDeps) func(cliID string) {
-	r.SetProbe(func(id string) []mainchat.RuntimeChoice { return managedChoices(s, p, r, id) })
+func WireManagedCLIs(r *mainchat.Registry, s *convstore.Store, p *projects.Store, deps Deps) func(cliID string) {
+	r.SetProbe(func(id string) []mainchat.RuntimeChoice { return managedChoicesWith(s, p, r, id, deps) })
 	r.SetPermissionModesLookup(managedPermissionModesLookup)
+	if deps.ContextMcp != nil {
+		r.SetBridgesLookup(func(backend, _ string) *cr.CapabilityBridges {
+			return liveBridgesFor(backend, deps)
+		})
+	}
 	r.SetNativeTitleLookup(func(_ context.Context, backend, nativeSessionID, configDir string) string {
 		return cli.LookupNativeSessionTitle(backend, nativeSessionID, configDir)
 	})
@@ -412,7 +427,7 @@ func wireManagedCLIs(r *mainchat.Registry, s *convstore.Store, p *projects.Store
 	}
 }
 
-func registerBuiltinCLI(cliID string, r *mainchat.Registry, s *convstore.Store, p *projects.Store, deps managedDeps, cache *managedLaunchCache) {
+func registerBuiltinCLI(cliID string, r *mainchat.Registry, s *convstore.Store, p *projects.Store, deps Deps, cache *managedLaunchCache) {
 	wrapRelease := func(rel func(string)) func(string) {
 		return func(id string) {
 			rel(id)
@@ -495,7 +510,34 @@ func resolveAccountConfigDir(defaultDir, accountID string) string {
 	return defaultDir
 }
 
-func claudeConfigFor(s *convstore.Store, p *projects.Store, base claudert.Config, pref mainchat.RuntimeConfig, id string, deps managedDeps, cache *managedLaunchCache) (claudert.Config, error) {
+func chainRelease(a, b func()) func() {
+	if a == nil {
+		return b
+	}
+	if b == nil {
+		return a
+	}
+	return func() {
+		a()
+		b()
+	}
+}
+
+func contextMcpFor(deps Deps, convID, backend, effPerm string) *McpServerSpec {
+	if deps.ContextMcp == nil || builtin.InteractiveOnly(backend) || builtin.Transport(backend) == "exec" {
+		return nil
+	}
+	label := builtin.DisplayName(backend)
+	if label == "" {
+		label = builtin.FullName(backend)
+	}
+	if label == "" {
+		label = backend
+	}
+	return deps.ContextMcp(convID, label, effPerm == "deny" || effPerm == "plan")
+}
+
+func claudeConfigFor(s *convstore.Store, p *projects.Store, base claudert.Config, pref mainchat.RuntimeConfig, id string, deps Deps, cache *managedLaunchCache) (claudert.Config, error) {
 	cwd, err := projectCwd(s, p, id)
 	if err != nil {
 		return claudert.Config{}, err
@@ -522,10 +564,16 @@ func claudeConfigFor(s *convstore.Store, p *projects.Store, base claudert.Config
 	cfg.ModelInConfig = res.ModelInConfig
 	cfg.LaunchSig = res.LaunchSig
 	cfg.OnRelease = res.OnRelease
+	if spec := contextMcpFor(deps, id, "claude", cfg.PermissionMode); spec != nil {
+		cfg.ExtraMcp = append(append([]claudert.ComputerMcpConfig(nil), cfg.ExtraMcp...), claudert.ComputerMcpConfig{
+			Name: spec.Name, Command: spec.Command, Args: spec.Args,
+		})
+		cfg.OnRelease = chainRelease(cfg.OnRelease, spec.OnRelease)
+	}
 	return cfg, nil
 }
 
-func codexConfigFor(s *convstore.Store, p *projects.Store, base codexrt.Config, pref mainchat.RuntimeConfig, id string, deps managedDeps, cache *managedLaunchCache) (codexrt.Config, error) {
+func codexConfigFor(s *convstore.Store, p *projects.Store, base codexrt.Config, pref mainchat.RuntimeConfig, id string, deps Deps, cache *managedLaunchCache) (codexrt.Config, error) {
 	cwd, err := projectCwd(s, p, id)
 	if err != nil {
 		return codexrt.Config{}, err
@@ -552,6 +600,12 @@ func codexConfigFor(s *convstore.Store, p *projects.Store, base codexrt.Config, 
 	cfg.ModelInConfig = res.ModelInConfig
 	cfg.LaunchSig = res.LaunchSig
 	cfg.OnRelease = res.OnRelease
+	if spec := contextMcpFor(deps, id, "codex", cfg.PermissionMode); spec != nil {
+		cfg.McpServers = append(append([]codexrt.McpServerConfig(nil), cfg.McpServers...), codexrt.McpServerConfig{
+			Name: spec.Name, Command: spec.Command, Args: spec.Args,
+		})
+		cfg.OnRelease = chainRelease(cfg.OnRelease, spec.OnRelease)
+	}
 	return cfg, nil
 }
 
@@ -576,7 +630,7 @@ func projectRoots(s *convstore.Store, p *projects.Store, id string) (projects.Ro
 	return projects.Roots{}, errNoConversation
 }
 
-func acpConfigFor(s *convstore.Store, p *projects.Store, base acprt.Config, pref mainchat.RuntimeConfig, id string, deps managedDeps, cache *managedLaunchCache) (acprt.Config, error) {
+func acpConfigFor(s *convstore.Store, p *projects.Store, base acprt.Config, pref mainchat.RuntimeConfig, id string, deps Deps, cache *managedLaunchCache) (acprt.Config, error) {
 	roots, err := projectRoots(s, p, id)
 	if err != nil {
 		return acprt.Config{}, err
@@ -604,7 +658,13 @@ func acpConfigFor(s *convstore.Store, p *projects.Store, base acprt.Config, pref
 	cfg.ModelInConfig = res.ModelInConfig
 	cfg.LaunchSig = res.LaunchSig
 	cfg.OnRelease = res.OnRelease
-	if askBroker != nil {
+	if spec := contextMcpFor(deps, id, base.BackendID, cfg.PermissionMode); spec != nil {
+		cfg.McpServers = append(append([]acprt.McpServerConfig(nil), cfg.McpServers...), acprt.McpServerConfig{
+			Name: spec.Name, Command: spec.Command, Args: spec.Args,
+		})
+		cfg.OnRelease = chainRelease(cfg.OnRelease, spec.OnRelease)
+	}
+	if deps.AskBroker != nil {
 		cfg.OnQuestion = func(qid string, params *util.Obj, reply func(body *util.Obj, cancel bool)) {
 			if qid == "" {
 				return
@@ -614,20 +674,20 @@ func acpConfigFor(s *convstore.Store, p *projects.Store, base acprt.Config, pref
 				reply(askuser.ElicitationResult(askuser.ElicitationForm{}, askuser.Result{Action: askuser.ActionCancel}), false)
 				return
 			}
-			if !askBroker.Offer(qid, askuser.SourceAcp, id, "", form.Questions, func(res askuser.Result) {
+			if !deps.AskBroker.Offer(qid, askuser.SourceAcp, id, "", form.Questions, func(res askuser.Result) {
 				reply(askuser.ElicitationResult(form, res), false)
 			}) {
 				reply(askuser.ElicitationResult(askuser.ElicitationForm{}, askuser.Result{Action: askuser.ActionCancel}), false)
 			}
 		}
 		cfg.OnQuestionsCleared = func() {
-			askBroker.CancelConversation(id)
+			deps.AskBroker.CancelConversation(id)
 		}
 	}
 	return cfg, nil
 }
 
-func dshConfigFor(s *convstore.Store, p *projects.Store, base dshrt.Config, pref mainchat.RuntimeConfig, id string, deps managedDeps, cache *managedLaunchCache) (dshrt.Config, error) {
+func dshConfigFor(s *convstore.Store, p *projects.Store, base dshrt.Config, pref mainchat.RuntimeConfig, id string, deps Deps, cache *managedLaunchCache) (dshrt.Config, error) {
 	cwd, err := projectCwd(s, p, id)
 	if err != nil {
 		return dshrt.Config{}, err
@@ -674,7 +734,93 @@ func scanAccountOptions(defaultDir string) []mainchat.RuntimeAccountOption {
 	return out
 }
 
+func applyContextBridges(backend string, bridges *cr.CapabilityBridges, deps Deps) *cr.CapabilityBridges {
+	if bridges == nil || deps.ContextMcp == nil || builtin.InteractiveOnly(backend) || builtin.Transport(backend) == "exec" {
+		return bridges
+	}
+	memOn, kbOn := false, false
+	if deps.ContextBridgeStatus != nil {
+		memOn, kbOn = deps.ContextBridgeStatus()
+	}
+	b := *bridges
+	b.MCP = cr.BridgeState{
+		Status: "bridged",
+		Detail: "Nomi context MCP bridge (nomi-context) attached; user MCP settings remain isolated",
+	}
+	if memOn {
+		b.Memory = cr.BridgeState{
+			Status: "bridged",
+			Detail: "Nomi long-term memory is bridged via nomi-context MCP (memory_search / memory_remember)",
+		}
+	}
+	if kbOn {
+		b.Knowledge = cr.BridgeState{
+			Status: "bridged",
+			Detail: "Nomi local knowledge base is bridged via nomi-context MCP (kb_search)",
+		}
+	}
+	return &b
+}
+
+func baseBridgesFor(backend string) *cr.CapabilityBridges {
+	switch builtin.Transport(backend) {
+	case "stream-json":
+		return &cr.CapabilityBridges{
+			Computer:    cr.BridgeState{Status: "unsupported", Detail: "Official Claude profile runs native tools via selected permission policy; Nomi computer-use tools disabled"},
+			MCP:         cr.BridgeState{Status: "unsupported", Detail: "Strict empty MCP config; Nomi MCP servers not attached"},
+			Persona:     cr.BridgeState{Status: "degraded", Detail: "Runs official CLI without injecting Nomi persona prompts"},
+			Memory:      cr.BridgeState{Status: "degraded", Detail: "Conversation history is synced via delta/full handoff only; Nomi memory store is not shared"},
+			Knowledge:   cr.BridgeState{Status: "unsupported", Detail: "Nomi knowledge base is not mounted into Claude Code"},
+			Skills:      cr.BridgeState{Status: "degraded", Detail: "Host customization discovery (--setting-sources \"\") is disabled; Nomi skills are not bridged"},
+			Attachments: cr.BridgeState{Status: "unsupported", Detail: "Image attachments cannot be bridged in official Claude profile"},
+		}
+	case "app-server":
+		return &cr.CapabilityBridges{
+			Computer:    cr.BridgeState{Status: "unsupported", Detail: "Official Codex app-server runs native tools via selected permission policy; Nomi computer-use tools disabled"},
+			MCP:         cr.BridgeState{Status: "unsupported", Detail: "MCP tools and elicitations fail closed in official Codex profile"},
+			Persona:     cr.BridgeState{Status: "degraded", Detail: "Official Codex profile does not inject Nomi persona prompts"},
+			Memory:      cr.BridgeState{Status: "degraded", Detail: "Conversation history is synced via delta/full handoff only; Nomi memory store is not shared"},
+			Knowledge:   cr.BridgeState{Status: "unsupported", Detail: "Nomi knowledge base is not mounted into Codex"},
+			Skills:      cr.BridgeState{Status: "unsupported", Detail: "Nomi skills are not bridged into Codex app-server"},
+			Attachments: cr.BridgeState{Status: "unsupported", Detail: "Image attachments cannot be bridged in official Codex profile"},
+		}
+	case "acp":
+		name := builtin.FullName(backend)
+		memoryDetail := "Conversation history is synced via delta/full handoff only; Nomi memory store is not shared"
+		if builtin.InteractiveOnly(backend) {
+			memoryDetail = name + " owns its own native conversation history; cross-model context replay is disabled"
+		}
+		attachState := cr.BridgeState{Status: "unsupported", Detail: "Image attachments cannot be bridged in managed " + name + " profile"}
+		if cli.ImageSupportFor(backend) != "none" {
+			attachState = cr.BridgeState{Status: "bridged", Detail: "Current-turn image attachments supported via ACP content blocks"}
+		}
+		return &cr.CapabilityBridges{
+			Computer:    cr.BridgeState{Status: "unsupported", Detail: name + " ACP runs without Nomi computer-use tools"},
+			MCP:         cr.BridgeState{Status: "unsupported", Detail: "Strict empty MCP list; Nomi MCP servers not attached"},
+			Persona:     cr.BridgeState{Status: "degraded", Detail: "Official " + name + " profile does not inject Nomi persona prompts"},
+			Memory:      cr.BridgeState{Status: "degraded", Detail: memoryDetail},
+			Knowledge:   cr.BridgeState{Status: "unsupported", Detail: "Nomi knowledge base is not mounted into " + name},
+			Skills:      cr.BridgeState{Status: "degraded", Detail: "Nomi skills are not bridged into " + name + " ACP"},
+			Attachments: attachState,
+		}
+	default:
+		return nil
+	}
+}
+
+func liveBridgesFor(backend string, deps Deps) *cr.CapabilityBridges {
+	base := baseBridgesFor(backend)
+	if base == nil {
+		return nil
+	}
+	return applyContextBridges(backend, base, deps)
+}
+
 func managedChoices(s *convstore.Store, p *projects.Store, r *mainchat.Registry, id string) []mainchat.RuntimeChoice {
+	return managedChoicesWith(s, p, r, id, Deps{})
+}
+
+func managedChoicesWith(s *convstore.Store, p *projects.Store, r *mainchat.Registry, id string, deps Deps) []mainchat.RuntimeChoice {
 	out := []mainchat.RuntimeChoice{}
 	if contains(r.Available(), "api") {
 		apiBridges := &cr.CapabilityBridges{
@@ -702,11 +848,11 @@ func managedChoices(s *convstore.Store, p *projects.Store, r *mainchat.Registry,
 	for _, cliID := range builtin.Ordered {
 		switch builtin.Transport(cliID) {
 		case "stream-json":
-			out = append(out, claudeChoice(s, p, r, id))
+			out = append(out, claudeChoice(s, p, r, id, deps))
 		case "app-server":
-			out = append(out, codexChoice(s, p, r, id))
+			out = append(out, codexChoice(s, p, r, id, deps))
 		case "acp":
-			out = append(out, acpChoice(cliID, s, p, r, id))
+			out = append(out, acpChoice(cliID, s, p, r, id, deps))
 		case "exec":
 			out = append(out, dshChoice(cliID, s, p, r, id))
 		}
@@ -716,16 +862,8 @@ func managedChoices(s *convstore.Store, p *projects.Store, r *mainchat.Registry,
 
 // claudeChoice is metadata-only: existence on PATH is not a login, and the
 // choice never claims logged-in unless the user actually sends a turn.
-func claudeChoice(s *convstore.Store, p *projects.Store, r *mainchat.Registry, id string) mainchat.RuntimeChoice {
-	bridges := &cr.CapabilityBridges{
-		Computer:    cr.BridgeState{Status: "unsupported", Detail: "Official Claude profile runs native tools via selected permission policy; Nomi computer-use tools disabled"},
-		MCP:         cr.BridgeState{Status: "unsupported", Detail: "Strict empty MCP config; Nomi MCP servers not attached"},
-		Persona:     cr.BridgeState{Status: "degraded", Detail: "Runs official CLI without injecting Nomi persona prompts"},
-		Memory:      cr.BridgeState{Status: "degraded", Detail: "Conversation history is synced via delta/full handoff only; Nomi memory store is not shared"},
-		Knowledge:   cr.BridgeState{Status: "unsupported", Detail: "Nomi knowledge base is not mounted into Claude Code"},
-		Skills:      cr.BridgeState{Status: "degraded", Detail: "Host customization discovery (--setting-sources \"\") is disabled; Nomi skills are not bridged"},
-		Attachments: cr.BridgeState{Status: "unsupported", Detail: "Image attachments cannot be bridged in official Claude profile"},
-	}
+func claudeChoice(s *convstore.Store, p *projects.Store, r *mainchat.Registry, id string, deps Deps) mainchat.RuntimeChoice {
+	bridges := applyContextBridges("claude", baseBridgesFor("claude"), deps)
 	choice := mainchat.RuntimeChoice{
 		ID:              "claude",
 		RequiresProject: true,
@@ -769,16 +907,8 @@ func claudeChoice(s *convstore.Store, p *projects.Store, r *mainchat.Registry, i
 }
 
 // codexChoice mirrors the Claude rules; a found executable is not proof of a login.
-func codexChoice(s *convstore.Store, p *projects.Store, r *mainchat.Registry, id string) mainchat.RuntimeChoice {
-	bridges := &cr.CapabilityBridges{
-		Computer:    cr.BridgeState{Status: "unsupported", Detail: "Official Codex app-server runs native tools via selected permission policy; Nomi computer-use tools disabled"},
-		MCP:         cr.BridgeState{Status: "unsupported", Detail: "MCP tools and elicitations fail closed in official Codex profile"},
-		Persona:     cr.BridgeState{Status: "degraded", Detail: "Official Codex profile does not inject Nomi persona prompts"},
-		Memory:      cr.BridgeState{Status: "degraded", Detail: "Conversation history is synced via delta/full handoff only; Nomi memory store is not shared"},
-		Knowledge:   cr.BridgeState{Status: "unsupported", Detail: "Nomi knowledge base is not mounted into Codex"},
-		Skills:      cr.BridgeState{Status: "unsupported", Detail: "Nomi skills are not bridged into Codex app-server"},
-		Attachments: cr.BridgeState{Status: "unsupported", Detail: "Image attachments cannot be bridged in official Codex profile"},
-	}
+func codexChoice(s *convstore.Store, p *projects.Store, r *mainchat.Registry, id string, deps Deps) mainchat.RuntimeChoice {
+	bridges := applyContextBridges("codex", baseBridgesFor("codex"), deps)
 	choice := mainchat.RuntimeChoice{
 		ID:              "codex",
 		RequiresProject: true,
@@ -821,25 +951,9 @@ func codexChoice(s *convstore.Store, p *projects.Store, r *mainchat.Registry, id
 	return choice
 }
 
-func acpChoice(cliID string, s *convstore.Store, p *projects.Store, r *mainchat.Registry, id string) mainchat.RuntimeChoice {
+func acpChoice(cliID string, s *convstore.Store, p *projects.Store, r *mainchat.Registry, id string, deps Deps) mainchat.RuntimeChoice {
 	name := builtin.FullName(cliID)
-	memoryDetail := "Conversation history is synced via delta/full handoff only; Nomi memory store is not shared"
-	if builtin.InteractiveOnly(cliID) {
-		memoryDetail = name + " owns its own native conversation history; cross-model context replay is disabled"
-	}
-	attachState := cr.BridgeState{Status: "unsupported", Detail: "Image attachments cannot be bridged in managed " + name + " profile"}
-	if cli.ImageSupportFor(cliID) != "none" {
-		attachState = cr.BridgeState{Status: "bridged", Detail: "Current-turn image attachments supported via ACP content blocks"}
-	}
-	bridges := &cr.CapabilityBridges{
-		Computer:    cr.BridgeState{Status: "unsupported", Detail: name + " ACP runs without Nomi computer-use tools"},
-		MCP:         cr.BridgeState{Status: "unsupported", Detail: "Strict empty MCP list; Nomi MCP servers not attached"},
-		Persona:     cr.BridgeState{Status: "degraded", Detail: "Official " + name + " profile does not inject Nomi persona prompts"},
-		Memory:      cr.BridgeState{Status: "degraded", Detail: memoryDetail},
-		Knowledge:   cr.BridgeState{Status: "unsupported", Detail: "Nomi knowledge base is not mounted into " + name},
-		Skills:      cr.BridgeState{Status: "degraded", Detail: "Nomi skills are not bridged into " + name + " ACP"},
-		Attachments: attachState,
-	}
+	bridges := applyContextBridges(cliID, baseBridgesFor(cliID), deps)
 	choice := mainchat.RuntimeChoice{
 		ID:              cliID,
 		RequiresProject: true,
@@ -929,7 +1043,7 @@ func contains(list []string, name string) bool {
 	return false
 }
 
-func conversationProjectID(s *convstore.Store, id string) string {
+func ConversationProjectID(s *convstore.Store, id string) string {
 	if s == nil || id == "" {
 		return ""
 	}
@@ -949,7 +1063,7 @@ func conversationProjectID(s *convstore.Store, id string) string {
 	return ""
 }
 
-func conversationNomiOverrides(s *convstore.Store, id string) (effort string, longModel string, longOn *bool) {
+func ConversationNomiOverrides(s *convstore.Store, id string) (effort string, longModel string, longOn *bool) {
 	if s == nil || id == "" {
 		return "", "", nil
 	}

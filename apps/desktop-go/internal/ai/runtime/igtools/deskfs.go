@@ -30,7 +30,7 @@ import (
 	dparse "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/desktop/parse"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/desktop/reminders"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/sandbox"
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // AgentBrowser = AgentBrowserApi

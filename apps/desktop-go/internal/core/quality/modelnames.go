@@ -4,7 +4,7 @@ import (
 	"regexp"
 	"strings"
 
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // ModelVendor 厂商：显示名 + 品牌图标 id

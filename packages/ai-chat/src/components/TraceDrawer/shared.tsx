@@ -24,10 +24,7 @@ import {
 import type { TablerIcon as IconGlyph } from '@tabler/icons-react';
 import React, { useEffect, useState } from 'react';
 
-import {
-  diagnosticsClient,
-  type GatewayTraceResult,
-} from '../../services/diagnosticsClient';
+import { diagnosticsClient, type GatewayTraceResult } from '../../services/diagnosticsClient';
 import type { QualityRequestItem } from '../../services/qualityClient';
 import type { ToolKind } from '../../utils/toolTrace';
 import { formatMs, outcomeLabel, outcomeTone } from '../QualityPanel/format';
@@ -78,9 +75,7 @@ export function iconForNode(node: Pick<TraceNode, 'kind' | 'toolKind'>): IconGly
   }
 }
 
-export const statusTone = (
-  s: TraceNodeStatus,
-): 'accent' | 'success' | 'danger' | 'warning' => {
+export const statusTone = (s: TraceNodeStatus): 'accent' | 'success' | 'danger' | 'warning' => {
   if (s === 'error') return 'danger';
   if (s === 'running') return 'accent';
   if (s === 'stopped') return 'warning';
@@ -149,11 +144,7 @@ export const Fact: React.FC<{ label: string; value: React.ReactNode }> = ({ labe
 
 /** 在文本中高亮搜索关键词（大小写不敏感） */
 export const HighlightText: React.FC<{ text: string; query: string }> = ({ text, query }) => {
-  const terms = query
-    .trim()
-    .toLowerCase()
-    .split(/\s+/)
-    .filter(Boolean);
+  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (!terms.length || !text) return <>{text}</>;
   const escaped = terms.map((item) => item.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
   const re = new RegExp(`(${escaped.join('|')})`, 'gi');
@@ -213,9 +204,7 @@ export const RequestBody: React.FC<{ traceId?: string }> = ({ traceId }) => {
   );
 };
 
-export const verdictTone = (
-  v: ModelAuditVerdict,
-): 'success' | 'danger' | 'warning' | 'neutral' => {
+export const verdictTone = (v: ModelAuditVerdict): 'success' | 'danger' | 'warning' | 'neutral' => {
   if (v === 'verified') return 'success';
   if (v === 'mismatch') return 'danger';
   if (v === 'suspect') return 'warning';
@@ -343,5 +332,7 @@ export const RequestDetail: React.FC<{ req: QualityRequestItem }> = ({ req }) =>
   );
 };
 
-export const NodeIconGlyph: React.FC<{ node: Pick<TraceNode, 'kind' | 'toolKind'>; size?: number }> =
-  ({ node, size = 15 }) => <Icon icon={iconForNode(node)} size={size} />;
+export const NodeIconGlyph: React.FC<{
+  node: Pick<TraceNode, 'kind' | 'toolKind'>;
+  size?: number;
+}> = ({ node, size = 15 }) => <Icon icon={iconForNode(node)} size={size} />;

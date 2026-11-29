@@ -21,7 +21,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/desktop"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/gwstore"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/tasks"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
@@ -227,6 +227,10 @@ func wireCoding(router *contract.Router, userData string, plugins *cli.CliPlugin
 	dd := delegate.Deps{
 		Root: filepath.Join(userData, "delegate"), Harness: delegateHarness{o}, Desktop: delegateDesktop{d},
 		Events: hostEvents{router}, Claims: delegateClaims, Edits: delegateEdits,
+		InPlaceTracker: delegate.SharedInPlaceTracker,
+		ExternalBusy: func(realGitRoot, callerConvID, parentTaskID string) bool {
+			return externalGitRepoBusy(realGitRoot, callerConvID, "", parentTaskID)
+		},
 		// 内存守护正扣着新的 agent 时：同步委派等缓解（后台 Nomi 里）或改成后台委派（前台对话里）
 		MemoryCritical:           fleetHolding,
 		HasOfficialAccount:       hasOfficialAcc,

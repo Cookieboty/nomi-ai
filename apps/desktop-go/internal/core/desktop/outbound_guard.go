@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	tr "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/i18n"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // 外发给云端模型前，把附件正文 / 编码助手输出按设置挡下或替换

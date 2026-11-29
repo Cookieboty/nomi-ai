@@ -471,8 +471,28 @@ func scanFile(file *ast.File, p *pkgData, mark func(string)) {
 		if !ok || len(call.Args) == 0 {
 			return true
 		}
+		funExpr := call.Fun
+		switch idx := funExpr.(type) {
+		case *ast.IndexExpr:
+			funExpr = idx.X
+		case *ast.IndexListExpr:
+			funExpr = idx.X
+		}
+		if sel, ok := funExpr.(*ast.SelectorExpr); ok && (sel.Sel.Name == "CallTyped" || sel.Sel.Name == "StreamTyped") && len(call.Args) >= 2 {
+			var specID string
+			switch a := call.Args[1].(type) {
+			case *ast.SelectorExpr:
+				specID = a.Sel.Name
+			case *ast.Ident:
+				specID = a.Name
+			}
+			if procName, ok := gen.SpecNames[specID]; ok {
+				mark(procName)
+			}
+			return true
+		}
 		argIdx := -1
-		switch fun := call.Fun.(type) {
+		switch fun := funExpr.(type) {
 		case *ast.SelectorExpr:
 			if fun.Sel.Name == "Call" || fun.Sel.Name == "Stream" {
 				argIdx = 0

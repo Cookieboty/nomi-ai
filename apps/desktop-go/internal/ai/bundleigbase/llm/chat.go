@@ -3,7 +3,7 @@ package llm
 import (
 	"context"
 
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // ChatImage / ChatMessage / ChatRequest / ChatUsage / ChatResponse / ChatChunk：对话请求与回复的公共类型

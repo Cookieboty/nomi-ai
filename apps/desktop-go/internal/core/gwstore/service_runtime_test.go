@@ -67,4 +67,20 @@ func TestServiceRuntimeStartsGateway(t *testing.T) {
 		t.Fatalf("expected failoverEnabled=false after toggle off, got state=%v runtime=%v",
 			stOff.Get("failoverEnabled"), s.RuntimeConfig().Get("failoverEnabled"))
 	}
+
+	// helperModel 与 subrequestRouting 同步反映到 State 与 RuntimeConfig
+	if stDefault.Get("subrequestRouting") != true {
+		t.Fatalf("expected default subrequestRouting=true, got %v", stDefault.Get("subrequestRouting"))
+	}
+	stSub, err := s.SetOptions(mustObj(t, `{"helperModel":"p1/fast","subrequestRouting":false}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rcSub := s.RuntimeConfig()
+	if stSub.Get("helperModel") != "p1/fast" || rcSub.Get("helperModel") != "p1/fast" {
+		t.Fatalf("expected helperModel in state and runtimeConfig, got state=%v rc=%v", stSub.Get("helperModel"), rcSub.Get("helperModel"))
+	}
+	if stSub.Get("subrequestRouting") != false || rcSub.Get("subrequestRouting") != false {
+		t.Fatalf("expected subrequestRouting=false in state and runtimeConfig, got state=%v rc=%v", stSub.Get("subrequestRouting"), rcSub.Get("subrequestRouting"))
+	}
 }

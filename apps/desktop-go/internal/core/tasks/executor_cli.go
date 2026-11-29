@@ -88,6 +88,7 @@ type CliIsolation struct {
 	GitRoot      string
 	WorktreePath string
 	BaseBranch   string
+	ProjectID    string
 }
 
 // CliReport：[nomi-report] 解析结果
@@ -121,6 +122,8 @@ type CliDeps struct {
 	DelegateMode func(cli string) string
 	// PrepareIsolation：baseBranch 是别的分支时开 worktree，否则直接在 sourceCwd 里改（in-place / shared-cwd）
 	PrepareIsolation func(sourceCwd, key, baseBranch string) (CliIsolation, error)
+	// PrepareIsolationFor：带完整任务上下文的自适应隔离（优先于 PrepareIsolation；可返回原地租约释放函数）
+	PrepareIsolationFor func(t Task, sourceCwd, key, baseBranch string) (CliIsolation, func(), error)
 	// ReleaseIsolation：拆掉 worktree：准备好但没用上（准备期间被取消），或任务结束后；可为空
 	ReleaseIsolation func(iso CliIsolation)
 	// Land：worktree 落地（改动少拷回当前工作区、多则提交到新分支）并拆掉；可为空
@@ -546,11 +549,17 @@ func (e *cliExecutor) start(ctx AttemptContext, p *cliPrep) {
 			return
 		}
 		var got CliIsolation
+		var relInPlace func()
 		var err error
-		if e.d.PrepareIsolation != nil {
+		if e.d.PrepareIsolationFor != nil {
+			got, relInPlace, err = e.d.PrepareIsolationFor(t, *ex.Cwd, "task-"+a.ID, strOr(ex.BaseBranch))
+		} else if e.d.PrepareIsolation != nil {
 			got, err = e.d.PrepareIsolation(*ex.Cwd, "task-"+a.ID, strOr(ex.BaseBranch))
 		} else {
 			got = CliIsolation{Kind: "shared-cwd", Cwd: *ex.Cwd, SourceCwd: *ex.Cwd}
+		}
+		if relInPlace != nil {
+			defer relInPlace()
 		}
 		if err != nil {
 			if !e.prepCancelled(t.ID, p) {
@@ -887,6 +896,7 @@ func (e *cliExecutor) Retire(t Task, attempts []Attempt, accepted bool) {
 			iso.SourceCwd = *c.SourceCwd
 		}
 		iso.BaseBranch = strOr(t.Executor.BaseBranch)
+		iso.ProjectID = strOr(t.Executor.Project)
 		j := job{iso: iso}
 		// 只有最近一次有结果的执行要落地（更早的已被退回重做，改动就在同一个 worktree 里）
 		if accepted && len(jobs) == 0 && a.Result != nil && e.d.Land != nil {
@@ -902,15 +912,13 @@ func (e *cliExecutor) Retire(t Task, attempts []Attempt, accepted bool) {
 	if len(jobs) == 0 {
 		return
 	}
-	go func() {
-		for _, j := range jobs {
-			if j.land {
-				e.d.Land(j.iso, j.files, t.Title)
-				continue
-			}
-			e.d.ReleaseIsolation(j.iso)
+	for _, j := range jobs {
+		if j.land {
+			e.d.Land(j.iso, j.files, t.Title)
+			continue
 		}
-	}()
+		e.d.ReleaseIsolation(j.iso)
+	}
 }
 
 func (e *cliExecutor) Stop(taskID string, gen int, reason string) {

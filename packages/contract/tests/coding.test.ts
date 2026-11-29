@@ -38,6 +38,7 @@ describe('appContract · D3 coding', () => {
       'agents',
       'fleet',
       'history',
+      'workspace',
     ]);
     for (const name of [...Object.keys(codingProcedures), ...Object.keys(codingEvents)]) {
       expect(ns.has(name.split('.')[0]!)).toBe(true);
@@ -84,6 +85,7 @@ describe('appContract · D3 coding', () => {
       'history.deleteTab',
       'project.create',
       'project.update',
+      'workspace.checkpointRestore',
     ]);
   });
 

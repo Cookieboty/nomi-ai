@@ -1,13 +1,23 @@
 package knowledge
 
 import (
+	"database/sql"
+	"encoding/binary"
 	"encoding/json"
+	"errors"
+	"math"
+	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
+	"strconv"
+	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/deps"
+	_ "modernc.org/sqlite"
 )
 
 type ChunkRec struct {
@@ -34,6 +44,8 @@ type DocRec struct {
 	Ocr        bool        `json:"ocr,omitempty"`
 	EmbedModel string      `json:"embedModel,omitempty"`
 	Chunks     []*ChunkRec `json:"chunks"`
+	// ChunkCount 在 List/BySource 轻量元数据查询时记录分块数，避免加载分块正文与向量。
+	ChunkCount int `json:"-"`
 }
 
 type Hit struct {
@@ -53,37 +65,206 @@ type IndexStats struct {
 	Errors  int `json:"errors"`
 }
 
-// KnowledgeIndex：文档 → 分块 → BM25（启动时由分块重建）+ 可选向量；JSON 持久化
+// KnowledgeIndex：文档 → 分块 → SQLite (WAL + FTS5) + 向量混合索引
 type KnowledgeIndex struct {
-	mu       sync.RWMutex
-	file     string
-	docs     *omap[*DocRec]
-	chunkDoc map[string]string
-	chunkBy  map[string]*ChunkRec
-	bm25     *Bm25Index
-	dirty    bool
+	mu     sync.RWMutex
+	file   string
+	db     *sql.DB
+	closed bool
+}
+
+var memIndexSeq atomic.Uint64
+
+func resolveIndexPaths(file string) (dbFile, legacyJSON string) {
+	if file == "" {
+		return "", ""
+	}
+	if strings.HasSuffix(strings.ToLower(file), ".json") {
+		legacyJSON = file
+		if strings.EqualFold(filepath.Base(file), "index.json") {
+			dbFile = filepath.Join(filepath.Dir(file), "index.db")
+		} else {
+			dbFile = file[:len(file)-len(".json")] + ".db"
+		}
+		return dbFile, legacyJSON
+	}
+	return file, filepath.Join(filepath.Dir(file), "index.json")
+}
+
+func sqliteFileURI(file string) string {
+	p := filepath.ToSlash(file)
+	if len(p) > 1 && p[1] == ':' {
+		p = "/" + p
+	}
+	return "file:" + (&url.URL{Path: p}).EscapedPath()
 }
 
 func NewIndex(file string) *KnowledgeIndex {
-	x := &KnowledgeIndex{file: file, docs: newOmap[*DocRec](), chunkDoc: map[string]string{}, chunkBy: map[string]*ChunkRec{}, bm25: NewBm25()}
-	if file != "" {
-		x.load()
+	dbFile, legacyJSON := resolveIndexPaths(file)
+	var dsn string
+	if dbFile == "" {
+		seq := strconv.FormatUint(memIndexSeq.Add(1), 10)
+		dsn = "file:kb_mem_" + seq + "?mode=memory&_foreign_keys=on&_txlock=immediate"
+	} else {
+		if err := os.MkdirAll(filepath.Dir(dbFile), 0o700); err != nil {
+			return &KnowledgeIndex{file: dbFile, closed: true}
+		}
+		dsn = sqliteFileURI(dbFile) + "?_busy_timeout=5000&_journal_mode=WAL&_synchronous=NORMAL&_foreign_keys=on&_txlock=immediate"
+	}
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return &KnowledgeIndex{file: dbFile, closed: true}
+	}
+	db.SetMaxOpenConns(1)
+	if err := initSchema(db); err != nil {
+		_ = db.Close()
+		return &KnowledgeIndex{file: dbFile, closed: true}
+	}
+	x := &KnowledgeIndex{file: dbFile, db: db}
+	if legacyJSON != "" {
+		x.migrateLegacyJSON(legacyJSON)
 	}
 	return x
 }
 
-func (x *KnowledgeIndex) load() {
-	b, err := os.ReadFile(x.file)
-	if err != nil {
+func initSchema(db *sql.DB) error {
+	stmts := []string{
+		`CREATE TABLE IF NOT EXISTS meta (
+			k TEXT PRIMARY KEY,
+			v TEXT NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS docs (
+			seq INTEGER PRIMARY KEY AUTOINCREMENT,
+			id TEXT UNIQUE NOT NULL,
+			source_id TEXT NOT NULL,
+			path TEXT NOT NULL,
+			title TEXT NOT NULL,
+			ext TEXT NOT NULL,
+			mtime REAL NOT NULL,
+			size INTEGER NOT NULL,
+			indexed_at INTEGER NOT NULL,
+			status TEXT NOT NULL,
+			error TEXT NOT NULL DEFAULT '',
+			ocr INTEGER NOT NULL DEFAULT 0,
+			embed_model TEXT NOT NULL DEFAULT '',
+			chunk_count INTEGER NOT NULL DEFAULT 0
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_docs_source ON docs(source_id)`,
+		`CREATE TABLE IF NOT EXISTS chunks (
+			id TEXT PRIMARY KEY,
+			doc_id TEXT NOT NULL REFERENCES docs(id) ON DELETE CASCADE,
+			ord INTEGER NOT NULL,
+			text TEXT NOT NULL,
+			page INTEGER NOT NULL DEFAULT 0,
+			offset INTEGER NOT NULL DEFAULT 0,
+			vec BLOB
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_chunks_doc_ord ON chunks(doc_id, ord)`,
+		`CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(chunk_id UNINDEXED, tokens, tokenize="unicode61 tokenchars '_'")`,
+	}
+	for _, stmt := range stmts {
+		if _, err := db.Exec(stmt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (x *KnowledgeIndex) Close() error {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if x.closed {
+		return nil
+	}
+	x.closed = true
+	if x.db == nil {
+		return nil
+	}
+	err := x.db.Close()
+	x.db = nil
+	return err
+}
+
+func (x *KnowledgeIndex) Save() error {
+	return nil
+}
+
+func encodeVecBytes(v []float32) []byte {
+	if len(v) == 0 {
+		return nil
+	}
+	b := make([]byte, 4*len(v))
+	for i, f := range v {
+		binary.LittleEndian.PutUint32(b[4*i:], math.Float32bits(f))
+	}
+	return b
+}
+
+func decodeVecBytes(b []byte) []float32 {
+	if len(b) < 4 {
+		return nil
+	}
+	out := make([]float32, len(b)/4)
+	for i := range out {
+		out[i] = math.Float32frombits(binary.LittleEndian.Uint32(b[4*i:]))
+	}
+	return out
+}
+
+func renameWithRetry(src, dst string) error {
+	_ = os.Remove(dst)
+	var err error
+	for i := 0; i < 5; i++ {
+		if err = os.Rename(src, dst); err == nil {
+			return nil
+		}
+		if runtime.GOOS != "windows" {
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	return err
+}
+
+func (x *KnowledgeIndex) migrateLegacyJSON(legacyJSON string) {
+	_ = os.Remove(legacyJSON + ".tmp")
+
+	var done string
+	err := x.db.QueryRow(`SELECT v FROM meta WHERE k = 'migrated_v1'`).Scan(&done)
+	if err == nil && done == "1" {
+		if _, stErr := os.Stat(legacyJSON); stErr == nil {
+			_ = renameWithRetry(legacyJSON, legacyJSON+".bak")
+		}
 		return
 	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return
+	}
+
+	b, readErr := os.ReadFile(legacyJSON)
+	if readErr != nil {
+		if os.IsNotExist(readErr) {
+			_, _ = x.db.Exec(`INSERT OR REPLACE INTO meta(k, v) VALUES('migrated_v1', '1')`)
+		}
+		return
+	}
+
 	var j struct {
 		V    any               `json:"v"`
 		Docs []json.RawMessage `json:"docs"`
 	}
 	if json.Unmarshal(b, &j) != nil || j.V != float64(1) || j.Docs == nil {
+		_ = renameWithRetry(legacyJSON, legacyJSON+".corrupt")
+		_, _ = x.db.Exec(`INSERT OR REPLACE INTO meta(k, v) VALUES('migrated_v1', '1')`)
 		return
 	}
+
+	tx, err := x.db.Begin()
+	if err != nil {
+		return
+	}
+	defer func() { _ = tx.Rollback() }()
+
 	for _, raw := range j.Docs {
 		var probe map[string]any
 		if json.Unmarshal(raw, &probe) != nil || probe == nil {
@@ -97,171 +278,260 @@ func (x *KnowledgeIndex) load() {
 		}
 		var d DocRec
 		if json.Unmarshal(raw, &d) == nil {
-			x.putLocked(&d)
+			if err := putTx(tx, &d); err != nil {
+				return
+			}
 		}
 	}
-	x.dirty = false
+	if _, err := tx.Exec(`INSERT OR REPLACE INTO meta(k, v) VALUES('migrated_v1', '1')`); err != nil {
+		return
+	}
+	if err := tx.Commit(); err != nil {
+		return
+	}
+	_ = renameWithRetry(legacyJSON, legacyJSON+".bak")
 }
 
-func (x *KnowledgeIndex) Save() error {
-	x.mu.Lock()
-	defer x.mu.Unlock()
-	if x.file == "" || !x.dirty {
+func putTx(tx *sql.Tx, d *DocRec) error {
+	if _, err := tx.Exec(`DELETE FROM chunks_fts WHERE chunk_id IN (SELECT id FROM chunks WHERE doc_id = ?)`, d.ID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM docs WHERE id = ?`, d.ID); err != nil {
+		return err
+	}
+	chunks := d.Chunks
+	if chunks == nil {
+		chunks = []*ChunkRec{}
+	}
+	ocrInt := 0
+	if d.Ocr {
+		ocrInt = 1
+	}
+	if _, err := tx.Exec(
+		`INSERT INTO docs(id, source_id, path, title, ext, mtime, size, indexed_at, status, error, ocr, embed_model, chunk_count)
+		 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		d.ID, d.SourceID, d.Path, d.Title, d.Ext, d.Mtime, d.Size, d.IndexedAt, d.Status, d.Error, ocrInt, d.EmbedModel, len(chunks),
+	); err != nil {
+		return err
+	}
+	if len(chunks) == 0 {
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(x.file), 0o755); err != nil {
-		return err
-	}
-	docs := x.docsForDisk()
-	// 键序 {"v":1,"docs":…}
-	b := append(append([]byte(`{"v":1,"docs":`), mustArr(docs)...), '}')
-	tmp := x.file + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, x.file); err != nil {
-		return err
-	}
-	x.dirty = false
-	return nil
-}
-
-func mustArr(v any) []byte {
-	b, err := deps.Stringify(v, "")
+	stmtChunk, err := tx.Prepare(`INSERT INTO chunks(id, doc_id, ord, text, page, offset, vec) VALUES(?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
-		return []byte("[]")
+		return err
 	}
-	return b
-}
+	defer stmtChunk.Close()
+	stmtFTS, err := tx.Prepare(`INSERT INTO chunks_fts(chunk_id, tokens) VALUES(?, ?)`)
+	if err != nil {
+		return err
+	}
+	defer stmtFTS.Close()
 
-func (x *KnowledgeIndex) docsForDisk() []DocRec {
-	out := []DocRec{}
-	x.docs.Each(func(_ string, d *DocRec) bool {
-		cp := *d
-		cp.Chunks = make([]*ChunkRec, len(d.Chunks))
-		for i, c := range d.Chunks {
-			cc := *c
-			if cc.Vec == "" && c.decoded != nil {
-				cc.Vec = VecToB64(c.decoded)
-			}
-			cp.Chunks[i] = &cc
+	for i, c := range chunks {
+		vec := c.decoded
+		if vec == nil && c.Vec != "" {
+			vec = B64ToVec(c.Vec)
+			c.decoded = vec
 		}
-		out = append(out, cp)
-		return true
-	})
-	return out
+		var vecBlob any
+		if len(vec) > 0 {
+			vecBlob = encodeVecBytes(vec)
+		}
+		if _, err := stmtChunk.Exec(c.ID, d.ID, i, c.Text, c.Page, c.Offset, vecBlob); err != nil {
+			return err
+		}
+		toks := strings.Join(Tokenize(d.Title+"\n"+c.Text), " ")
+		if _, err := stmtFTS.Exec(c.ID, toks); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (x *KnowledgeIndex) Get(id string) (*DocRec, bool) {
 	x.mu.RLock()
 	defer x.mu.RUnlock()
-	return x.docs.Get(id)
+	if x.closed || x.db == nil {
+		return nil, false
+	}
+	var d DocRec
+	var ocrInt int
+	err := x.db.QueryRow(
+		`SELECT id, source_id, path, title, ext, mtime, size, indexed_at, status, error, ocr, embed_model, chunk_count
+		 FROM docs WHERE id = ?`, id,
+	).Scan(&d.ID, &d.SourceID, &d.Path, &d.Title, &d.Ext, &d.Mtime, &d.Size, &d.IndexedAt, &d.Status, &d.Error, &ocrInt, &d.EmbedModel, &d.ChunkCount)
+	if err != nil {
+		return nil, false
+	}
+	d.Ocr = ocrInt != 0
+	d.Chunks = []*ChunkRec{}
+	rows, err := x.db.Query(`SELECT id, text, page, offset, vec FROM chunks WHERE doc_id = ? ORDER BY ord ASC`, id)
+	if err != nil {
+		return &d, true
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var c ChunkRec
+		var blob []byte
+		if err := rows.Scan(&c.ID, &c.Text, &c.Page, &c.Offset, &blob); err == nil {
+			if len(blob) > 0 {
+				c.decoded = decodeVecBytes(blob)
+				c.Vec = VecToB64(c.decoded)
+			}
+			d.Chunks = append(d.Chunks, &c)
+		}
+	}
+	d.ChunkCount = len(d.Chunks)
+	return &d, true
 }
 
-func (x *KnowledgeIndex) List() []*DocRec {
-	x.mu.RLock()
-	defer x.mu.RUnlock()
-	return x.docs.Values()
-}
-
-func (x *KnowledgeIndex) BySource(sourceID string) []*DocRec {
+func scanDocsRows(rows *sql.Rows) []*DocRec {
 	out := []*DocRec{}
-	for _, d := range x.List() {
-		if d.SourceID == sourceID {
-			out = append(out, d)
+	for rows.Next() {
+		var d DocRec
+		var ocrInt int
+		if err := rows.Scan(&d.ID, &d.SourceID, &d.Path, &d.Title, &d.Ext, &d.Mtime, &d.Size, &d.IndexedAt, &d.Status, &d.Error, &ocrInt, &d.EmbedModel, &d.ChunkCount); err == nil {
+			d.Ocr = ocrInt != 0
+			d.Chunks = []*ChunkRec{}
+			out = append(out, &d)
 		}
 	}
 	return out
 }
 
+func (x *KnowledgeIndex) List() []*DocRec {
+	x.mu.RLock()
+	defer x.mu.RUnlock()
+	if x.closed || x.db == nil {
+		return []*DocRec{}
+	}
+	rows, err := x.db.Query(
+		`SELECT id, source_id, path, title, ext, mtime, size, indexed_at, status, error, ocr, embed_model, chunk_count
+		 FROM docs ORDER BY seq ASC`,
+	)
+	if err != nil {
+		return []*DocRec{}
+	}
+	defer rows.Close()
+	return scanDocsRows(rows)
+}
+
+func (x *KnowledgeIndex) BySource(sourceID string) []*DocRec {
+	x.mu.RLock()
+	defer x.mu.RUnlock()
+	if x.closed || x.db == nil {
+		return []*DocRec{}
+	}
+	rows, err := x.db.Query(
+		`SELECT id, source_id, path, title, ext, mtime, size, indexed_at, status, error, ocr, embed_model, chunk_count
+		 FROM docs WHERE source_id = ? ORDER BY seq ASC`, sourceID,
+	)
+	if err != nil {
+		return []*DocRec{}
+	}
+	defer rows.Close()
+	return scanDocsRows(rows)
+}
+
 func (x *KnowledgeIndex) Put(d *DocRec) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	x.putLocked(d)
-}
-
-func (x *KnowledgeIndex) putLocked(d *DocRec) {
-	x.removeLocked(d.ID)
+	if x.closed || x.db == nil || d == nil {
+		return
+	}
 	if d.Chunks == nil {
 		d.Chunks = []*ChunkRec{}
 	}
-	x.docs.Set(d.ID, d)
-	for _, c := range d.Chunks {
-		x.chunkDoc[c.ID] = d.ID
-		x.chunkBy[c.ID] = c
-		x.bm25.Add(c.ID, d.Title+"\n"+c.Text)
+	tx, err := x.db.Begin()
+	if err != nil {
+		return
 	}
-	x.dirty = true
+	if err := putTx(tx, d); err != nil {
+		_ = tx.Rollback()
+		return
+	}
+	_ = tx.Commit()
 }
 
 func (x *KnowledgeIndex) Remove(id string) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	x.removeLocked(id)
-}
-
-func (x *KnowledgeIndex) removeLocked(id string) {
-	d, ok := x.docs.Get(id)
-	if !ok {
+	if x.closed || x.db == nil {
 		return
 	}
-	for _, c := range d.Chunks {
-		delete(x.chunkDoc, c.ID)
-		delete(x.chunkBy, c.ID)
-		x.bm25.Remove(c.ID)
+	tx, err := x.db.Begin()
+	if err != nil {
+		return
 	}
-	x.docs.Delete(id)
-	x.dirty = true
+	if _, err := tx.Exec(`DELETE FROM chunks_fts WHERE chunk_id IN (SELECT id FROM chunks WHERE doc_id = ?)`, id); err != nil {
+		_ = tx.Rollback()
+		return
+	}
+	if _, err := tx.Exec(`DELETE FROM docs WHERE id = ?`, id); err != nil {
+		_ = tx.Rollback()
+		return
+	}
+	_ = tx.Commit()
 }
 
 func (x *KnowledgeIndex) RemoveSource(sourceID string) int {
-	ids := x.BySource(sourceID)
-	for _, d := range ids {
-		x.Remove(d.ID)
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if x.closed || x.db == nil {
+		return 0
 	}
-	return len(ids)
+	tx, err := x.db.Begin()
+	if err != nil {
+		return 0
+	}
+	if _, err := tx.Exec(`DELETE FROM chunks_fts WHERE chunk_id IN (SELECT c.id FROM chunks c JOIN docs d ON c.doc_id = d.id WHERE d.source_id = ?)`, sourceID); err != nil {
+		_ = tx.Rollback()
+		return 0
+	}
+	res, err := tx.Exec(`DELETE FROM docs WHERE source_id = ?`, sourceID)
+	if err != nil {
+		_ = tx.Rollback()
+		return 0
+	}
+	if err := tx.Commit(); err != nil {
+		return 0
+	}
+	n, _ := res.RowsAffected()
+	return int(n)
 }
 
 func (x *KnowledgeIndex) Clear() {
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	x.docs = newOmap[*DocRec]()
-	x.chunkDoc = map[string]string{}
-	x.chunkBy = map[string]*ChunkRec{}
-	x.bm25 = NewBm25()
-	x.dirty = true
+	if x.closed || x.db == nil {
+		return
+	}
+	tx, err := x.db.Begin()
+	if err != nil {
+		return
+	}
+	if _, err := tx.Exec(`DELETE FROM chunks_fts`); err != nil {
+		_ = tx.Rollback()
+		return
+	}
+	if _, err := tx.Exec(`DELETE FROM docs`); err != nil {
+		_ = tx.Rollback()
+		return
+	}
+	_ = tx.Commit()
 }
 
 func (x *KnowledgeIndex) Stats() IndexStats {
 	x.mu.RLock()
 	defer x.mu.RUnlock()
+	if x.closed || x.db == nil {
+		return IndexStats{}
+	}
 	var s IndexStats
-	s.Docs = x.docs.Len()
-	x.docs.Each(func(_ string, d *DocRec) bool {
-		s.Chunks += len(d.Chunks)
-		for _, c := range d.Chunks {
-			if c.Vec != "" || c.decoded != nil {
-				s.Vectors++
-			}
-		}
-		if d.Status == "error" {
-			s.Errors++
-		}
-		return true
-	})
+	_ = x.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END), 0) FROM docs`).Scan(&s.Docs, &s.Errors)
+	_ = x.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(CASE WHEN vec IS NOT NULL THEN 1 ELSE 0 END), 0) FROM chunks`).Scan(&s.Chunks, &s.Vectors)
 	return s
-}
-
-func (x *KnowledgeIndex) vec(c *ChunkRec) []float32 {
-	if c.decoded != nil {
-		return c.decoded
-	}
-	if c.Vec == "" {
-		return nil
-	}
-	c.decoded = B64ToVec(c.Vec)
-	c.Vec = ""
-	return c.decoded
 }
 
 type SearchOpts struct {
@@ -273,9 +543,119 @@ type SearchOpts struct {
 	MaxPerDoc  int
 }
 
+func sourceClause(alias string, sourceIDs []string) (string, []any) {
+	if len(sourceIDs) == 0 {
+		return "", nil
+	}
+	ph := make([]string, len(sourceIDs))
+	args := make([]any, len(sourceIDs))
+	for i, s := range sourceIDs {
+		ph[i] = "?"
+		args[i] = s
+	}
+	return " AND " + alias + ".source_id IN (" + strings.Join(ph, ",") + ")", args
+}
+
+func ftsMatchExpr(query string) string {
+	seen := map[string]bool{}
+	var parts []string
+	for _, tok := range Tokenize(query) {
+		if seen[tok] {
+			continue
+		}
+		seen[tok] = true
+		escaped := strings.ReplaceAll(tok, `"`, `""`)
+		parts = append(parts, `"`+escaped+`"`)
+	}
+	return strings.Join(parts, " OR ")
+}
+
+func (x *KnowledgeIndex) searchBM25Locked(query string, sourceIDs []string) []Scored {
+	expr := ftsMatchExpr(query)
+	if expr == "" {
+		return []Scored{}
+	}
+	clause, sArgs := sourceClause("d", sourceIDs)
+	args := append([]any{expr}, sArgs...)
+	rows, err := x.db.Query(
+		`SELECT f.chunk_id, -bm25(chunks_fts) AS score
+		 FROM chunks_fts f
+		 JOIN chunks c ON c.id = f.chunk_id
+		 JOIN docs d ON d.id = c.doc_id
+		 WHERE chunks_fts MATCH ?`+clause+`
+		 ORDER BY score DESC, d.seq ASC, c.ord ASC
+		 LIMIT 60`,
+		args...,
+	)
+	if err != nil {
+		return []Scored{}
+	}
+	defer rows.Close()
+	out := []Scored{}
+	for rows.Next() {
+		var s Scored
+		if err := rows.Scan(&s.ID, &s.Score); err == nil {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func (x *KnowledgeIndex) searchVecLocked(qv []float32, embedModel string, sourceIDs []string) []Scored {
+	var where strings.Builder
+	where.WriteString("c.vec IS NOT NULL")
+	var args []any
+	if len(sourceIDs) > 0 {
+		clause, sArgs := sourceClause("d", sourceIDs)
+		where.WriteString(clause)
+		args = append(args, sArgs...)
+	}
+	if embedModel != "" {
+		where.WriteString(" AND d.embed_model = ?")
+		args = append(args, embedModel)
+	}
+	rows, err := x.db.Query(
+		`SELECT c.id, c.vec
+		 FROM chunks c
+		 JOIN docs d ON d.id = c.doc_id
+		 WHERE `+where.String()+`
+		 ORDER BY d.seq ASC, c.ord ASC`,
+		args...,
+	)
+	if err != nil {
+		return []Scored{}
+	}
+	defer rows.Close()
+
+	scored := []Scored{}
+	for rows.Next() {
+		var id string
+		var blob []byte
+		if err := rows.Scan(&id, &blob); err == nil && len(blob) >= 4 {
+			if sc := Cosine(qv, decodeVecBytes(blob)); sc > 0 {
+				scored = append(scored, Scored{ID: id, Score: sc})
+			}
+		}
+	}
+	sort.SliceStable(scored, func(i, j int) bool { return scored[i].Score > scored[j].Score })
+	if len(scored) > 60 {
+		scored = scored[:60]
+	}
+	f := []Scored{}
+	for _, s := range scored {
+		if s.Score > 0.2 {
+			f = append(f, s)
+		}
+	}
+	return f
+}
+
 func (x *KnowledgeIndex) Search(query string, o SearchOpts) []Hit {
 	x.mu.Lock()
 	defer x.mu.Unlock()
+	if x.closed || x.db == nil {
+		return []Hit{}
+	}
 	limit := o.Limit
 	if limit == 0 {
 		limit = 8
@@ -284,66 +664,65 @@ func (x *KnowledgeIndex) Search(query string, o SearchOpts) []Hit {
 	if maxPer == 0 {
 		maxPer = 2
 	}
-	var allow map[string]bool
+	var sourceIDs []string
 	if o.HasSources || o.SourceIDs != nil {
-		allow = map[string]bool{}
-		for _, s := range o.SourceIDs {
-			allow[s] = true
+		if len(o.SourceIDs) == 0 {
+			return []Hit{}
 		}
+		sourceIDs = o.SourceIDs
 	}
-	ok := func(chunkID string) bool {
-		if allow == nil {
-			return true
-		}
-		d, has := x.docs.Get(x.chunkDoc[chunkID])
-		return has && allow[d.SourceID]
-	}
-	lists := [][]Scored{x.bm25.Search(query, 60, ok)}
+
+	lists := [][]Scored{x.searchBM25Locked(query, sourceIDs)}
 	if o.QueryVec != nil {
-		scored := []Scored{}
-		x.docs.Each(func(_ string, d *DocRec) bool {
-			if allow != nil && !allow[d.SourceID] {
-				return true
-			}
-			if o.EmbedModel != "" && d.EmbedModel != o.EmbedModel {
-				return true
-			}
-			for _, c := range d.Chunks {
-				if v := x.vec(c); v != nil {
-					scored = append(scored, Scored{c.ID, Cosine(o.QueryVec, v)})
-				}
-			}
-			return true
-		})
-		sort.SliceStable(scored, func(i, j int) bool { return scored[i].Score > scored[j].Score })
-		if len(scored) > 60 {
-			scored = scored[:60]
-		}
-		f := []Scored{}
-		for _, s := range scored {
-			if s.Score > 0.2 {
-				f = append(f, s)
-			}
-		}
-		lists = append(lists, f)
+		lists = append(lists, x.searchVecLocked(o.QueryVec, o.EmbedModel, sourceIDs))
 	}
+
 	fused := lists[0]
 	if len(lists) > 1 {
 		fused = RRF(lists, 60)
 	}
+	if len(fused) == 0 {
+		return []Hit{}
+	}
+
+	ph := make([]string, len(fused))
+	args := make([]any, len(fused))
+	for i, f := range fused {
+		ph[i] = "?"
+		args[i] = f.ID
+	}
+	rows, err := x.db.Query(
+		`SELECT c.id, d.id, d.path, d.title, c.page, c.text
+		 FROM chunks c
+		 JOIN docs d ON d.id = c.doc_id
+		 WHERE c.id IN (`+strings.Join(ph, ",")+`)`,
+		args...,
+	)
+	if err != nil {
+		return []Hit{}
+	}
+	defer rows.Close()
+	byID := make(map[string]Hit, len(fused))
+	for rows.Next() {
+		var h Hit
+		if err := rows.Scan(&h.ChunkID, &h.DocID, &h.Path, &h.Title, &h.Page, &h.Text); err == nil {
+			byID[h.ChunkID] = h
+		}
+	}
+
 	perDoc := map[string]int{}
 	out := []Hit{}
 	for _, f := range fused {
-		d, has := x.docs.Get(x.chunkDoc[f.ID])
-		c := x.chunkBy[f.ID]
-		if !has || c == nil {
+		h, ok := byID[f.ID]
+		if !ok {
 			continue
 		}
-		if perDoc[d.ID] >= maxPer {
+		if perDoc[h.DocID] >= maxPer {
 			continue
 		}
-		perDoc[d.ID]++
-		out = append(out, Hit{ChunkID: c.ID, DocID: d.ID, Path: d.Path, Title: d.Title, Page: c.Page, Text: c.Text, Score: f.Score})
+		perDoc[h.DocID]++
+		h.Score = f.Score
+		out = append(out, h)
 		if len(out) >= limit {
 			break
 		}

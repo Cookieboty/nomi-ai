@@ -3,7 +3,7 @@ package gwstore
 import (
 	"testing"
 
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // like 按已知模型查；ctxStandard 让任何模型有长上下文可开

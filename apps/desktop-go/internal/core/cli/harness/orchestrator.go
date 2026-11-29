@@ -23,7 +23,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/i18n"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/resourcepreview"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/utils"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
@@ -89,6 +89,11 @@ type Deps struct {
 	// ComputerMcp：agent 可用的桌面操作 MCP（computer_mcp.go）；nil 或返回 nil = 不注入。
 	// label 是 agent 名（确认卡片上显示），readOnly = 计划模式（只给读界面的工具）
 	ComputerMcp func(tabID, label string, readOnly bool) *McpLaunch
+	// ContextMcp：agent 可用的记忆与知识库 MCP（context_mcp_wiring.go）；nil 或返回 nil = 不注入。
+	ContextMcp func(tabID, label string, readOnly bool) *McpLaunch
+	// BeforeTurnSnapshot / CloseTabCleanup：非侵入工作区检查点（shadowgit，失败不影响正常发送）
+	BeforeTurnSnapshot func(tabID, turnID, cwd string)
+	CloseTabCleanup    func(tabID string)
 }
 
 const (

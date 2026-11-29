@@ -195,7 +195,11 @@ export function createTerminalStreamCursor(): {
 
   const acceptChunk = (chunk: SideTerminalDataChunk): Uint8Array | null => {
     if (!chunk.bytes.length) return null;
-    if (activeGen !== undefined && chunk.generation !== undefined && chunk.generation !== activeGen) {
+    if (
+      activeGen !== undefined &&
+      chunk.generation !== undefined &&
+      chunk.generation !== activeGen
+    ) {
       return null;
     }
     if (cursorOffset !== null && typeof chunk.offset === 'number') {
@@ -238,7 +242,10 @@ export function createTerminalStreamCursor(): {
 
       cursorOffset = null;
       const sameGenBytes = pending
-        .filter((c) => activeGen === undefined || c.generation === undefined || c.generation === activeGen)
+        .filter(
+          (c) =>
+            activeGen === undefined || c.generation === undefined || c.generation === activeGen,
+        )
         .map((c) => c.bytes);
       return mergeReplayWithEarlyChunks(replay, sameGenBytes).filter((c) => c.length > 0);
     },

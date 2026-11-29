@@ -152,6 +152,8 @@ Codex 的 exec 回退没有来回通道。Nomi 自己连上的 MCP 不广告 eli
 - 接手：只有委派正在跑时用户发消息才算接手（打断 Nomi 的这一轮，`delegation.takenOver`）；空闲时发消息就是接着对话，不标接手。
 - 回报：`TabFinished.Origin` 记这一轮是谁发起的（`user` / `sandbox` / 程序）。用户自己发的、沙箱授权后续跑的轮次，
   `coding_wiring.go` 交给 `delegate.ReportFollowUp`，经 `delegate.completed`（`followUp: true`）回到来源对话；委派自己的轮次由 `finalize` 回报。
+- **上下文 MCP 桥接（`--context-mcp` / `nomi-context`）**：独立于桌面操作桥之外，为非独占交互的 CLI 标签与托管主对话按独立端口 token 注入 `nomi-context` MCP 服务器，公开 `memory_search`、`memory_remember`（内置秘密模式拦截）与 `kb_search`（经桌面外发策略审校与外部内容读标记）。在 `memory` / `knowledge` 面板可独立开关 CLI 共享；只读 / `plan` / `deny` 模式下动态隐藏写操作 `memory_remember` 且不改变进程启动配置指纹。
+- **自适应 CoW Worktree 与非侵入检查点**：单一写入者在原仓原地执行并通过 `InPlaceTracker` 原子锁防竞争；检测到其他 CLI 标签、活跃写入中的托管主对话或运行中的 CLI 后台任务（排除调用方自身）并发写同一仓库时自动升级为独立 worktree 并按平台零拷贝克隆 gitignored 依赖目录。用户轮次发送前（非只读模式）经 `internal/core/shadowgit` 在独立 `GIT_DIR` 记录工作区检查点，对话消息操作栏支持预览差异并经确认回滚（保留 `.gitignore` 私有文件且校验防符号链接逃逸）。
 
 ## 本机保护
 

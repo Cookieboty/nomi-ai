@@ -14,8 +14,8 @@ Go 进程（apps/desktop-go）
  └─ 辅助窗口                            灵动岛（Go 直接生成页面）等
 ```
 
-- 组合根是 `main.go` 与 `*_wiring.go`：创建各服务、注册契约过程、启动外壳。`internal/shell` 定义外壳接口，`wailsshell/` 是唯一依赖
-  Wails 的包；业务模块（`internal/core`）不依赖 Wails。
+- 组合根是 `main.go` 与 `*_wiring.go`（托管主对话接线已独立归位到 `internal/core/mainchat/host`）：创建各服务、注册契约过程、启动外壳。`internal/shell` 定义完整宿主端口接口（对话框、环境、通知、应用图标、窗口焦点等），`wailsshell/` 是唯一依赖 Wails 的包；组合根与业务模块不直接向 `*wailsshell.Wails` 向下转型（由 `internal/archguard` 守卫）。
+- 共享 JS 风格对象 / 文本 / 正则工具位于底层的 `internal/jsutil`（`package util`），避免业务模块反向耦合到 `internal/gateway/*`；分层边界、`internal/jsrt` 使用白名单以及契约类型化要求由 `internal/archguard` 在测试期静态检查。
 - 视图只经契约访问内核：页面地址片段里有宿主给的 `ws://127.0.0.1:<端口>` 与本窗口的一次性 token，视图的 `services/api.ts`
   调 `installGoHostTransport` 装上 WebSocket 传输（每个视图包只在这一个文件里选传输、建客户端，eslint 拦下其余位置）。
   内核按 token 认出调用方的界面，过程声明的 `surfaces` 与 `dangerous` 由契约守卫判定；只给某个窗口的事件在契约的
@@ -79,10 +79,8 @@ flowchart LR
   规范化（`canonical/`，按 `spec/` 的协议规范表补齐与检测结束）、协议桥和客户端适配器（`clients/`）。路由计划在 `route/`。
 - **供应商存储**：第三方供应商与 Key 只存在网关存储（`userData/gateway/store.json`，`internal/core/gwstore`）；Nomi 对话、agent-tools、
   summary 经网关解析模型。
-- **委派**：Nomi 可把任务异步交给 agent 标签（`delegate_to_cli`，默认后台）；默认直接在工作目录里改（同仓库并行按文件、按优先级让路），
-  指定别的分支做基线时才用 worktree；委派的标签与会话只在 Nomi 里看，同一种委派复用会话。见
-  [coding-agents.md](coding-agents.md)、[security.md](security.md)
-  （Python OS 沙箱：macOS `sandbox-exec` / Linux `bwrap`）。
+- **委派**：Nomi 可把任务异步交给 agent 标签（`delegate_to_cli`，默认后台）；无并发冲突时直接在工作目录原地改写并配合文件裁决与按作用域租约锁定（`InPlaceTracker`），检测到同仓库存在其他活跃写者或跨不同基线分支时自动升级为 git worktree 隔离并在支持平台通过 CoW（APFS `cp -cR` / reflink）零拷贝挂载 gitignored 依赖目录；委派的标签与会话只在 Nomi 里看，同一种委派复用会话。见 [coding-agents.md](coding-agents.md)、[security.md](security.md)（Python OS 沙箱：macOS `sandbox-exec` / Linux `bwrap`）。
+- **知识库索引与检查点**：本地知识库检索（`internal/core/knowledge`）使用纯 Go SQLite（`modernc.org/sqlite`，WAL + FTS5 + float32 BLOB 向量列）替代全量单 JSON 文件存储；工作区非侵入式检查点（`internal/core/shadowgit`）在用户发轮前以独立 `GIT_DIR` 保存工作区锚点，支持状态预览与保留 `.gitignore` 私有文件的精确回滚。
 - **标签绑定**：第三方标签每启动一个 CLI 进程，先签一个 `nomi-tab-` 令牌并向网关登记绑定（标签、代次、模型、思考深度）；网关按绑定
   解析模型，请求日志带标签 id；进程退出或标签关闭时作废。
 - **诊断**：`internal/core/diagnostics` 管开关、CLI 子进程收发记录与诊断包导出；网关追踪按请求生成追踪 id（响应头 `x-nomi-trace-id`）。

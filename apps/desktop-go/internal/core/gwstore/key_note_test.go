@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // Key 备注：有 note 才动；去首尾空白，空串清除，超长截断；没带 note 时保留原来的

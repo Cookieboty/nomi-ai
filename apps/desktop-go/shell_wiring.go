@@ -18,10 +18,9 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/services"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/shellhandlers"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/updates"
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/hostports"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/shell"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/shell/wailsshell"
 )
 
 // shellProcs：packages/contract/src/app/shell.ts 中 diagnostics / appIcon / updates / quality / usage / gateway 过程
@@ -121,35 +120,36 @@ func installShellProcs(router *contract.Router, userData string, sh *shell.Shell
 
 // AttachShell：外壳建好之后（= Application 里 app ready 后 initAppIcon）
 func (sp *shellProcs) AttachShell() {
-	if w := sp.hp.w(); w != nil {
-		w.OnWindowCreated(func(iw wailsshell.IconWindow) { sp.AppIcon.ApplyToWindow(iw) })
+	if a := sp.hp.icons(); a != nil {
+		a.OnWindowCreated(func(iw shell.IconWindow) { sp.AppIcon.ApplyToWindow(iw) })
 	}
 	sp.AppIcon.Init(filepath.Join(sp.userData, "app-icon.json"))
 	sp.Updates.Start()
 }
 
-// iconTarget：appicon.Target 的 Wails 实现
+// iconTarget：appicon.Target 的 shell.AppIcons 实现
 type iconTarget struct{ hp hostPorts }
 
 func (t iconTarget) SetDockIcon(p string) {
-	if w := t.hp.w(); w != nil {
-		w.SetDockIcon(p)
+	if a := t.hp.icons(); a != nil {
+		a.SetDockIcon(p)
 	}
 }
 
 func (t iconTarget) SetTrayIcon(p string) {
-	if w := t.hp.w(); w != nil {
-		w.SetTrayIcon(p)
+	if a := t.hp.icons(); a != nil {
+		a.SetTrayIcon(p)
 	}
 }
 
 func (t iconTarget) Windows() []appicon.Window {
-	w := t.hp.w()
-	if w == nil {
+	a := t.hp.icons()
+	if a == nil {
 		return nil
 	}
-	var out []appicon.Window
-	for _, iw := range w.IconWindows() {
+	wins := a.IconWindows()
+	out := make([]appicon.Window, 0, len(wins))
+	for _, iw := range wins {
 		out = append(out, iw)
 	}
 	return out

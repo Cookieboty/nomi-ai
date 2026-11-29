@@ -6,7 +6,7 @@ import (
 	"math"
 	"strings"
 
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // SniffedUsage：字段顺序 = mergeUsage 里 merged 的字面量顺序

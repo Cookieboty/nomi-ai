@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/intent"
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 var reGPTNative = regexp.MustCompile(`^(?:gpt(?:[-.]|$)|chatgpt(?:[-.]|$)|o[134](?:[-.]|$)|codex(?:[-.]|$))`)

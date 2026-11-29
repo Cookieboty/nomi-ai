@@ -11,7 +11,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk/drivers"
 	cr "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/conversationruntime"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/nodeproc"
 	"github.com/google/uuid"
 )
@@ -47,13 +47,21 @@ func (r *Runtime) spawn(sid string, resume bool) *worker {
 	// These documented flags preserve official login while removing discovery
 	// and binding MCP / hooks strictly to product policy.
 	mcpCfgRaw := `{"mcpServers":{}}`
-	hasComputerMcp := cfg.ComputerMcp != nil && cfg.ComputerMcp.Name != "" && cfg.ComputerMcp.Command != ""
-	if hasComputerMcp {
-		mcpCfg, _ := json.Marshal(map[string]any{
-			"mcpServers": map[string]any{
-				cfg.ComputerMcp.Name: map[string]any{"type": "stdio", "command": cfg.ComputerMcp.Command, "args": cfg.ComputerMcp.Args},
-			},
-		})
+	var mcpList []ComputerMcpConfig
+	if cfg.ComputerMcp != nil && cfg.ComputerMcp.Name != "" && cfg.ComputerMcp.Command != "" {
+		mcpList = append(mcpList, *cfg.ComputerMcp)
+	}
+	for _, m := range cfg.ExtraMcp {
+		if m.Name != "" && m.Command != "" {
+			mcpList = append(mcpList, m)
+		}
+	}
+	if len(mcpList) > 0 {
+		servers := make(map[string]any, len(mcpList))
+		for _, m := range mcpList {
+			servers[m.Name] = map[string]any{"type": "stdio", "command": m.Command, "args": m.Args}
+		}
+		mcpCfg, _ := json.Marshal(map[string]any{"mcpServers": servers})
 		mcpCfgRaw = string(mcpCfg)
 	}
 	args := []string{"-p", "--output-format", "stream-json", "--input-format", "stream-json", "--verbose", "--permission-prompt-tool", "stdio", "--replay-user-messages", "--disable-slash-commands", "--setting-sources", "", "--settings", `{"disableAllHooks":true}`}
@@ -61,8 +69,10 @@ func (r *Runtime) spawn(sid string, resume bool) *worker {
 		args = append(args, "--tools", "Read,Glob,Grep")
 	}
 	args = append(args, "--strict-mcp-config", "--mcp-config", mcpCfgRaw)
-	if hasComputerMcp {
-		args = append(args, "--allowedTools", "mcp__"+cfg.ComputerMcp.Name)
+	if len(mcpList) > 0 {
+		for _, m := range mcpList {
+			args = append(args, "--allowedTools", "mcp__"+m.Name)
+		}
 	} else {
 		args = append(args, "--disallowedTools", "mcp__*")
 	}
@@ -451,7 +461,10 @@ func (w *worker) line(line string, _ bool) bool {
 	}
 	return false
 }
-func readTool(name string) bool { return name == "Read" || name == "Glob" || name == "Grep" }
+func readTool(name string) bool {
+	return name == "Read" || name == "Glob" || name == "Grep" ||
+		name == "mcp__nomi-context__memory_search" || name == "mcp__nomi-context__kb_search"
+}
 func (w *worker) parsed(ev *util.Obj) {
 	if ev == nil || w.failure != "" {
 		return

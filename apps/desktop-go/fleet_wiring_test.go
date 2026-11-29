@@ -3,7 +3,7 @@ package main
 import (
 	"testing"
 
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // 外部会话卡片的「有动静」时间用会话最后一次有动静（mtime），不是监视轮询的时间（updatedAt 每轮都是现在）

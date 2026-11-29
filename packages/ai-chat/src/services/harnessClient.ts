@@ -912,6 +912,24 @@ export const harnessClient = {
   /** 回答沙箱挡下的授权请求：本会话允许 / 始终允许 / 不允许 */
   sandboxReply: (tabId: string, requestId: string, choice: SandboxChoice) =>
     call<boolean>(() => api.harness.sandboxReply({ tabId, requestId, choice })),
+  checkpointStatus: (input: {
+    scopeId: string;
+    turnId: string;
+    cwd?: string;
+    projectId?: string;
+  }) =>
+    call<{ available: boolean; changedCount: number; files: string[] }>(() =>
+      api.workspace.checkpointStatus(input),
+    ),
+  checkpointRestore: (input: {
+    scopeId: string;
+    turnId: string;
+    cwd?: string;
+    projectId?: string;
+  }) =>
+    call<{ ok: boolean; restoredCount: number; error?: string }>(() =>
+      api.workspace.checkpointRestore(input),
+    ),
   replyPermission: (
     tabId: string,
     requestId: string,

@@ -19,7 +19,7 @@ import (
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/config"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/upstream"
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // testErrorBodyCfg：两家供应商 pa / pb，同一模型 m1，首选 pa；端口只用来过 Host 校验。

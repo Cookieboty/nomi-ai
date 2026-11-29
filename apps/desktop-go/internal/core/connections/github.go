@@ -21,7 +21,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/security"
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 type GhAccount struct {

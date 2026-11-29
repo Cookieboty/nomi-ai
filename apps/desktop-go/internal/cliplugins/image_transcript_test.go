@@ -7,7 +7,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/gemini"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/grok"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/shared"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 	"strings"
 	"testing"
 )

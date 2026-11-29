@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // obj：v 是对象时返回它，否则 nil

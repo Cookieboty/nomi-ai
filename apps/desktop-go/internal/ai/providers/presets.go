@@ -5,7 +5,7 @@ import (
 	"strings"
 	"sync"
 
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // presets_gen.json 是内置供应商预设 PROVIDER_PRESETS（含 GATEWAY_EXT 合并后的结果，键序即展示顺序）；

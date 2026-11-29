@@ -3,7 +3,7 @@ package cli
 import (
 	"strings"
 
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // agent 子进程的环境变量清理（docs/development/security.md「Agents」）：

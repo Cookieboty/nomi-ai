@@ -123,6 +123,7 @@ type Config struct {
 	LaunchSig                  string
 	OnRelease                  func()
 	ComputerMcp                *ComputerMcpConfig
+	ExtraMcp                   []ComputerMcpConfig
 }
 type Factory struct {
 	mu        sync.Mutex
@@ -183,6 +184,11 @@ func (f *Factory) Target(id string) (cr.Target, error) {
 	fingerprint := "safe-mode-restricted-read-only-v1:" + directoryIdentity(cfg.Cwd, dir)
 	if cfg.ComputerMcp != nil && cfg.ComputerMcp.Name != "" {
 		fingerprint += ":mcp:" + cfg.ComputerMcp.Name
+	}
+	for _, m := range cfg.ExtraMcp {
+		if m.Name != "" {
+			fingerprint += ":mcp:" + m.Name
+		}
 	}
 	if cfg.LaunchSig != "" {
 		fingerprint += ":" + cfg.LaunchSig

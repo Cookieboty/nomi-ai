@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/tasks"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // 后台 Nomi 的暂停走任务暂停（#317）：任务命令只改 Enabled / 排队，和 tasks 状态机的 pause / resume 一致

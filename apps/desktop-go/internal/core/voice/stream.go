@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // Sender = VoiceSender（契约调用方：caller.id + 是否已销毁 + 'ai:voice:stream' 推送 + once('destroyed')）

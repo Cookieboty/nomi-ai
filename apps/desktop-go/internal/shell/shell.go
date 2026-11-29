@@ -76,3 +76,53 @@ type MenuItem struct {
 	Click     func()
 	Submenu   []MenuItem
 }
+
+// FileFilter：文件对话框筛选条件 { Name, Extensions }
+type FileFilter struct {
+	Name       string
+	Extensions []string
+}
+
+// Dialogs：原生文件与目录选择对话框能力
+type Dialogs interface {
+	PickDirectory(title, buttonLabel, defaultPath string, createDirectory bool) (string, error)
+	PickFiles(title string, filters []FileFilter) ([]string, error)
+	SaveFile(title, defaultPath string, filters []FileFilter) (string, error)
+}
+
+// HostEnv：系统打开、剪贴板、深浅色与主屏查询能力
+type HostEnv interface {
+	OpenPath(path string) string
+	OpenExternal(url string) error
+	ShowItemInFolder(path string)
+	ClipboardText() string
+	ClipboardSetText(text string) bool
+	IsDarkMode() bool
+	PrimaryDisplay() (bounds, work Rect, ok bool)
+}
+
+// Notifications：系统原生通知能力
+type Notifications interface {
+	NotifySupported() bool
+	ShowNotification(title, body string, onClick func())
+}
+
+// IconWindow：支持动态设置图标的原生窗口
+type IconWindow interface {
+	IsDestroyed() bool
+	SetIcon(pngPath string)
+	SetAppDetails(appID, iconPath string, index int)
+}
+
+// AppIcons：应用 Dock / 托盘与窗口图标设置能力
+type AppIcons interface {
+	SetDockIcon(pngPath string)
+	SetTrayIcon(pngPath string)
+	IconWindows() []IconWindow
+	OnWindowCreated(fn func(IconWindow))
+}
+
+// WindowFocus：应用窗口焦点查询能力
+type WindowFocus interface {
+	AnyFocused() bool
+}

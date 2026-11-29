@@ -79,7 +79,12 @@ describe('doneConvos', () => {
     expect(s.doneConvos).toEqual(['c3']);
     s = aiChatReducer(s, { type: 'SET_LOADING', payload: true, convoId: 'c3' });
     expect(s.doneConvos).toEqual([]);
-    s = aiChatReducer(s, { type: 'SET_LOADING', payload: false, convoId: 'c3', outcome: 'stopped' });
+    s = aiChatReducer(s, {
+      type: 'SET_LOADING',
+      payload: false,
+      convoId: 'c3',
+      outcome: 'stopped',
+    });
     expect(s.doneConvos).toEqual([]);
     expect(s.convoOutcomes?.c3).toBe('stopped');
 

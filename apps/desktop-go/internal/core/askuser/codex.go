@@ -3,7 +3,7 @@ package askuser
 import (
 	"strings"
 
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // CodexUserInput：Codex app-server item/tool/requestUserInput 里能画到问题卡上的部分。

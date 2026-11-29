@@ -4,7 +4,7 @@ import (
 	"sync"
 	"time"
 
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // batcher = batchTextChunks：相邻同类文本片段（只有 type + content 的 delta / reasoning）

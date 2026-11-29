@@ -15,6 +15,12 @@ import (
 // BridgeFlag：Nomi 可执行文件以 `--computer-mcp <token 文件>` 启动时只做 stdio ↔ HTTP 转发（不起界面）
 const BridgeFlag = "--computer-mcp"
 
+// ContextServerName：Nomi 上下文桥（记忆 + 知识库）在 agent 里看到的 MCP 服务器名
+const ContextServerName = "nomi-context"
+
+// ContextBridgeFlag：Nomi 可执行文件以 `--context-mcp <token 文件>` 启动时转发记忆与知识库 MCP 请求
+const ContextBridgeFlag = "--context-mcp"
+
 // Bridge：读 stdin 上的 JSON-RPC（一行一条），POST 给内核的端点，把回复写回 stdout。
 // 请求并发转发（等用户确认的 tools/call 不挡住 ping），写回按行加锁。返回进程退出码。
 func Bridge(tokenFile string, in io.Reader, out io.Writer, errOut io.Writer) int {

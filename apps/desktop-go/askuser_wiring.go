@@ -5,7 +5,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/askuser"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/cli/harness"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // askBroker：问题卡（Nomi 的 ask_user、Claude Code、Codex 与 ACP 的结构化提问）

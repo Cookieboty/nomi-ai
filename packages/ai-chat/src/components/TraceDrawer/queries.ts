@@ -153,14 +153,7 @@ export function extractNestedAgentMessages(
 }
 
 export type TraceKindFilter =
-  | 'all'
-  | 'thinking'
-  | 'tool'
-  | 'subagent'
-  | 'request'
-  | 'error'
-  | 'slow'
-  | 'mismatch';
+  'all' | 'thinking' | 'tool' | 'subagent' | 'request' | 'error' | 'slow' | 'mismatch';
 
 export interface TraceFilter {
   query: string;
@@ -177,11 +170,7 @@ export interface TraceFilterResult {
 }
 
 export function filterTraceDocument(doc: TraceDocument, filter: TraceFilter): TraceFilterResult {
-  const terms = filter.query
-    .trim()
-    .toLowerCase()
-    .split(/\s+/)
-    .filter(Boolean);
+  const terms = filter.query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const modelKey = filter.model && filter.model !== 'all' ? filter.model : undefined;
   const active =
     terms.length > 0 || filter.kind !== 'all' || filter.laneId !== 'all' || modelKey !== undefined;
@@ -300,7 +289,10 @@ export function extractThinkingChain(
   return items;
 }
 
-export function formatThinkingMarkdown(items: readonly ThinkingChainItem[], docFrom: number): string {
+export function formatThinkingMarkdown(
+  items: readonly ThinkingChainItem[],
+  docFrom: number,
+): string {
   return items
     .map((item) => {
       const offset = item.node.start !== undefined ? offsetLabel(item.node.start, docFrom) : '';
@@ -310,7 +302,10 @@ export function formatThinkingMarkdown(items: readonly ThinkingChainItem[], docF
         .join(' · ');
       const actions = item.triggeredActions.length
         ? `\n\n**${t('ui.devtools.triggered-actions')}:**\n${item.triggeredActions
-            .map((a) => `- [${a.status}] ${a.title}${a.durationMs ? ` (${formatDuration(a.durationMs)})` : ''}`)
+            .map(
+              (a) =>
+                `- [${a.status}] ${a.title}${a.durationMs ? ` (${formatDuration(a.durationMs)})` : ''}`,
+            )
             .join('\n')}`
         : '';
       return `${header}\n\n${item.node.text ?? ''}${actions}`;
@@ -337,7 +332,10 @@ export function computeTraceInsights(doc: TraceDocument): TraceInsights {
   let requestMs = 0;
   const timedSteps: TraceNode[] = [];
   const failed: TraceNode[] = [];
-  const toolCounts = new Map<string, { name: string; count: number; errors: number; totalMs: number }>();
+  const toolCounts = new Map<
+    string,
+    { name: string; count: number; errors: number; totalMs: number }
+  >();
 
   for (const id of doc.orderedNodeIds) {
     const n = doc.nodesById[id]!;
@@ -348,7 +346,12 @@ export function computeTraceInsights(doc: TraceDocument): TraceInsights {
     else if (n.kind === 'subagent') subagentMs += dur;
     else if (n.kind === 'request') requestMs += dur;
 
-    if (n.kind !== 'request' && n.kind !== 'user' && n.kind !== 'reply' && n.durationMs !== undefined) {
+    if (
+      n.kind !== 'request' &&
+      n.kind !== 'user' &&
+      n.kind !== 'reply' &&
+      n.durationMs !== undefined
+    ) {
       timedSteps.push(n);
     }
     if (n.kind === 'tool' && n.call) {

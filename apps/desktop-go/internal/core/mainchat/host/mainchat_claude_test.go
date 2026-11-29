@@ -1,4 +1,4 @@
-package main
+package host
 
 import (
 	cr "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/conversationruntime"
@@ -7,7 +7,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/mainchat"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/mainchat/acprt"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/mainchat/codexrt"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -39,7 +39,7 @@ func TestManagedClaudeProductionRegistrationNoProviderOrLoginProbe(t *testing.T)
 	}
 	putConv(t, s, map[string]any{"id": "c", "backend": "nomi", "projectId": project.ID})
 	putConv(t, s, map[string]any{"id": "no-project", "backend": "nomi"})
-	wireManagedClaude(r, s, p)
+	WireManagedClaude(r, s, p)
 	if !slices.Contains(r.Available(), "claude") {
 		t.Fatal("installed fake official executable not registered")
 	}
@@ -58,7 +58,7 @@ func TestManagedClaudeMissingExecutableNotAdvertised(t *testing.T) {
 	s := convstore.New(t.TempDir())
 	r := mainchat.New(s, nil)
 	defer r.Close()
-	wireManagedClaude(r, s, migrationStore(t.TempDir()))
+	WireManagedClaude(r, s, migrationStore(t.TempDir()))
 	if slices.Contains(r.Available(), "claude") {
 		t.Fatal("missing CLI advertised as installed")
 	}
@@ -72,7 +72,7 @@ func TestManagedClaudeChoicesAreAccurateWithoutLoginProbe(t *testing.T) {
 	defer r.Close()
 	p := migrationStore(t.TempDir())
 	putConv(t, s, map[string]any{"id": "c", "backend": "nomi"})
-	wireManagedClaude(r, s, p)
+	WireManagedClaude(r, s, p)
 	choices := r.Choices("c")
 	if slices.Contains(r.Available(), "claude") {
 		t.Fatal("missing CLI advertised as installed")
@@ -95,7 +95,7 @@ func TestManagedClaudeChoicesAreAccurateWithoutLoginProbe(t *testing.T) {
 	defer r2.Close()
 	store := convstore.New(t.TempDir())
 	putConv(t, store, map[string]any{"id": "no-project", "backend": "nomi"})
-	wireManagedClaude(r2, store, migrationStore(t.TempDir()))
+	WireManagedClaude(r2, store, migrationStore(t.TempDir()))
 	none := r2.Choices("no-project")
 	if !slices.Contains(r2.Available(), "claude") {
 		t.Fatal("present executable should be registered")
@@ -146,7 +146,7 @@ func TestManagedAntigravityRegistrationAndChoice(t *testing.T) {
 	}
 	putConv(t, s, map[string]any{"id": "c", "backend": "nomi", "projectId": project.ID})
 	putConv(t, s, map[string]any{"id": "no-project", "backend": "nomi"})
-	wireManagedClaude(r, s, p)
+	WireManagedClaude(r, s, p)
 	if !slices.Contains(r.Available(), "antigravity") {
 		t.Fatal("installed agy executable not registered as antigravity managed runtime")
 	}
@@ -172,7 +172,7 @@ func TestManagedAntigravityRegistrationAndChoice(t *testing.T) {
 	r2 := mainchat.New(s2, nil)
 	defer r2.Close()
 	putConv(t, s2, map[string]any{"id": "c2", "backend": "nomi", "projectId": project.ID})
-	wireManagedClaude(r2, s2, p)
+	WireManagedClaude(r2, s2, p)
 	if !slices.Contains(r2.Available(), "antigravity") {
 		t.Fatal("antigravity not registered via NOMI_ANTIGRAVITY_BIN")
 	}
@@ -198,7 +198,7 @@ func TestManagedAntigravityLocalBinDiscoveryAndHotReload(t *testing.T) {
 	putConv(t, s, map[string]any{"id": "c-hot", "backend": "nomi", "projectId": proj.ID})
 
 	// 安装前：PATH 和 ~/.local/bin 都没有 agy，不注册
-	refreshCLI := wireManagedCLIs(r, s, p, managedDeps{})
+	refreshCLI := WireManagedCLIs(r, s, p, Deps{})
 	if slices.Contains(r.Available(), "antigravity") {
 		t.Fatal("antigravity should not be registered before installation")
 	}
@@ -303,17 +303,17 @@ func TestManagedChoicesHasLocalLoginAndDefaultSourceFallback(t *testing.T) {
 	}
 	_ = gw.Endpoint("dsh")
 
-	if got := defaultManagedSource("dsh", managedDeps{Gateway: gw}); got != "thirdParty" {
+	if got := defaultManagedSource("dsh", Deps{Gateway: gw}); got != "thirdParty" {
 		t.Fatalf("defaultManagedSource(dsh) = %q, want thirdParty", got)
 	}
-	res, err := applyManagedSource("dsh", "c-local", home, mainchat.RuntimeConfig{}, managedDeps{Gateway: gw}, newManagedLaunchCache(gw))
+	res, err := applyManagedSource("dsh", "c-local", home, mainchat.RuntimeConfig{}, Deps{Gateway: gw}, newManagedLaunchCache(gw))
 	if err != nil {
 		t.Fatalf("applyManagedSource(dsh): %v", err)
 	}
 	if res.Source != "thirdParty" || res.Model != "amux/gpt-5" {
 		t.Fatalf("applyManagedSource(dsh) = {Source:%q Model:%q}, want thirdParty + amux/gpt-5", res.Source, res.Model)
 	}
-	acpCfg, err := acpConfigFor(s, p, acprt.Config{BackendID: "grok"}, mainchat.RuntimeConfig{PermissionMode: "auto"}, "c-local", managedDeps{Gateway: gw}, newManagedLaunchCache(gw))
+	acpCfg, err := acpConfigFor(s, p, acprt.Config{BackendID: "grok"}, mainchat.RuntimeConfig{PermissionMode: "auto"}, "c-local", Deps{Gateway: gw}, newManagedLaunchCache(gw))
 	if err != nil {
 		t.Fatalf("acpConfigFor(grok): %v", err)
 	}
@@ -355,7 +355,7 @@ func TestManagedChoicesGrokPermissionModes(t *testing.T) {
 	}
 
 	// 验证 codexConfigFor 正确透传 PermissionMode
-	codexCfg, err := codexConfigFor(s, p, codexrt.Config{ConfigDir: filepath.Join(projDir, "codex")}, mainchat.RuntimeConfig{PermissionMode: "auto"}, "c-grok", managedDeps{}, nil)
+	codexCfg, err := codexConfigFor(s, p, codexrt.Config{ConfigDir: filepath.Join(projDir, "codex")}, mainchat.RuntimeConfig{PermissionMode: "auto"}, "c-grok", Deps{}, nil)
 	if err != nil {
 		t.Fatalf("codexConfigFor: %v", err)
 	}

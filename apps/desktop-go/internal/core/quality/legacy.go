@@ -6,7 +6,7 @@ package quality
 import (
 	"math"
 
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // LegacyEntry：usage.GatewayRequestEntry 的只读视图（避免 quality → usage 的导入环）

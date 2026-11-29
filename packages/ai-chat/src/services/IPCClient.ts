@@ -251,6 +251,7 @@ export class SdkIPCClient implements IPCClient {
               extra: {
                 conversationId,
                 ...(projectId ? { projectId } : {}),
+                ...(fixed?.userMessageId ? { userMessageId: fixed.userMessageId } : {}),
                 ...(reasoningEffort ? { reasoningEffort } : {}),
                 ...(longContext !== undefined ? { longContext } : {}),
               },

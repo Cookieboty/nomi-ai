@@ -4,7 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // 「新会话默认用」存过旧版本的本机登录（local-<kind>）：启动时改为跟随默认官方账号

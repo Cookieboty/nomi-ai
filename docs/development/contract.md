@@ -54,7 +54,7 @@ packages/contract/src/app/<域>.ts   ──pnpm --filter @nomi-ai/contract build
    生成物 `internal/contract/gen/{procedures_gen,types_gen}.go`、`contract.schema.json` 勿手改。
 
 3. 在 Go 里实现：按域放在 `internal/core/<域>handlers`（`shellhandlers`、`codinghandlers`、`knowledgehandlers`、`mediahandlers`、
-   `mascothandlers`），用 `r.Call(name, …)` / `r.Stream(name, …)` 注册，在组合根（`main.go` / `*_wiring.go`）里装上。
+   `mascothandlers`），新增过程统一使用 `internal/contract/gen` 生成的 `Proc*`（`CallSpec` / `StreamSpec`）配合 `contract.CallTyped` / `contract.StreamTyped` 注册强类型处理函数（不再新增无类型的 `r.Call` / `r.Stream`，由 `internal/archguard` 的 `TestNoNewUntypedContractCalls` 与 `internal/procs` 矩阵校验），并在组合根（`main.go` / `*_wiring.go`）里装上。
    没注册的过程由 `internal/procs` 补成返回 `UNAVAILABLE` 的桩，视图总能拿到明确的错误。
 4. 视图里经 `api.<域>.<过程>(…)` 调用。只有 `services/api.ts` 建客户端、选传输（eslint 拦下其余位置）；共享包（`@nomi-ai/ui`、
    `@nomi-ai/voice`）需要宿主能力时走 `services/hostBackends/<域>.ts` 注入。

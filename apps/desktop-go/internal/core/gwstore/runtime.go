@@ -8,7 +8,7 @@ import (
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/ai/providers"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/config"
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // PresetDeps：GatewayStore 的 presetQuirks / presetModels（nil = 未注入，可选依赖）
@@ -162,6 +162,7 @@ func (s *Store) RuntimeConfig(extra RuntimeExtra) *u.Obj {
 		provs = append(provs, o)
 	}
 	provs = append(provs, extra.EnvProviders...)
+	hm, _ := s.data.Get("helperModel").(string)
 	clients := u.NewObj()
 	cs := s.clients()
 	for _, id := range config.ClientIDs {
@@ -170,7 +171,30 @@ func (s *Store) RuntimeConfig(extra RuntimeExtra) *u.Obj {
 			continue
 		}
 		if token, ok := s.Decrypt(c.Get("tokenEnc"), c.Get("tokenEncryption")); ok && token != "" {
-			clients.Set(id, u.NewObj("token", token, "models", c.Get("models")))
+			var modelsVal any = c.Get("models")
+			if hm != "" {
+				if mo := asObj(modelsVal); mo != nil {
+					cloned := mo.Clone()
+					if !u.Truthy(cloned.Get("summary")) {
+						cloned.Set("summary", hm)
+					}
+					if !u.Truthy(cloned.Get("small")) {
+						cloned.Set("small", hm)
+					}
+					var tiers *u.Obj
+					if t, _ := cloned.Get("tiers").(*u.Obj); t != nil {
+						tiers = t.Clone()
+					} else {
+						tiers = u.NewObj()
+					}
+					if !u.Truthy(tiers.Get("haiku")) {
+						tiers.Set("haiku", hm)
+					}
+					cloned.Set("tiers", tiers)
+					modelsVal = cloned
+				}
+			}
+			clients.Set(id, u.NewObj("token", token, "models", modelsVal))
 		}
 	}
 	d := s.data
@@ -184,6 +208,12 @@ func (s *Store) RuntimeConfig(extra RuntimeExtra) *u.Obj {
 	}
 	if u.Truthy(d.Get("failoverEnabled")) {
 		out.Set("failoverEnabled", true)
+	}
+	if hm != "" {
+		out.Set("helperModel", hm)
+	}
+	if sr, ok := d.Get("subrequestRouting").(bool); ok {
+		out.Set("subrequestRouting", sr)
 	}
 	if n, ok := d.Get("maxRequestBodyBytes").(float64); ok {
 		out.Set("maxRequestBodyBytes", float64(config.ClampMaxRequestBodyBytes(&n)))

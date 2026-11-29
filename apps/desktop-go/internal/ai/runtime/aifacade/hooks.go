@@ -2,7 +2,7 @@ package aifacade
 
 import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // 插件事件总线（ig ctx.emit / ctx.on）在门面这一侧的对应：

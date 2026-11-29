@@ -26004,6 +26004,9 @@
        "null"
       ]
      },
+     "subrequestRouting": {
+      "type": "boolean"
+     },
      "privacyMode": {
       "type": "boolean"
      },
@@ -32629,6 +32632,9 @@
      },
      "topK": {
       "type": "number"
+     },
+     "cliEnabled": {
+      "type": "boolean"
      }
     },
     "additionalProperties": {}
@@ -32704,6 +32710,9 @@
      },
      "topK": {
       "type": "number"
+     },
+     "cliEnabled": {
+      "type": "boolean"
      }
     },
     "required": [
@@ -32797,6 +32806,9 @@
        },
        "topK": {
         "type": "number"
+       },
+       "cliEnabled": {
+        "type": "boolean"
        }
       },
       "required": [
@@ -34978,6 +34990,9 @@
      },
      "minMessages": {
       "type": "number"
+     },
+     "cliEnabled": {
+      "type": "boolean"
      }
     },
     "additionalProperties": {}
@@ -35000,6 +35015,9 @@
      },
      "minMessages": {
       "type": "number"
+     },
+     "cliEnabled": {
+      "type": "boolean"
      }
     },
     "required": [
@@ -35040,6 +35058,9 @@
        },
        "minMessages": {
         "type": "number"
+       },
+       "cliEnabled": {
+        "type": "boolean"
        }
       },
       "required": [
@@ -45616,6 +45637,104 @@
    "output": {
     "$schema": "https://json-schema.org/draft/2020-12/schema"
    }
+  },
+  "workspace.checkpointRestore": {
+   "kind": "mutation",
+   "dangerous": true,
+   "surfaces": [],
+   "input": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "scopeId": {
+      "type": "string"
+     },
+     "turnId": {
+      "type": "string"
+     },
+     "cwd": {
+      "type": "string"
+     },
+     "projectId": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "scopeId",
+     "turnId"
+    ]
+   },
+   "output": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "ok": {
+      "type": "boolean"
+     },
+     "restoredCount": {
+      "type": "number"
+     },
+     "error": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "ok",
+     "restoredCount"
+    ],
+    "additionalProperties": false
+   }
+  },
+  "workspace.checkpointStatus": {
+   "kind": "query",
+   "dangerous": false,
+   "surfaces": [],
+   "input": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "scopeId": {
+      "type": "string"
+     },
+     "turnId": {
+      "type": "string"
+     },
+     "cwd": {
+      "type": "string"
+     },
+     "projectId": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "scopeId",
+     "turnId"
+    ]
+   },
+   "output": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "available": {
+      "type": "boolean"
+     },
+     "changedCount": {
+      "type": "number"
+     },
+     "files": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     }
+    },
+    "required": [
+     "available",
+     "changedCount",
+     "files"
+    ],
+    "additionalProperties": false
+   }
   }
  },
  "events": {
@@ -49750,6 +49869,7 @@
   "FLEET_CLOSE_FAILED",
   "FLEET_CLOSE_UNVERIFIED",
   "FLEET_NOT_PAUSABLE",
+  "CHECKPOINT_CWD_DENIED",
   "KB_DENIED",
   "KB_EMPTY",
   "KB_LOCAL_ONLY",

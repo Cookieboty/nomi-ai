@@ -93,9 +93,7 @@ describe('PendingDock failure', () => {
   it('纯图片条目附件缺失：不提供「仅发文字」，列表显示纯图片占位', () => {
     const { getByTestId, queryByTestId, getAllByTestId } = render(
       <PendingDock
-        items={[
-          { id: 'p1', text: '', mode: 'queue', attachmentsMissing: true, imageOnly: true },
-        ]}
+        items={[{ id: 'p1', text: '', mode: 'queue', attachmentsMissing: true, imageOnly: true }]}
         onWithdraw={vi.fn()}
         onRemove={vi.fn()}
         onSendTextOnly={vi.fn()}

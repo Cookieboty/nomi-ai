@@ -306,6 +306,8 @@ export interface ConversationViewProps {
   onRetry?: (assistantId: string) => void;
   /** 编辑某条用户消息并重新发送 */
   onEdit?: (userId: string, text: string) => void;
+  /** 将工作区回滚到该用户轮次发送前的非侵入式检查点 */
+  onRestoreCheckpoint?: (userId: string) => void;
   /** 来源特有的扩展内容（Nomi 的记忆 / 图片 / 引用来源等） */
   slots?: ConvSlots;
   /** 斜杠命令的结果卡片：按 afterId 插在对应消息之后（不属于任何一轮模型回复） */
@@ -346,6 +348,7 @@ const ConversationInner: React.FC<ConversationViewProps> = ({
   onPermission,
   onRetry,
   onEdit,
+  onRestoreCheckpoint,
   slots,
   cards,
   onDismissCard,
@@ -964,6 +967,7 @@ const ConversationInner: React.FC<ConversationViewProps> = ({
                           timeLabel={labels.get(m.id)}
                           canEdit={idle}
                           onEdit={onEdit}
+                          onRestoreCheckpoint={onRestoreCheckpoint}
                           slots={slots}
                         />
                       ) : (

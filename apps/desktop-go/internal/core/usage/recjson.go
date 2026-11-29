@@ -6,7 +6,7 @@ import (
 	"math"
 	"reflect"
 
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // UsageRecord 的 JS 对象语义：自有属性顺序、未知字段、类型不符的字段（JSON.parse 什么都收，JSON.stringify 原样写回）

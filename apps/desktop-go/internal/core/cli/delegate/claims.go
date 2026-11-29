@@ -14,7 +14,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // PriorityRank：数字越小越优先；没填 = medium

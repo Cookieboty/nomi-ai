@@ -58,6 +58,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/i18n"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/island"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/knowledgehandlers"
+	mainchathost "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/mainchat/host"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/mascothandlers"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/mediahandlers"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/persona"
@@ -72,7 +73,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/tray"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/voice"
 	gwnet "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/net"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/hostports"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/migrate"
@@ -97,6 +98,10 @@ func main() {
 	}
 	// agent 拉起的桌面操作 MCP 桥接（--computer-mcp）：只转发 stdio，不起界面
 	if runComputerBridge() {
+		return
+	}
+	// agent 拉起的记忆与知识库 MCP 桥接（--context-mcp）：只转发 stdio，不起界面
+	if runContextBridge() {
 		return
 	}
 	useMemoryKeyringForTests()
@@ -165,39 +170,37 @@ func main() {
 		},
 		// = appearance.isDark（nativeTheme.shouldUseDarkColors）；外壳建好之前按浅色
 		IsDark: func() bool {
-			d, ok := sh.(interface{ IsDarkMode() bool })
-			return ok && d.IsDarkMode()
+			e, ok := sh.(shell.HostEnv)
+			return ok && e.IsDarkMode()
 		},
 		ThemeDialogs: shellhandlers.ThemeDialogs{
 			PickFile: func(title, filterName string, exts []string) (string, error) {
-				w, _ := sh.(*wailsshell.Wails)
-				if w == nil {
+				d, ok := sh.(shell.Dialogs)
+				if !ok {
 					return "", nil
 				}
-				picked, err := w.PickFiles(title, []wailsshell.SaveFileFilter{{Name: filterName, Extensions: exts}})
+				picked, err := d.PickFiles(title, []shell.FileFilter{{Name: filterName, Extensions: exts}})
 				if err != nil || len(picked) == 0 {
 					return "", err
 				}
 				return picked[0], nil
 			},
 			SaveFile: func(title, defaultName, filterName string, exts []string) (string, error) {
-				w, _ := sh.(*wailsshell.Wails)
-				if w == nil {
+				d, ok := sh.(shell.Dialogs)
+				if !ok {
 					return "", nil
 				}
-				return w.SaveFile(title, defaultName, []wailsshell.SaveFileFilter{{Name: filterName, Extensions: exts}})
+				return d.SaveFile(title, defaultName, []shell.FileFilter{{Name: filterName, Extensions: exts}})
 			},
 		},
 	})
 	isl := island.New(filepath.Join(userData, "island.json"), mascothandlers.Platform())
 	isl.PrimaryDisplay = func() (island.Display, bool) {
-		pd, ok := sh.(interface {
-			PrimaryDisplay() (shell.Rect, shell.Rect, bool)
-		})
+		e, ok := sh.(shell.HostEnv)
 		if !ok {
 			return island.Display{}, false
 		}
-		b, w, ok := pd.PrimaryDisplay()
+		b, w, ok := e.PrimaryDisplay()
 		r := func(x shell.Rect) island.Rect {
 			return island.Rect{X: float64(x.X), Y: float64(x.Y), Width: float64(x.Width), Height: float64(x.Height)}
 		}
@@ -209,15 +212,15 @@ func main() {
 	bundle.OnLocaleChange = append(bundle.OnLocaleChange, func() { personaSvc.LocaleChanged() })
 	chatBgSvc := chatbg.New(filepath.Join(userData, chatbg.File), filepath.Join(userData, "chat", "images"), chatBgPresetFile(),
 		chatbg.Ports{PickFiles: func(title string, fs []chatbg.Filter) ([]string, error) {
-			w, _ := sh.(*wailsshell.Wails)
-			if w == nil {
+			d, ok := sh.(shell.Dialogs)
+			if !ok {
 				return nil, nil
 			}
-			wf := make([]wailsshell.SaveFileFilter, 0, len(fs))
+			wf := make([]shell.FileFilter, 0, len(fs))
 			for _, f := range fs {
-				wf = append(wf, wailsshell.SaveFileFilter{Name: f.Name, Extensions: f.Extensions})
+				wf = append(wf, shell.FileFilter{Name: f.Name, Extensions: f.Extensions})
 			}
-			return w.PickFiles(title, wf)
+			return d.PickFiles(title, wf)
 		}}, func(k string) string { return i18n.T(k) }, func(st chatbg.State) { router.Emit("chatBg.changed", st) })
 	// 角色包的远程素材（官方角色的 .riv 不随安装包发）：选了 Rive 才下载，见 characterassets
 	assetsRoot := filepath.Join(userData, "character-assets")
@@ -280,11 +283,11 @@ func main() {
 	}, ClipboardRead: ports.ClipboardRead, ClipboardWrite: ports.ClipboardWrite,
 		// 系统通知（mac 开发态不在 .app 里时不可用，桌面服务退回岛 / 气泡）
 		NotifySupported: func() bool {
-			n, ok := sh.(shellNotifier)
+			n, ok := sh.(shell.Notifications)
 			return ok && n.NotifySupported()
 		},
 		ShowNotification: func(title, body string, onClick func()) {
-			if n, ok := sh.(shellNotifier); ok {
+			if n, ok := sh.(shell.Notifications); ok {
 				n.ShowNotification(title, body, onClick)
 			}
 		}}, router.EmitTo)
@@ -293,6 +296,7 @@ func main() {
 	desktop.Register(router, desktopSvc)
 	closeComputer := wireComputer(router, userData, desktopSvc)
 	defer closeComputer()
+	initCheckpoints(router, userData, desktopSvc, bundle.Conversations)
 	desktopSvc.StartReminders()
 	// 知识库 / 记忆 / 定时 / 本地模型 / 导出 / 扩展；Desktop 与桌面工具共用同一个 DesktopService。
 	// complete()：知识库 / 记忆 / 日程的 AI 补全，延迟绑定 ChatFacade（AI runtime 未就绪 → electron.common.ai-service-not-ready）
@@ -360,6 +364,8 @@ func main() {
 		MemoryFacade: aiMemory(&aiFacade),
 		Confirm:      knowledgehandlers.ConfirmAdapter{B: desktopSvc.Broker},
 	})
+	closeContextMcp := wireContextMcp(userData, desktopSvc, b8.Mem, b8.KB)
+	defer closeContextMcp()
 	// 内存 ProviderStore + ProviderService（providers.* 契约过程 + providers.changed）
 	providerBox := security.NewSecretBox("providers")
 	// GatewayStore：userData/gateway/store.json（格式 / 迁移 / 归档见 gwstore）
@@ -461,10 +467,11 @@ func main() {
 			return resp.Content, nil
 		}))
 	chatHandlers := airouter.New(airouter.Options{IsManaged: bundle.Conversations.IsManaged, Chat: chatFacade, Logger: deps.StdLogger{Prefix: "[ai-runtime]"},
-		ProjectForConversation: func(id string) string { return conversationProjectID(bundle.Conversations, id) },
+		ProjectForConversation: func(id string) string { return mainchathost.ConversationProjectID(bundle.Conversations, id) },
+		BeforeTurnCapture:      captureConvCheckpoint,
 		ManagedConfig: func(id string) airouter.ManagedAPIConfig {
 			cfg := bundle.ConversationRuntime.ConfigFor(id, "api")
-			effort, longModel, longOn := conversationNomiOverrides(bundle.Conversations, id)
+			effort, longModel, longOn := mainchathost.ConversationNomiOverrides(bundle.Conversations, id)
 			eff := cfg.Effort
 			if eff == "" {
 				eff = effort
@@ -772,10 +779,21 @@ func main() {
 	defer previewResources.Shutdown()
 	cliPlugins, disposeHarness := wireHarness(router, userData, home, ports, gatewaySvc, shellP.Quality,
 		desktopSvc.Broker.CheckCliWorkspace, desktopSvc.Broker.CliEnvAllow, sandboxDeps(desktopSvc.Broker), projs)
-	refreshManagedCLI := wireManagedCLIs(bundle.ConversationRuntime, bundle.Conversations, projs, managedDeps{Gateway: gatewaySvc, Accounts: harnessAccounts})
+	refreshManagedCLI := mainchathost.WireManagedCLIs(bundle.ConversationRuntime, bundle.Conversations, projs, mainchathost.Deps{
+		Gateway:             gatewaySvc,
+		Accounts:            harnessAccounts,
+		AskBroker:           askBroker,
+		ContextMcp:          mainchatContextMcp(bundle.ConversationRuntime),
+		ContextBridgeStatus: mainchatContextBridgeStatus,
+	})
+	worktreeMainchatRef.Store(bundle.ConversationRuntime)
+	bundle.ConversationRuntime.SetBeforeTurnCapture(func(convID, turnID, cwd string) {
+		captureConvCheckpoint(context.Background(), convID, turnID, cwd)
+	})
 	jsrt.Run(func() { harnessOrch.AttachPreview(previewResources) })
 	wireNomiBroker(desktopSvc.Broker, harnessOrch)
 	wireComputerHarness(harnessOrch)
+	wireContextHarness(harnessOrch)
 	migrateToProjects(projs, userData, bundle.Conversations, harnessOrch, taskRuntime(b8.Tasks))
 	watchSandboxPolicy(desktopSvc.Broker, harnessOrch)
 	taskCliFinished.attach(harnessOrch)
@@ -1407,12 +1425,6 @@ func islandOpenItem(sh shell.Shell, router *contract.Router, target, id string) 
 		}
 	}
 	emit()
-}
-
-// shellNotifier：外壳的系统通知（wailsshell notify.go）
-type shellNotifier interface {
-	NotifySupported() bool
-	ShowNotification(title, body string, onClick func())
 }
 
 // islandHost = IslandService 的窗口操作：显示 / 隐藏 / 释放岛窗口，点击打开对话，免打扰来自日程

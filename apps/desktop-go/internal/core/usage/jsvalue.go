@@ -3,7 +3,7 @@ package usage
 import (
 	"math"
 
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // JS 动态值：账本记录的 token 字段在 Node 里原样来自 JSON.parse（可能是字符串 / null / 布尔 / 对象 / 缺失），

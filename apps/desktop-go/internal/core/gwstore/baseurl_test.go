@@ -4,7 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // 用户填的 Base URL 原样存下；不传保留，空串清除

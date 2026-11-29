@@ -4,7 +4,7 @@ import (
 	"encoding/base64"
 	"strings"
 
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // SecretCipher：'safeStorage' = 系统级加密；'none' = 未加密回退（仅 base64）

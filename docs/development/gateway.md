@@ -53,6 +53,7 @@ CLI / Nomi 对话 ──(Messages | Responses | Chat | Gemini)──▶ 入口�
   agent-tools、摘要都经网关解析模型。
 - 模型能力（上下文 / 输出上限、输入模态、工具调用、推理档位、采样参数）来自 `models/catalog.json`，供应商返回的模型列表与用户覆盖合并成有效模型。
 - 路由计划为每次请求选上游协议：供应商原生支持入口协议时直通，否则转换；同一供应商多个 Key / 协议按健康样本排序，失败时切换。
+- **子请求自动分级路由（Sub-request Tiered Routing）**：在设置开关开启（默认开启）且配置了客户端轻量槽位或全局 `helperModel` 时，`route/subrequest.go` 按原始入站 JSON 特征识别 CLI 辅助子请求（标题命名、摘要压缩、话题探测等；排除带 tools、heavy thinking 与长消息的主轮请求）并将其改派到轻量模型。经此通道改派的子请求严格隔离三项主会话副作用：不读写 `affinity` 粘性表、不覆写 `sessions.Record`、剥离主模型 `binding.Effort` 且不改写 `modelid.TabKey` 的当前主模型展示。
 
 ## 观测与排查
 

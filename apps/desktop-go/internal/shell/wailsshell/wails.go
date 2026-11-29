@@ -77,7 +77,7 @@ type Wails struct {
 	trayMenu *application.Menu
 	aot      map[shell.WindowKind]bool // SetAlwaysOnTop 记下的状态（重建时沿用）
 	// 应用图标（appicon.go）：新建窗口回调、启动前排队的操作
-	created []func(IconWindow)
+	created []func(shell.IconWindow)
 	started bool
 	pending []func()
 	// releases：各窗口关闭时要调的 Fragment release（撤销窗口的 token）
@@ -858,6 +858,11 @@ func (w *Wails) CursorPosition() (int, int) {
 var _ shell.WindowControl = (*Wails)(nil)
 var _ shell.Shell = (*Wails)(nil)
 var _ shell.Geometry = (*Wails)(nil)
+var _ shell.Dialogs = (*Wails)(nil)
+var _ shell.HostEnv = (*Wails)(nil)
+var _ shell.Notifications = (*Wails)(nil)
+var _ shell.AppIcons = (*Wails)(nil)
+var _ shell.WindowFocus = (*Wails)(nil)
 
 // ExecJS 在窗口页面里执行脚本（拿不到返回值）
 func (w *Wails) ExecJS(k shell.WindowKind, js string) {

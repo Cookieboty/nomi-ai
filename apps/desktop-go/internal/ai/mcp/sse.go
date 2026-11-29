@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"sync"
 
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // SSETransport = SseMCPTransport（无 authProvider，redirect 'error'）

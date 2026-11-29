@@ -8926,6 +8926,7 @@ type GatewaySetOptionsInput struct {
 	MaxRequestBodyBytes *float64 `json:"maxRequestBodyBytes,omitempty"`
 	ContextTier         *float64 `json:"contextTier,omitempty"`
 	HelperModel         *string  `json:"helperModel,omitempty"`
+	SubrequestRouting   *bool    `json:"subrequestRouting,omitempty"`
 	PrivacyMode         *bool    `json:"privacyMode,omitempty"`
 	PrivacyStrict       *bool    `json:"privacyStrict,omitempty"`
 	PrivacyLocal        *bool    `json:"privacyLocal,omitempty"`
@@ -11040,6 +11041,7 @@ type KbSetSettingsInput struct {
 	Ocr          *KbSetSettingsInputOcr    `json:"ocr,omitempty"`
 	CloudConsent []string                  `json:"cloudConsent,omitempty"`
 	TopK         *float64                  `json:"topK,omitempty"`
+	CliEnabled   *bool                     `json:"cliEnabled,omitempty"`
 }
 
 type KbSetSettingsOutputEmbed struct {
@@ -11065,6 +11067,7 @@ type KbSetSettingsOutput struct {
 	Ocr          KbSetSettingsOutputOcr    `json:"ocr"`
 	CloudConsent []string                  `json:"cloudConsent"`
 	TopK         float64                   `json:"topK"`
+	CliEnabled   *bool                     `json:"cliEnabled,omitempty"`
 }
 
 type KbStateOutputSettingsEmbed struct {
@@ -11090,6 +11093,7 @@ type KbStateOutputSettings struct {
 	Ocr          KbStateOutputSettingsOcr    `json:"ocr"`
 	CloudConsent []string                    `json:"cloudConsent"`
 	TopK         float64                     `json:"topK"`
+	CliEnabled   *bool                       `json:"cliEnabled,omitempty"`
 }
 
 type KbStateOutputSourcesItem struct {
@@ -11705,6 +11709,7 @@ type MemSetSettingsInput struct {
 	Recall        *bool    `json:"recall,omitempty"`
 	TopK          *float64 `json:"topK,omitempty"`
 	MinMessages   *float64 `json:"minMessages,omitempty"`
+	CliEnabled    *bool    `json:"cliEnabled,omitempty"`
 }
 
 type MemSetSettingsOutput struct {
@@ -11713,6 +11718,7 @@ type MemSetSettingsOutput struct {
 	Recall        bool    `json:"recall"`
 	TopK          float64 `json:"topK"`
 	MinMessages   float64 `json:"minMessages"`
+	CliEnabled    *bool   `json:"cliEnabled,omitempty"`
 }
 
 type MemStateOutputSettings struct {
@@ -11721,6 +11727,7 @@ type MemStateOutputSettings struct {
 	Recall        bool    `json:"recall"`
 	TopK          float64 `json:"topK"`
 	MinMessages   float64 `json:"minMessages"`
+	CliEnabled    *bool   `json:"cliEnabled,omitempty"`
 }
 
 type MemStateOutputStats struct {
@@ -14797,6 +14804,32 @@ type WindowSetAlwaysOnTopInput struct {
 type WindowSetPositionInput struct {
 	X float64 `json:"x"`
 	Y float64 `json:"y"`
+}
+
+type WorkspaceCheckpointRestoreInput struct {
+	ScopeId   string  `json:"scopeId"`
+	TurnId    string  `json:"turnId"`
+	Cwd       *string `json:"cwd,omitempty"`
+	ProjectId *string `json:"projectId,omitempty"`
+}
+
+type WorkspaceCheckpointRestoreOutput struct {
+	Ok            bool    `json:"ok"`
+	RestoredCount float64 `json:"restoredCount"`
+	Error         *string `json:"error,omitempty"`
+}
+
+type WorkspaceCheckpointStatusInput struct {
+	ScopeId   string  `json:"scopeId"`
+	TurnId    string  `json:"turnId"`
+	Cwd       *string `json:"cwd,omitempty"`
+	ProjectId *string `json:"projectId,omitempty"`
+}
+
+type WorkspaceCheckpointStatusOutput struct {
+	Available    bool     `json:"available"`
+	ChangedCount float64  `json:"changedCount"`
+	Files        []string `json:"files"`
 }
 
 type EventAiAgentStep struct {
@@ -18390,6 +18423,14 @@ type WindowSetAlwaysOnTopOutputT = any
 // WindowSetPositionInputT 是 window.setPosition 的入参
 type WindowSetPositionInputT = WindowSetPositionInput
 type WindowSetPositionOutputT = any
+
+// WorkspaceCheckpointRestoreInputT 是 workspace.checkpointRestore 的入参
+type WorkspaceCheckpointRestoreInputT = WorkspaceCheckpointRestoreInput
+type WorkspaceCheckpointRestoreOutputT = WorkspaceCheckpointRestoreOutput
+
+// WorkspaceCheckpointStatusInputT 是 workspace.checkpointStatus 的入参
+type WorkspaceCheckpointStatusInputT = WorkspaceCheckpointStatusInput
+type WorkspaceCheckpointStatusOutputT = WorkspaceCheckpointStatusOutput
 type EventAgentsChangedT = any
 type EventAiAgentStepT = EventAiAgentStep
 type EventAiAgentStoppedByUserT = EventAiAgentStoppedByUser

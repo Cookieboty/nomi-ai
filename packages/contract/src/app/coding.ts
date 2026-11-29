@@ -68,6 +68,9 @@ import {
   SlashExpansion,
   TabContext,
   TabSource,
+  WorkspaceCheckpointInput,
+  WorkspaceCheckpointRestoreResult,
+  WorkspaceCheckpointStatus,
   WorkspaceFileResult,
   WorkspaceTreeResult,
 } from './coding/schemas';
@@ -851,6 +854,20 @@ const historyProcedures = {
   },
 } as const satisfies ProcedureMap;
 
+const workspaceProcedures = {
+  'workspace.checkpointStatus': {
+    kind: 'query',
+    input: WorkspaceCheckpointInput,
+    output: WorkspaceCheckpointStatus,
+  },
+  'workspace.checkpointRestore': {
+    kind: 'mutation',
+    dangerous: true,
+    input: WorkspaceCheckpointInput,
+    output: WorkspaceCheckpointRestoreResult,
+  },
+} as const satisfies ProcedureMap;
+
 export const codingProcedures = {
   ...projectProcedures,
   ...harnessProcedures,
@@ -861,6 +878,7 @@ export const codingProcedures = {
   ...agentsProcedures,
   ...fleetProcedures,
   ...historyProcedures,
+  ...workspaceProcedures,
 } as const satisfies ProcedureMap;
 
 export const codingEvents = {
@@ -939,6 +957,8 @@ export const codingErrors = [
   'FLEET_CLOSE_UNVERIFIED',
   /** fleet.pause / resume：不能暂停或恢复（外部的、内核里跑的、没在跑、或已经是这个状态） */
   'FLEET_NOT_PAUSABLE',
+  /** workspace.checkpoint*：目标工作目录不在已授权范围或项目文件夹内 */
+  'CHECKPOINT_CWD_DENIED',
 ] as const satisfies readonly string[];
 
 export type CodingProcedureName = keyof typeof codingProcedures & string;

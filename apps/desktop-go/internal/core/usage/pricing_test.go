@@ -3,7 +3,7 @@ package usage
 import (
 	"testing"
 
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // 请求基础名时能命中表里带快照后缀的同族价（deepseek-v4.1-flash → deepseek-v4-1-flash-1017）。

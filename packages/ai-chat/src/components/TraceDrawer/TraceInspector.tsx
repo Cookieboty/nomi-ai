@@ -93,22 +93,10 @@ const OverviewInsights: React.FC<{
       <section className={styles.insightCard}>
         <h4 className={styles.insightTitle}>{t('ui.devtools.time-breakdown')}</h4>
         <div className={styles.breakdownBar} aria-hidden>
-          <span
-            className={styles.segThinking}
-            style={{ width: pct(insights.thinkingMs) }}
-          />
-          <span
-            className={styles.segTool}
-            style={{ width: pct(insights.toolMs) }}
-          />
-          <span
-            className={styles.segSubagent}
-            style={{ width: pct(insights.subagentMs) }}
-          />
-          <span
-            className={styles.segOther}
-            style={{ width: pct(insights.otherMs) }}
-          />
+          <span className={styles.segThinking} style={{ width: pct(insights.thinkingMs) }} />
+          <span className={styles.segTool} style={{ width: pct(insights.toolMs) }} />
+          <span className={styles.segSubagent} style={{ width: pct(insights.subagentMs) }} />
+          <span className={styles.segOther} style={{ width: pct(insights.otherMs) }} />
         </div>
         <dl className={styles.legendGrid}>
           <div className={styles.legendItem}>
@@ -161,11 +149,7 @@ const OverviewInsights: React.FC<{
           <ul className={styles.insightList}>
             {insights.slowest.map((n) => (
               <li key={n.id}>
-                <button
-                  type="button"
-                  className={styles.insightRow}
-                  onClick={() => onSelect(n.id)}
-                >
+                <button type="button" className={styles.insightRow} onClick={() => onSelect(n.id)}>
                   <NodeIconGlyph node={n} size={14} />
                   <span className={styles.insightRowTitle}>{n.title}</span>
                   <span
@@ -248,7 +232,10 @@ const NodeDetailBody: React.FC<{
     return (
       <div className={styles.detail} data-testid="trace-thinking-detail">
         <dl className={styles.facts}>
-          <Fact label={t('ui.devtools.elapsed')} value={formatDuration(node.durationMs) || undefined} />
+          <Fact
+            label={t('ui.devtools.elapsed')}
+            value={formatDuration(node.durationMs) || undefined}
+          />
           {node.start !== undefined && (
             <Fact label={t('ui.model-quality.start')} value={offsetLabel(node.start, doc.from)} />
           )}
@@ -269,12 +256,7 @@ const NodeDetailBody: React.FC<{
             </header>
             <div className={styles.triggeredChips}>
               {nextTrigger.map((act) => (
-                <Button
-                  key={act.id}
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => onSelect(act.id)}
-                >
+                <Button key={act.id} variant="secondary" size="sm" onClick={() => onSelect(act.id)}>
                   <NodeIconGlyph node={act} size={13} />
                   <span>{act.title}</span>
                 </Button>
@@ -298,7 +280,10 @@ const NodeDetailBody: React.FC<{
             label={t('ui.cli-monitor.status')}
             value={<Badge tone={statusTone(node.status)}>{statusLabel(node.status)}</Badge>}
           />
-          <Fact label={t('ui.devtools.elapsed')} value={formatDuration(node.durationMs) || undefined} />
+          <Fact
+            label={t('ui.devtools.elapsed')}
+            value={formatDuration(node.durationMs) || undefined}
+          />
           <Fact label={t('ui.devtools.call-id')} value={c.id} />
           <Fact label={t('ui.devtools.parent-call')} value={c.parentId} />
         </dl>
@@ -349,7 +334,10 @@ const NodeDetailBody: React.FC<{
             label={t('ui.cli-monitor.status')}
             value={<Badge tone={statusTone(node.status)}>{statusLabel(node.status)}</Badge>}
           />
-          <Fact label={t('ui.devtools.elapsed')} value={formatDuration(node.durationMs) || undefined} />
+          <Fact
+            label={t('ui.devtools.elapsed')}
+            value={formatDuration(node.durationMs) || undefined}
+          />
           {res?.usage?.inputTokens !== undefined && (
             <Fact
               label={t('ui.devtools.tokens')}
@@ -357,12 +345,8 @@ const NodeDetailBody: React.FC<{
             />
           )}
         </dl>
-        {subLane?.closed && (
-          <p className={styles.hint}>{t('ui.devtools.subagent-closed-hint')}</p>
-        )}
-        {res?.summary && (
-          <Block label={t('ui.models.summaries')} text={res.summary} />
-        )}
+        {subLane?.closed && <p className={styles.hint}>{t('ui.devtools.subagent-closed-hint')}</p>}
+        {res?.summary && <Block label={t('ui.models.summaries')} text={res.summary} />}
         {res?.error && <p className={styles.error}>{res.error}</p>}
         {files.length > 0 && (
           <Block label={t('ui.devtools.changed-files-list')} text={files.join('\n')} />
@@ -403,7 +387,10 @@ const NodeDetailBody: React.FC<{
     <div className={styles.detail} data-testid="trace-text-detail">
       <dl className={styles.facts}>
         <Fact label={t('ui.devtools.main-agent')} value={lane?.name} />
-        <Fact label={t('ui.devtools.elapsed')} value={formatDuration(node.durationMs) || undefined} />
+        <Fact
+          label={t('ui.devtools.elapsed')}
+          value={formatDuration(node.durationMs) || undefined}
+        />
         {node.message?.model && (
           <Fact label={t('ui.foundation.model')} value={node.message.model} />
         )}

@@ -1,4 +1,4 @@
-package main
+package host
 
 import (
 	"context"
@@ -20,7 +20,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/mainchat/claudert"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/mainchat/codexrt"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/mainchat/dshrt"
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
@@ -158,7 +158,7 @@ func TestManagedSourceTriStateSwitchAndPrivacy(t *testing.T) {
 	binDir, marker := setupFakeCLIBinaries(t)
 	gw, modelRef := newTestGatewayForSource(t)
 	acc := newTestAccountsForSource(t, binDir)
-	deps := managedDeps{Gateway: gw, Accounts: acc}
+	deps := Deps{Gateway: gw, Accounts: acc}
 
 	for _, backend := range []string{"claude", "codex", "grok"} {
 		t.Run(backend, func(t *testing.T) {
@@ -178,7 +178,7 @@ func TestManagedSourceTriStateSwitchAndPrivacy(t *testing.T) {
 
 			// 1. Adopt as local
 			r1 := mainchat.New(s, nil)
-			wireManagedCLIs(r1, s, p, deps)
+			WireManagedCLIs(r1, s, p, deps)
 			if err := r1.AdoptWithOptions(convID, backend, true, mainchat.SwitchOptions{Source: "local"}); err != nil {
 				t.Fatalf("AdoptWithOptions local: %v", err)
 			}
@@ -201,7 +201,7 @@ func TestManagedSourceTriStateSwitchAndPrivacy(t *testing.T) {
 
 			// 2. Switch to official
 			r2 := mainchat.New(s, nil)
-			wireManagedCLIs(r2, s, p, deps)
+			WireManagedCLIs(r2, s, p, deps)
 			if _, err := r2.Switch(context.Background(), convID, mainchat.SwitchOptions{
 				Backend:   backend,
 				Source:    "official",
@@ -232,7 +232,7 @@ func TestManagedSourceTriStateSwitchAndPrivacy(t *testing.T) {
 
 			// 3. Switch to thirdParty
 			r3 := mainchat.New(s, nil)
-			wireManagedCLIs(r3, s, p, deps)
+			WireManagedCLIs(r3, s, p, deps)
 			if _, err := r3.Switch(context.Background(), convID, mainchat.SwitchOptions{
 				Backend: backend,
 				Source:  "thirdParty",
@@ -264,7 +264,7 @@ func TestManagedSourceTriStateSwitchAndPrivacy(t *testing.T) {
 
 			// 4. Reopen and verify Registry.get restores RuntimeConfig from Checkpoint
 			r4 := mainchat.New(s, nil)
-			wireManagedCLIs(r4, s, p, deps)
+			WireManagedCLIs(r4, s, p, deps)
 			defer r4.Close()
 			st4, err := r4.State(convID)
 			if err != nil {
@@ -291,7 +291,7 @@ func TestManagedThirdPartyCacheReuseAndRelease(t *testing.T) {
 	}
 	binDir, marker := setupFakeCLIBinaries(t)
 	gw, modelRef := newTestGatewayForSource(t)
-	deps := managedDeps{Gateway: gw}
+	deps := Deps{Gateway: gw}
 
 	s := convstore.New(t.TempDir())
 	p := migrationStore(t.TempDir())
@@ -422,7 +422,7 @@ func TestManagedSourceAdmissionByCapabilities(t *testing.T) {
 	binDir, marker := setupFakeCLIBinaries(t)
 	gw, modelRef := newTestGatewayForSource(t)
 	acc := newTestAccountsForSource(t, binDir)
-	deps := managedDeps{Gateway: gw, Accounts: acc}
+	deps := Deps{Gateway: gw, Accounts: acc}
 
 	s := convstore.New(t.TempDir())
 	p := migrationStore(t.TempDir())
@@ -436,7 +436,7 @@ func TestManagedSourceAdmissionByCapabilities(t *testing.T) {
 
 	r := mainchat.New(s, nil)
 	defer r.Close()
-	wireManagedCLIs(r, s, p, deps)
+	WireManagedCLIs(r, s, p, deps)
 
 	// antigravity: 仅允许 local，拒绝 official 与 thirdParty
 	if err := r.AdoptWithOptions("c-agy", "antigravity", true, mainchat.SwitchOptions{Source: "official"}); err == nil {

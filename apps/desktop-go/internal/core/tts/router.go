@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/tts/edge"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // RouteConfig 是路由读到的配置（预览时 edgeVoice / rate 可能被未定义值覆盖 → nil）

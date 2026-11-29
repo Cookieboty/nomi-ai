@@ -24,7 +24,6 @@ const pascal = (s) =>
     .filter(Boolean)
     .map((w) => w[0].toUpperCase() + w.slice(1))
     .join('') || 'X';
-const GO_KEYWORDS = new Set(['Type']);
 const toSchema = (sch, io) => z.toJSONSchema(sch, { io, unrepresentable: 'any', target: 'draft-2020-12' });
 
 const decls = [];
@@ -99,7 +98,6 @@ function goType(s, name, defs) {
       const fields = keys.map((k) => {
         let f = pascal(k);
         if (/^[0-9]/.test(f)) f = 'F' + f;
-        if (GO_KEYWORDS.has(f) && false) f += '_';
         while (seen.has(f)) f += '_';
         seen.add(f);
         let t = goType(props[k], n + pascal(k), defs);
@@ -129,6 +127,8 @@ const names = Object.keys(procs).sort();
 const schemaOut = { version: appContract.version, procedures: {}, events: {}, errors: [...appContract.errors] };
 const table = [];
 const aliases = [];
+const specs = [];
+const specNames = [];
 for (const n of names) {
   const p = procs[n];
   const base = pascal(n);
@@ -141,11 +141,20 @@ for (const n of names) {
     entry.chunk = c.js;
     aliases.push(`type ${base}ChunkT = ${c.go}`);
   }
+  let outType = 'any';
   if (p.output) {
     const o = convert(p.output, 'output', base + 'Output');
     entry.output = o.js;
+    outType = `${base}OutputT`;
     aliases.push(`type ${base}OutputT = ${o.go}`);
   }
+  const specVar = `Proc${base}`;
+  if (p.kind === 'stream') {
+    specs.push(`var ${specVar} = StreamSpec[${base}InputT, ${base}ChunkT, ${outType}]{Name: ${JSON.stringify(n)}}`);
+  } else {
+    specs.push(`var ${specVar} = CallSpec[${base}InputT, ${outType}]{Name: ${JSON.stringify(n)}}`);
+  }
+  specNames.push(`\t${JSON.stringify(specVar)}: ${JSON.stringify(n)},`);
   schemaOut.procedures[n] = entry;
   table.push(
     `\t{Name: ${JSON.stringify(n)}, Kind: ${JSON.stringify(p.kind)}, Dangerous: ${entry.dangerous}, Surfaces: ${
@@ -187,6 +196,17 @@ ${Object.keys(events).sort().map((e) => `\t${JSON.stringify(e)},`).join('\n')}
 
 // Errors 是契约声明的业务错误码
 var Errors = []string{${[...appContract.errors].map((e) => JSON.stringify(e)).join(', ')}}
+
+// CallSpec 与 StreamSpec 将契约过程名与生成的输入/输出类型在编译期绑定
+type CallSpec[In, Out any] struct{ Name string }
+type StreamSpec[In, Chunk, Out any] struct{ Name string }
+
+${specs.join('\n')}
+
+// SpecNames 把生成的 Proc* 变量名映射到契约过程名，供 procs 能力矩阵静态扫描使用
+var SpecNames = map[string]string{
+${specNames.join('\n')}
+}
 `;
 
 const files = {
@@ -211,5 +231,5 @@ for (const [f, body] of Object.entries(files)) {
     else writeFileSync(p, content);
   }
 }
-console.log(`[go-contract] ${names.length} procedures, ${Object.keys(events).length} events${check ? (drift ? ' — DRIFT' : ' — up to date') : ''}`);
+console.info(`[go-contract] ${names.length} procedures, ${Object.keys(events).length} events${check ? (drift ? ' — DRIFT' : ' — up to date') : ''}`);
 if (check && drift) process.exit(1);

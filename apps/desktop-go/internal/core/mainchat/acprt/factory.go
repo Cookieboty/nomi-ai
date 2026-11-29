@@ -16,8 +16,14 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/builtin"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/catalog"
 	cr "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/conversationruntime"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
+
+type McpServerConfig struct {
+	Name    string
+	Command string
+	Args    []string
+}
 
 type Config struct {
 	BackendID, Executable, Cwd, ConfigDir string
@@ -33,6 +39,7 @@ type Config struct {
 	ModelInConfig                         bool
 	LaunchSig                             string
 	OnRelease                             func()
+	McpServers                            []McpServerConfig
 	OnQuestion                            func(id string, params *util.Obj, reply func(body *util.Obj, cancel bool))
 	OnQuestionsCleared                    func()
 }
@@ -284,6 +291,11 @@ func identityFor(cfg Config, bin, dir os.FileInfo) cr.NativeIdentity {
 		extra := slices.Clone(cfg.ExtraDirs)
 		slices.Sort(extra)
 		fp += ":dirs=" + strings.Join(extra, ",")
+	}
+	for _, m := range cfg.McpServers {
+		if m.Name != "" {
+			fp += ":mcp:" + m.Name
+		}
 	}
 	if cfg.LaunchSig != "" {
 		fp += ":" + cfg.LaunchSig

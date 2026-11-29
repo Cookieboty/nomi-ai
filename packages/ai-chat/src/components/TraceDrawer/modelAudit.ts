@@ -7,7 +7,11 @@
  */
 import { t } from '@nomi-ai/ui';
 
-import type { QualityFingerprint, QualityOutcome, QualityRequestItem } from '../../services/qualityClient';
+import type {
+  QualityFingerprint,
+  QualityOutcome,
+  QualityRequestItem,
+} from '../../services/qualityClient';
 import { cacheHitRate } from '../../utils/cacheHit';
 
 import type { TraceAgentLane, TraceNode, TraceTurn } from './model';
@@ -114,7 +118,12 @@ export interface TraceModelSummary {
 }
 
 export interface TraceModelAuditSummary {
-  distinctModels: Array<{ key: string; name: string; vendor: string | null; verdict: ModelAuditVerdict }>;
+  distinctModels: Array<{
+    key: string;
+    name: string;
+    vendor: string | null;
+    verdict: ModelAuditVerdict;
+  }>;
   switchCount: number;
   /** 参与核验的请求数 */
   totalAuditedRequests: number;
@@ -202,7 +211,8 @@ export function explicitModelId(model: string): string {
   return lowerBareModelName(model).replace(DOT_VER_RE, '$1-$2');
 }
 
-const DATE_SUFFIX_RE = /-(?:(\d{4})-(\d{2})-(\d{2})|(\d{4})(\d{2})(\d{2}))$|[@:](?:(\d{4})(\d{2})(\d{2}))$/;
+const DATE_SUFFIX_RE =
+  /-(?:(\d{4})-(\d{2})-(\d{2})|(\d{4})(\d{2})(\d{2}))$|[@:](?:(\d{4})(\d{2})(\d{2}))$/;
 const LATEST_SUFFIX_RE = /(?:-latest|:latest|@latest)$/;
 
 function snapshotDate(id: string): string | undefined {
@@ -311,7 +321,10 @@ export function classifyModelNameMatch(requested: string, observed: string): Mod
   return 'unknown';
 }
 
-function reportedModel(tr: TraceTurn, replyMsg?: { model?: string; responseModel?: string }): string | undefined {
+function reportedModel(
+  tr: TraceTurn,
+  replyMsg?: { model?: string; responseModel?: string },
+): string | undefined {
   return (tr.responseModel || tr.model || replyMsg?.model || '').trim() || undefined;
 }
 
@@ -630,10 +643,7 @@ export function auditQualityRequest(
   // 5. 推理签名检查
   if (fp?.hasThinkSig || fp?.hasSealedReasoning) {
     hasFingerprintPass = true;
-    const kinds = [
-      fp.hasThinkSig ? 'signature' : '',
-      fp.hasSealedReasoning ? 'sealed' : '',
-    ]
+    const kinds = [fp.hasThinkSig ? 'signature' : '', fp.hasSealedReasoning ? 'sealed' : '']
       .filter(Boolean)
       .join('+');
     evidences.push({
@@ -740,7 +750,10 @@ export function auditQualityRequest(
   };
 }
 
-function modelKeyAndName(rawModel?: string, req?: QualityRequestItem): { key: string; name: string } | null {
+function modelKeyAndName(
+  rawModel?: string,
+  req?: QualityRequestItem,
+): { key: string; name: string } | null {
   const raw = (rawModel || req?.upstreamModel || req?.model || '').trim();
   if (!raw && !req?.display) return null;
   const clean = raw ? stripProviderPrefix(raw) || raw : req!.display!;
@@ -832,7 +845,8 @@ export function analyzeTraceModels(
         .map((id) => nodesById[id])
         .find((n) => n && (n.kind === 'reply' || n.kind === 'error') && n.message);
       const replyMsg = replyNode?.message;
-      const turnRawModel = tr.model || replyMsg?.model || reqNodes[0]?.req?.upstreamModel || reqNodes[0]?.req?.model;
+      const turnRawModel =
+        tr.model || replyMsg?.model || reqNodes[0]?.req?.upstreamModel || reqNodes[0]?.req?.model;
       const modelInfo = modelKeyAndName(turnRawModel, reqNodes[0]?.req);
 
       const auditsForTurn: RequestModelAudit[] = [];
@@ -900,17 +914,15 @@ export function analyzeTraceModels(
       const observedFromReqs = auditsForTurn
         .map((a) => a.observedModel)
         .filter((x): x is string => !!x);
-      const turnObservedModel = observedFromReqs.find(
-        (m) =>
-          !turnRawModel || canonicalModelName(m) !== canonicalModelName(turnRawModel),
-      ) ?? observedFromReqs[0] ?? msgRespModel;
+      const turnObservedModel =
+        observedFromReqs.find(
+          (m) => !turnRawModel || canonicalModelName(m) !== canonicalModelName(turnRawModel),
+        ) ??
+        observedFromReqs[0] ??
+        msgRespModel;
 
       const historyEvidence: AuditEvidence[] = [];
-      if (
-        auditsForTurn.some((a) => a.verdict !== 'mismatch') &&
-        msgRespModel &&
-        turnRawModel
-      ) {
+      if (auditsForTurn.some((a) => a.verdict !== 'mismatch') && msgRespModel && turnRawModel) {
         const expV = inferModelVendor(stripProviderPrefix(turnRawModel) || turnRawModel);
         const obsV = inferModelVendor(stripProviderPrefix(msgRespModel) || msgRespModel);
         if (expV && obsV && expV !== obsV && !auditsForTurn.some((a) => a.verdict === 'mismatch')) {
@@ -974,12 +986,8 @@ export function analyzeTraceModels(
         ...(switchedFrom ? { switchedFromModel: switchedFrom } : {}),
         requestCount: auditsForTurn.length,
         okCount: auditsForTurn.filter((a) => a.outcome === 'ok').length,
-        ...(ttfts.length
-          ? { avgTtftMs: ttfts.reduce((s, x) => s + x, 0) / ttfts.length }
-          : {}),
-        ...(tpsVals.length
-          ? { avgTps: tpsVals.reduce((s, x) => s + x, 0) / tpsVals.length }
-          : {}),
+        ...(ttfts.length ? { avgTtftMs: ttfts.reduce((s, x) => s + x, 0) / ttfts.length } : {}),
+        ...(tpsVals.length ? { avgTps: tpsVals.reduce((s, x) => s + x, 0) / tpsVals.length } : {}),
         evidences: combinedEvidences,
         historyVerdict,
       };
@@ -1059,9 +1067,7 @@ export function analyzeTraceModels(
     const tpss = reqs
       .map((r) => r.tps)
       .filter((x): x is number => x !== undefined && Number.isFinite(x));
-    const inputTokens = reqCount
-      ? reqs.reduce((s, r) => s + r.inputTokens, 0)
-      : acc.fallbackInputs;
+    const inputTokens = reqCount ? reqs.reduce((s, r) => s + r.inputTokens, 0) : acc.fallbackInputs;
     const outputTokens = reqCount
       ? reqs.reduce((s, r) => s + r.outputTokens, 0)
       : acc.fallbackOutputs;
@@ -1099,9 +1105,14 @@ export function analyzeTraceModels(
   // 请求证据与未被请求覆盖的历史回合（仅回复消息回退）一起参与总览：
   // 已被请求覆盖的回合只计请求，避免同一回合双计；没有请求记录的历史回合不能因新请求的出现而被忽略。
   const requestPool = requestAudits.map((r) => r.verdict);
-  const uncoveredTurnAudits = Object.values(turnAuditsByTurnId).filter((tItem) => tItem.requestCount === 0);
+  const uncoveredTurnAudits = Object.values(turnAuditsByTurnId).filter(
+    (tItem) => tItem.requestCount === 0,
+  );
   const historyPool: ModelAuditVerdict[] = Object.values(turnAuditsByTurnId)
-    .filter((tItem) => tItem.requestCount > 0 && tItem.historyVerdict && tItem.historyVerdict !== 'unverified')
+    .filter(
+      (tItem) =>
+        tItem.requestCount > 0 && tItem.historyVerdict && tItem.historyVerdict !== 'unverified',
+    )
     .map((tItem) => tItem.historyVerdict!);
   const auditedPool: ModelAuditVerdict[] = [
     ...requestPool,

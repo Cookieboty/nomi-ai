@@ -3,7 +3,7 @@ package delegate
 import (
 	"testing"
 
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // 出错 / 被停下的委派标签不再 15 分钟就自动关：和正常完成的一样闲置一周才关，用户可以一直在里面接着回复。

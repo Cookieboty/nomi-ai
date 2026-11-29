@@ -1,4 +1,4 @@
-package main
+package host
 
 import (
 	"os"
@@ -46,7 +46,7 @@ func TestManagedAllBuiltinCLIsRegisterAndAdoptWithoutExecution(t *testing.T) {
 
 	r := mainchat.New(s, nil)
 	defer r.Close()
-	wireManagedClaude(r, s, p)
+	WireManagedClaude(r, s, p)
 
 	avail := r.Available()
 	noProjChoices := r.Choices("no-project")

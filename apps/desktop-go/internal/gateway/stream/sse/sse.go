@@ -8,7 +8,7 @@ import (
 	"regexp"
 	"strings"
 
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // Event is SseEvent: Event is nil when the block had no `event:` line.

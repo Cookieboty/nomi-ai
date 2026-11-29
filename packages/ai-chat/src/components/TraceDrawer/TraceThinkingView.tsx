@@ -53,10 +53,7 @@ export const TraceThinkingView: React.FC<TraceThinkingViewProps> = ({
     () => items.reduce((acc, it) => acc + (it.node.durationMs ?? 0), 0),
     [items],
   );
-  const markdownAll = useMemo(
-    () => formatThinkingMarkdown(items, doc.from),
-    [items, doc.from],
-  );
+  const markdownAll = useMemo(() => formatThinkingMarkdown(items, doc.from), [items, doc.from]);
 
   // 搜索或外部选中变化时把目标思考卡片滚入视野
   useEffect(() => {
@@ -87,7 +84,11 @@ export const TraceThinkingView: React.FC<TraceThinkingViewProps> = ({
           )}
         </span>
         <div className={styles.thinkingActions}>
-          <div className={styles.segmented} role="group" aria-label={t('ui.devtools.thinking-flow')}>
+          <div
+            className={styles.segmented}
+            role="group"
+            aria-label={t('ui.devtools.thinking-flow')}
+          >
             <button
               type="button"
               className={styles.segBtn}
@@ -152,15 +153,15 @@ export const TraceThinkingView: React.FC<TraceThinkingViewProps> = ({
                       }
                     }}
                   >
-                    {!fullMode && (
-                      <Icon icon={isExpanded ? ChevronDown : ChevronRight} size={14} />
-                    )}
+                    {!fullMode && <Icon icon={isExpanded ? ChevronDown : ChevronRight} size={14} />}
                     <span className={styles.thinkingIndex}>
                       {t('ui.devtools.step-index', String(stepIndex))}
                     </span>
                     <Badge tone={lane.id === 'main' ? 'neutral' : 'accent'}>
                       <span className={styles.laneChip}>
-                        {lane.backend && <EndpointIcon backend={lane.backend} size={12} decorative />}
+                        {lane.backend && (
+                          <EndpointIcon backend={lane.backend} size={12} decorative />
+                        )}
                         <span>{lane.name}</span>
                       </span>
                     </Badge>
@@ -194,10 +195,7 @@ export const TraceThinkingView: React.FC<TraceThinkingViewProps> = ({
                     </p>
                   </button>
                 ) : (
-                  <div
-                    className={styles.thinkingMarkdown}
-                    onClick={() => onSelect(node.id)}
-                  >
+                  <div className={styles.thinkingMarkdown} onClick={() => onSelect(node.id)}>
                     {searchQuery.trim() && (
                       <div className={styles.thinkingMatchBanner}>
                         <HighlightText text={summary} query={searchQuery} />

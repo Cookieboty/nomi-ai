@@ -1,6 +1,6 @@
 package harness
 
-import "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+import "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 
 // 等你批准的权限请求的详情（灵动岛据此列出并直接处理，island_pending.go）。
 // pendingPerms 只有计时器，详情只在发出的 permission 事件里：这里在 emitEvent 时记一份，

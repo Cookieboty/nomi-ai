@@ -1,6 +1,6 @@
 package accounts
 
-import "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+import "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 
 // HistoryAccountLabel：SessionHistoryService 的 accountLabel 依赖：
 // 只有 Codex 的历史记录了 creator_account_id；找到账号 → identity?.email ?? label，否则 undefined（nil）。

@@ -5,6 +5,7 @@ import {
   IconAlertCircle as CircleAlert,
   IconCopy as Copy,
   IconArrowsVertical as FoldVertical,
+  IconHistory as HistoryIcon,
   IconStack2 as Layers,
   IconXboxX as OctagonX,
   IconPencil as Pencil,
@@ -357,12 +358,14 @@ export const UserMessage = memo(function UserMessage({
   timeLabel,
   canEdit,
   onEdit,
+  onRestoreCheckpoint,
   slots,
 }: {
   message: ConvMessage;
   timeLabel?: string;
   canEdit: boolean;
   onEdit?: (id: string, text: string) => void;
+  onRestoreCheckpoint?: (id: string) => void;
   slots?: ConvSlots;
 }) {
   // 语言切换时重渲染：memo 挡住了根组件的更新，这里自己订阅（#140）
@@ -437,6 +440,14 @@ export const UserMessage = memo(function UserMessage({
           <div className={`${styles.actions} ${styles.actionsRight}`} role="toolbar">
             <span className={styles.fullTime}>{full}</span>
             <CopyAction text={bodyText} />
+            {canEdit && onRestoreCheckpoint && (
+              <ActionButton
+                icon={HistoryIcon}
+                label={t('ui.usage-tools.restore-checkpoint')}
+                testId="msg-checkpoint-restore"
+                onClick={() => onRestoreCheckpoint(message.id)}
+              />
+            )}
             {canEdit && onEdit && (
               <ActionButton
                 icon={Pencil}

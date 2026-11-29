@@ -5,7 +5,7 @@ import (
 	"crypto/sha256"
 	"regexp"
 
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 const b32a = "abcdefghijklmnopqrstuvwxyz234567"

@@ -3,7 +3,7 @@ package clisdk
 import (
 	"testing"
 
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // interject（一轮进行中用户插入的消息）与 tool / thinking 一样是轨迹事件：打时间戳、进 buildTrace

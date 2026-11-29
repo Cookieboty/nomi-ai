@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/shell"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
@@ -43,10 +44,7 @@ func (w *Wails) PickDirectory(title, buttonLabel, defaultPath string, createDire
 }
 
 // SaveFileFilter：文件类型筛选 { name, extensions }
-type SaveFileFilter struct {
-	Name       string
-	Extensions []string
-}
+type SaveFileFilter = shell.FileFilter
 
 // SaveFile = dialogs.saveFile；取消 → ""
 func (w *Wails) SaveFile(title, defaultPath string, filters []SaveFileFilter) (string, error) {

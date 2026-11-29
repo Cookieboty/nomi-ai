@@ -5,7 +5,7 @@ import (
 	"sync"
 	"testing"
 
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 func mustObj(t *testing.T, js string) *u.Obj {

@@ -1,4 +1,4 @@
-package main
+package host
 
 import (
 	"os"
@@ -35,7 +35,7 @@ func TestManagedCodexProductionRegistrationNoProviderOrLoginProbe(t *testing.T) 
 	}
 	putConv(t, s, map[string]any{"id": "c", "backend": "nomi", "projectId": project.ID})
 	putConv(t, s, map[string]any{"id": "no-project", "backend": "nomi"})
-	wireManagedClaude(r, s, p)
+	WireManagedClaude(r, s, p)
 	if !slices.Contains(r.Available(), "codex") {
 		t.Fatal("installed fake official Codex executable not registered")
 	}
@@ -69,7 +69,7 @@ func TestManagedCodexAndClaudeRegisterIndependently(t *testing.T) {
 	s := convstore.New(t.TempDir())
 	r := mainchat.New(s, nil)
 	defer r.Close()
-	wireManagedClaude(r, s, migrationStore(t.TempDir()))
+	WireManagedClaude(r, s, migrationStore(t.TempDir()))
 	got := r.Available()
 	if !slices.Contains(got, "claude") || !slices.Contains(got, "codex") {
 		t.Fatalf("both official executables present but registered %v", got)
@@ -93,7 +93,7 @@ func TestManagedCodexMissingExecutableNotAdvertised(t *testing.T) {
 	r := mainchat.New(s, nil)
 	defer r.Close()
 	putConv(t, s, map[string]any{"id": "c", "backend": "nomi"})
-	wireManagedClaude(r, s, migrationStore(t.TempDir()))
+	WireManagedClaude(r, s, migrationStore(t.TempDir()))
 	if slices.Contains(r.Available(), "codex") {
 		t.Fatal("missing Codex CLI advertised as installed")
 	}
@@ -123,7 +123,7 @@ func TestManagedCodexChoicesLookPathIsNotLoginAndProjectGatesAdopt(t *testing.T)
 	putConv(t, store, map[string]any{"id": "no-project", "backend": "nomi"})
 	r := mainchat.New(store, nil)
 	defer r.Close()
-	wireManagedClaude(r, store, proj)
+	WireManagedClaude(r, store, proj)
 	if !slices.Contains(r.Available(), "codex") {
 		t.Fatal("present Codex executable should be registered")
 	}
@@ -163,7 +163,7 @@ func TestManagedOfficialChoicesRespectPlatformGate(t *testing.T) {
 	r := mainchat.New(s, nil)
 	defer r.Close()
 	putConv(t, s, map[string]any{"id": "c", "backend": "nomi"})
-	wireManagedClaude(r, s, migrationStore(t.TempDir()))
+	WireManagedClaude(r, s, migrationStore(t.TempDir()))
 	for _, name := range []string{"claude", "codex"} {
 		c := namedChoice(t, r.Choices("c"), name)
 		if c.Status == "unsupported-platform" || slices.Contains(r.Available(), name) {

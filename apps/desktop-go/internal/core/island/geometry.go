@@ -6,7 +6,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // 灵动岛的几何常量：一条时是一个 64 高的胶囊（44 的图标块 + 行内上下 5 + 岛上下 5）；多条时列表往下长，

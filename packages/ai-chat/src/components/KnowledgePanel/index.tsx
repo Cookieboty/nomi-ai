@@ -750,6 +750,22 @@ export const KnowledgePanel: React.FC<Props> = ({ isVisible, onClose }) => {
                       />
                     </span>
                   </div>
+                  <div className={styles.item}>
+                    <div className={styles.itemText}>
+                      <h4 className={styles.sectionTitle}>
+                        {tr('ui.knowledge-local.share-kb-with-cli-agents')}
+                      </h4>
+                      <p className={styles.hint}>
+                        {tr('ui.knowledge-local.share-kb-with-cli-agents-hint')}
+                      </p>
+                    </div>
+                    <Switch
+                      checked={st.settings.cliEnabled !== false}
+                      onChange={(v) => void kbClient.setSettings({ cliEnabled: v })}
+                      aria-label={tr('ui.knowledge-local.share-kb-with-cli-agents')}
+                      data-testid="kb-cli-enabled"
+                    />
+                  </div>
                 </section>
               </div>
             )}

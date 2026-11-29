@@ -32,6 +32,7 @@ type KbSettings struct {
 	Ocr          KbOcr      `json:"ocr"`
 	CloudConsent []string   `json:"cloudConsent"`
 	TopK         int        `json:"topK"`
+	CliEnabled   *bool      `json:"cliEnabled,omitempty"`
 }
 
 func DefaultKbSettings() KbSettings {
@@ -103,5 +104,9 @@ func SanitizeKbSettings(raw any) KbSettings {
 		topK = math.Floor(n + 0.5)
 	}
 	out.TopK = int(math.Min(12, math.Max(2, topK)))
+	if x, ok := o["cliEnabled"].(bool); ok {
+		v := x
+		out.CliEnabled = &v
+	}
 	return out
 }

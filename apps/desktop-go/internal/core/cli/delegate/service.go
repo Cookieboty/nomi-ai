@@ -33,7 +33,7 @@ import (
 	tr "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/i18n"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/tasks"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/utils"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // cliName：委派结果里的执行者名：agents，或派给 Nomi 的后台 Nomi
@@ -123,6 +123,10 @@ type Deps struct {
 	ThirdPartyMain           func(kind string) string
 	// SandboxStatus：返回当前 agent 系统沙箱状态（"on" | "off" | "unsupported"，可空）
 	SandboxStatus func() string
+	// ExternalBusy：检查同一 realGitRoot 下是否另有正在改写的外部会话/任务（需排除调用方自身）
+	ExternalBusy func(realGitRoot, callerConvID, parentTaskID string) bool
+	// InPlaceTracker：同仓原地写入租约表；nil 时使用 SharedInPlaceTracker
+	InPlaceTracker *InPlaceTracker
 }
 
 func (s *Service) sandboxStatus() string {
@@ -226,9 +230,11 @@ var DelegateErrorCodes = []string{
 var taskSettled = []string{tasks.StatusAwaitingAccept, tasks.StatusDone, tasks.StatusFailed, tasks.StatusCancelled, tasks.StatusExpired}
 
 type bgTask struct {
-	o   *util.Obj // 持久化形状（键序固定）
-	iso *IsolationHandle
-	ctx *execCtx
+	o              *util.Obj // 持久化形状（键序固定）
+	iso            *IsolationHandle
+	projectID      string
+	releaseInPlace func()
+	ctx            *execCtx
 	// lent：后台 Nomi 同步等它的结果，它在父任务的运行名额里跑（borrowSlot），不另算一个
 	lent bool
 	// stop：同步委派这一次运行自己的取消（从父这一轮的信号派生）；delegate_stop 用它停掉这一次，
@@ -1603,8 +1609,18 @@ func (s *Service) delegate(in *util.Obj, c *execCtx, t0 float64, dispatchOv *dis
 	}
 	defer release()
 
+	callerConv := c.ec.ConversationID
+	parentTask := tasks.RunTaskFrom(c.sig)
 	key := "del-" + strconv.FormatInt(int64(s.d.Now()), 36) + "-" + slice(jsSliceFrom(NumberToString36(s.d.Random()), 2), 6)
-	iso, err := PrepareIsolation(sourceCwd, key, optStr(in, "base_branch"))
+	iso, releaseInPlace, err := PrepareAdaptiveIsolation(AdaptiveIsolationOptions{
+		SourceCwd:  sourceCwd,
+		TaskKey:    key,
+		BaseBranch: optStr(in, "base_branch"),
+		Tracker:    s.d.InPlaceTracker,
+		ExternalBusy: func(realRoot string) bool {
+			return s.d.ExternalBusy != nil && s.d.ExternalBusy(realRoot, callerConv, parentTask)
+		},
+	})
 	if err != nil {
 		return nil, derr("isolation_failed", err.Error())
 	}
@@ -1612,6 +1628,7 @@ func (s *Service) delegate(in *util.Obj, c *execCtx, t0 float64, dispatchOv *dis
 	if iso.Kind == "worktree" && iso.Cwd != sourceCwd && ws.Empty() {
 		gw := b.Guard(iso.Cwd, "write", false)
 		if !gw.OK {
+			releaseInPlace()
 			ReleaseIsolation(iso, nil)
 			return nil, derr("cwd_not_granted", "委派 worktree 目录不可用："+gw.Message+"。请授权工作区根目录，或串行委派")
 		}
@@ -1638,6 +1655,7 @@ func (s *Service) delegate(in *util.Obj, c *execCtx, t0 float64, dispatchOv *dis
 		Delegate: s.delegateConfirmMeta(cli, effMode),
 	})
 	if decision == "blocked" || decision == "denied" || decision == "timeout" {
+		releaseInPlace()
 		ReleaseIsolation(iso, nil)
 		switch decision {
 		case "blocked":
@@ -1652,6 +1670,8 @@ func (s *Service) delegate(in *util.Obj, c *execCtx, t0 float64, dispatchOv *dis
 
 	ov, err := s.resolveRunnerOverrides(cli, runner, in, settings)
 	if err != nil {
+		releaseInPlace()
+		ReleaseIsolation(iso, nil)
 		return nil, err
 	}
 
@@ -1715,6 +1735,7 @@ func (s *Service) delegate(in *util.Obj, c *execCtx, t0 float64, dispatchOv *dis
 		}
 		tab, err := h.CreateTab(opts)
 		if err != nil {
+			releaseInPlace()
 			ReleaseIsolation(iso, nil)
 			return nil, err
 		}
@@ -1725,6 +1746,7 @@ func (s *Service) delegate(in *util.Obj, c *execCtx, t0 float64, dispatchOv *dis
 
 	if c.sig != nil && c.sig.Err() != nil {
 		_ = h.CloseTab(tabID)
+		releaseInPlace()
 		ReleaseIsolation(iso, nil)
 		return s.resultForModel(util.NewObj("taskId", tabID, "cli", cli, "status", "cancelled", "cancelledBy", "nomi",
 			"summary", "", "filesVerified", false, "approvals", approvalsZero(),
@@ -1748,7 +1770,7 @@ func (s *Service) delegate(in *util.Obj, c *execCtx, t0 float64, dispatchOv *dis
 	if c.ec.ConversationID != "" {
 		o.Set("conversationId", c.ec.ConversationID)
 	}
-	task := &bgTask{o: o, iso: iso, ctx: c, lent: lent}
+	task := &bgTask{o: o, iso: iso, projectID: ws.ProjectID, releaseInPlace: releaseInPlace, ctx: c, lent: lent}
 	s.mu.Lock()
 	s.setTask(task)
 	s.persistTasks()
@@ -1759,7 +1781,7 @@ func (s *Service) delegate(in *util.Obj, c *execCtx, t0 float64, dispatchOv *dis
 		note := "（注意：工作目录不是 git 仓库，并行任务可能互相修改文件）"
 		switch iso.Kind {
 		case IsoWorktree:
-			note = "（基于分支 " + iso.BaseBranch + " 在独立的 git worktree 里做，做完落地到当前工作区或新分支）"
+			note = "（" + formatWorktreeBranchNote(iso.BaseBranch) + "，做完落地到当前工作区或新分支）"
 		case IsoInPlace:
 			note = "（直接在工作目录里改；并行任务改到同一个文件时按优先级让路）"
 		}
@@ -2075,6 +2097,9 @@ func cancelledByParent(sig context.Context) bool {
 }
 
 func (s *Service) runChild(task *bgTask, prompt string, linkAbort bool, sig context.Context) *util.Obj {
+	if task.releaseInPlace != nil {
+		defer task.releaseInPlace()
+	}
 	h := s.d.Harness
 	// 取消监控 goroutine 要用 taskId，登记后不再变；o 在运行期间被 finalize 写，goroutine 里不能再读 o
 	tabID := task.id()
@@ -2287,13 +2312,21 @@ func (s *Service) finalize(task *bgTask, status, text, errMsg, errCode string, u
 				landedCwd = task.iso.WorktreePath
 			default:
 				// 做完（或失败但列得出变更）：落地。改动少拷回当前工作区，改动多 / 拷不回去的提交到新分支，然后拆掉
-				lr := LandWorktree(task.iso, changed, util.Str(task.o.Get("goal")),
-					func(dest string) bool { return s.d.Desktop.Guard(dest, "write", true).OK })
+				mayWrite := func(dest string) bool {
+					if task.projectID != "" {
+						return s.d.Desktop.GuardIn(s.d.Desktop.WorkspaceOf(task.projectID), dest, "write", true).OK
+					}
+					return s.d.Desktop.Guard(dest, "write", true).OK
+				}
+				lr := LandWorktree(task.iso, changed, util.Str(task.o.Get("goal")), mayWrite)
 				conflictedFiles = append(append(conflictedFiles, lr.Apply.Conflicted...), lr.Apply.Denied...)
 				switch {
 				case lr.Mode == "branch":
-					isoNote += " 改动较多（" + strconv.Itoa(len(changed)) + " 个文件），没有拷进当前分支，已提交到新分支 " + lr.Branch +
-						"（基于 " + task.iso.BaseBranch + "），由用户决定是否合并"
+					baseNote := "（已在独立分支保存），由用户决定是否合并"
+					if strings.TrimSpace(task.iso.BaseBranch) != "" {
+						baseNote = "（基于 " + task.iso.BaseBranch + "），由用户决定是否合并"
+					}
+					isoNote += " 改动较多（" + strconv.Itoa(len(changed)) + " 个文件），没有拷进当前分支，已提交到新分支 " + lr.Branch + baseNote
 				case lr.Mode == "applied":
 					if len(lr.Apply.Applied) > 0 {
 						changed = lr.Apply.Applied
@@ -2659,7 +2692,7 @@ func (s *Service) followupTask(rec *tasks.Record, message string, c *execCtx, t0
 func publicIsolationNote(iso *IsolationHandle) string {
 	switch iso.Kind {
 	case IsoWorktree:
-		return "基于分支 " + iso.BaseBranch + " 在独立的 git worktree 里做"
+		return formatWorktreeBranchNote(iso.BaseBranch)
 	case IsoInPlace:
 		return "直接在工作目录里改"
 	}

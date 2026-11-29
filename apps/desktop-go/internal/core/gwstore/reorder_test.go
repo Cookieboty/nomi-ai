@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // 供应商排序：按给的顺序；没列出的保持原有相对顺序排在后面，不认识的 id 忽略

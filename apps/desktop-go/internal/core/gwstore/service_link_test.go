@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/providerlink"
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // 链接导入（docs/integrations/provider-link.md）：没有同地址的新建；有的话补 Key / 地址 / 模型，同样的 Key 不重复加

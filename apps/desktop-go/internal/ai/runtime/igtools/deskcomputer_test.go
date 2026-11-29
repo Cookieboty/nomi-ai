@@ -15,7 +15,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/ai/bundleigbase/tools"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/computer"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/desktop"
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // fakeAD：假的 agent-desktop（snapshot 给出 Mail 里的「Send」「Subject」两个按钮）

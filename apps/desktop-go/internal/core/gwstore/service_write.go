@@ -20,7 +20,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/privacy"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/server"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/upstream"
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 const (
@@ -268,6 +268,7 @@ func (s *Service) state() *u.Obj {
 	if hm, ok := data.Get("helperModel").(string); ok && hm != "" {
 		out.Set("helperModel", hm)
 	}
+	out.Set("subrequestRouting", data.Get("subrequestRouting") != false)
 	if u.Truthy(data.Get("migratedFrom")) {
 		out.Set("migratedFrom", data.Get("migratedFrom"))
 	}
@@ -763,6 +764,14 @@ func (s *Service) SetOptions(patch *u.Obj) (*u.Obj, error) {
 			data.Set("helperModel", hm)
 		} else {
 			data.Delete("helperModel")
+		}
+		changed = true
+	}
+	if b, ok := patch.Get("subrequestRouting").(bool); ok {
+		if b {
+			data.Delete("subrequestRouting")
+		} else {
+			data.Set("subrequestRouting", false)
 		}
 		changed = true
 	}

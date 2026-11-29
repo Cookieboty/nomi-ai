@@ -18,7 +18,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/cli/harness"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/desktop"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/tasks"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
@@ -317,6 +317,32 @@ func taskCliDeps(d *desktop.Service) tasks.CliDeps {
 			return tasks.CliIsolation{Kind: iso.Kind, Cwd: iso.Cwd, SourceCwd: iso.SourceCwd, GitRoot: iso.GitRoot,
 				WorktreePath: iso.WorktreePath, BaseBranch: iso.BaseBranch}, nil
 		},
+		PrepareIsolationFor: func(t tasks.Task, cwd, key, base string) (tasks.CliIsolation, func(), error) {
+			convID := ""
+			if t.Origin.ConversationID != nil {
+				convID = *t.Origin.ConversationID
+			}
+			iso, rel, err := delegate.PrepareAdaptiveIsolation(delegate.AdaptiveIsolationOptions{
+				SourceCwd:  cwd,
+				TaskKey:    key,
+				BaseBranch: base,
+				Tracker:    delegate.SharedInPlaceTracker,
+				ExternalBusy: func(realRoot string) bool {
+					return externalGitRepoBusy(realRoot, convID, "", t.ID)
+				},
+			})
+			if err != nil {
+				return tasks.CliIsolation{}, nil, err
+			}
+			projID := ""
+			if t.Executor.Project != nil {
+				projID = *t.Executor.Project
+			}
+			return tasks.CliIsolation{
+				Kind: iso.Kind, Cwd: iso.Cwd, SourceCwd: iso.SourceCwd, GitRoot: iso.GitRoot,
+				WorktreePath: iso.WorktreePath, BaseBranch: iso.BaseBranch, ProjectID: projID,
+			}, rel, nil
+		},
 		ReleaseIsolation: func(iso tasks.CliIsolation) {
 			delegate.ReleaseIsolation(isoHandle(iso), nil)
 		},
@@ -428,7 +454,13 @@ func taskDirOk(d *desktop.Service, dir string) bool {
 func taskApplyWorktree(d *desktop.Service) func(iso tasks.CliIsolation, files []string, title string) tasks.WorktreeApply {
 	return func(iso tasks.CliIsolation, files []string, title string) tasks.WorktreeApply {
 		r := delegate.LandWorktree(isoHandle(iso), files, title, func(dest string) bool {
-			return d != nil && d.Broker != nil && d.Broker.Guard(dest, "write", true).OK
+			if d == nil || d.Broker == nil {
+				return false
+			}
+			if iso.ProjectID != "" {
+				return d.Broker.GuardIn(d.Broker.WorkspaceOf(iso.ProjectID), dest, "write", true).OK
+			}
+			return d.Broker.Guard(dest, "write", true).OK
 		})
 		if r.Kept {
 			log.Printf("[tasks] worktree landing failed, kept %s: %s", iso.WorktreePath, r.Err)

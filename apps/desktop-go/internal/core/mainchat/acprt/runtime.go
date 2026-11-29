@@ -14,7 +14,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk/rpc"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/cli"
 	cr "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/conversationruntime"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 )
 
@@ -485,13 +485,35 @@ func isAcpAuthError(err error) bool {
 		strings.Contains(lower, "-32000")
 }
 
+func (r *Runtime) mcpServerObjs() []any {
+	if builtin.InteractiveOnly(r.config.BackendID) || len(r.config.McpServers) == 0 {
+		return []any{}
+	}
+	out := make([]any, 0, len(r.config.McpServers))
+	for _, m := range r.config.McpServers {
+		if m.Name == "" || m.Command == "" {
+			continue
+		}
+		args := make([]any, len(m.Args))
+		for i, a := range m.Args {
+			args[i] = a
+		}
+		out = append(out, util.NewObj("name", m.Name, "command", m.Command, "args", args, "env", []any{}))
+	}
+	if len(out) == 0 {
+		return []any{}
+	}
+	return out
+}
+
 func (r *Runtime) loadExisting(ctx context.Context, w *worker, previous string) error {
 	var p *jsrt.Promise[clisdk.StartResult]
+	mcpServers := r.mcpServerObjs()
 	jsrt.Run(func() {
 		if w == nil || w.driver == nil || r.closed {
 			return
 		}
-		p = w.driver.LoadSession(previous, r.config.Cwd, []any{}, r.config.ExtraDirs, nil)
+		p = w.driver.LoadSession(previous, r.config.Cwd, mcpServers, r.config.ExtraDirs, nil)
 	})
 	if p == nil {
 		return errors.New("owner closed")
@@ -543,11 +565,12 @@ func (r *Runtime) loadExisting(ctx context.Context, w *worker, previous string) 
 
 func (r *Runtime) resumeExisting(ctx context.Context, w *worker, previous string) error {
 	var p *jsrt.Promise[clisdk.StartResult]
+	mcpServers := r.mcpServerObjs()
 	jsrt.Run(func() {
 		if w == nil || w.driver == nil || r.closed {
 			return
 		}
-		p = w.driver.ResumeSession(previous, r.config.Cwd, []any{}, r.config.ExtraDirs, nil)
+		p = w.driver.ResumeSession(previous, r.config.Cwd, mcpServers, r.config.ExtraDirs, nil)
 	})
 	if p == nil {
 		return errors.New("owner closed")
@@ -599,11 +622,12 @@ func (r *Runtime) resumeExisting(ctx context.Context, w *worker, previous string
 
 func (r *Runtime) startNewSession(ctx context.Context, w *worker) (string, error) {
 	var p *jsrt.Promise[clisdk.StartResult]
+	mcpServers := r.mcpServerObjs()
 	jsrt.Run(func() {
 		if w == nil || w.driver == nil || r.closed {
 			return
 		}
-		p = w.driver.NewSession(r.config.Cwd, []any{}, r.config.ExtraDirs, nil)
+		p = w.driver.NewSession(r.config.Cwd, mcpServers, r.config.ExtraDirs, nil)
 	})
 	if p == nil {
 		return "", errors.New("owner closed")

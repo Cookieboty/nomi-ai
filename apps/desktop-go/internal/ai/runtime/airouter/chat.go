@@ -11,7 +11,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/ai/providers"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/ai/sdk/facade"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 	"github.com/google/uuid"
 )
 
@@ -33,6 +33,7 @@ type Options struct {
 	IsManaged              func(string) bool
 	ProjectForConversation func(string) string
 	ManagedConfig          func(string) ManagedAPIConfig
+	BeforeTurnCapture      func(ctx context.Context, convID, turnID, cwd string)
 }
 
 // Handlers = createAiHandlers 的 chat 处理函数 + streamAborts
@@ -293,6 +294,17 @@ func (h *Handlers) chatStream(ctx context.Context, method string, raw json.RawMe
 	}
 	if a.aborted() {
 		return nil
+	}
+	if h.o.BeforeTurnCapture != nil && a.conv != "" {
+		if extra, _ := m["extra"].(map[string]any); extra != nil && extra["sideChat"] != true && extra["readOnly"] != true {
+			if cwd, _ := extra["cwd"].(string); cwd != "" {
+				turnID, _ := extra["userMessageId"].(string)
+				if turnID == "" {
+					turnID = reqID
+				}
+				h.o.BeforeTurnCapture(ctx, a.conv, turnID, cwd)
+			}
+		}
 	}
 	o, err := toOptions(m, a.ch)
 	if err != nil {

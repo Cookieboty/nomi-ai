@@ -24,7 +24,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/quality"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/terminal"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/usage"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/hostports"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/nodeproc"
@@ -41,15 +41,9 @@ func (p harnessPorts) PickDirectory(title string, _ bool, def string) *string {
 	return &d
 }
 
-// WindowFocus：windows.anyFocused。壳在 *wailsshell.Wails 上实现
-// AnyFocused() bool 即自动接上；没实现时按未聚焦处理。
-type WindowFocus interface{ AnyFocused() bool }
-
 func (p harnessPorts) AnyFocused() bool {
-	if w := p.hp.w(); w != nil {
-		if f, ok := any(w).(WindowFocus); ok {
-			return f.AnyFocused()
-		}
+	if f := p.hp.focus(); f != nil {
+		return f.AnyFocused()
 	}
 	return false
 }
@@ -199,8 +193,11 @@ func wireHarness(router *contract.Router, userData, home string, hp hostPorts, g
 				r := projs.Roots(id)
 				return r.Primary, r.Extra
 			},
-			InProject:   projs.Contains,
-			ComputerMcp: computerMcpLaunch,
+			InProject:          projs.Contains,
+			ComputerMcp:        computerMcpLaunch,
+			ContextMcp:         contextMcpLaunch,
+			BeforeTurnSnapshot: captureTabCheckpoint,
+			CloseTabCleanup:    cleanupTabCheckpoint,
 			ProjectFor: func(dir string) string {
 				p, _ := projs.FindContaining(dir)
 				return p.ID

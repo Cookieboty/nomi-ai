@@ -13,7 +13,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/config"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/route"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/server"
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // 按已知 Claude 模型处理的 1M 模型补 context-1m；上游拒绝就去掉重试，

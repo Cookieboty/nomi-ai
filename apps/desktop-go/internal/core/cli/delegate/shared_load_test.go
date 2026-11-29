@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // 调度策略的上限是同步委派与持续任务合计：持续任务那边在跑的也占名额；名额空出来时通知那边

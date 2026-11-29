@@ -2,7 +2,7 @@ package agents
 
 import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/builtin"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // Kinds = AgentKind 的固定顺序（settings.tools 键序；内置 agent）。

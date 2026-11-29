@@ -621,6 +621,7 @@ const AiChatContent: React.FC = () => {
                 tabs={tabs}
                 isDev={isDev}
                 sessionKey={sessionKey}
+                workspaceCwd={rail.cwd}
                 cliMessages={cliConvMessages}
                 nomiMessages={nomiMessages}
                 slash={slash}
