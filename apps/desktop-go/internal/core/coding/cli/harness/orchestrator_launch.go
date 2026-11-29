@@ -500,24 +500,24 @@ func (o *Orchestrator) isTabReady(tab *util.Obj) bool {
 // inheritSettingsLocked = inheritSettings（须持 o.mu）。
 func (o *Orchestrator) inheritSettingsLocked(tab *util.Obj, explicitMode bool) {
 	tab.Set("modelScope", anyOf(o.scopeOf(tab)))
-	s, _ := o.lastSettings.Get(str(tab, "backend")).(*util.Obj)
+	s := o.lastSettings.Get(str(tab, "backend"))
 	if s == nil {
 		return
 	}
-	if pm, ok := s.Get("permissionMode").(string); !explicitMode && (!o.autoApprove || builtin.InteractiveOnly(str(tab, "backend"))) && pm != "" && ok {
-		m, _ := cli.EffectiveMode(str(tab, "backend"), pm)
+	if !explicitMode && (!o.autoApprove || builtin.InteractiveOnly(str(tab, "backend"))) && s.PermissionMode != "" {
+		m, _ := cli.EffectiveMode(str(tab, "backend"), s.PermissionMode)
 		tab.Set("permissionMode", m)
 	}
-	if !o.canOverride(tab) || s.Get("modelScope") != tab.Get("modelScope") {
+	if !o.canOverride(tab) || s.ModelScope != str(tab, "modelScope") {
 		return
 	}
-	if mo, ok := s.Get("modelOverride").(string); ok && util.JSTrim(mo) != "" {
-		if !isGatewayScope(strP(tab, "modelScope")) || o.gatewayHasModel(mo) {
-			tab.Set("modelOverride", mo)
+	if util.JSTrim(s.ModelOverride) != "" {
+		if !isGatewayScope(strP(tab, "modelScope")) || o.gatewayHasModel(s.ModelOverride) {
+			tab.Set("modelOverride", s.ModelOverride)
 		}
 	}
-	if truthy(s.Get("reasoningEffort")) && !isGatewayScope(strP(tab, "modelScope")) {
-		tab.Set("reasoningEffort", s.Get("reasoningEffort"))
+	if s.ReasoningEffort != "" && !isGatewayScope(strP(tab, "modelScope")) {
+		tab.Set("reasoningEffort", s.ReasoningEffort)
 	}
 }
 

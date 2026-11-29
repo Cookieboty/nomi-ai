@@ -50,36 +50,30 @@ func (h taskCliHarness) CreateTab(c tasks.CliCreateTab) (string, error) {
 	if o == nil {
 		return "", errors.New("harness not ready")
 	}
-	opts := util.NewObj("backend", c.Backend, "cwd", c.Cwd, "title", c.Title, "activate", false,
-		"permissionMode", c.PermissionMode, "delegation", util.NewObj("goal", c.Goal, "taskId", c.TaskID))
-	if c.Project != "" {
-		opts.Set("projectId", c.Project)
-	}
-	if c.GithubAccess {
-		opts.Get("delegation").(*util.Obj).Set("githubAccess", true)
-	}
-	if len(c.SandboxGrants) > 0 {
-		opts.Get("delegation").(*util.Obj).Set("sandboxGrants", anyStrings(c.SandboxGrants))
-	}
-	if c.CallID != "" {
-		opts.Get("delegation").(*util.Obj).Set("callId", c.CallID)
-	}
-	if c.ReuseKey != "" {
-		opts.Get("delegation").(*util.Obj).Set("reuseKey", c.ReuseKey)
-	}
-	if c.Source != "" {
-		opts.Set("source", c.Source)
+	activate := false
+	opts := harness.CreateTabOpts{
+		Backend:         c.Backend,
+		Cwd:             c.Cwd,
+		Title:           c.Title,
+		ProjectID:       c.Project,
+		PermissionMode:  c.PermissionMode,
+		Source:          c.Source,
+		ModelOverride:   c.ModelOverride,
+		ReasoningEffort: c.ReasoningEffort,
+		Activate:        &activate,
+		Delegation: &harness.TabDelegationOpts{
+			CallID:        c.CallID,
+			Goal:          c.Goal,
+			TaskID:        c.TaskID,
+			GithubAccess:  c.GithubAccess,
+			SandboxGrants: c.SandboxGrants,
+			ReuseKey:      c.ReuseKey,
+		},
 	}
 	if c.Source == "official" && c.AccountID != "" {
-		opts.Set("accountId", c.AccountID)
+		opts.AccountID = c.AccountID
 	}
-	if c.ModelOverride != "" {
-		opts.Set("modelOverride", c.ModelOverride)
-	}
-	if c.ReasoningEffort != "" {
-		opts.Set("reasoningEffort", c.ReasoningEffort)
-	}
-	tab, err := catchErr(func() *util.Obj { return o.CreateTab(opts) })
+	tab, err := catchErr(func() *util.Obj { return o.CreateTabWithOpts(opts) })
 	if err != nil {
 		return "", err
 	}
@@ -370,16 +364,18 @@ func taskCliDeps(d *desktop.Service) tasks.CliDeps {
 				return ""
 			}
 			// 带上挑选时的拥有者：并发的另一个任务先领走了这个标签时，RebindDelegation 拒绝，这里改为新建
-			del := util.NewObj("title", runeSlice(t.Title, 60), "goal", runeSlice(t.Goal, 200), "taskId", t.ID, "permissionMode", mode,
-				delegate.ExpectTaskIDKey, delegate.ReuseOwner(tabs, id))
+			expectOwner := delegate.ReuseOwner(tabs, id)
+			del := harness.RebindDelegationOpts{
+				Title:          runeSlice(t.Title, 60),
+				Goal:           runeSlice(t.Goal, 200),
+				TaskID:         t.ID,
+				PermissionMode: mode,
+				ExpectTaskID:   &expectOwner,
+				GithubAccess:   tasks.GithubAccess(t),
+				SandboxGrants:  tasks.SandboxGrants(t),
+			}
 			if t.Executor.CallID != nil && *t.Executor.CallID != "" {
-				del.Set("callId", *t.Executor.CallID)
-			}
-			if tasks.GithubAccess(t) {
-				del.Set("githubAccess", true)
-			}
-			if g := tasks.SandboxGrants(t); len(g) > 0 {
-				del.Set("sandboxGrants", anyStrings(g))
+				del.CallID = *t.Executor.CallID
 			}
 			if ok, err := catchErr(func() bool { return o.RebindDelegation(id, del) }); err != nil || !ok {
 				return ""
@@ -548,14 +544,5 @@ func installedClis() []string {
 		}
 	}
 	sort.Strings(out)
-	return out
-}
-
-// anyStrings：[]string → JS 数组
-func anyStrings(xs []string) []any {
-	out := make([]any, 0, len(xs))
-	for _, x := range xs {
-		out = append(out, x)
-	}
 	return out
 }

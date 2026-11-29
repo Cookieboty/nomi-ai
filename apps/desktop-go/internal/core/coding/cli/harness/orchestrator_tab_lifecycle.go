@@ -120,29 +120,125 @@ func (o *Orchestrator) collectTabRemovalLocked(id string, tab *util.Obj, sbxStat
 	return cl
 }
 
-// CreateTab = createTab(opts)；opts nil = {}。
+// CreateTab = createTab(opts)；opts nil = {}。保留供历史测试与兼容层调用，生产路径请直接调用 CreateTabWithOpts。
 func (o *Orchestrator) CreateTab(opts *util.Obj) *util.Obj {
 	if opts == nil {
 		opts = util.NewObj()
 	}
-	backendV := opts.Get("backend")
-	if backendV == nil {
-		backendV = "claude"
+	backend := "claude"
+	if backendV := opts.Get("backend"); backendV != nil {
+		if !isBackend(backendV) || backendV == "nomi" {
+			throw(i18n.T("electron.common.new-tabs-can-only-use-a-coding-agent"))
+		}
+		backend = backendV.(string)
 	}
-	if !isBackend(backendV) || backendV == "nomi" {
+	parsed := CreateTabOpts{
+		Backend: backend,
+	}
+	if s, ok := opts.Get("source").(string); ok {
+		parsed.Source = s
+	}
+	if truthy(opts.Get("cwd")) {
+		parsed.Cwd = jsStr(opts.Get("cwd"))
+	}
+	if s, ok := opts.Get("projectId").(string); ok {
+		parsed.ProjectID = s
+	}
+	if s, ok := opts.Get("title").(string); ok {
+		parsed.Title = s
+	}
+	if s, ok := opts.Get("modelOverride").(string); ok {
+		parsed.ModelOverride = s
+	}
+	if re := opts.Get("reasoningEffort"); truthy(re) && clisdk.IsReasoningEffort(re) {
+		parsed.ReasoningEffort = re.(string)
+	}
+	if pm, ok := opts.Get("permissionMode").(string); ok {
+		parsed.PermissionMode = pm
+	}
+	if truthy(opts.Get("permissionModeSource")) {
+		parsed.PermissionModeSource = jsStr(opts.Get("permissionModeSource"))
+	}
+	if truthy(opts.Get("accountId")) {
+		parsed.AccountID = jsStr(opts.Get("accountId"))
+	}
+	if s := trimOrNil(opts.Get("cliSessionId")); s != nil {
+		parsed.CliSessionID = *s
+	} else if truthy(opts.Get("cliSessionId")) {
+		parsed.CliSessionID = " "
+	}
+	if s, ok := opts.Get("lastServedRef").(string); ok {
+		parsed.LastServedRef = s
+	}
+	if b, ok := opts.Get("activate").(bool); ok {
+		parsed.Activate = &b
+	}
+	if raw, ok := opts.Get("messages").([]any); ok {
+		parsed.Messages = raw
+	}
+	if del, _ := opts.Get("delegation").(*util.Obj); del != nil {
+		d := &TabDelegationOpts{
+			Goal:         jsStr(del.Get("goal")),
+			GithubAccess: truthy(del.Get("githubAccess")),
+		}
+		if truthy(del.Get("callId")) {
+			d.CallID = jsStr(del.Get("callId"))
+		}
+		if truthy(del.Get("taskId")) {
+			d.TaskID = jsStr(del.Get("taskId"))
+		}
+		if truthy(del.Get("parentTaskId")) {
+			d.ParentTaskID = jsStr(del.Get("parentTaskId"))
+		}
+		if raw := del.Get("sandboxGrants"); raw != nil {
+			for _, g := range sandboxGrantList(raw) {
+				if s, ok := g.(string); ok {
+					d.SandboxGrants = append(d.SandboxGrants, s)
+				}
+			}
+		}
+		if k, ok := del.Get("reuseKey").(string); ok {
+			d.ReuseKey = k
+		}
+		parsed.Delegation = d
+	} else if opts.Get("delegation") != nil {
+		parsed.Delegation = &TabDelegationOpts{}
+	}
+	if so, _ := opts.Get("subagentOf").(*util.Obj); so != nil {
+		ref := &SubagentRef{}
+		if truthy(so.Get("tabId")) {
+			ref.TabID = jsStr(so.Get("tabId"))
+		}
+		if v, ok := so.Get("callId").(string); ok {
+			ref.CallID = v
+		}
+		if v, ok := so.Get("agentId").(string); ok {
+			ref.AgentID = v
+		}
+		parsed.Subagent = ref
+	} else if opts.Get("subagentOf") != nil {
+		parsed.Subagent = &SubagentRef{}
+	}
+	return o.CreateTabWithOpts(parsed)
+}
+
+// CreateTabWithOpts 是强类型建标签主入口，所有生产路径应直接调用此方法。
+func (o *Orchestrator) CreateTabWithOpts(opts CreateTabOpts) *util.Obj {
+	backend := opts.Backend
+	if backend == "" {
+		backend = "claude"
+	}
+	if !isBackend(backend) || backend == "nomi" {
 		throw(i18n.T("electron.common.new-tabs-can-only-use-a-coding-agent"))
 	}
-	backend := backendV.(string)
-	if builtin.InteractiveOnly(backend) && (opts.Get("delegation") != nil || opts.Get("subagentOf") != nil) {
+	if builtin.InteractiveOnly(backend) && (opts.Delegation != nil || opts.Subagent != nil) {
 		throw(i18n.T("electron.common.cli-interactive-only-no-delegate", backendTitle(backend)))
 	}
-	if builtin.InteractiveOnly(backend) && !truthy(opts.Get("cliSessionId")) {
-		if rawMsgs, ok := opts.Get("messages").([]any); ok && len(rawMsgs) > 0 {
-			throw(i18n.T("electron.common.cli-interactive-only-no-fork", backendTitle(backend)))
-		}
+	if builtin.InteractiveOnly(backend) && opts.CliSessionID == "" && len(opts.Messages) > 0 {
+		throw(i18n.T("electron.common.cli-interactive-only-no-fork", backendTitle(backend)))
 	}
 	// 项目：工作目录默认是它的主文件夹（委派的 worktree 标签会另给 cwd）
-	projectID, _ := opts.Get("projectId").(string)
+	projectID := opts.ProjectID
 	projectPrimary := ""
 	if projectID != "" {
 		if projectPrimary, _ = o.projectRoots(projectID); projectPrimary == "" {
@@ -152,8 +248,8 @@ func (o *Orchestrator) CreateTab(opts *util.Obj) *util.Obj {
 	var cwd string
 	needRemember := false
 	switch {
-	case truthy(opts.Get("cwd")):
-		cwd = validDir(jsStr(opts.Get("cwd")))
+	case opts.Cwd != "":
+		cwd = validDir(opts.Cwd)
 		o.checkCwd(cwd)
 		needRemember = true
 	case projectPrimary != "":
@@ -175,10 +271,9 @@ func (o *Orchestrator) CreateTab(opts *util.Obj) *util.Obj {
 			}
 		}
 	}
-	want, _ := opts.Get("source").(string)
-	src := o.defaultSource(backend, want)
+	src := o.defaultSource(backend, opts.Source)
 	var defAcc *string
-	if src == "official" && isAccountBackend(backend) && !cli.LauncherManagesLogin(backend) && !truthy(opts.Get("accountId")) {
+	if src == "official" && isAccountBackend(backend) && !cli.LauncherManagesLogin(backend) && opts.AccountID == "" {
 		defAcc = o.defaultAccountId(backend)
 	}
 	var tpDef *string
@@ -191,8 +286,8 @@ func (o *Orchestrator) CreateTab(opts *util.Obj) *util.Obj {
 
 	now := nowMs()
 	var seeded []*util.Obj
-	if raw, ok := opts.Get("messages").([]any); ok {
-		seeded = seedMessages(raw, func() float64 { return now })
+	if opts.Messages != nil {
+		seeded = seedMessages(opts.Messages, func() float64 { return now })
 	} else {
 		seeded = []*util.Obj{}
 	}
@@ -223,8 +318,8 @@ func (o *Orchestrator) CreateTab(opts *util.Obj) *util.Obj {
 	}
 	baseTitle := backendTitle(backend)
 	title := ""
-	if s, ok := opts.Get("title").(string); ok {
-		title = clisdk.Slice0(util.JSTrim(s), 60)
+	if opts.Title != "" {
+		title = clisdk.Slice0(util.JSTrim(opts.Title), 60)
 	}
 	if title == "" {
 		if sameKind > 0 {
@@ -233,66 +328,66 @@ func (o *Orchestrator) CreateTab(opts *util.Obj) *util.Obj {
 			title = baseTitle
 		}
 	}
-	pm := opts.Get("permissionMode")
-	internalBypass := opts.Get("delegation") != nil || opts.Get("subagentOf") != nil
-	explicit := cli.IsPermissionMode(pm) && (pm != "bypass" || internalBypass)
+	internalBypass := opts.Delegation != nil || opts.Subagent != nil
+	explicit := cli.IsPermissionMode(opts.PermissionMode) && (opts.PermissionMode != "bypass" || internalBypass)
 	mode := o.newTabModeLocked()
 	if builtin.InteractiveOnly(backend) && mode == "bypass" {
 		mode = "auto"
 	}
 	if explicit {
-		mode = pm.(string)
+		mode = opts.PermissionMode
 	}
 	effMode, _ := cli.EffectiveMode(backend, mode)
 	tab := util.NewObj("id", clisdk.RandomUUID(), "title", title, "backend", backend)
 	if projectID != "" {
 		tab.Set("projectId", projectID)
 	}
-	tab.Set("cwd", cwd).Set("cliSessionId", anyOf(trimOrNil(opts.Get("cliSessionId")))).
+	tab.Set("cwd", cwd).Set("cliSessionId", anyOf(trimOrNil(opts.CliSessionID))).
 		Set("status", "idle").Set("unread", 0.0).Set("createdAt", now).Set("updatedAt", now).
 		Set("permissionMode", effMode)
-	if truthy(opts.Get("permissionModeSource")) {
-		tab.Set("permissionModeSource", opts.Get("permissionModeSource"))
+	if opts.PermissionModeSource != "" {
+		tab.Set("permissionModeSource", opts.PermissionModeSource)
 	}
-	if del, _ := opts.Get("delegation").(*util.Obj); del != nil {
+	if del := opts.Delegation; del != nil {
 		d := util.NewObj("by", "nomi")
-		if truthy(del.Get("callId")) {
-			d.Set("callId", del.Get("callId"))
+		if del.CallID != "" {
+			d.Set("callId", del.CallID)
 		}
-		d.Set("goal", clisdk.Slice0(jsStr(del.Get("goal")), 200))
-		if truthy(del.Get("taskId")) {
-			d.Set("taskId", del.Get("taskId"))
+		d.Set("goal", clisdk.Slice0(del.Goal, 200))
+		if del.TaskID != "" {
+			d.Set("taskId", del.TaskID)
 		}
-		if truthy(del.Get("parentTaskId")) {
-			d.Set("parentTaskId", del.Get("parentTaskId"))
+		if del.ParentTaskID != "" {
+			d.Set("parentTaskId", del.ParentTaskID)
 		}
-		if truthy(del.Get("githubAccess")) {
+		if del.GithubAccess {
 			d.Set("githubAccess", true)
 		}
-		if g := sandboxGrantList(del.Get("sandboxGrants")); len(g) > 0 {
+		if g := sandboxGrantList(del.SandboxGrants); len(g) > 0 {
 			d.Set("sandboxGrants", g)
 		}
-		if k, _ := del.Get("reuseKey").(string); k != "" {
-			d.Set("reuseKey", k)
+		if del.ReuseKey != "" {
+			d.Set("reuseKey", del.ReuseKey)
 		}
 		d.Set("approvals", util.NewObj("asked", 0.0, "denied", 0.0, "timedOut", 0.0))
 		tab.Set("delegation", d)
 	}
 	// subagentOf：接着某个子代理自己的会话往下说的标签（orchestrator_subagent.go），子任务侧栏按它找回来
-	if so, _ := opts.Get("subagentOf").(*util.Obj); so != nil && truthy(so.Get("tabId")) {
-		x := util.NewObj("tabId", jsStr(so.Get("tabId")))
-		for _, k := range []string{"callId", "agentId"} {
-			if v, ok := so.Get(k).(string); ok && v != "" {
-				x.Set(k, clisdk.Slice0(v, 200))
-			}
+	if so := opts.Subagent; so != nil && so.TabID != "" {
+		x := util.NewObj("tabId", so.TabID)
+		if so.CallID != "" {
+			x.Set("callId", clisdk.Slice0(so.CallID, 200))
+		}
+		if so.AgentID != "" {
+			x.Set("agentId", clisdk.Slice0(so.AgentID, 200))
 		}
 		tab.Set("subagentOf", x)
 	}
 	tab.Set("source", src)
 	if src == "official" && isAccountBackend(backend) && !cli.LauncherManagesLogin(backend) {
 		var acc *string
-		if truthy(opts.Get("accountId")) {
-			s := jsStr(opts.Get("accountId"))
+		if opts.AccountID != "" {
+			s := opts.AccountID
 			acc = &s
 		} else {
 			acc = defAcc
@@ -302,15 +397,15 @@ func (o *Orchestrator) CreateTab(opts *util.Obj) *util.Obj {
 		}
 	}
 	o.inheritSettingsLocked(tab, explicit)
-	if mo, ok := opts.Get("modelOverride").(string); ok && mo != "" && clisdk.IsValidModelID(mo) {
-		tab.Set("modelOverride", mo)
+	if opts.ModelOverride != "" && clisdk.IsValidModelID(opts.ModelOverride) {
+		tab.Set("modelOverride", opts.ModelOverride)
 	}
-	if ref, ok := opts.Get("lastServedRef").(string); ok && o.sourceOf(tab) == "thirdParty" && ref != "" && clisdk.IsValidModelID(ref) {
-		tab.Set("lastServedRef", ref)
+	if opts.LastServedRef != "" && o.sourceOf(tab) == "thirdParty" && clisdk.IsValidModelID(opts.LastServedRef) {
+		tab.Set("lastServedRef", opts.LastServedRef)
 		tab.Set("modelOverride", nil)
 	}
-	if re := opts.Get("reasoningEffort"); truthy(re) && clisdk.IsReasoningEffort(re) {
-		tab.Set("reasoningEffort", re)
+	if opts.ReasoningEffort != "" && clisdk.IsReasoningEffort(opts.ReasoningEffort) {
+		tab.Set("reasoningEffort", opts.ReasoningEffort)
 	}
 	if o.sourceOf(tab) == "thirdParty" && o.d.Gateway != nil && !truthy(tab.Get("modelOverride")) && !truthy(tab.Get("lastServedRef")) {
 		if tpDef != nil && *tpDef != "" {
@@ -319,7 +414,7 @@ func (o *Orchestrator) CreateTab(opts *util.Obj) *util.Obj {
 	}
 	id = str(tab, "id")
 	o.tabs.Set(id, tab)
-	if truthy(opts.Get("delegation")) {
+	if opts.Delegation != nil {
 		o.delegatedUnsent[id] = true
 	}
 	o.messages[id] = seeded
@@ -330,7 +425,7 @@ func (o *Orchestrator) CreateTab(opts *util.Obj) *util.Obj {
 			o.setCarriedLocked(tab, seeded, "")
 		}
 	}
-	if opts.Get("activate") != false {
+	if opts.Activate == nil || *opts.Activate {
 		o.activeTabID = id
 	}
 	eff = o.prepareChangedLocked(sbxStatus)

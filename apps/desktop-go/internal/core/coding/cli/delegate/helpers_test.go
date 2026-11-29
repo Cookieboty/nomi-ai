@@ -107,8 +107,46 @@ func (h *fakeHarness) RecentCwds() []string {
 
 func (h *fakeHarness) AutoApproveEnabled() bool { return util.Truthy(h.sc.Get("autoApprove")) }
 
-func (h *fakeHarness) CreateTab(o *util.Obj) (*util.Obj, error) {
-	h.log.add(&h.log.harness, []any{"createTab", o.Clone()})
+func createTabLogObj(o harness.CreateTabOpts) *util.Obj {
+	out := util.NewObj("backend", o.Backend, "cwd", o.Cwd, "title", o.Title)
+	if o.Source != "" {
+		out.Set("source", o.Source)
+	}
+	if o.Source == "official" && o.AccountID != "" {
+		out.Set("accountId", o.AccountID)
+	}
+	if o.ProjectID != "" {
+		out.Set("projectId", o.ProjectID)
+	}
+	out.Set("permissionMode", o.PermissionMode)
+	if o.Activate != nil {
+		out.Set("activate", *o.Activate)
+	}
+	if o.Delegation != nil {
+		del := util.NewObj()
+		if o.Delegation.CallID != "" {
+			del.Set("callId", o.Delegation.CallID)
+		}
+		del.Set("goal", o.Delegation.Goal)
+		if o.Delegation.ParentTaskID != "" {
+			del.Set("parentTaskId", o.Delegation.ParentTaskID)
+		}
+		if o.Delegation.ReuseKey != "" {
+			del.Set("reuseKey", o.Delegation.ReuseKey)
+		}
+		out.Set("delegation", del)
+	}
+	if o.ModelOverride != "" {
+		out.Set("modelOverride", o.ModelOverride)
+	}
+	if o.ReasoningEffort != "" {
+		out.Set("reasoningEffort", o.ReasoningEffort)
+	}
+	return out
+}
+
+func (h *fakeHarness) CreateTab(o harness.CreateTabOpts) (*util.Obj, error) {
+	h.log.add(&h.log.harness, []any{"createTab", createTabLogObj(o)})
 	if util.Truthy(h.sc.Get("createFail")) {
 		return nil, errors.New("create failed")
 	}
@@ -116,7 +154,11 @@ func (h *fakeHarness) CreateTab(o *util.Obj) (*util.Obj, error) {
 	defer h.mu.Unlock()
 	h.tabN++
 	id := "tab-" + util.Stringify(float64(h.tabN))
-	del := util.NewObj("by", "nomi", "goal", o.Get("delegation").(*util.Obj).Get("goal"))
+	goal := ""
+	if o.Delegation != nil {
+		goal = o.Delegation.Goal
+	}
+	del := util.NewObj("by", "nomi", "goal", goal)
 	if a := h.sc.Get("tabApprovals"); a != nil {
 		del.Set("approvals", a)
 	}
@@ -124,12 +166,28 @@ func (h *fakeHarness) CreateTab(o *util.Obj) (*util.Obj, error) {
 	if h.tabCwd == nil {
 		h.tabCwd = map[string]string{}
 	}
-	h.tabCwd[id] = util.Str(o.Get("cwd"))
+	h.tabCwd[id] = o.Cwd
 	return util.NewObj("id", id), nil
 }
 
-func (h *fakeHarness) RebindDelegation(id string, del *util.Obj) error {
-	h.log.add(&h.log.harness, []any{"rebind", id, del.Clone()})
+func (h *fakeHarness) RebindDelegation(id string, opts harness.RebindDelegationOpts) error {
+	logObj := util.NewObj("goal", opts.Goal)
+	if opts.CallID != "" {
+		logObj.Set("callId", opts.CallID)
+	}
+	if opts.TaskID != "" {
+		logObj.Set("taskId", opts.TaskID)
+	}
+	if opts.Title != "" {
+		logObj.Set("title", opts.Title)
+	}
+	if opts.PermissionMode != "" {
+		logObj.Set("permissionMode", opts.PermissionMode)
+	}
+	if opts.ExpectTaskID != nil {
+		logObj.Set("expectTaskId", *opts.ExpectTaskID)
+	}
+	h.log.add(&h.log.harness, []any{"rebind", id, logObj})
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for _, t := range h.tabs {
@@ -138,7 +196,7 @@ func (h *fakeHarness) RebindDelegation(id string, del *util.Obj) error {
 			if d == nil {
 				return errors.New("not delegated")
 			}
-			d.Set("goal", del.Get("goal"))
+			d.Set("goal", opts.Goal)
 			return nil
 		}
 	}

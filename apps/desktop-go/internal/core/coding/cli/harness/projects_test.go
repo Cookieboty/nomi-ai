@@ -159,8 +159,14 @@ func TestOpenHistorySessionAdoptsProject(t *testing.T) {
 	})
 	defer o.Dispose()
 	open := func(session, cwd string) *util.Obj {
-		r := o.OpenHistorySession(util.NewObj("backend", "codex", "sessionId", session, "cwd", cwd, "title", "t", "messages", []any{}))
-		return r.Get("tab").(*util.Obj)
+		r := o.OpenHistorySession(HistoryOpenOpts{
+			Backend:   "codex",
+			SessionID: session,
+			Cwd:       cwd,
+			Title:     "t",
+			Messages:  []any{},
+		})
+		return r.Tab
 	}
 	in := open("s1", filepath.Join(app, "src"))
 	if in.Get("projectId") != "p1" || realDir(util.Str(in.Get("cwd"))) != filepath.Join(app, "src") {

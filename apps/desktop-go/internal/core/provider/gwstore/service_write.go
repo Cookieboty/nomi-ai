@@ -128,7 +128,7 @@ func (s *Service) withEffective(m *u.Obj, r ResolvedModelMeta) *u.Obj {
 				id = strings.TrimSpace(lk)
 			}
 			if price := s.rt.d.LongContextPrice(id); price != nil {
-				lc.Set("price", price)
+				lc.Set("price", price.ToObj())
 			}
 		}
 		eff.Set("longContext", lc)

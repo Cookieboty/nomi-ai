@@ -17,6 +17,7 @@ import (
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/sidechat"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/i18n"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/provider/usage"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/config"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/models"
 	gwnet "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/net"
@@ -46,7 +47,7 @@ type RuntimeDeps struct {
 	Process        *GatewayProcess
 	Fork           ForkGateway
 	// LongContextPrice = usage.longContextPrice（nil = 不给价格）
-	LongContextPrice func(model string) *u.Obj
+	LongContextPrice func(model string) *usage.LongContextPriceInfo
 	// Detect = detectImpl ?? detect（nil = 不探测，wire-suspect 不学）
 	Detect DetectFunc
 	// WriteCatalog = writeCatalog（测试注入：模型目录的原子写；nil = utils.WritePrivateFileAtomic）

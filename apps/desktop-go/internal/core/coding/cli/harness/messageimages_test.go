@@ -79,10 +79,14 @@ func TestReopenedHistoryRecoversImagesWithoutReplacingLiveTurns(t *testing.T) {
 		tab := o.CreateTab(util.NewObj("backend", "codex", "activate", false, "cliSessionId", "session", "messages", []any{legacy}))
 		id := util.Str(tab.Get("id"))
 		o.appendMessage(id, util.NewObj("id", "live", "role", "assistant", "content", "new live answer", "timestamp", float64(2)))
-		result := o.OpenHistorySession(util.NewObj("backend", "codex", "sessionId", "session", "messages", []any{imageTurn("hist-0", "inspect", 1)}))
+		result := o.OpenHistorySession(HistoryOpenOpts{
+			Backend:   "codex",
+			SessionID: "session",
+			Messages:  []any{imageTurn("hist-0", "inspect", 1)},
+		})
 		messages := o.TabMessages(id)
 		images, _ := messages[0].Get("images").([]any)
-		if result.Get("reused") != true || len(messages) != 2 || messages[0].Get("id") != "local" || messages[1].Get("content") != "new live answer" || util.AsObj(images[0]).Get("unavailable") == true {
+		if !result.Reused || len(messages) != 2 || messages[0].Get("id") != "local" || messages[1].Get("content") != "new live answer" || util.AsObj(images[0]).Get("unavailable") == true {
 			t.Fatal("reopen did not safely recover image")
 		}
 	})

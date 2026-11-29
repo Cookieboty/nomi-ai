@@ -178,12 +178,13 @@ func TestRebindDelegationPermissionChangeDoesNotStallBroadcast(t *testing.T) {
 	waitBroadcastDrained(t, o, "after CreateTab")
 	rec.reset()
 
-	ok := o.RebindDelegation(id, util.NewObj(
-		"goal", "rebound",
-		"taskId", "t2",
-		"expectTaskId", "t1",
-		"permissionMode", "bypass",
-	))
+	expectT1 := "t1"
+	ok := o.RebindDelegation(id, RebindDelegationOpts{
+		Goal:           "rebound",
+		TaskID:         "t2",
+		ExpectTaskID:   &expectT1,
+		PermissionMode: "bypass",
+	})
 	if !ok {
 		t.Fatal("RebindDelegation 应该成功")
 	}

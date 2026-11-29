@@ -21,6 +21,7 @@ import (
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/ai/bundleigbase/tools"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/builtin"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/coding/cli/harness"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/coding/cli/sandbox"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/foundation/deps"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/foundation/utils"
@@ -51,12 +52,12 @@ type Harness interface {
 	ListTabs() *util.Obj
 	RecentCwds() []string
 	AutoApproveEnabled() bool
-	CreateTab(opts *util.Obj) (*util.Obj, error)
+	CreateTab(opts harness.CreateTabOpts) (*util.Obj, error)
 	SendTab(id, prompt string) (*util.Obj, error)
 	CancelTab(id string)
 	CloseTab(id string) error
 	// RebindDelegation：把空闲的委派标签交给新的一次委派（接着用它的会话）：更新 callId / taskId / goal
-	RebindDelegation(tabID string, del *util.Obj) error
+	RebindDelegation(tabID string, opts harness.RebindDelegationOpts) error
 }
 
 // RecoverableHarness：编排器可选实现的出错标签恢复接口（拆半残常驻进程，连续崩溃时切换干净会话）

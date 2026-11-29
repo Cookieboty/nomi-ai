@@ -132,7 +132,15 @@ func nullish(a, b any) any {
 	return a
 }
 
-func timingOf(e *u.Obj) *u.Obj {
+type gatewayTiming struct {
+	obj            *u.Obj
+	hasFirst       bool
+	firstContentMs float64
+	hasLast        bool
+	lastContentMs  float64
+}
+
+func timingOf(e *u.Obj) gatewayTiming {
 	t := obj(get(e, "timing"))
 	endMs, ok := msOf(get(t, "endMs"))
 	if !ok {
@@ -142,19 +150,31 @@ func timingOf(e *u.Obj) *u.Obj {
 		}
 	}
 	out := u.NewObj("endMs", endMs)
-	set := func(k string, v any) {
+	res := gatewayTiming{obj: out}
+	set := func(k string, v any) (float64, bool) {
 		if x, ok := msOf(v); ok && x <= math.Max(endMs, x) {
 			out.Set(k, x)
+			return x, true
 		}
+		return 0, false
 	}
 	set("headersMs", get(t, "headersMs"))
-	set("firstContentMs", nullish(get(t, "firstContentMs"), get(e, "firstByteMs")))
+	res.firstContentMs, res.hasFirst = set("firstContentMs", nullish(get(t, "firstContentMs"), get(e, "firstByteMs")))
 	set("firstTextMs", get(t, "firstTextMs"))
-	set("lastContentMs", get(t, "lastContentMs"))
-	return out
+	res.lastContentMs, res.hasLast = set("lastContentMs", get(t, "lastContentMs"))
+	return res
 }
 
-func tokensOf(e *u.Obj) *u.Obj {
+type gatewayTokens struct {
+	obj        *u.Obj
+	input      float64
+	output     float64
+	cacheRead  float64
+	cacheWrite float64
+	reasoning  float64
+}
+
+func tokensOf(e *u.Obj) gatewayTokens {
 	us := obj(get(e, "usage"))
 	cacheRead := pos(get(us, "cacheReadTokens"))
 	raw := pos(get(us, "inputTokens"))
@@ -162,23 +182,33 @@ func tokensOf(e *u.Obj) *u.Obj {
 	if get(e, "wire") != "messages" {
 		input = math.Max(0, raw-cacheRead)
 	}
+	output := pos(get(us, "outputTokens"))
+	cacheWrite := pos(get(us, "cacheWriteTokens"))
+	reasoning := pos(get(us, "reasoningTokens"))
 	out := u.NewObj()
 	if input != 0 {
 		out.Set("input", input)
 	}
-	if x := pos(get(us, "outputTokens")); x != 0 {
-		out.Set("output", x)
+	if output != 0 {
+		out.Set("output", output)
 	}
 	if cacheRead != 0 {
 		out.Set("cacheRead", cacheRead)
 	}
-	if x := pos(get(us, "cacheWriteTokens")); x != 0 {
-		out.Set("cacheWrite", x)
+	if cacheWrite != 0 {
+		out.Set("cacheWrite", cacheWrite)
 	}
-	if x := pos(get(us, "reasoningTokens")); x != 0 {
-		out.Set("reasoning", x)
+	if reasoning != 0 {
+		out.Set("reasoning", reasoning)
 	}
-	return out
+	return gatewayTokens{
+		obj:        out,
+		input:      input,
+		output:     output,
+		cacheRead:  cacheRead,
+		cacheWrite: cacheWrite,
+		reasoning:  reasoning,
+	}
 }
 
 func attemptsOf(v any) []any {
@@ -237,6 +267,17 @@ func attemptsOf(v any) []any {
 // CostFn：费用（USD）；未定价返回 false
 type CostFn func(model string, tokens *u.Obj) (float64, bool)
 
+// CostTokens 是强类型计价 token 入参。
+type CostTokens struct {
+	Input      float64
+	Output     float64
+	CacheRead  float64
+	CacheWrite float64
+}
+
+// CostTokensFn：强类型费用（USD）；未定价返回 false。
+type CostTokensFn func(model string, tokens CostTokens) (float64, bool)
+
 var (
 	reTraceID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 	reTabID   = regexp.MustCompile(`^[A-Za-z0-9_:.-]{1,80}$`)
@@ -244,6 +285,15 @@ var (
 
 // FromGateway = fromGateway(e, { id, cost })
 func FromGateway(e *u.Obj, id string, cost CostFn) *u.Obj {
+	return fromGateway(e, id, cost, nil)
+}
+
+// FromGatewayTokens 使用强类型 CostTokensFn 构造网关质量记录。
+func FromGatewayTokens(e *u.Obj, id string, cost CostTokensFn) *u.Obj {
+	return fromGateway(e, id, nil, cost)
+}
+
+func fromGateway(e *u.Obj, id string, cost CostFn, costTokens CostTokensFn) *u.Obj {
 	status := math.Trunc(pos(get(e, "status")))
 	provider, hasProvider := str(get(e, "provider"), 200)
 	es, _ := strOf(get(e, "error"))
@@ -268,7 +318,7 @@ func FromGateway(e *u.Obj, id string, cost CostFn) *u.Obj {
 		source = "nomi"
 	}
 	rec := u.NewObj("id", id, "layer", "gateway", "ts", pos(get(e, "startedAt")), "client", client,
-		"source", source, "stream", stream, "outcome", outcome, "status", status, "timing", timing, "tokens", tokens)
+		"source", source, "stream", stream, "outcome", outcome, "status", status, "timing", timing.obj, "tokens", tokens.obj)
 	if hasProvider {
 		rec.Set("provider", provider)
 	}
@@ -323,7 +373,7 @@ func FromGateway(e *u.Obj, id string, cost CostFn) *u.Obj {
 	}
 	if b, ok := get(e, "reasoning").(bool); ok {
 		rec.Set("reasoning", b)
-	} else if truthy(tokens.Get("reasoning")) {
+	} else if tokens.reasoning != 0 {
 		rec.Set("reasoning", true)
 	}
 	if outcome == "client-cancel" {
@@ -331,7 +381,7 @@ func FromGateway(e *u.Obj, id string, cost CostFn) *u.Obj {
 		switch {
 		case cp == "during" || cp == "before-first":
 			rec.Set("cancelPhase", cp)
-		case timing.Has("firstContentMs"):
+		case timing.hasFirst:
 			rec.Set("cancelPhase", "during")
 		default:
 			rec.Set("cancelPhase", "before-first")
@@ -347,10 +397,7 @@ func FromGateway(e *u.Obj, id string, cost CostFn) *u.Obj {
 	if b, ok := get(e, "burst").(bool); ok {
 		burst = b
 	} else {
-		out, _ := numOf(tokens.Get("output"))
-		fc, okF := numOf(timing.Get("firstContentMs"))
-		lc, okL := numOf(timing.Get("lastContentMs"))
-		burst = truthy(stream) && out >= burstMinOutput && okF && okL && lc-fc < burstMaxGenMs
+		burst = truthy(stream) && tokens.output >= burstMinOutput && timing.hasFirst && timing.hasLast && timing.lastContentMs-timing.firstContentMs < burstMaxGenMs
 	}
 	if burst {
 		rec.Set("burst", true)
@@ -383,8 +430,20 @@ func FromGateway(e *u.Obj, id string, cost CostFn) *u.Obj {
 	if !hasPrice {
 		price, hasPrice = model, hasModel
 	}
-	if cost != nil && hasPrice {
-		if c, ok := cost(price, tokens); ok && !math.IsNaN(c) && !math.IsInf(c, 0) {
+	if hasPrice {
+		var c float64
+		var ok bool
+		if costTokens != nil {
+			c, ok = costTokens(price, CostTokens{
+				Input:      tokens.input,
+				Output:     tokens.output,
+				CacheRead:  tokens.cacheRead,
+				CacheWrite: tokens.cacheWrite,
+			})
+		} else if cost != nil {
+			c, ok = cost(price, tokens.obj)
+		}
+		if ok && !math.IsNaN(c) && !math.IsInf(c, 0) {
 			rec.Set("cost", c)
 		}
 	}

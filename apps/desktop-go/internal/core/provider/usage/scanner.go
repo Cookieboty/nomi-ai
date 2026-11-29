@@ -751,25 +751,6 @@ func (s *UsageLogScanner) readWhole(f found) (float64, error) {
 	return added, nil
 }
 
-// jsNumOr0 = Number(v) || 0（sqlite 行值：float64 / string / nil）
-func jsNumOr0(v any) float64 {
-	var n float64
-	switch x := v.(type) {
-	case float64:
-		n = x
-	case string:
-		n = util.ToNumber(x)
-	case bool:
-		if x {
-			n = 1
-		}
-	}
-	if math.IsNaN(n) {
-		return 0
-	}
-	return n
-}
-
 func (s *UsageLogScanner) readDb(f found) float64 {
 	l := s.d.Ledger
 	sig, ok := DBSignature(f.path)
@@ -803,7 +784,7 @@ func (s *UsageLogScanner) readDb(f found) float64 {
 			if rec := OpencodeRowToRecord(r); rec != nil && rec.Ts >= since {
 				recs = append(recs, *rec)
 			}
-			last = math.Max(last, jsNumOr0(r.Get("updated")))
+			last = math.Max(last, r.Updated)
 		}
 	} else if f.source == "copilot" {
 		rows := ReadCopilotRows(f.path, last)
@@ -812,7 +793,7 @@ func (s *UsageLogScanner) readDb(f found) float64 {
 			if rec := CopilotRowToRecord(r); rec != nil && rec.Ts >= since {
 				recs = append(recs, *rec)
 			}
-			last = math.Max(last, jsNumOr0(r.Get("id")))
+			last = math.Max(last, r.ID)
 		}
 	}
 	added := s.ingest(recs)

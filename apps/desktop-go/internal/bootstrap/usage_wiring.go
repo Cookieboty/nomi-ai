@@ -56,8 +56,16 @@ func usageCost(model string, tokens *util.Obj) (float64, bool) {
 	return 0, false
 }
 
+// usageCostTokens 是强类型 CostOfTokens 晚绑定入口。
+func usageCostTokens(model string, in usage.CostInput) (float64, bool) {
+	if s := usageRef.Load(); s != nil {
+		return s.CostOfTokens(model, in)
+	}
+	return 0, false
+}
+
 // usageLongContextPrice = gateway 的 longContextPrice: (model) => usage.longContextPrice(model)
-func usageLongContextPrice(model string) *util.Obj {
+func usageLongContextPrice(model string) *usage.LongContextPriceInfo {
 	if s := usageRef.Load(); s != nil {
 		return s.LongContextPrice(model)
 	}
@@ -120,22 +128,23 @@ func recordNomiCall(e *util.Obj) {
 }
 
 // gatewayUsageQ：网关用量事件排队后按序记账（网关回调在自己的 goroutine）
-var gatewayUsageQ = func() chan *util.Obj {
-	q := make(chan *util.Obj, 1024)
+var gatewayUsageQ = func() chan usage.GatewayUsageEvent {
+	q := make(chan usage.GatewayUsageEvent, 1024)
 	go func() {
-		for e := range q {
+		for ev := range q {
 			if s := usageRef.Load(); s != nil {
-				s.RecordGateway(e)
+				s.RecordGatewayEvent(ev)
 			}
 		}
 	}()
 	return q
 }()
 
-// recordGatewayUsage：Nomi 的费用按网关逐次记账（一轮里的每次模型调用一条，见 usage.RecordGateway）
+// recordGatewayUsage：Nomi 的费用按网关逐次记账（一轮里的每次模型调用一条，见 usage.RecordGatewayEvent）
 func recordGatewayUsage(e *util.Obj) {
+	ev := usage.GatewayUsageEventFromObj(e)
 	select {
-	case gatewayUsageQ <- e:
+	case gatewayUsageQ <- ev:
 	default: // 队列满（极端情况）：丢这一条，不阻塞网关
 	}
 }

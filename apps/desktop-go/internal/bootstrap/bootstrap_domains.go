@@ -29,6 +29,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/intelligence/tasks"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/knowledgehandlers"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/provider/gwstore"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/provider/usage"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/shellhandlers"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/workspace/desktop"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/hostports"
@@ -376,7 +377,7 @@ func (a *bootstrapApp) initDomains() {
 			if s == nil {
 				return 0, false
 			}
-			return s.CostOf(model, util.NewObj("input", float64(in), "output", float64(out)))
+			return s.CostOfTokens(model, usage.CostInput{Input: float64(in), Output: float64(out)})
 		},
 		Trace: func(taskID, attemptID string, line map[string]any) {
 			if err := a.b8.Tasks.Store.AppendTrace(taskID, attemptID, line); err != nil {

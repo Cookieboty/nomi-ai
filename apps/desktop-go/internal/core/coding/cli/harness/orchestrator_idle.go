@@ -167,9 +167,9 @@ func (o *Orchestrator) RecycleBackend(kind string, only func(*util.Obj) bool) {
 	if moved {
 		eff = o.prepareChangedLocked(sbxStatus)
 	}
-	if last, _ := o.lastSettings.Get(kind).(*util.Obj); last != nil && (truthy(last.Get("modelOverride")) || truthy(last.Get("reasoningEffort"))) {
-		last.Delete("modelOverride")
-		last.Delete("reasoningEffort")
+	if last := o.lastSettings.Get(kind); last != nil && (last.ModelOverride != "" || last.ReasoningEffort != "") {
+		last.ModelOverride = ""
+		last.ReasoningEffort = ""
 		o.persistLocked()
 	}
 	// 收集候选标签快照并在锁外调用 only，防止外部回调重入 o.mu

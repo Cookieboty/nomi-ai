@@ -130,7 +130,12 @@ func TestDelegatedCreateTabAndRebindAllowInternalBypassAndReuseChecksLaunchMode(
 	idle := float64(0)
 	o := New(Deps{Root: filepath.Join(root, "harness"), Home: root, DefaultCwd: root, Logger: nopLogger{}, Ports: nopPorts{}, IdleReclaimMs: &idle})
 	defer o.Dispose()
-	o.SetPermissionDefaults("auto", nil, false, nil, nil)
+	autoMode := "auto"
+	autoApprove := false
+	o.SetPermissionDefaults(PermissionDefaultsPatch{
+		DefaultPermissionMode: &autoMode,
+		AutoApprove:           &autoApprove,
+	})
 
 	// 非委派标签未确认 bypass 时不得生效
 	plain := o.CreateTab(util.NewObj("backend", "claude", "cwd", root, "permissionMode", "bypass", "activate", false))
@@ -155,7 +160,13 @@ func TestDelegatedCreateTabAndRebindAllowInternalBypassAndReuseChecksLaunchMode(
 	reuseTab := o.CreateTab(util.NewObj("backend", "claude", "cwd", root, "permissionMode", "acceptEdits", "activate", false,
 		"delegation", util.NewObj("goal", "g0", "taskId", "t0")))
 	rid := str(reuseTab, "id")
-	if !o.RebindDelegation(rid, util.NewObj("goal", "g1", "taskId", "t1", "expectTaskId", "t0", "permissionMode", "bypass")) {
+	expectT0 := "t0"
+	if !o.RebindDelegation(rid, RebindDelegationOpts{
+		Goal:           "g1",
+		TaskID:         "t1",
+		ExpectTaskID:   &expectT0,
+		PermissionMode: "bypass",
+	}) {
 		t.Fatal("RebindDelegation returned false")
 	}
 	if got := str(o.tab(rid), "permissionMode"); got != "bypass" {

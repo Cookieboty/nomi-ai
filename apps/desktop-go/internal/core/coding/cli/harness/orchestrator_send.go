@@ -462,7 +462,7 @@ func (o *Orchestrator) turnFailed(id string, current *util.Obj, e error, modelOf
 	var partBreaks []float64
 	var partHasFirst bool
 	if part != nil {
-		partEvents, partCtx, partText = part.events, part.context, part.text
+		partEvents, partCtx, partText = part.events, part.context.toObj(), part.text
 		partBreaks = append([]float64{}, part.breaks...)
 		if part.q != nil {
 			partHasFirst = part.q.hasFirst
@@ -895,12 +895,12 @@ func (o *Orchestrator) emitEvent(tabID string, ev *util.Obj) {
 		if ev.Get("tokens") == nil {
 			part.context = nil
 		} else {
-			c := util.NewObj("contextTokens", ev.Get("tokens"))
+			c := &turnContextUsage{ContextTokens: ev.Get("tokens")}
 			if truthy(ev.Get("window")) {
-				c.Set("contextWindow", ev.Get("window"))
+				c.ContextWindow = ev.Get("window")
 			}
 			if truthy(ev.Get("model")) {
-				c.Set("model", ev.Get("model"))
+				c.Model = jsStr(ev.Get("model"))
 			}
 			part.context = c
 		}

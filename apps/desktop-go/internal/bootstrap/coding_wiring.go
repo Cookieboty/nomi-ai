@@ -56,8 +56,8 @@ func (h delegateHarness) State() *util.Obj         { return h.o.State() }
 func (h delegateHarness) ListTabs() *util.Obj      { return h.o.ListTabs() }
 func (h delegateHarness) RecentCwds() []string     { return h.o.RecentCwds() }
 func (h delegateHarness) AutoApproveEnabled() bool { return h.o.AutoApproveEnabled() }
-func (h delegateHarness) CreateTab(opts *util.Obj) (*util.Obj, error) {
-	return catchErr(func() *util.Obj { return h.o.CreateTab(opts) })
+func (h delegateHarness) CreateTab(opts harness.CreateTabOpts) (*util.Obj, error) {
+	return catchErr(func() *util.Obj { return h.o.CreateTabWithOpts(opts) })
 }
 func (h delegateHarness) SendTab(id, prompt string) (*util.Obj, error) {
 	f, err := catchErr(func() *util.Future[*util.Obj] { return h.o.SendTab(id, prompt, nil, false) })
@@ -67,8 +67,8 @@ func (h delegateHarness) SendTab(id, prompt string) (*util.Obj, error) {
 	return f.Wait()
 }
 func (h delegateHarness) CancelTab(id string) { h.o.CancelTab(id) }
-func (h delegateHarness) RebindDelegation(id string, del *util.Obj) error {
-	ok, err := catchErr(func() bool { return h.o.RebindDelegation(id, del) })
+func (h delegateHarness) RebindDelegation(id string, opts harness.RebindDelegationOpts) error {
+	ok, err := catchErr(func() bool { return h.o.RebindDelegation(id, opts) })
 	if err != nil {
 		return err
 	}
@@ -316,7 +316,7 @@ func wireCoding(router *contract.Router, userData string, plugins *cli.CliPlugin
 			_, err := o.CloseHistorySession(backend, sessionID).Wait()
 			return err
 		},
-		TabSession: o.HistoryTabSession,
+		TabSession: func(id string) *util.Obj { return o.HistoryTabSession(id).ToObj() },
 		CloseTab: func(id string) error {
 			_, err := o.CloseTabAndWait(id).Wait()
 			return err
@@ -324,8 +324,25 @@ func wireCoding(router *contract.Router, userData string, plugins *cli.CliPlugin
 		OpenTitle: func(b, id, title string) { o.SyncOpenSessionTitle(b, id, title) },
 		Hidden:    o.IsDelegatedSession,
 		OpenTab: func(x *util.Obj) cli.HistoryOpenTabResult {
-			r := o.OpenHistorySession(x)
-			return cli.HistoryOpenTabResult{Tab: r.Get("tab"), Reused: r.Get("reused") == true}
+			var msgs []any
+			if raw, ok := x.Get("messages").([]any); ok {
+				msgs = raw
+			}
+			r := o.OpenHistorySession(harness.HistoryOpenOpts{
+				Backend:              util.Str(x.Get("backend")),
+				SessionID:            util.Str(x.Get("sessionId")),
+				Cwd:                  util.Str(x.Get("cwd")),
+				Title:                util.Str(x.Get("title")),
+				Source:               util.Str(x.Get("source")),
+				ModelOverride:        util.Str(x.Get("modelOverride")),
+				LastServedRef:        util.Str(x.Get("lastServedRef")),
+				AccountID:            util.Str(x.Get("accountId")),
+				ReasoningEffort:      util.Str(x.Get("reasoningEffort")),
+				PermissionMode:       util.Str(x.Get("permissionMode")),
+				PermissionModeSource: util.Str(x.Get("permissionModeSource")),
+				Messages:             msgs,
+			})
+			return cli.HistoryOpenTabResult{Tab: r.Tab, Reused: r.Reused}
 		},
 		AccountLabel: func(b, id string) string {
 			if acc == nil {

@@ -384,39 +384,87 @@ func TierPrice(pr ModelPrice, promptTokens float64) ModelPrice {
 
 const DefaultCnyPerUsd = 6.75
 
-// SanitizeCustomPrices：raw 是 JSON 解析值（util value space）
+// SanitizeCustomPrices：raw 是 JSON 解析值（util value space 或 encoding/json 解析结果）
 func SanitizeCustomPrices(raw any) []PriceEntry {
 	arr, ok := raw.([]any)
 	if !ok {
 		return []PriceEntry{}
 	}
-	order := []string{}
-	out := map[string]PriceEntry{}
 	num := func(v any) *float64 {
 		if f, ok := v.(float64); ok && !math.IsNaN(f) && !math.IsInf(f, 0) && f >= 0 {
 			return &f
 		}
 		return nil
 	}
+	parsed := make([]PriceEntry, 0, len(arr))
 	for _, x := range arr {
-		o, ok := x.(*util.Obj)
-		if !ok {
+		var get func(string) any
+		switch o := x.(type) {
+		case *util.Obj:
+			if o == nil {
+				continue
+			}
+			get = o.Get
+		case map[string]any:
+			if o == nil {
+				continue
+			}
+			get = func(k string) any { return o[k] }
+		default:
 			continue
 		}
-		model := ""
-		if s, ok := o.Get("model").(string); ok {
-			model = NormalizeModel(s)
-		}
-		g := o.Get
-		input, output := num(g("input")), num(g("output"))
-		if model == "" || input == nil || output == nil {
+		model, _ := get("model").(string)
+		input, output := num(get("input")), num(get("output"))
+		if NormalizeModel(model) == "" || input == nil || output == nil {
 			continue
 		}
-		e := PriceEntry{Model: model, ModelPrice: ModelPrice{Input: *input, Output: *output, CacheRead: num(g("cacheRead")), CacheWrite: num(g("cacheWrite")), CacheWrite1h: num(g("cacheWrite1h"))}}
+		parsed = append(parsed, PriceEntry{
+			Model: model,
+			ModelPrice: ModelPrice{
+				Input:        *input,
+				Output:       *output,
+				CacheRead:    num(get("cacheRead")),
+				CacheWrite:   num(get("cacheWrite")),
+				CacheWrite1h: num(get("cacheWrite1h")),
+			},
+		})
+	}
+	return normalizeCustomPrices(parsed)
+}
+
+func normalizeCustomPrices(entries []PriceEntry) []PriceEntry {
+	if len(entries) == 0 {
+		return []PriceEntry{}
+	}
+	validOpt := func(p *float64) *float64 {
+		if p == nil || math.IsNaN(*p) || math.IsInf(*p, 0) || *p < 0 {
+			return nil
+		}
+		v := *p
+		return &v
+	}
+	order := []string{}
+	out := map[string]PriceEntry{}
+	for _, e := range entries {
+		model := NormalizeModel(e.Model)
+		if model == "" || math.IsNaN(e.Input) || math.IsInf(e.Input, 0) || e.Input < 0 ||
+			math.IsNaN(e.Output) || math.IsInf(e.Output, 0) || e.Output < 0 {
+			continue
+		}
+		clean := PriceEntry{
+			Model: model,
+			ModelPrice: ModelPrice{
+				Input:        e.Input,
+				Output:       e.Output,
+				CacheRead:    validOpt(e.CacheRead),
+				CacheWrite:   validOpt(e.CacheWrite),
+				CacheWrite1h: validOpt(e.CacheWrite1h),
+			},
+		}
 		if _, ok := out[model]; !ok {
 			order = append(order, model)
 		}
-		out[model] = e
+		out[model] = clean
 	}
 	res := make([]PriceEntry, 0, len(order))
 	for _, k := range order {

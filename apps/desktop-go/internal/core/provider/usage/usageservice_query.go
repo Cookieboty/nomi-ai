@@ -238,37 +238,54 @@ func (s *UsageService) Csv(q DetailQuery) string {
 	return ToCsv(rows, st.Currency, st.CnyPerUsd)
 }
 
-// DetailQueryOf = detailQueryOf(v)
-func (s *UsageService) DetailQueryOf(v any) DetailQuery {
-	o, ok := v.(*util.Obj)
-	if !ok {
-		o = util.NewObj()
-	}
+// DetailQueryInput 是 usage.details / usage.csv 的强类型查询参数。
+type DetailQueryInput struct {
+	From    *float64
+	To      *float64
+	Source  *string
+	Model   *string
+	Session *string
+	Sort    *string
+	Dir     *string
+	Limit   *float64
+	Offset  *float64
+}
+
+// BuildDetailQuery 将可选查询入参补全默认值后构造为 DetailQuery。
+func (s *UsageService) BuildDetailQuery(in DetailQueryInput) DetailQuery {
 	now := s.now()
-	str := func(k string) string {
-		x, _ := o.Get(k).(string)
-		return x
+	str := func(p *string) string {
+		if p == nil {
+			return ""
+		}
+		return *p
 	}
-	q := DetailQuery{Source: str("source"), Model: str("model"), Session: str("session"), Sort: str("sort"), Dir: "desc"}
-	if f, ok := o.Get("from").(float64); ok {
-		q.From = f
+	q := DetailQuery{
+		Source:  str(in.Source),
+		Model:   str(in.Model),
+		Session: str(in.Session),
+		Sort:    str(in.Sort),
+		Dir:     "desc",
+	}
+	if in.From != nil {
+		q.From = *in.From
 	} else {
 		q.From = RangeOf("90d", now).From
 	}
-	if f, ok := o.Get("to").(float64); ok {
-		q.To = f
+	if in.To != nil {
+		q.To = *in.To
 	} else {
 		q.To = RangeOf("today", now).To
 	}
-	if o.Get("dir") == "asc" {
+	if in.Dir != nil && *in.Dir == "asc" {
 		q.Dir = "asc"
 	}
 	lim, off := 100.0, 0.0
-	if f, ok := o.Get("limit").(float64); ok {
-		lim = f
+	if in.Limit != nil {
+		lim = *in.Limit
 	}
-	if f, ok := o.Get("offset").(float64); ok {
-		off = f
+	if in.Offset != nil {
+		off = *in.Offset
 	}
 	q.Limit, q.Offset = &lim, &off
 	return q
@@ -280,9 +297,9 @@ func (s *UsageService) ReadState() (*util.Obj, error) {
 	return s.State(), nil
 }
 
-func (s *UsageService) ReadQuery(rng any) (*util.Obj, error) {
+func (s *UsageService) ReadQuery(rangeID string) (*util.Obj, error) {
 	s.whenReady()
-	return s.Query(RangeIDOf(rng)), nil
+	return s.Query(RangeIDOf(rangeID)), nil
 }
 
 func (s *UsageService) ReadHeatmap() (*util.Obj, error) {
@@ -290,19 +307,19 @@ func (s *UsageService) ReadHeatmap() (*util.Obj, error) {
 	return s.Heatmap(), nil
 }
 
-func (s *UsageService) ReadEndpoint(id any) (*util.Obj, error) {
+func (s *UsageService) ReadEndpoint(source string) (*util.Obj, error) {
 	s.whenReady()
-	return s.EndpointUsage(EndpointSourceOf(id)), nil
+	return s.EndpointUsage(EndpointSourceOf(source)), nil
 }
 
-func (s *UsageService) ReadDetails(q any) (DetailResult, error) {
+func (s *UsageService) ReadDetails(q DetailQuery) (DetailResult, error) {
 	s.whenReady()
-	return s.Details(s.DetailQueryOf(q)), nil
+	return s.Details(q), nil
 }
 
-func (s *UsageService) ReadCsv(q any) (string, error) {
+func (s *UsageService) ReadCsv(q DetailQuery) (string, error) {
 	s.whenReady()
-	return s.Csv(s.DetailQueryOf(q)), nil
+	return s.Csv(q), nil
 }
 
 // ScanWithState = scanWithState()
@@ -323,25 +340,25 @@ func (s *UsageService) ClearWithState() (*util.Obj, error) {
 }
 
 // RangeIDOf = rangeIdOf
-func RangeIDOf(v any) string {
-	if x, ok := v.(string); ok && (x == "today" || x == "7d" || x == "30d" || x == "90d") {
-		return x
+func RangeIDOf(id string) string {
+	if id == "today" || id == "7d" || id == "30d" || id == "90d" {
+		return id
 	}
 	return "7d"
 }
 
 // QuotaToolOf = quotaToolOf；"" = undefined
-func QuotaToolOf(v any) string {
-	if x, ok := v.(string); ok && builtin.WithQuota(x) {
-		return x
+func QuotaToolOf(tool string) string {
+	if builtin.WithQuota(tool) {
+		return tool
 	}
 	return ""
 }
 
 // EndpointSourceOf = endpointSourceOf
-func EndpointSourceOf(v any) string {
-	if x, ok := v.(string); ok && builtin.IsBuiltinCliID(x) {
-		return x
+func EndpointSourceOf(source string) string {
+	if builtin.IsBuiltinCliID(source) {
+		return source
 	}
 	return "nomi"
 }

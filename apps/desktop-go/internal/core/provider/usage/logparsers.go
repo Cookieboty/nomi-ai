@@ -812,62 +812,57 @@ func ParseKimiChunk(text string, state ParseState) []UsageRecord {
 
 // ---------------------------------------------------------------- SQLite 来源
 
-func cell(v any) float64 {
-	if x, ok := v.(int64); ok {
-		return float64(x)
-	}
-	return lpNum(v)
-}
-
-func OpencodeRowToRecord(r *util.Obj) *UsageRecord {
-	id := lpStr(r.Get("id"))
-	if id == nil {
+func lpBaseStr(s *string) *string {
+	if s == nil || *s == "" {
 		return nil
 	}
-	rec := toks{cell(r.Get("input")), cell(r.Get("output")) + cell(r.Get("reasoning")), cell(r.Get("cache_read")), cell(r.Get("cache_write"))}
+	b := nodeBasename(trailingSlashes.ReplaceAllString(*s, ""))
+	if b == "" {
+		return nil
+	}
+	return &b
+}
+
+func OpencodeRowToRecord(r OpencodeRow) *UsageRecord {
+	if r.ID == "" {
+		return nil
+	}
+	rec := toks{r.Input, r.Output + r.Reasoning, r.CacheRead, r.CacheWrite}
 	if rec.empty() {
 		return nil
 	}
-	ts := parseTs(cell(r.Get("created")))
+	ts := parseTs(r.Created)
 	if ts == 0 {
 		return nil
 	}
 	model := "unknown"
-	if s := lpStr(r.Get("model")); s != nil {
-		model = *s
+	if r.Model != nil && *r.Model != "" {
+		model = *r.Model
 	}
-	return newRec("opencode:"+*id, ts, "opencode", lpStr(r.Get("provider")), model, rec, lpStr(r.Get("session_id")), lpBase(r.Get("cwd")))
+	return newRec("opencode:"+r.ID, ts, "opencode", r.Provider, model, rec, r.SessionID, lpBaseStr(r.Cwd))
 }
 
-var digitsRe = regexp.MustCompile(`^\d+$`)
-
-func CopilotRowToRecord(r *util.Obj) *UsageRecord {
-	id := cell(r.Get("id"))
-	session := lpStr(r.Get("session_id"))
-	if id == 0 || session == nil {
+func CopilotRowToRecord(r CopilotRow) *UsageRecord {
+	if r.ID <= 0 || r.SessionID == nil || *r.SessionID == "" {
 		return nil
 	}
-	total := cell(r.Get("input_tokens"))
-	cacheRead := math.Min(cell(r.Get("cache_read_tokens")), total)
-	cacheWrite := math.Min(cell(r.Get("cache_write_tokens")), total-cacheRead)
-	rec := toks{total - cacheRead - cacheWrite, cell(r.Get("output_tokens")), cacheRead, cacheWrite}
+	total := r.InputTokens
+	cacheRead := math.Min(r.CacheReadTokens, total)
+	cacheWrite := math.Min(r.CacheWriteTokens, total-cacheRead)
+	rec := toks{total - cacheRead - cacheWrite, r.OutputTokens, cacheRead, cacheWrite}
 	if rec.empty() {
 		return nil
 	}
-	ca := r.Get("created_at")
-	if s, ok := ca.(string); ok && digitsRe.MatchString(s) {
-		ca = util.ToNumber(s)
-	}
-	ts := parseTs(ca)
+	ts := parseTs(r.CreatedAt)
 	if ts == 0 || math.IsNaN(ts) {
 		return nil
 	}
 	model := "unknown"
-	if s := lpStr(r.Get("model")); s != nil {
-		model = *s
+	if r.Model != nil && *r.Model != "" {
+		model = *r.Model
 	}
-	return &UsageRecord{Key: "copilot:" + *session + ":" + util.JSString(id), Ts: ts, Source: "copilot", Via: "log", Model: model,
-		Input: rec.input, Output: rec.output, CacheRead: rec.cacheRead, CacheWrite: rec.cacheWrite, Session: session, keys: keysKimiCop}
+	return &UsageRecord{Key: "copilot:" + *r.SessionID + ":" + util.JSString(r.ID), Ts: ts, Source: "copilot", Via: "log", Model: model,
+		Input: rec.input, Output: rec.output, CacheRead: rec.cacheRead, CacheWrite: rec.cacheWrite, Session: r.SessionID, keys: keysKimiCop}
 }
 
 var LogSources = []string{"claude", "codex", "dsh", "grok", "gemini", "qwen", "opencode", "copilot", "kimi", "aider"}

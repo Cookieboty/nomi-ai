@@ -256,40 +256,41 @@ func (s *Service) delegate(in *util.Obj, c *execCtx, t0 float64, dispatchOv *dis
 		return nil, err
 	}
 
-	opts := util.NewObj("backend", cli, "cwd", cwd, "title", "Nomi · "+slice(trim(goal), 40))
+	activate := false
+	del := &harness.TabDelegationOpts{
+		CallID:       c.ec.ToolCallID,
+		Goal:         goal,
+		ParentTaskID: tasks.RunTaskFrom(c.sig),
+	}
+	opts := harness.CreateTabOpts{
+		Backend:        cli,
+		Cwd:            cwd,
+		Title:          "Nomi · " + slice(trim(goal), 40),
+		PermissionMode: effMode,
+		Activate:       &activate,
+		Delegation:     del,
+	}
 	if runner.Source != "" {
-		opts.Set("source", runner.Source)
+		opts.Source = runner.Source
 	}
 	if runner.Source == "official" && runner.AccountID != "" {
-		opts.Set("accountId", runner.AccountID)
+		opts.AccountID = runner.AccountID
 	}
 	if !ws.Empty() {
-		opts.Set("projectId", ws.ProjectID)
+		opts.ProjectID = ws.ProjectID
 	}
-	opts.Set("permissionMode", effMode)
-	opts.Set("activate", false)
-	del := util.NewObj()
-	if c.ec.ToolCallID != "" {
-		del.Set("callId", c.ec.ToolCallID)
-	}
-	del.Set("goal", goal)
-	// 后台 Nomi 运行里派出的：记下是哪个任务派的（Agent 看板的调度树）
-	if parent := tasks.RunTaskFrom(c.sig); parent != "" {
-		del.Set("parentTaskId", parent)
-	}
-	opts.Set("delegation", del)
 	finalModel := util.Str(ov.Get("model"))
 	if m := ov.Get("model"); m != nil {
-		opts.Set("modelOverride", m)
+		opts.ModelOverride = util.Str(m)
 	} else if m := s.preselectedModelFor(cli, runner.Source); m != "" {
 		// 没点名模型 / 档位也没配模型时，沿用用户给这个 agent 标签预选的模型。
 		// 不传的话标签会落到 CLI 自己的默认模型（Claude 的默认不是用户选的 Opus/等等），
 		// 用户看起来就是「派出去的 agent 没按我选的模型跑」（第三方供应商以前靠网关默认德回，官方登录没这条后路）
 		finalModel = m
-		opts.Set("modelOverride", m)
+		opts.ModelOverride = m
 	}
 	if e, ok := ov.Get("reasoningEffort").(string); ok {
-		opts.Set("reasoningEffort", e)
+		opts.ReasoningEffort = e
 	}
 	// 同一种委派接着用上一次的会话（缓存还在）；worktree 里做的不复用
 	reuseKey := ""
@@ -298,13 +299,12 @@ func (s *Service) delegate(in *util.Obj, c *execCtx, t0 float64, dispatchOv *dis
 	}
 	tabID := ""
 	if id, owner := s.reusableTab(reuseKey); id != "" {
-		rb := del.Clone()
-		rb.Set(ExpectTaskIDKey, owner)
-		if title := util.Str(opts.Get("title")); title != "" {
-			rb.Set("title", title)
-		}
-		if pm, ok := opts.Get("permissionMode").(string); ok {
-			rb.Set("permissionMode", pm)
+		rb := harness.RebindDelegationOpts{
+			CallID:         del.CallID,
+			Goal:           del.Goal,
+			Title:          opts.Title,
+			PermissionMode: opts.PermissionMode,
+			ExpectTaskID:   &owner,
 		}
 		if h.RebindDelegation(id, rb) == nil {
 			tabID = id
@@ -312,7 +312,7 @@ func (s *Service) delegate(in *util.Obj, c *execCtx, t0 float64, dispatchOv *dis
 	}
 	if tabID == "" {
 		if reuseKey != "" {
-			del.Set("reuseKey", reuseKey)
+			del.ReuseKey = reuseKey
 		}
 		tab, err := h.CreateTab(opts)
 		if err != nil {

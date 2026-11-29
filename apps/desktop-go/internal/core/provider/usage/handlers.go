@@ -2,58 +2,26 @@ package usage
 
 import (
 	"context"
-	"encoding/json"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract/gen"
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 var errBadInput = &contract.Error{Code: "BAD_INPUT", Message: "Invalid input"}
 
-func parseInput(raw json.RawMessage) (*u.Obj, bool) {
-	if len(raw) == 0 {
-		return nil, false
-	}
-	v, err := u.Parse(raw)
-	if err != nil {
-		return nil, false
-	}
-	o, ok := v.(*u.Obj)
-	return o, ok
-}
-
-func present(o *u.Obj, k string) bool { return o.Has(k) && o.Get(k) != u.Undefined }
-
-// detailInput：zod UsageDetailQuery（未知字段剥掉）
-func detailInput(o *u.Obj) (*u.Obj, bool) {
-	out := u.NewObj()
-	for _, k := range []string{"from", "to", "source", "model", "session", "sort", "dir", "limit", "offset"} {
-		if !present(o, k) {
-			continue
-		}
-		v := o.Get(k)
-		switch k {
-		case "from", "to", "limit", "offset":
-			if _, ok := v.(float64); !ok {
-				return nil, false
-			}
-		case "sort":
-			if v != "ts" && v != "tokens" && v != "cost" && v != "model" && v != "source" {
-				return nil, false
-			}
-		case "dir":
-			if v != "asc" && v != "desc" {
-				return nil, false
-			}
+func validDetailQueryInput(in DetailQueryInput) bool {
+	if in.Sort != nil {
+		switch *in.Sort {
+		case gen.UsageDetailsInputSortTs, gen.UsageDetailsInputSortTokens, gen.UsageDetailsInputSortCost,
+			gen.UsageDetailsInputSortModel, gen.UsageDetailsInputSortSource:
 		default:
-			if _, ok := v.(string); !ok {
-				return nil, false
-			}
+			return false
 		}
-		out.Set(k, v)
 	}
-	return out, true
+	if in.Dir != nil && *in.Dir != gen.UsageDetailsInputDirAsc && *in.Dir != gen.UsageDetailsInputDirDesc {
+		return false
+	}
+	return true
 }
 
 func entriesObj(es []QuotaEntry) []any {
@@ -72,28 +40,19 @@ func getUsageSvc(svc func() *UsageService) (*UsageService, error) {
 }
 
 func usageCall[In, Out any](svc func() *UsageService, f func(s *UsageService) (any, error)) func(context.Context, contract.Caller, In) (Out, error) {
-	return func(_ context.Context, _ contract.Caller, _ In) (Out, error) {
-		var zero Out
-		s, err := getUsageSvc(svc)
-		if err != nil {
-			return zero, err
-		}
-		v, err := f(s)
-		if err != nil {
-			return zero, err
-		}
-		return contract.Transcode[Out](v)
-	}
+	return usageCallIn[In, Out](svc, func(s *UsageService, _ In) (any, error) {
+		return f(s)
+	})
 }
 
-func usageCallWithRaw[In, Out any](svc func() *UsageService, f func(s *UsageService, raw json.RawMessage) (any, error)) func(context.Context, contract.Caller, In, json.RawMessage) (Out, error) {
-	return func(_ context.Context, _ contract.Caller, _ In, raw json.RawMessage) (Out, error) {
+func usageCallIn[In, Out any](svc func() *UsageService, f func(s *UsageService, in In) (any, error)) func(context.Context, contract.Caller, In) (Out, error) {
+	return func(_ context.Context, _ contract.Caller, in In) (Out, error) {
 		var zero Out
 		s, err := getUsageSvc(svc)
 		if err != nil {
 			return zero, err
 		}
-		v, err := f(s, raw)
+		v, err := f(s, in)
 		if err != nil {
 			return zero, err
 		}
@@ -106,50 +65,41 @@ func Install(r *contract.Router, svc func() *UsageService) {
 	contract.CallTyped(r, gen.ProcUsageState, usageCall[gen.UsageStateInputT, gen.UsageStateOutputT](svc, func(s *UsageService) (any, error) {
 		return s.ReadState()
 	}))
-	contract.CallTypedWithRaw(r, gen.ProcUsageSetSettings, usageCallWithRaw[gen.UsageSetSettingsInputT, gen.UsageSetSettingsOutputT](svc, func(s *UsageService, raw json.RawMessage) (any, error) {
-		o, ok := parseInput(raw)
-		if !ok {
+	contract.CallTyped(r, gen.ProcUsageSetSettings, usageCallIn[gen.UsageSetSettingsInputT, gen.UsageSetSettingsOutputT](svc, func(s *UsageService, in gen.UsageSetSettingsInputT) (any, error) {
+		m, ok := in.(map[string]any)
+		if !ok || m == nil {
 			return nil, errBadInput
 		}
-		st, err := s.SetSettings(o)
+		st, err := s.SetSettings(UsageSettingsPatchFromMap(m))
 		if err != nil {
 			return nil, err
 		}
 		return st.ToObj(), nil
 	}))
-	contract.CallTypedWithRaw(r, gen.ProcUsageQuery, usageCallWithRaw[gen.UsageQueryInputT, gen.UsageQueryOutputT](svc, func(s *UsageService, raw json.RawMessage) (any, error) {
-		o, ok := parseInput(raw)
-		if !ok {
+	contract.CallTyped(r, gen.ProcUsageQuery, usageCallIn[gen.UsageQueryInputT, gen.UsageQueryOutputT](svc, func(s *UsageService, in gen.UsageQueryInputT) (any, error) {
+		switch in.Range {
+		case gen.UsageQueryInputRangeToday, gen.UsageQueryInputRange7d, gen.UsageQueryInputRange30d, gen.UsageQueryInputRange90d:
+		default:
 			return nil, errBadInput
 		}
-		rg := o.Get("range")
-		if rg != "today" && rg != "7d" && rg != "30d" && rg != "90d" {
-			return nil, errBadInput
-		}
-		return s.ReadQuery(rg)
+		return s.ReadQuery(in.Range)
 	}))
-	contract.CallTypedWithRaw(r, gen.ProcUsageDetails, usageCallWithRaw[gen.UsageDetailsInputT, gen.UsageDetailsOutputT](svc, func(s *UsageService, raw json.RawMessage) (any, error) {
-		o, ok := parseInput(raw)
-		if ok {
-			o, ok = detailInput(o)
-		}
-		if !ok {
+	contract.CallTyped(r, gen.ProcUsageDetails, usageCallIn[gen.UsageDetailsInputT, gen.UsageDetailsOutputT](svc, func(s *UsageService, in gen.UsageDetailsInputT) (any, error) {
+		dq := DetailQueryInput(in)
+		if !validDetailQueryInput(dq) {
 			return nil, errBadInput
 		}
-		return s.ReadDetails(o)
+		return s.ReadDetails(s.BuildDetailQuery(dq))
 	}))
 	contract.CallTyped(r, gen.ProcUsageHeatmap, usageCall[gen.UsageHeatmapInputT, gen.UsageHeatmapOutputT](svc, func(s *UsageService) (any, error) {
 		return s.ReadHeatmap()
 	}))
-	contract.CallTypedWithRaw(r, gen.ProcUsageCsv, usageCallWithRaw[gen.UsageCsvInputT, gen.UsageCsvOutputT](svc, func(s *UsageService, raw json.RawMessage) (any, error) {
-		o, ok := parseInput(raw)
-		if ok {
-			o, ok = detailInput(o)
-		}
-		if !ok {
+	contract.CallTyped(r, gen.ProcUsageCsv, usageCallIn[gen.UsageCsvInputT, gen.UsageCsvOutputT](svc, func(s *UsageService, in gen.UsageCsvInputT) (any, error) {
+		dq := DetailQueryInput(in)
+		if !validDetailQueryInput(dq) {
 			return nil, errBadInput
 		}
-		return s.ReadCsv(o)
+		return s.ReadCsv(s.BuildDetailQuery(dq))
 	}))
 	contract.CallTyped(r, gen.ProcUsageClear, usageCall[gen.UsageClearInputT, gen.UsageClearOutputT](svc, func(s *UsageService) (any, error) {
 		return s.ClearWithState()
@@ -157,16 +107,8 @@ func Install(r *contract.Router, svc func() *UsageService) {
 	contract.CallTyped(r, gen.ProcUsageScan, usageCall[gen.UsageScanInputT, gen.UsageScanOutputT](svc, func(s *UsageService) (any, error) {
 		return s.ScanWithState()
 	}))
-	contract.CallTypedWithRaw(r, gen.ProcUsageEndpoint, usageCallWithRaw[gen.UsageEndpointInputT, gen.UsageEndpointOutputT](svc, func(s *UsageService, raw json.RawMessage) (any, error) {
-		o, ok := parseInput(raw)
-		if !ok {
-			return nil, errBadInput
-		}
-		src, ok := o.Get("source").(string)
-		if !ok {
-			return nil, errBadInput
-		}
-		return s.ReadEndpoint(src)
+	contract.CallTyped(r, gen.ProcUsageEndpoint, usageCallIn[gen.UsageEndpointInputT, gen.UsageEndpointOutputT](svc, func(s *UsageService, in gen.UsageEndpointInputT) (any, error) {
+		return s.ReadEndpoint(in.Source)
 	}))
 	contract.CallTyped(r, gen.ProcUsagePriceSync, usageCall[gen.UsagePriceSyncInputT, gen.UsagePriceSyncOutputT](svc, func(s *UsageService) (any, error) {
 		return s.SyncPrices()
@@ -186,14 +128,10 @@ func Install(r *contract.Router, svc func() *UsageService) {
 		}
 		return contract.NonNilSlice(out), nil
 	})
-	contract.CallTypedWithRaw(r, gen.ProcUsageQuotaRefresh, usageCallWithRaw[gen.UsageQuotaRefreshInputT, gen.UsageQuotaRefreshOutputT](svc, func(s *UsageService, raw json.RawMessage) (any, error) {
-		o, ok := parseInput(raw)
-		if !ok {
-			return nil, errBadInput
-		}
+	contract.CallTyped(r, gen.ProcUsageQuotaRefresh, usageCallIn[gen.UsageQuotaRefreshInputT, gen.UsageQuotaRefreshOutputT](svc, func(s *UsageService, in gen.UsageQuotaRefreshInputT) (any, error) {
 		tool := ""
-		if present(o, "tool") {
-			if tool = QuotaToolOf(o.Get("tool")); tool == "" {
+		if in.Tool != nil {
+			if tool = QuotaToolOf(*in.Tool); tool == "" {
 				return nil, errBadInput
 			}
 		}
@@ -206,16 +144,8 @@ func Install(r *contract.Router, svc func() *UsageService) {
 	contract.CallTyped(r, gen.ProcUsageQuotaHook, usageCall[gen.UsageQuotaHookInputT, gen.UsageQuotaHookOutputT](svc, func(s *UsageService) (any, error) {
 		return s.QuotaHookStatus().ToObj(), nil
 	}))
-	contract.CallTypedWithRaw(r, gen.ProcUsageQuotaHookSet, usageCallWithRaw[gen.UsageQuotaHookSetInputT, gen.UsageQuotaHookSetOutputT](svc, func(s *UsageService, raw json.RawMessage) (any, error) {
-		o, ok := parseInput(raw)
-		if !ok {
-			return nil, errBadInput
-		}
-		en, ok := o.Get("enabled").(bool)
-		if !ok {
-			return nil, errBadInput
-		}
-		st, err := s.SetQuotaHook(en)
+	contract.CallTyped(r, gen.ProcUsageQuotaHookSet, usageCallIn[gen.UsageQuotaHookSetInputT, gen.UsageQuotaHookSetOutputT](svc, func(s *UsageService, in gen.UsageQuotaHookSetInputT) (any, error) {
+		st, err := s.SetQuotaHook(in.Enabled)
 		if err != nil {
 			return nil, err
 		}

@@ -420,16 +420,19 @@ func (o *Orchestrator) messageClaudeAgent(tab *util.Obj, callID, agentID, text s
 			label = *a.label
 		}
 	}
-	opts := util.NewObj("backend", "claude", "cwd", cwd, "cliSessionId", "", "activate", false,
-		"permissionMode", cur.Get("permissionMode"),
-		"subagentOf", util.NewObj("tabId", id, "callId", callID, "agentId", agentID))
-	if label != "" {
-		opts.Set("title", label)
-	}
-	for _, k := range []string{"accountId", "source", "projectId", "modelOverride", "reasoningEffort"} {
-		if v := cur.Get(k); truthy(v) {
-			opts.Set(k, v)
-		}
+	activate := false
+	opts := CreateTabOpts{
+		Backend:         "claude",
+		Cwd:             cwd,
+		Activate:        &activate,
+		PermissionMode:  str(cur, "permissionMode"),
+		Title:           label,
+		AccountID:       str(cur, "accountId"),
+		Source:          str(cur, "source"),
+		ProjectID:       str(cur, "projectId"),
+		ModelOverride:   str(cur, "modelOverride"),
+		ReasoningEffort: str(cur, "reasoningEffort"),
+		Subagent:        &SubagentRef{TabID: id, CallID: callID, AgentID: agentID},
 	}
 	o.mu.Unlock()
 
@@ -443,8 +446,8 @@ func (o *Orchestrator) messageClaudeAgent(tab *util.Obj, callID, agentID, text s
 	if err := forkClaudeTranscript(src, filepath.Join(claudeProjectOf(src, sid), newID+".jsonl"), newID); err != nil {
 		return util.NewObj("ok", false, "reason", "error", "message", err.Error()), nil
 	}
-	opts.Set("cliSessionId", newID)
-	created := o.CreateTab(opts)
+	opts.CliSessionID = newID
+	created := o.CreateTabWithOpts(opts)
 	fid := str(created, "id")
 	go func() { _, _ = o.SendTab(fid, text, images, true).Wait() }()
 	return util.NewObj("ok", true, "via", "fork", "tabId", fid), nil

@@ -351,10 +351,10 @@ func (o *Orchestrator) SyncOpenSessionTitle(backend, sessionID string, title any
 	o.flushChanged(eff)
 }
 
-// OpenHistorySession = openHistorySession → {tab, reused}。
-func (o *Orchestrator) OpenHistorySession(h *util.Obj) *util.Obj {
+// OpenHistorySession = openHistorySession → HistoryOpenResult。
+func (o *Orchestrator) OpenHistorySession(h HistoryOpenOpts) HistoryOpenResult {
 	o.mu.Lock()
-	existing := o.findSessionTabLocked(h.Get("backend"), h.Get("sessionId"))
+	existing := o.findSessionTabLocked(h.Backend, h.SessionID)
 	var existingID string
 	var existingSnap *util.Obj
 	if existing != nil {
@@ -363,29 +363,32 @@ func (o *Orchestrator) OpenHistorySession(h *util.Obj) *util.Obj {
 	}
 	o.mu.Unlock()
 	if existingSnap != nil {
-		o.restoreHistoryImages(existingID, h.Get("messages"))
+		o.restoreHistoryImages(existingID, h.Messages)
 		o.SetActiveTab(existingID)
 		o.mu.Lock()
 		if cur := o.tabLocked(existingID); cur != nil {
 			existingSnap = cur.Clone()
 		}
 		o.mu.Unlock()
-		return util.NewObj("tab", existingSnap, "reused", true)
+		return HistoryOpenResult{Tab: existingSnap, Reused: true}
 	}
-	opts := util.NewObj("backend", h.Get("backend"), "cwd", h.Get("cwd"), "title", h.Get("title"),
-		"messages", h.Get("messages"), "cliSessionId", h.Get("sessionId"))
-	if h.Get("source") != "thirdParty" && truthy(h.Get("modelOverride")) {
-		opts.Set("modelOverride", h.Get("modelOverride"))
+	opts := CreateTabOpts{
+		Backend:              h.Backend,
+		Cwd:                  h.Cwd,
+		Title:                h.Title,
+		Messages:             h.Messages,
+		CliSessionID:         h.SessionID,
+		ReasoningEffort:      h.ReasoningEffort,
+		PermissionMode:       h.PermissionMode,
+		PermissionModeSource: h.PermissionModeSource,
+		Source:               h.Source,
+		LastServedRef:        h.LastServedRef,
+		AccountID:            h.AccountID,
 	}
-	opts.Set("reasoningEffort", h.Get("reasoningEffort"))
-	opts.Set("permissionMode", h.Get("permissionMode"))
-	opts.Set("permissionModeSource", h.Get("permissionModeSource"))
-	for _, k := range []string{"source", "lastServedRef", "accountId"} {
-		if truthy(h.Get(k)) {
-			opts.Set(k, h.Get(k))
-		}
+	if h.Source != "thirdParty" && h.ModelOverride != "" {
+		opts.ModelOverride = h.ModelOverride
 	}
-	return util.NewObj("tab", o.CreateTab(opts), "reused", false)
+	return HistoryOpenResult{Tab: o.CreateTabWithOpts(opts), Reused: false}
 }
 
 // SeedTabMessages = seedTabMessages。

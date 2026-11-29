@@ -20,19 +20,17 @@ func (e RouterEvents) Publish(ch string, payload any, surface string) {
 	e.R.EmitTo(ch, payload, surface)
 }
 
-// viewTabFields：视图建标签能给的字段（契约 harness.tabCreate 声明的）。delegation（委派与沙箱预授权）、source、
-// accountId、cliSessionId、modelOverride 等只由内核自己的委派 / 任务路径设置：视图带来的一律丢掉，
-// 否则建标签时塞一个 delegation.sandboxGrants 就能绕过 harness.sandboxReply 的确认拿到凭据的读权限
-var viewTabFields = []string{"backend", "projectId", "title", "messages", "permissionMode"}
-
-func viewTabOptions(o *util.Obj) *util.Obj {
-	out := util.NewObj()
-	for _, k := range viewTabFields {
-		if v, ok := o.Lookup(k); ok {
-			out.Set(k, v)
-		}
+// tabCreateOptsFromInput：仅映射契约 harness.tabCreate 声明的白名单字段（backend / projectId / title / messages / permissionMode）。
+// delegation（委派与沙箱预授权）、source、accountId、cliSessionId、modelOverride、cwd、activate 等只由内核自己的
+// 委派 / 任务路径设置：视图带来的一律丢掉，否则建标签时塞一个 delegation.sandboxGrants 就能绕过 harness.sandboxReply 确认。
+func tabCreateOptsFromInput(in gen.HarnessTabCreateInputT) harness.CreateTabOpts {
+	return harness.CreateTabOpts{
+		Backend:        derefOpt(in.Backend),
+		ProjectID:      derefOpt(in.ProjectId),
+		Title:          derefOpt(in.Title),
+		Messages:       structToAnySlice(in.Messages),
+		PermissionMode: derefOpt(in.PermissionMode),
 	}
-	return out
 }
 
 func await[T any](f *util.Future[T]) T {
@@ -87,7 +85,7 @@ func RegisterHarness(r *contract.Router, get func() *harness.Orchestrator) {
 		return contract.Transcode[gen.HarnessTabsOutputT](h().ListTabs())
 	}))
 	contract.CallTyped(r, gen.ProcHarnessTabCreate, plainFn(func(in gen.HarnessTabCreateInputT) (gen.HarnessTabCreateOutputT, error) {
-		return contract.Transcode[gen.HarnessTabCreateOutputT](h().CreateTab(viewTabOptions(structToObj(in))))
+		return contract.Transcode[gen.HarnessTabCreateOutputT](h().CreateTabWithOpts(tabCreateOptsFromInput(in)))
 	}))
 	contract.CallTyped(r, gen.ProcHarnessTabSeed, plainFn(func(in gen.HarnessTabSeedInputT) (gen.HarnessTabSeedOutputT, error) {
 		return contract.Transcode[gen.HarnessTabSeedOutputT](h().SeedTabMessages(in.Id, structToAnySlice(in.Messages)))
@@ -121,23 +119,13 @@ func RegisterHarness(r *contract.Router, get func() *harness.Orchestrator) {
 		return h().SandboxReply(in.TabId, in.RequestId, in.Choice), nil
 	}))
 	contract.CallTyped(r, gen.ProcHarnessPermissionDefaults, plainFn(func(in gen.HarnessPermissionDefaultsInputT) (gen.HarnessPermissionDefaultsOutputT, error) {
-		var dpm, codexNet, autoApprove, aiReview, nomiAutoApprove any
-		if in.DefaultPermissionMode != nil {
-			dpm = *in.DefaultPermissionMode
-		}
-		if in.CodexNetwork != nil {
-			codexNet = *in.CodexNetwork
-		}
-		if in.AutoApprove != nil {
-			autoApprove = *in.AutoApprove
-		}
-		if in.AiReview != nil {
-			aiReview = *in.AiReview
-		}
-		if in.NomiAutoApprove != nil {
-			nomiAutoApprove = *in.NomiAutoApprove
-		}
-		return contract.Transcode[gen.HarnessPermissionDefaultsOutputT](h().SetPermissionDefaults(dpm, codexNet, autoApprove, aiReview, nomiAutoApprove))
+		return contract.Transcode[gen.HarnessPermissionDefaultsOutputT](h().SetPermissionDefaults(harness.PermissionDefaultsPatch{
+			DefaultPermissionMode: in.DefaultPermissionMode,
+			CodexNetwork:          in.CodexNetwork,
+			AutoApprove:           in.AutoApprove,
+			AiReview:              in.AiReview,
+			NomiAutoApprove:       in.NomiAutoApprove,
+		}))
 	}))
 	contract.CallTyped(r, gen.ProcHarnessModelCatalog, plainFn(func(in gen.HarnessModelCatalogInputT) (gen.HarnessModelCatalogOutputT, error) {
 		src := "official"

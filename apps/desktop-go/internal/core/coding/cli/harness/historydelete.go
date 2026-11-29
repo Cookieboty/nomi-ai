@@ -70,23 +70,22 @@ func resolveBarrierFutures(fs []*util.Future[struct{}]) {
 
 // HistoryTabSession resolves the current identity after confirmation. Ordinary
 // closes retain a small identity-only cache so a pending delete can still find it.
-func (o *Orchestrator) HistoryTabSession(id string) *util.Obj {
+func (o *Orchestrator) HistoryTabSession(id string) *HistorySessionIdentity {
 	if id == MainTabID {
 		throw(i18n.T("electron.common.the-main-chat-tab-cannot-be-closed"))
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	if tab := o.tabLocked(id); tab != nil {
-		return util.NewObj("backend", str(tab, "backend"), "sessionId", str(tab, "cliSessionId"))
+		return &HistorySessionIdentity{Backend: str(tab, "backend"), SessionID: str(tab, "cliSessionId")}
 	}
 	for _, b := range o.historyClosing {
 		if b.tabs[id] {
-			return util.NewObj("backend", b.backend, "sessionId", b.sessionID)
+			return &HistorySessionIdentity{Backend: b.backend, SessionID: b.sessionID}
 		}
 	}
 	if o.closedHistoryTabs != nil {
-		identity, _ := o.closedHistoryTabs.Get(id).(*util.Obj)
-		return identity
+		return o.closedHistoryTabs.Get(id)
 	}
 	return nil
 }
@@ -96,9 +95,9 @@ func (o *Orchestrator) HistoryTabSession(id string) *util.Obj {
 func (o *Orchestrator) beginHistoryCloseLocked(tab *util.Obj) (armWatch func(), finishClose func()) {
 	id, backend, sid := str(tab, "id"), str(tab, "backend"), str(tab, "cliSessionId")
 	if o.closedHistoryTabs == nil {
-		o.closedHistoryTabs = util.NewObj()
+		o.closedHistoryTabs = newOrdMap[*HistorySessionIdentity]()
 	}
-	o.closedHistoryTabs.Set(id, util.NewObj("backend", backend, "sessionId", sid))
+	o.closedHistoryTabs.Set(id, &HistorySessionIdentity{Backend: backend, SessionID: sid})
 	// Bound metadata for ordinary closes; in-flight barriers retain their own identities.
 	if keys := o.closedHistoryTabs.Keys(); len(keys) > 500 {
 		o.closedHistoryTabs.Delete(keys[0])
@@ -221,7 +220,7 @@ func (o *Orchestrator) CloseTabAndWait(id string) *util.Future[struct{}] {
 	if hasTab {
 		o.CloseTab(id)
 	}
-	key := historyCloseKey(str(identity, "backend"), str(identity, "sessionId"), id)
+	key := historyCloseKey(identity.Backend, identity.SessionID, id)
 	o.mu.Lock()
 	var f *util.Future[struct{}]
 	if b := o.historyClosing[key]; b != nil {

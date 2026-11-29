@@ -111,10 +111,44 @@ func (g *GrokBillingFetcher) Fetch() (FetchOutcome, error) {
 	return g.fetch()
 }
 
+type grokBillingError struct {
+	Code    string `json:"code,omitempty"`
+	Message string `json:"message,omitempty"`
+}
+
+func (e *grokBillingError) toObj() *util.Obj {
+	if e == nil {
+		return nil
+	}
+	o := util.NewObj()
+	if e.Code != "" {
+		o.Set("code", e.Code)
+	}
+	if e.Message != "" {
+		o.Set("message", e.Message)
+	}
+	return o
+}
+
+func parseGrokBillingError(e any) *grokBillingError {
+	eObj := isJSObject(e)
+	if !util.Truthy(e) || eObj == nil {
+		return nil
+	}
+	var out grokBillingError
+	if c, ok := eObj.Get("code").(float64); ok {
+		out.Code = util.FormatNumber(c)
+	}
+	if msg, ok := eObj.Get("message").(string); ok {
+		out.Message = msg
+	}
+	return &out
+}
+
 type grokBillingResult struct {
 	raw      any
 	hasRaw   bool
-	errObj   *util.Obj
+	err      *grokBillingError
 	timedOut bool
 }
 
@@ -241,10 +275,11 @@ func (g *GrokBillingFetcher) fetch() (out FetchOutcome, retErr error) {
 				}
 				id, hasID := m.Get("id").(float64)
 				e := m.Get("error")
-				eObj := isJSObject(e)
-				if hasID && id == 1 && util.Truthy(e) && eObj != nil {
-					finish(grokBillingResult{errObj: eObj})
-					return
+				if hasID && id == 1 {
+					if be := parseGrokBillingError(e); be != nil {
+						finish(grokBillingResult{err: be})
+						return
+					}
 				}
 				if hasID && id == 1 && util.Truthy(m.Get("result")) {
 					mu.Lock()
@@ -258,8 +293,8 @@ func (g *GrokBillingFetcher) fetch() (out FetchOutcome, retErr error) {
 						send(ch, util.NewObj("jsonrpc", "2.0", "id", float64(2), "method", "_x.ai/billing", "params", util.NewObj()))
 					}
 				} else if hasID && id == 2 {
-					if util.Truthy(e) && eObj != nil {
-						finish(grokBillingResult{errObj: eObj})
+					if be := parseGrokBillingError(e); be != nil {
+						finish(grokBillingResult{err: be})
 					} else {
 						finish(grokBillingResult{raw: m.Get("result"), hasRaw: true})
 					}
@@ -315,8 +350,8 @@ func (g *GrokBillingFetcher) fetch() (out FetchOutcome, retErr error) {
 	if result.timedOut {
 		return FetchOutcome{Kind: "transient", Reason: "timeout"}, nil
 	}
-	if result.errObj != nil {
-		if c, ok := result.errObj.Get("code").(float64); ok && c == -32601 {
+	if result.err != nil {
+		if result.err.Code == "-32601" {
 			g.mu.Lock()
 			g.unsupported = true
 			g.mu.Unlock()

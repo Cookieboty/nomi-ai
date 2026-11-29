@@ -11,42 +11,41 @@ import (
 // brandAppName = brand.appName（packages/types/src/brand.ts）。
 const brandAppName = "Nomi"
 
-// SetPermissionDefaults = setPermissionDefaults(o)：各字段 util.Undefined/nil 表示缺省。
-// extra：[aiReview, nomiAutoApprove]（可省略，按位置）
-func (o *Orchestrator) SetPermissionDefaults(dpm, codexNetwork, autoApprove any, extra ...any) *util.Obj {
+// SetPermissionDefaults = setPermissionDefaults(o)：nil 字段保持原值。
+func (o *Orchestrator) SetPermissionDefaults(p PermissionDefaultsPatch) *util.Obj {
 	sbxStatus := o.SandboxStatus()
 	var eff changedEffect
 	var list *util.Obj
 	func() {
 		o.mu.Lock()
 		defer o.mu.Unlock()
-		if dpm != nil && dpm != util.Undefined {
+		if p.DefaultPermissionMode != nil {
+			dpm := *p.DefaultPermissionMode
 			if !cli.IsPermissionMode(dpm) {
 				throw(i18n.T("electron.common.unknown-permission-mode"))
 			}
 			if dpm == "bypass" {
 				throw(i18n.T("electron.common.full-access-can-t-be-the-default-mode"))
 			}
-			o.defaultPermMode = dpm.(string)
+			o.defaultPermMode = dpm
 			for _, k := range o.lastSettings.Keys() {
-				o.lastSettings.Get(k).(*util.Obj).Delete("permissionMode")
+				if st := o.lastSettings.Get(k); st != nil {
+					st.PermissionMode = ""
+				}
 			}
 		}
-		if b, ok := codexNetwork.(bool); ok {
-			o.codexNetwork = b
+		if p.CodexNetwork != nil {
+			o.codexNetwork = *p.CodexNetwork
 		}
-		if b, ok := autoApprove.(bool); ok {
-			o.autoApprove = b
+		if p.AutoApprove != nil {
+			o.autoApprove = *p.AutoApprove
 		}
-		if len(extra) > 0 {
-			if b, ok := extra[0].(bool); ok {
-				o.aiReviewOff = !b
-			}
+		if p.AiReview != nil {
+			o.aiReviewOff = !*p.AiReview
 		}
-		if len(extra) > 1 {
-			if b, ok := extra[1].(bool); ok {
-				o.nomiAutoApprove = &b
-			}
+		if p.NomiAutoApprove != nil {
+			v := *p.NomiAutoApprove
+			o.nomiAutoApprove = &v
 		}
 		eff = o.prepareChangedLocked(sbxStatus)
 		list = o.listTabsLocked(sbxStatus)
@@ -168,20 +167,34 @@ func (o *Orchestrator) restoreLastSettings(raw any) {
 		}
 		probe := util.NewObj("backend", backend)
 		o.restoreOverrides(probe, v)
-		s := util.NewObj()
+		s := &lastTabSettings{}
 		if pm := v.Get("permissionMode"); cli.IsPermissionMode(pm) && pm != "bypass" {
 			m, _ := cli.EffectiveMode(backend, pm.(string))
-			s.Set("permissionMode", m)
+			s.PermissionMode = m
 		}
-		for _, k := range []string{"modelOverride", "reasoningEffort", "modelScope"} {
-			if truthy(probe.Get(k)) {
-				s.Set(k, probe.Get(k))
-			}
+		if truthy(probe.Get("modelOverride")) {
+			s.ModelOverride = jsStr(probe.Get("modelOverride"))
 		}
-		if s.Len() > 0 {
+		if truthy(probe.Get("reasoningEffort")) {
+			s.ReasoningEffort = jsStr(probe.Get("reasoningEffort"))
+		}
+		if truthy(probe.Get("modelScope")) {
+			s.ModelScope = jsStr(probe.Get("modelScope"))
+		}
+		if !s.empty() {
 			o.lastSettings.Set(backend, s)
 		}
 	}
+}
+
+func (o *Orchestrator) lastSettingsObjLocked() *util.Obj {
+	out := util.NewObj()
+	for _, k := range o.lastSettings.Keys() {
+		if st := o.lastSettings.Get(k); st != nil {
+			out.Set(k, st.toObj())
+		}
+	}
+	return out
 }
 
 func (o *Orchestrator) usesGrokAcpLocked() bool { return o.d.GrokAcp && !o.live.grokAcpUnavailable }
@@ -198,21 +211,22 @@ func (o *Orchestrator) rememberSettingsLocked(tab *util.Obj) {
 	if b == "nomi" {
 		return
 	}
-	prev, _ := o.lastSettings.Get(b).(*util.Obj)
-	var mode any
-	if tab.Get("permissionMode") != "bypass" {
-		mode = tab.Get("permissionMode")
+	prev := o.lastSettings.Get(b)
+	mode := ""
+	if pm := str(tab, "permissionMode"); pm != "bypass" {
+		mode = pm
 	} else if prev != nil {
-		mode = prev.Get("permissionMode")
+		mode = prev.PermissionMode
 	}
-	s := util.NewObj()
-	if truthy(mode) {
-		s.Set("permissionMode", mode)
+	s := &lastTabSettings{PermissionMode: mode}
+	if v := tab.Get("modelOverride"); truthy(v) {
+		s.ModelOverride = jsStr(v)
 	}
-	for _, k := range []string{"modelOverride", "reasoningEffort", "modelScope"} {
-		if truthy(tab.Get(k)) {
-			s.Set(k, tab.Get(k))
-		}
+	if v := tab.Get("reasoningEffort"); truthy(v) {
+		s.ReasoningEffort = jsStr(v)
+	}
+	if v := tab.Get("modelScope"); truthy(v) {
+		s.ModelScope = jsStr(v)
 	}
 	o.lastSettings.Set(b, s)
 }

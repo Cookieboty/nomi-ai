@@ -170,14 +170,11 @@ func jsRealpath(p string) (string, error) {
 	return filepath.EvalSymlinks(a)
 }
 
-// lastTabSettings = LastTabSettings（键序同 rememberSettings 的展开顺序）。
-type lastTabSettings = *util.Obj
-
 type partialTurn struct {
 	text    string
 	breaks  []float64
 	events  []*util.Obj
-	context *util.Obj
+	context *turnContextUsage
 	q       *turnQuality
 }
 
@@ -247,7 +244,7 @@ type Orchestrator struct {
 	// tabProcs：标签起过的 CLI 进程（Agent 看板据此从进程表里找到它的进程树）
 	tabProcs          map[string][]clisdk.ChildLike
 	historyClosing    map[string]*historyCloseBarrier
-	closedHistoryTabs *util.Obj
+	closedHistoryTabs *ordMap[*HistorySessionIdentity]
 	// frozen：被冻结（暂停）的标签（fleet.go）
 	frozen          map[string]*FrozenTab
 	migratedImgTabs map[string]bool
@@ -267,7 +264,7 @@ type Orchestrator struct {
 	aiReviewOff bool
 	// nomiAutoApprove：Nomi 工作区文件操作免确认；nil = 跟随 autoApprove（只在单独设过时落盘 / 出现在状态里）
 	nomiAutoApprove *bool
-	lastSettings    *util.Obj // backend → LastTabSettings
+	lastSettings    *ordMap[*lastTabSettings] // backend → lastTabSettings
 	codexNetwork    bool
 
 	home, statePath, tabsPath, tabsDir, recentPath, catalogCachePath string
@@ -382,7 +379,7 @@ func New(d Deps) *Orchestrator {
 		pendingPerms: newOrdMap[map[string]*permTimer](), pendingPermOrder: map[string][]string{},
 		migratedImgTabs: map[string]bool{}, tabBindings: map[string]*tabBinding{}, bgAgents: map[string]*orderedAgents{},
 		dormant: map[string]bool{}, projectPending: map[string]bool{}, activeTabID: MainTabID, defaultPermMode: cli.DefaultPermissionMode,
-		autoApprove: true, lastSettings: util.NewObj(), codexNetwork: false, tabFileBytes: map[string]int{},
+		autoApprove: true, lastSettings: newOrdMap[*lastTabSettings](), codexNetwork: false, tabFileBytes: map[string]int{},
 		events: &emitter{}, modelCatalogs: map[string]catalogEntry{}, modelCatalogInflight: map[string]*util.Future[*util.Obj]{},
 		modelCatalogGen: map[string]float64{},
 	}
@@ -818,9 +815,8 @@ func (o *Orchestrator) load() {
 			o.restoreLastSettings(raw.Get("lastSettings"))
 			if migrateAuto && o.autoApprove {
 				for _, k := range o.lastSettings.Keys() {
-					st := o.lastSettings.Get(k).(*util.Obj)
-					if st.Get("permissionMode") == o.defaultPermMode {
-						st.Delete("permissionMode")
+					if st := o.lastSettings.Get(k); st != nil && st.PermissionMode == o.defaultPermMode {
+						st.PermissionMode = ""
 					}
 				}
 			}
@@ -1102,7 +1098,7 @@ func (o *Orchestrator) tabsSnapshotLocked() (*util.Obj, map[string]bool) {
 	if o.nomiAutoApprove != nil {
 		snap.Set("nomiAutoApprove", *o.nomiAutoApprove)
 	}
-	snap.Set("lastSettings", o.lastSettings.Clone())
+	snap.Set("lastSettings", o.lastSettingsObjLocked())
 	snap.Set("tabs", tabs)
 	return snap, checkTransient
 }

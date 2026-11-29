@@ -98,15 +98,120 @@ func SanitizeUsageSettings(raw any, base UsageSettings) UsageSettings {
 	return out
 }
 
+// UsageSettingsPatch 是 usage.setSettings 的强类型局部更新入参；nil 指针表示该字段未传入。
+type UsageSettingsPatch struct {
+	Enabled            *bool         `json:"enabled,omitempty"`
+	ReadToolLogs       *bool         `json:"readToolLogs,omitempty"`
+	ActiveQuotaRefresh *bool         `json:"activeQuotaRefresh,omitempty"`
+	Retention          *Retention    `json:"retention,omitempty"`
+	Currency           *Currency     `json:"currency,omitempty"`
+	CnyPerUsd          *float64      `json:"cnyPerUsd,omitempty"`
+	CustomPrices       *[]PriceEntry `json:"customPrices,omitempty"`
+	DailyBudget        *float64      `json:"dailyBudget,omitempty"`
+	MonthlyBudget      *float64      `json:"monthlyBudget,omitempty"`
+	TaskAlert          *float64      `json:"taskAlert,omitempty"`
+	ModelsSyncAuto     *bool         `json:"modelsSyncAuto,omitempty"`
+}
+
+// UsageSettingsPatchFromMap 将经 JSON 反序列化后的通用 map 转为强类型 UsageSettingsPatch。
+func UsageSettingsPatchFromMap(m map[string]any) UsageSettingsPatch {
+	var p UsageSettingsPatch
+	if m == nil {
+		return p
+	}
+	if v, ok := m["enabled"].(bool); ok {
+		p.Enabled = &v
+	}
+	if v, ok := m["readToolLogs"].(bool); ok {
+		p.ReadToolLogs = &v
+	}
+	if v, ok := m["activeQuotaRefresh"].(bool); ok {
+		p.ActiveQuotaRefresh = &v
+	}
+	if v, ok := m["retention"].(string); ok {
+		r := Retention(v)
+		p.Retention = &r
+	}
+	if v, ok := m["currency"].(string); ok {
+		c := Currency(v)
+		p.Currency = &c
+	}
+	if v, ok := m["cnyPerUsd"].(float64); ok {
+		p.CnyPerUsd = &v
+	}
+	if raw, has := m["customPrices"]; has {
+		ps := SanitizeCustomPrices(raw)
+		p.CustomPrices = &ps
+	}
+	if v, ok := m["dailyBudget"].(float64); ok {
+		p.DailyBudget = &v
+	}
+	if v, ok := m["monthlyBudget"].(float64); ok {
+		p.MonthlyBudget = &v
+	}
+	if v, ok := m["taskAlert"].(float64); ok {
+		p.TaskAlert = &v
+	}
+	if v, ok := m["modelsSyncAuto"].(bool); ok {
+		p.ModelsSyncAuto = &v
+	}
+	return p
+}
+
 // round2 = Math.round(v * 100) / 100（乘积显式取整，避免 FMA）
 func round2(v float64) float64 { return jsRound(float64(v*100)) / 100 }
 
-func amountOf(v any, d float64) float64 {
-	f, ok := v.(float64)
-	if !ok || math.IsNaN(f) || math.IsInf(f, 0) || f < 0 || f > 1e7 {
+func sanitizeAmount(f, d float64) float64 {
+	if math.IsNaN(f) || math.IsInf(f, 0) || f < 0 || f > 1e7 {
 		return d
 	}
 	return round2(f)
+}
+
+func amountOf(v any, d float64) float64 {
+	f, ok := v.(float64)
+	if !ok {
+		return d
+	}
+	return sanitizeAmount(f, d)
+}
+
+func applySettingsPatch(patch UsageSettingsPatch, prev UsageSettings) UsageSettings {
+	next := prev
+	if patch.Enabled != nil {
+		next.Enabled = *patch.Enabled
+	}
+	if patch.ReadToolLogs != nil {
+		next.ReadToolLogs = *patch.ReadToolLogs
+	}
+	if patch.ActiveQuotaRefresh != nil {
+		next.ActiveQuotaRefresh = *patch.ActiveQuotaRefresh
+	}
+	if patch.Retention != nil && (*patch.Retention == "90d" || *patch.Retention == "1y" || *patch.Retention == "forever") {
+		next.Retention = *patch.Retention
+	}
+	if patch.Currency != nil && (*patch.Currency == "CNY" || *patch.Currency == "USD") {
+		next.Currency = *patch.Currency
+	}
+	if patch.CnyPerUsd != nil && *patch.CnyPerUsd > 0 && *patch.CnyPerUsd < 1000 {
+		next.CnyPerUsd = *patch.CnyPerUsd
+	}
+	if patch.CustomPrices != nil {
+		next.CustomPrices = normalizeCustomPrices(*patch.CustomPrices)
+	}
+	if patch.DailyBudget != nil {
+		next.DailyBudget = sanitizeAmount(*patch.DailyBudget, prev.DailyBudget)
+	}
+	if patch.MonthlyBudget != nil {
+		next.MonthlyBudget = sanitizeAmount(*patch.MonthlyBudget, prev.MonthlyBudget)
+	}
+	if patch.TaskAlert != nil {
+		next.TaskAlert = sanitizeAmount(*patch.TaskAlert, prev.TaskAlert)
+	}
+	if patch.ModelsSyncAuto != nil {
+		next.ModelsSyncAuto = *patch.ModelsSyncAuto
+	}
+	return next
 }
 
 // snapshot：任意 goroutine 读设置
@@ -148,32 +253,24 @@ func (s *UsageService) GetSettings() UsageSettings { return s.snapshot() }
 func (s *UsageService) Enabled() bool { return s.snapshot().Enabled }
 
 // SetSettings = setSettings(patch)
-func (s *UsageService) SetSettings(patch *util.Obj) (UsageSettings, error) {
-	if patch == nil {
-		patch = util.NewObj()
-	}
+func (s *UsageService) SetSettings(patch UsageSettingsPatch) (UsageSettings, error) {
 	s.settingsOpMu.Lock()
 	prev := s.snapshot()
-	merged := prev.ToObj()
-	for _, k := range patch.Keys() {
-		merged.Set(k, patch.Get(k))
-	}
-	merged.Set("clearedAt", prev.ClearedAt)
-	next := SanitizeUsageSettings(merged, prev)
+	next := applySettingsPatch(patch, prev)
 	if next.Currency != prev.Currency {
 		k := 1 / prev.CnyPerUsd
 		if next.Currency == "CNY" {
 			k = next.CnyPerUsd
 		}
-		conv := func(key string, pv, nv float64) float64 {
-			if !patch.Has(key) {
+		conv := func(set bool, pv, nv float64) float64 {
+			if !set {
 				return jsRound(float64(float64(pv*k)*100)) / 100
 			}
 			return nv
 		}
-		next.DailyBudget = conv("dailyBudget", prev.DailyBudget, next.DailyBudget)
-		next.MonthlyBudget = conv("monthlyBudget", prev.MonthlyBudget, next.MonthlyBudget)
-		next.TaskAlert = conv("taskAlert", prev.TaskAlert, next.TaskAlert)
+		next.DailyBudget = conv(patch.DailyBudget != nil, prev.DailyBudget, next.DailyBudget)
+		next.MonthlyBudget = conv(patch.MonthlyBudget != nil, prev.MonthlyBudget, next.MonthlyBudget)
+		next.TaskAlert = conv(patch.TaskAlert != nil, prev.TaskAlert, next.TaskAlert)
 	}
 	s.setSettingsLocked(next, true)
 
@@ -233,8 +330,25 @@ func (s *UsageService) SetPriceAlias(fn PriceAlias) {
 	s.priceAlias.Store(&fn)
 }
 
+// LongContextPriceInfo 描述模型长上下文分档计价信息。
+type LongContextPriceInfo struct {
+	Size       float64 `json:"size"`
+	Input      float64 `json:"input"`
+	Output     float64 `json:"output"`
+	TierInput  float64 `json:"tierInput"`
+	TierOutput float64 `json:"tierOutput"`
+}
+
+// ToObj 转为与原有 JS 对象键序一致的 *util.Obj。
+func (p *LongContextPriceInfo) ToObj() *util.Obj {
+	if p == nil {
+		return nil
+	}
+	return util.NewObj("size", p.Size, "input", p.Input, "output", p.Output, "tierInput", p.TierInput, "tierOutput", p.TierOutput)
+}
+
 // LongContextPrice = longContextPrice(model)；nil = undefined（任意 goroutine）
-func (s *UsageService) LongContextPrice(model string) *util.Obj {
+func (s *UsageService) LongContextPrice(model string) *LongContextPriceInfo {
 	m := s.priceOf()(model)
 	if m == nil || len(m.Price.Tiers) == 0 {
 		return nil
@@ -245,22 +359,33 @@ func (s *UsageService) LongContextPrice(model string) *util.Obj {
 			top = b
 		}
 	}
-	return util.NewObj("size", top.Size, "input", m.Price.Input, "output", m.Price.Output, "tierInput", top.Input, "tierOutput", top.Output)
+	return &LongContextPriceInfo{
+		Size:       top.Size,
+		Input:      m.Price.Input,
+		Output:     m.Price.Output,
+		TierInput:  top.Input,
+		TierOutput: top.Output,
+	}
 }
 
-// CostOf = costOf(model, t)；ok=false = undefined（任意 goroutine）
-func (s *UsageService) CostOf(model string, t *util.Obj) (float64, bool) {
+// CostOfTokens 是 CostOf 的强类型入口，复用 CostInput 避免热路径构造 *util.Obj。
+func (s *UsageService) CostOfTokens(model string, in CostInput) (float64, bool) {
 	m := s.priceOf()(model)
 	if m == nil {
 		return 0, false
 	}
+	return CostUsd(in, m.Price), true
+}
+
+// CostOf = costOf(model, t)；ok=false = undefined（任意 goroutine）
+func (s *UsageService) CostOf(model string, t *util.Obj) (float64, bool) {
 	g := func(k string) float64 {
 		if t == nil || t.Get(k) == nil {
 			return 0
 		}
 		return jsNum(t.Get(k))
 	}
-	return CostUsd(CostInput{Input: g("input"), Output: g("output"), CacheRead: g("cacheRead"), CacheWrite: g("cacheWrite")}, m.Price), true
+	return s.CostOfTokens(model, CostInput{Input: g("input"), Output: g("output"), CacheRead: g("cacheRead"), CacheWrite: g("cacheWrite")})
 }
 
 func (s *UsageService) labels() *Labels {

@@ -156,7 +156,7 @@ func TestConcurrentHistoryDeletionWaitsForEveryProcess(t *testing.T) {
 	}
 	first := o.CloseHistorySession("claude", "native")
 	second := o.CloseHistorySession("claude", "native")
-	if current := o.HistoryTabSession(id); current == nil || str(current, "sessionId") != "native" {
+	if current := o.HistoryTabSession(id); current == nil || current.SessionID != "native" {
 		t.Error("deletion retry by tab must retain the native identity until exit")
 	}
 	if isSettled(first) || isSettled(second) {
@@ -167,7 +167,7 @@ func TestConcurrentHistoryDeletionWaitsForEveryProcess(t *testing.T) {
 		t.Error("must wait for all processes, not just the first")
 	}
 	children[1].exit()
-	if current := o.HistoryTabSession(id); current == nil || str(current, "sessionId") != "native" {
+	if current := o.HistoryTabSession(id); current == nil || current.SessionID != "native" {
 		t.Error("a pending confirmation must still resolve a normally closed tab after process exit")
 	}
 	o.mu.Lock()
@@ -249,7 +249,7 @@ func TestConfirmDeleteAfterTabClosedStillDeletesTranscript(t *testing.T) {
 	id := str(o.CreateTab(util.NewObj("backend", "claude", "cliSessionId", "native")), "id")
 	service := cli.NewSessionHistoryService(cli.SessionHistoryDeps{
 		Home: home, HasHome: true, Env: util.NewObj(),
-		TabSession: o.HistoryTabSession,
+		TabSession: func(id string) *util.Obj { return o.HistoryTabSession(id).ToObj() },
 		CloseTab: func(id string) error {
 			_, err := o.CloseTabAndWait(id).Wait()
 			return err

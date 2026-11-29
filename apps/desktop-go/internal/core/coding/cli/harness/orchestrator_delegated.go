@@ -120,10 +120,10 @@ func appendBoundedID(list any, id string, maxLen int) []any {
 
 // RebindDelegation：把空闲、没被接手的委派标签交给新的一次委派（同一种任务接着用它的会话）：
 // 换上新的 callId / taskId / goal（并把旧的 callId / taskId 留进 prevCallIds / prevTaskIds），
-// 审批计数清零；del.permissionMode 给了就按它设权限档。不能接手时返回 false。
-// del.expectTaskId 给了时，标签当前的 taskId 必须还是它（挑选与改写之间没被别的任务领走）——
+// 审批计数清零；opts.PermissionMode 给了就按它设权限档。不能接手时返回 false。
+// opts.ExpectTaskID 给了时，标签当前的 taskId 必须还是它（挑选与改写之间没被别的任务领走）——
 // 比对和改写在同一次调用里（编排器串行），两个并发任务挑中同一个标签时只有一个能领到。
-func (o *Orchestrator) RebindDelegation(id string, del *util.Obj) bool {
+func (o *Orchestrator) RebindDelegation(id string, opts RebindDelegationOpts) bool {
 	sbxStatus := o.SandboxStatus()
 	o.mu.Lock()
 	if !o.tabs.Has(id) {
@@ -136,45 +136,47 @@ func (o *Orchestrator) RebindDelegation(id string, del *util.Obj) bool {
 		o.mu.Unlock()
 		return false
 	}
-	if expect, ok := del.Lookup("expectTaskId"); ok && jsStr(expect) != jsStr(d.Get("taskId")) {
+	if opts.ExpectTaskID != nil && *opts.ExpectTaskID != jsStr(d.Get("taskId")) {
 		o.mu.Unlock()
 		return false
 	}
-	if oldCall := jsStr(d.Get("callId")); oldCall != "" && oldCall != jsStr(del.Get("callId")) {
+	if oldCall := jsStr(d.Get("callId")); oldCall != "" && oldCall != opts.CallID {
 		d.Set("prevCallIds", appendBoundedID(d.Get("prevCallIds"), oldCall, 64))
 	}
-	if oldTask := jsStr(d.Get("taskId")); oldTask != "" && oldTask != jsStr(del.Get("taskId")) {
+	if oldTask := jsStr(d.Get("taskId")); oldTask != "" && oldTask != opts.TaskID {
 		d.Set("prevTaskIds", appendBoundedID(d.Get("prevTaskIds"), oldTask, 64))
 	}
-	for _, k := range []string{"callId", "taskId"} {
-		if truthy(del.Get(k)) {
-			d.Set(k, del.Get(k))
-		} else {
-			d.Delete(k)
-		}
+	if opts.CallID != "" {
+		d.Set("callId", opts.CallID)
+	} else {
+		d.Delete("callId")
 	}
-	goal := jsStr(del.Get("goal"))
-	d.Set("goal", clisdk.Slice0(goal, 200))
-	if t := clisdk.Slice0(util.JSTrim(jsStr(del.Get("title"))), 60); t != "" {
+	if opts.TaskID != "" {
+		d.Set("taskId", opts.TaskID)
+	} else {
+		d.Delete("taskId")
+	}
+	d.Set("goal", clisdk.Slice0(opts.Goal, 200))
+	if t := clisdk.Slice0(util.JSTrim(opts.Title), 60); t != "" {
 		tab.Set("title", t)
-	} else if g := clisdk.Slice0(util.JSTrim(goal), 40); g != "" && strings.HasPrefix(str(tab, "title"), "Nomi · ") {
+	} else if g := clisdk.Slice0(util.JSTrim(opts.Goal), 40); g != "" && strings.HasPrefix(str(tab, "title"), "Nomi · ") {
 		tab.Set("title", "Nomi · "+g)
 	}
-	if truthy(del.Get("githubAccess")) {
+	if opts.GithubAccess {
 		d.Set("githubAccess", true)
 	} else {
 		d.Delete("githubAccess")
 	}
-	if g := sandboxGrantList(del.Get("sandboxGrants")); len(g) > 0 {
+	if g := sandboxGrantList(opts.SandboxGrants); len(g) > 0 {
 		d.Set("sandboxGrants", g)
 	} else {
 		d.Delete("sandboxGrants")
 	}
 	d.Set("approvals", util.NewObj("asked", 0.0, "denied", 0.0, "timedOut", 0.0))
 	var batch effectBatch
-	if pm, ok := del.Get("permissionMode").(string); ok && pm != "" && pm != str(tab, "permissionMode") {
+	if opts.PermissionMode != "" && opts.PermissionMode != str(tab, "permissionMode") {
 		o.tryWarn("harness rebind permission mode failed", func() {
-			pmCh, pmEff := o.setTabPermissionModeWithStatusLocked(id, pm, PermOpts{Confirmed: true}, sbxStatus)
+			pmCh, pmEff := o.setTabPermissionModeWithStatusLocked(id, opts.PermissionMode, PermOpts{Confirmed: true}, sbxStatus)
 			batch.addChanged(pmCh)
 			batch.addMode(pmEff)
 		})

@@ -21,8 +21,9 @@ func TestRebindDelegationChecksExpectedOwner(t *testing.T) {
 	if d == nil || d.Get("by") != "nomi" || o.tab(id).Get("status") != "idle" {
 		t.Fatalf("setup: %s", util.Stringify(o.tab(id)))
 	}
+	strPtr := func(s string) *string { return &s }
 	owner := func() string { d, _ := o.tab(id).Get("delegation").(*util.Obj); return util.Str(d.Get("taskId")) }
-	if !o.RebindDelegation(id, util.NewObj("title", "Nomi · 认领 A", "goal", "a", "callId", "call-A", "taskId", "A", "expectTaskId", "prev")) || owner() != "A" {
+	if !o.RebindDelegation(id, RebindDelegationOpts{Title: "Nomi · 认领 A", Goal: "a", CallID: "call-A", TaskID: "A", ExpectTaskID: strPtr("prev")}) || owner() != "A" {
 		t.Fatal("A should claim the tab")
 	}
 	dA, _ := o.tab(id).Get("delegation").(*util.Obj)
@@ -32,11 +33,11 @@ func TestRebindDelegationChecksExpectedOwner(t *testing.T) {
 	if gotTitle := util.Str(o.tab(id).Get("title")); gotTitle != "Nomi · 认领 A" {
 		t.Fatalf("rebound tab title = %q, want Nomi · 认领 A", gotTitle)
 	}
-	if o.RebindDelegation(id, util.NewObj("goal", "b", "taskId", "B", "expectTaskId", "prev")) || owner() != "A" {
+	if o.RebindDelegation(id, RebindDelegationOpts{Goal: "b", TaskID: "B", ExpectTaskID: strPtr("prev")}) || owner() != "A" {
 		t.Fatalf("B saw a stale owner and must not overwrite A (owner %q)", owner())
 	}
 	// A 在发出前取消：下一个任务看到的拥有者是 A，照常复用（不会一直被占着）
-	if !o.RebindDelegation(id, util.NewObj("goal", "c", "callId", "call-C", "taskId", "C", "expectTaskId", "A")) || owner() != "C" {
+	if !o.RebindDelegation(id, RebindDelegationOpts{Goal: "c", CallID: "call-C", TaskID: "C", ExpectTaskID: strPtr("A")}) || owner() != "C" {
 		t.Fatal("C should reuse the tab")
 	}
 	dC, _ := o.tab(id).Get("delegation").(*util.Obj)
@@ -46,7 +47,7 @@ func TestRebindDelegationChecksExpectedOwner(t *testing.T) {
 	if prevTasks, _ := dC.Get("prevTaskIds").([]any); len(prevTasks) != 2 || prevTasks[0] != "prev" || prevTasks[1] != "A" {
 		t.Fatalf("prevTaskIds = %v, want [prev A]", prevTasks)
 	}
-	if !o.RebindDelegation(id, util.NewObj("goal", "d", "taskId", "D")) || owner() != "D" {
+	if !o.RebindDelegation(id, RebindDelegationOpts{Goal: "d", TaskID: "D"}) || owner() != "D" {
 		t.Fatal("rebind without an expected owner keeps working")
 	}
 	// 出错的委派标签不再被 RebindDelegation 复用；RecoverDelegatedTab 可丢弃损坏会话并结转上下文
@@ -55,7 +56,7 @@ func TestRebindDelegationChecksExpectedOwner(t *testing.T) {
 	o.tabLocked(id).Set("cliSessionId", "bad_sess")
 	o.mu.Unlock()
 	o.finish(o.tab(id), false, "", &errStr)
-	if o.RebindDelegation(id, util.NewObj("goal", "e", "taskId", "E", "expectTaskId", "D")) {
+	if o.RebindDelegation(id, RebindDelegationOpts{Goal: "e", TaskID: "E", ExpectTaskID: strPtr("D")}) {
 		t.Fatal("errored tab must not be rebound to a new delegation")
 	}
 	if !o.RecoverDelegatedTab(id, true) || o.tab(id).Get("cliSessionId") != nil {
