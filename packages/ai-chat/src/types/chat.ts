@@ -107,7 +107,7 @@ export interface ChatSession {
   /** 该会话归属的后端；缺省迁移为 nomi */
   backend: ConversationBackend;
   /**
-   * 托管 Nomi 会话当前选中的执行底座（如 'api' / 'claude' / 'codex' / 'antigravity' 等），
+   * 托管 Nomi 会话当前选中的执行底座（如 'api' 或某个内置 CLI 的 id），
    * 由内核 convstore 在 conversations.state 投影得出；未托管或 'api' 时按 Nomi 默认底座展示。
    */
   runtimeBackend?: string;
