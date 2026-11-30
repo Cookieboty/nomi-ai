@@ -7,6 +7,7 @@ import '../core/client.dart';
 import '../core/errors.dart';
 import '../core/models.dart';
 import '../core/session_stream.dart';
+import 'chrome.dart';
 import 'markdown.dart';
 import 'scope.dart';
 import 'sessions_screen.dart' show sessionIcon;
@@ -206,6 +207,12 @@ class _SessionScreenState extends State<SessionScreen> {
         appBar: AppBar(
           toolbarHeight: 60,
           titleSpacing: 0,
+          leading: IconButton(
+            key: const Key('page-back'),
+            tooltip: s.back,
+            icon: const Icon(Icons.arrow_back_rounded),
+            onPressed: () => Navigator.of(context).maybePop(),
+          ),
           title: Row(
             children: [
               AgentIcon(
@@ -258,6 +265,7 @@ class _SessionScreenState extends State<SessionScreen> {
                         controller: _scroll,
                         physics: _AnchorPhysics(_anchor),
                         onBottomHeight: _onBottomHeight,
+                        typing: _showTyping(stream, summary) && !_away,
                       ),
                     Positioned(
                       bottom: Space.x3,
@@ -309,6 +317,18 @@ class _SessionScreenState extends State<SessionScreen> {
         ),
       ),
     );
+  }
+
+  /// Breathing dots after a send / while a run has started, before the first streamed token.
+  bool _showTyping(SessionStream stream, SessionSummary summary) {
+    final running = summary.status == SessionStatus.running || summary.status == SessionStatus.waitingApproval;
+    if (!_sending && !running) return false;
+    final msgs = stream.messages;
+    if (msgs.isEmpty) return true;
+    final last = msgs.last;
+    if (last.role == 'assistant' && last.partial) return false;
+    // Only the gap after a user message (or the local echo), before the first assistant token.
+    return last.role == 'user' || last.pending;
   }
 }
 
@@ -388,20 +408,24 @@ class _Transcript extends StatelessWidget {
     required this.controller,
     required this.physics,
     required this.onBottomHeight,
+    this.typing = false,
   });
   final SessionStream stream;
   final ScrollController controller;
   final ScrollPhysics physics;
   final void Function(String id, double? old, double now) onBottomHeight;
+  final bool typing;
 
   @override
   Widget build(BuildContext context) {
     final msgs = stream.messages;
     final extra = stream.more ? 1 : 0;
+    final lead = typing ? 1 : 0;
     final indexOf = <String, int>{
       for (var i = 0; i < msgs.length; i++)
-        if (msgs[i].id.isNotEmpty) msgs[i].id: msgs.length - 1 - i,
+        if (msgs[i].id.isNotEmpty) msgs[i].id: msgs.length - 1 - i + lead,
     };
+    if (typing) indexOf['typing'] = 0;
     return SelectionArea(
       child: ListView.builder(
         key: const Key('transcript'),
@@ -409,26 +433,33 @@ class _Transcript extends StatelessWidget {
         physics: physics,
         reverse: true,
         padding: const EdgeInsets.fromLTRB(Space.page, Space.x3, Space.page, Space.x4),
-        itemCount: msgs.length + extra,
+        itemCount: msgs.length + extra + lead,
         findChildIndexCallback: (key) {
           final v = key is ValueKey<String> ? key.value : null;
           return v == null ? null : indexOf[v];
         },
         itemBuilder: (context, i) {
-          if (i == msgs.length) {
+          if (typing && i == 0) {
+            return const Padding(
+              padding: EdgeInsets.only(top: Space.x3, bottom: Space.x2),
+              child: Align(alignment: Alignment.centerLeft, child: TypingDots()),
+            );
+          }
+          final iMsg = i - lead;
+          if (iMsg == msgs.length) {
             return Padding(
               padding: const EdgeInsets.symmetric(vertical: Space.x5),
               child: Center(child: Text(S.of(context).earlierOnComputer, style: context.type.caption)),
             );
           }
-          final at = msgs.length - 1 - i;
+          final at = msgs.length - 1 - iMsg;
           final m = msgs[at];
           final prev = at > 0 ? msgs[at - 1] : null;
           final id = m.id.isEmpty ? 'i$at' : m.id;
           return KeyedSubtree(
             key: ValueKey(id),
             child: _MeasureHeight(
-              onHeight: i == 0 ? (old, now) => onBottomHeight(m.id, old, now) : null,
+              onHeight: iMsg == 0 ? (old, now) => onBottomHeight(m.id, old, now) : null,
               child: RepaintBoundary(
                 child: Padding(
                   padding: EdgeInsets.only(top: _gapBefore(prev, m)),

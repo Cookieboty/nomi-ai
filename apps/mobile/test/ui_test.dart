@@ -104,9 +104,8 @@ void main() {
     testWidgets('offline shows the reason and a retry countdown', (t) async {
       final h = await boot(t, reachable: false);
       expect(h.client.phase, Phase.offline);
-      expect(find.text('离线'), findsOneWidget);
-      await openTasks(t);
       expect(find.textContaining('离线 · 电脑要开着'), findsOneWidget);
+      expect(find.textContaining('秒后重试'), findsOneWidget);
       expect(find.textContaining('秒后重试'), findsOneWidget);
       await h.close(t);
     });
@@ -383,8 +382,11 @@ void main() {
   });
 
   group('settings', () {
-    testWidgets('device detail lists phones and the fingerprint; revoke on Me asks, calls devices.revoke', (t) async {
+    testWidgets('device detail lists phones and the fingerprint; revoke on Settings asks, calls devices.revoke', (t) async {
       final h = await boot(t);
+      await openSettings(t);
+      await t.tap(find.byKey(const Key('open-devices')));
+      await settle(t);
       await t.tap(find.byKey(const Key('computer-card')));
       await settle(t);
       await scrollTo(t, find.byKey(const Key('device-dev2')), find.byKey(const Key('device-detail')));
@@ -396,10 +398,11 @@ void main() {
       expect(find.text('abab abab abab abab\nabab abab abab abab'), findsOneWidget);
       await t.tap(find.byKey(const Key('page-back')));
       await settle(t, 16);
-      await t.tap(find.byKey(const Key('tab-me')));
-      await settle(t);
-      expect(find.text('已配对 studio-mac'), findsOneWidget);
-      await t.ensureVisible(find.byKey(const Key('revoke')));
+      await t.tap(find.byKey(const Key('page-back')));
+      await settle(t, 16);
+      await openSettings(t);
+      expect(find.text('studio-mac'), findsWidgets);
+      await scrollTo(t, find.byKey(const Key('revoke')), find.byKey(const Key('settings')));
       await t.tap(find.byKey(const Key('revoke')));
       await settle(t);
       expect(find.text('撤销这台手机'), findsWidgets);
@@ -414,8 +417,7 @@ void main() {
 
     testWidgets('language switch changes every screen to English', (t) async {
       final h = await boot(t);
-      await t.tap(find.byKey(const Key('tab-me')));
-      await settle(t);
+      await openSettings(t);
       await t.tap(find.byKey(const Key('open-general')));
       await settle(t);
       await t.tap(find.text('English'));
@@ -426,17 +428,19 @@ void main() {
       await t.tap(find.byKey(const Key('page-back')));
       await settle(t, 12);
       expect(find.byType(GeneralScreen), findsNothing);
+      await scrollTo(t, find.byKey(const Key('revoke')), find.byKey(const Key('settings')));
       expect(find.text('Revoke this phone'), findsOneWidget);
-      await t.tap(find.byKey(const Key('tab-home')));
-      await settle(t);
+      await openSessions(t);
       expect(find.text('Direct · local network'), findsOneWidget);
-      await openTasks(t);
       expect(find.textContaining('Needs you'), findsOneWidget);
       await h.close(t);
     });
 
     testWidgets('forget clears only this phone (no devices.revoke)', (t) async {
       final h = await boot(t);
+      await openSettings(t);
+      await t.tap(find.byKey(const Key('open-devices')));
+      await settle(t);
       await t.tap(find.byKey(const Key('computer-card')));
       await settle(t);
       await scrollTo(t, find.byKey(const Key('forget')), find.byKey(const Key('device-detail')));
@@ -452,34 +456,24 @@ void main() {
   });
 
   group('home and new pages', () {
-    testWidgets('the Nomi character is off by default and the General switch brings it back', (t) async {
+    testWidgets('the Nomi character is off by default and the Settings switch brings it back', (t) async {
       bool artShown(String asset) =>
           find.byWidgetPredicate((w) => w is ArtImage && w.asset == asset).evaluate().isNotEmpty;
       final h = await boot(t);
       expect(h.prefs.showMascot, isFalse);
-      expect(find.byKey(const Key('home-greeting')), findsNothing);
       expect(artShown(Art.homeMascot), isFalse);
-      expect(artShown(Art.avatar), isFalse);
-      expect(find.byKey(const Key('avatar-mark')), findsOneWidget);
-      expect(find.text('2 个任务正在运行'), findsOneWidget);
-      await t.tap(find.byKey(const Key('tab-me')));
-      await settle(t);
-      await t.tap(find.byKey(const Key('open-general')));
-      await settle(t);
+      await openWorkbench(t);
+      expect(artShown(Art.homeMascot), isFalse);
+      await openSettings(t);
       expect(find.text('显示诺米形象'), findsOneWidget);
       expect(t.widget<Switch>(find.byKey(const Key('mascot-switch'))).value, isFalse);
       await t.tap(find.byKey(const Key('mascot-switch')));
       await settle(t);
       expect(h.prefs.showMascot, isTrue);
       expect((h.prefs.store as MemoryPrefsStore).value, contains('"mascot":true'));
-      await t.tap(find.byKey(const Key('page-back')));
-      await settle(t, 16);
-      await t.tap(find.byKey(const Key('tab-home')));
-      await settle(t);
-      expect(find.byKey(const Key('home-greeting')), findsOneWidget);
       expect(artShown(Art.homeMascot), isTrue);
-      expect(artShown(Art.avatar), isTrue);
-      expect(find.byKey(const Key('avatar-mark')), findsNothing);
+      await openWorkbench(t);
+      expect(artShown(Art.homeMascot), isTrue);
       await h.close(t);
     });
 
@@ -550,21 +544,28 @@ void main() {
       await old.load();
       expect(old.showMascot, isFalse);
       expect(old.language, 'en');
+      expect(old.themeMode, '');
+      expect(old.taskReminders, isFalse);
     });
 
-    testWidgets('home counts running tasks and opens the tasks tab', (t) async {
+    testWidgets('workbench counts agents and opens the Agents tab', (t) async {
       final h = await boot(t);
-      expect(find.text('2 个任务正在运行'), findsOneWidget);
-      expect(find.text('1 个任务等你批准'), findsOneWidget);
-      expect(find.text('1 台设备在线'), findsOneWidget);
-      expect(find.text('在线 · 工作中'), findsOneWidget);
+      await openWorkbench(t);
+      expect(find.byKey(const Key('wb-running-count')), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const Key('wb-running-count')), matching: find.text('1')), findsOneWidget);
+      expect(find.descendant(of: find.byKey(const Key('wb-confirm-count')), matching: find.text('1')), findsOneWidget);
       await t.tap(find.byKey(const Key('agents-card')));
       await settle(t);
-      expect(find.byKey(const Key('session-list')), findsOneWidget);
+      expect(find.byKey(const Key('agents-list')), findsOneWidget);
       await t.tap(find.byKey(const Key('filter-running')));
       await settle(t);
       expect(find.byKey(const Key('session-c:a')), findsNothing);
+      expect(find.byKey(const Key('session-c:b')), findsNothing);
       expect(find.byKey(const Key('session-t:c')), findsOneWidget);
+      await t.tap(find.byKey(const Key('filter-confirm')));
+      await settle(t);
+      expect(find.byKey(const Key('session-c:b')), findsOneWidget);
+      expect(find.byKey(const Key('session-t:c')), findsNothing);
       await t.tap(find.byKey(const Key('filter-done')));
       await settle(t);
       expect(find.byKey(const Key('session-c:a')), findsOneWidget);
@@ -572,46 +573,56 @@ void main() {
       await h.close(t);
     });
 
-    testWidgets('unsupported entries open a coming-soon page, never fake data', (t) async {
+    testWidgets('placeholders stay honest: assist opens the device sheet, transfer does not invent files', (t) async {
       final h = await boot(t);
+      await openWorkbench(t);
       await t.tap(find.byKey(const Key('quick-assist')));
       await settle(t);
-      expect(find.byKey(const Key('coming-soon')), findsOneWidget);
-      await t.tap(find.byKey(const Key('page-back')));
+      expect(find.byKey(const Key('device-sheet')), findsOneWidget);
+      expect(find.text('切换当前工作空间关联的主机'), findsOneWidget);
+      expect(find.text('MacBook Pro'), findsNothing);
+      expect(find.text('Windows PC'), findsNothing);
+      expect(find.text('Mac mini'), findsNothing);
+      await t.tap(find.byKey(const Key('device-sheet-close')));
       await settle(t, 16);
       await t.tap(find.byKey(const Key('quick-transfer')));
       await settle(t);
       expect(find.text('即将支持'), findsWidgets);
       await t.tap(find.byKey(const Key('transfer-drop')));
+      await settle(t, 20);
+      expect(find.byKey(const Key('transfer-demo-progress')), findsOneWidget);
+      expect(find.textContaining('传输协议尚未接通'), findsOneWidget);
+      expect(find.text('设计稿.zip'), findsNothing);
+      await t.tap(find.byKey(const Key('page-back')));
+      await settle(t, 16);
+      await openSettings(t);
+      await t.tap(find.byKey(const Key('open-devices')));
       await settle(t);
-      expect(find.byKey(const Key('coming-soon')), findsOneWidget);
-      await t.tap(find.byKey(const Key('page-back')).last);
-      await settle(t, 16);
-      await t.tap(find.byKey(const Key('page-back')).last);
-      await settle(t, 16);
       await t.tap(find.byKey(const Key('computer-card')));
       await settle(t);
       expect(find.descendant(of: find.byKey(const Key('metrics')), matching: find.text('—')), findsNWidgets(3));
       await h.close(t);
     });
 
-    testWidgets('task sync really pulls the session list', (t) async {
+    testWidgets('task sync is a placeholder demo and does not pretend to call a protocol', (t) async {
       final h = await boot(t);
+      await openWorkbench(t);
       await t.tap(find.byKey(const Key('quick-sync')));
       await settle(t);
       final before = h.server.calls.where((c) => c == 'sessions.list').length;
+      expect(find.text('尚未同步'), findsOneWidget);
       await t.tap(find.byKey(const Key('start-sync')));
-      await settle(t);
-      expect(h.server.calls.where((c) => c == 'sessions.list').length, before + 1);
-      expect(find.textContaining('已同步 3 个任务'), findsOneWidget);
+      await settle(t, 16);
+      expect(h.server.calls.where((c) => c == 'sessions.list').length, before);
+      expect(find.textContaining('已同步 3 个任务'), findsNothing);
+      expect(find.textContaining('同步协议尚未接通'), findsOneWidget);
       expect(find.descendant(of: find.byKey(const Key('sync-files')), matching: find.text('即将支持')), findsOneWidget);
       await h.close(t);
     });
 
     testWidgets('add device asks, then forgets and goes to pairing', (t) async {
       final h = await boot(t);
-      await t.tap(find.byKey(const Key('tab-me')));
-      await settle(t);
+      await openSettings(t);
       await t.tap(find.byKey(const Key('open-devices')));
       await settle(t);
       expect(find.text('上次活跃：刚刚'), findsOneWidget);
@@ -625,14 +636,60 @@ void main() {
       await h.close(t);
     });
 
-    testWidgets('scan on home goes through the replace prompt', (t) async {
+    testWidgets('scan from the device sheet goes through the replace prompt', (t) async {
       final h = await boot(t);
       h.scanResult = pairLink(hostname: 'other-pc');
+      await t.tap(find.byKey(const Key('device-capsule')));
+      await settle(t);
       await t.tap(find.byKey(const Key('scan-button')));
       await settle(t);
       await t.tap(find.byKey(const Key('fake-scan')));
       await settle(t);
       expect(find.text('换成另一台电脑？'), findsOneWidget);
+      await h.close(t);
+    });
+
+    testWidgets('four-tab bar, device sheet, new-session entry and theme tiles', (t) async {
+      final h = await boot(t);
+      expect(find.byKey(const Key('tab-sessions')), findsOneWidget);
+      expect(find.byKey(const Key('tab-workbench')), findsOneWidget);
+      expect(find.byKey(const Key('tab-agents')), findsOneWidget);
+      expect(find.byKey(const Key('tab-settings')), findsOneWidget);
+      expect(find.byKey(const Key('tab-home')), findsNothing);
+      expect(find.byKey(const Key('tab-tasks')), findsNothing);
+      expect(find.byKey(const Key('tab-me')), findsNothing);
+      expect(find.text('当前设备的对话记录'), findsOneWidget);
+      expect(find.text('置顶重点'), findsOneWidget);
+      expect(find.text('最近时间流'), findsOneWidget);
+      await t.tap(find.byKey(const Key('new-session')));
+      await settle(t, 16);
+      expect(find.byKey(const Key('coming-soon')), findsOneWidget);
+      await t.tap(find.text('知道了'));
+      await settle(t, 16);
+      await t.tap(find.byKey(const Key('device-capsule')));
+      await settle(t);
+      expect(find.byKey(const Key('device-sheet')), findsOneWidget);
+      expect(find.text('切换当前工作空间关联的主机'), findsOneWidget);
+      expect(find.text('studio-mac'), findsWidgets);
+      await t.tap(find.byKey(const Key('device-sheet-close')));
+      await settle(t, 16);
+      await t.tap(find.byKey(const Key('session-c:b')));
+      await settle(t, 12);
+      expect(find.text('继续这段会话···'), findsOneWidget);
+      await t.tap(find.byKey(const Key('page-back')));
+      await settle(t, 16);
+      await openSettings(t);
+      expect(find.text('此手机的连接与偏好'), findsOneWidget);
+      await t.tap(find.byKey(const Key('theme-dark')));
+      await settle(t);
+      expect(h.prefs.themeMode, 'dark');
+      await t.tap(find.byKey(const Key('theme-light')));
+      await settle(t);
+      expect(h.prefs.themeMode, 'light');
+      await t.tap(find.byKey(const Key('theme-system')));
+      await settle(t);
+      expect(h.prefs.themeMode, '');
+      expect(t.widget<Switch>(find.byKey(const Key('reminders-switch'))).value, isFalse);
       await h.close(t);
     });
   });

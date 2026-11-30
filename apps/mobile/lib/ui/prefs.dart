@@ -44,7 +44,19 @@ class Prefs {
   /// The Nomi character art outside the first-run welcome page. Off by default (user, 11/29).
   bool showMascot = false;
 
+  /// Appearance: '' follows the system; otherwise 'light' or 'dark'.
+  String themeMode = '';
+
+  /// Optional task reminders (approval + run finished, via the user's ntfy if they opt in). Off by default.
+  bool taskReminders = false;
+
   Locale? get locale => language.isEmpty ? null : Locale(language);
+
+  ThemeMode get materialThemeMode => switch (themeMode) {
+    'light' => ThemeMode.light,
+    'dark' => ThemeMode.dark,
+    _ => ThemeMode.system,
+  };
 
   Future<void> load() async {
     try {
@@ -55,6 +67,9 @@ class Prefs {
       final l = j['language'];
       if (l == 'zh' || l == 'en') language = l as String;
       if (j['mascot'] == true) showMascot = true;
+      final th = j['theme'];
+      if (th == 'light' || th == 'dark') themeMode = th as String;
+      if (j['reminders'] == true) taskReminders = true;
     } on Object {
       // A broken prefs file only resets to the defaults.
     }
@@ -72,5 +87,19 @@ class Prefs {
     await _save();
   }
 
-  Future<void> _save() => store.write(jsonEncode({'language': language, 'mascot': showMascot}));
+  Future<void> setThemeMode(String mode) async {
+    themeMode = (mode == 'light' || mode == 'dark') ? mode : '';
+    changed.notify();
+    await _save();
+  }
+
+  Future<void> setTaskReminders(bool on) async {
+    taskReminders = on;
+    changed.notify();
+    await _save();
+  }
+
+  Future<void> _save() => store.write(
+    jsonEncode({'language': language, 'mascot': showMascot, 'theme': themeMode, 'reminders': taskReminders}),
+  );
 }

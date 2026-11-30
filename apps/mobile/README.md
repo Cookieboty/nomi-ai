@@ -19,8 +19,9 @@
   - `app.dart`：一条导航栈；没凭据时是配对页，有就是会话列表；`nomi-phone://pair` 深链接（app_links，
     冷启动的那条也收得到）；回到前台立刻重连。已配对时再打开配对链接会先问要不要换电脑。
   - `pair_screen.dart` / `scan_screen.dart`：扫码（mobile_scanner）、粘贴链接、深链接三种配对方式，错误用人话说。
-  - `sessions_screen.dart`：顶部是电脑名和连接状态行（直连 · 局域网 / 你的通道 / 本机，经中继 · 端到端加密，
-    离线 · 倒计时与「重试」）；等你批准的会话排最前、带唯一的强调色圆点；下拉刷新，20 秒轻量轮询。
+  - `sessions_screen.dart`：四栏里的「会话」页。顶栏是设备胶囊（打开选择设备抽屉）、「当前设备的对话记录」和
+    「新建会话」入口（协议尚未支持，标即将支持）；「置顶重点」列出进行中 / 待确认的会话，「最近时间流」是其余会话。
+    状态行仍在标题下方（直连 · 局域网 / 你的通道 / 本机，经中继 · 端到端加密，离线 · 倒计时与「重试」）。
   - `session_screen.dart`：倒序虚拟列表，用户消息靠右浅底气泡、助手全宽、工具调用一行可展开、系统消息居中小字；往上翻时
     流式消息不推动视图（`_AnchorPhysics` 同帧补偿）；流式输出时只有那一行重绘
     （按消息的修订号）；离开底部出现「回到最新」；审批卡固定在输入框上方（拒绝描边、批准实心，计划只能拒绝，
@@ -44,9 +45,11 @@
     放在 App 数据目录，不进钥匙串。
 - 配色（2026-11-29 用户要求）：`theme.dart` 的 `NomiColors.light` / `.dark` 就是桌面默认的 `light` / `dark`（`packages/ui/src/tokens.css`），
   纯色底，主按钮是桌面 primary（浅 `#9d3f29` 白字 / 深 `#f08a5d` 深色字），阴影是中性黑；不再用暖色稿。
-- 第三版（2026-11-29，按用户设计稿）的页面：`home_screen.dart`（三栏外壳与首页）、`sessions_screen.dart`（任务页）、
-  `settings_screen.dart`（我的）、`devices_screen.dart`（我的设备、设备详情）、`features_screen.dart`（文件传输、任务同步、
-  连接指南、通用设置、关于）；`widgets.dart` 里有页面背景、卡片、按钮、底部导航、「即将支持」页与代码画的笔记本 / 手机。
+- 第四版（2026-11-30，v2 信息架构）：底栏四栏「会话 / 工作台 / Agents / 设置」。`home_screen.dart`（外壳与工作台）、
+  `sessions_screen.dart`（会话列表与 Agents 四态筛选）、`settings_screen.dart`（外观三选、连接的电脑、任务提醒、诺米形象）、
+  `devices_screen.dart`（选择设备抽屉、我的设备、设备详情）、`features_screen.dart`（文件传输与任务同步为结构占位，标即将支持）、
+  `chrome.dart`（设备胶囊、滑动胶囊、按压缩放、三点呼吸态、环形进度）。主题色仍是桌面 light / dark，不采用设计稿焦糖/杏色。
+  「远程协助」只打开选择设备抽屉，不做远程桌面。
 - `assets/placeholder/`：**占位素材**，从设计稿裁出（欢迎页插画、三个小人物、头像），自带桃色底，不是透明图；
   正式发布前必须换成正式稿。人物插画默认只在欢迎页显示，其余页面由「通用设置 → 显示诺米形象」开关控制（默认关闭，存在 `prefs.json`）。Logo 已换成正式品牌标，不再用占位图。
 - `lib/ui/brand_svgs.dart`：**生成文件**（`scripts/brand/build-mobile-icons.py`），内含 Nomi 标 / 字标（`docs/brand`，MIT）
@@ -96,9 +99,10 @@ flutter build apk --debug               # build/app/outputs/flutter-apk/app-debu
 # 包小约 1.2MB，正好抵掉代码高亮的语法表。
 flutter build apk --release --target-platform android-arm64 \
   --split-debug-info=/workspace/nomi-mobile-artifacts/symbols-release-arm64
-# 主要界面截图（真字体渲染，输出 v3- / v3b- / v3c- / v3d-*.png；字体目录里要有 NotoSansSC-Regular.otf / -Bold.otf、RobotoMono.ttf）：
-NOMI_SHOT_FONTS=/workspace/toolchains/shot-fonts NOMI_SHOTS=/workspace/nomi-mobile-artifacts/screenshots \
-  flutter test test/screenshots_test.dart --update-goldens
+# 主要界面截图（真字体渲染，输出 v3- / v3b- / v3c- / v3d- / v3e- / v2s1-*.png；字体目录里要有 NotoSansSC-Regular.otf / -Bold.otf、RobotoMono.ttf）：
+NOMI_SHOT_FONTS=/workspace/toolchains/shot-fonts NOMI_SHOTS=/workspace/nomi-mobile-artifacts \
+  flutter test test/screenshots_test.dart --name v2s1 --update-goldens
+# 历史 v3 套图仍可输出到 screenshots/ 子目录。
 # 真实控制服务 + 中继跑 Dart 客户端（在 apps/desktop-go 下）：
 go test -race ./internal/core/app/mobilecp -run TestDartClientEndToEnd
 ```

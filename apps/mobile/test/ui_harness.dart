@@ -200,9 +200,28 @@ Future<void> startPairing(WidgetTester t) async {
   await settle(t);
 }
 
-/// Switch to the Tasks tab.
-Future<void> openTasks(WidgetTester t) async {
-  await t.tap(find.byKey(const Key('tab-tasks')));
+/// Switch to the Chats tab (default after boot).
+Future<void> openSessions(WidgetTester t) async {
+  await t.tap(find.byKey(const Key('tab-sessions')));
+  await settle(t);
+}
+
+/// Switch to the Agents tab.
+Future<void> openAgents(WidgetTester t) async {
+  await t.tap(find.byKey(const Key('tab-agents')));
+  await settle(t);
+}
+
+/// Backward-compatible alias: session-list tests now live on the Chats tab.
+Future<void> openTasks(WidgetTester t) => openSessions(t);
+
+Future<void> openWorkbench(WidgetTester t) async {
+  await t.tap(find.byKey(const Key('tab-workbench')));
+  await settle(t);
+}
+
+Future<void> openSettings(WidgetTester t) async {
+  await t.tap(find.byKey(const Key('tab-settings')));
   await settle(t);
 }
 

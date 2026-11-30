@@ -1,15 +1,18 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../core/client.dart';
-import 'format.dart';
+import 'chrome.dart';
 import 'pair_screen.dart';
 import 'scope.dart';
 import 'strings.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-/// File transfer, drawn as designed but honest: the backend has no transfer yet, so the drop
-/// zone and the list say "Coming soon" and nothing pretends to upload.
+
+/// File transfer structure aligned with the v2 artboard. The protocol is not connected in this
+/// slice, so picks, lists and progress are clearly marked "coming soon" and never invent files.
 class FileTransferScreen extends StatefulWidget {
   const FileTransferScreen({super.key});
   @override
@@ -18,68 +21,96 @@ class FileTransferScreen extends StatefulWidget {
 
 class _FileTransferScreenState extends State<FileTransferScreen> {
   int _dir = 0;
+  double? _demo; // null = idle; 0..1 = demo in flight; 1 = demo finished
+
+  Future<void> _runDemo() async {
+    if (_demo != null && _demo! < 1) return;
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    setState(() => _demo = 0);
+    if (reduce) {
+      setState(() => _demo = 1);
+      return;
+    }
+    const steps = 20;
+    for (var i = 1; i <= steps; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      if (!mounted) return;
+      setState(() => _demo = i / steps);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
+    final client = AppScope.of(context).client;
     final s = S.of(context);
     final c = context.colors;
     final t = context.type;
+    final host = hostLabel(client, s);
     return WarmScaffold(
       body: SafeArea(
         child: Column(
           children: [
-            PageHeader(title: s.fileTransfer, back: true),
+            PageHeader(
+              title: s.fileTransfer,
+              back: true,
+              subtitle: Text('${s.transferTarget} · $host', style: t.footnote),
+            ),
             Expanded(
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(Space.page, Space.x2, Space.page, Space.x8),
                 children: [
-                  _Segmented(
+                  SlidingSegmented(
                     labels: [s.sendToComputer, s.receiveFromComputer],
-                    value: _dir,
-                    onChanged: (v) => setState(() => _dir = v),
+                    index: _dir,
+                    onChanged: (v) => setState(() {
+                      _dir = v;
+                      _demo = null;
+                    }),
                   ),
                   const SizedBox(height: Space.x5),
                   AppCard(
                     key: const Key('transfer-drop'),
-                    padding: const EdgeInsets.all(Space.x3),
-                    onTap: () => push(
-                      context,
-                      ComingSoonScreen(title: s.fileTransfer, icon: Icons.folder_open_rounded, body: s.transferSoon),
-                    ),
+                    padding: const EdgeInsets.all(Space.x5),
+                    onTap: _runDemo,
                     child: CustomPaint(
                       painter: _DashedBorder(color: c.border, radius: Radii.md),
-                      child: SizedBox(
-                        height: 210,
-                        child: Stack(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: Space.x6, horizontal: Space.x3),
+                        child: Column(
                           children: [
-                            Positioned(top: Space.x3, right: Space.x3, child: const SoonBadge()),
-                            Center(
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Container(
-                                    width: 72,
-                                    height: 72,
-                                    decoration: BoxDecoration(color: c.accentSoft, shape: BoxShape.circle),
-                                    child: Icon(
-                                      _dir == 0 ? Icons.folder_rounded : Icons.download_rounded,
-                                      size: 38,
-                                      color: Color.lerp(c.brand, c.accent, 0.35),
-                                    ),
-                                  ),
-                                  const SizedBox(height: Space.x4),
-                                  Text(_dir == 0 ? s.pickFile : s.receiveFromComputer, style: t.headline),
-                                  const SizedBox(height: Space.x1),
-                                  Text(
-                                    _dir == 0 ? s.orDrop : s.comingSoonBody,
-                                    textAlign: TextAlign.center,
-                                    style: t.footnote,
-                                  ),
-                                  const SizedBox(height: Space.x3),
-                                  Text(s.manyTypes, style: t.caption),
-                                ],
+                            const Align(alignment: Alignment.topRight, child: SoonBadge()),
+                            const SizedBox(height: Space.x2),
+                            Container(
+                              width: 56,
+                              height: 56,
+                              decoration: BoxDecoration(color: c.accentSoft, shape: BoxShape.circle),
+                              child: Icon(
+                                _dir == 0 ? Icons.file_present_rounded : Icons.download_rounded,
+                                size: 28,
+                                color: c.accent,
                               ),
                             ),
+                            const SizedBox(height: Space.x3),
+                            Text(_dir == 0 ? s.pickFile : s.receiveFromComputer, style: t.headline),
+                            const SizedBox(height: Space.x1),
+                            Text(_dir == 0 ? s.orDrop : s.receiveHint, textAlign: TextAlign.center, style: t.footnote),
+                            const SizedBox(height: Space.x2),
+                            Text(s.pickPhoto, style: t.caption.copyWith(color: c.accentText, fontWeight: FontWeight.w700)),
+                            if (_demo != null) ...[
+                              const SizedBox(height: Space.x4),
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(Radii.pill),
+                                child: LinearProgressIndicator(
+                                  key: const Key('transfer-demo-progress'),
+                                  value: _demo,
+                                  minHeight: 8,
+                                  color: c.accent,
+                                  backgroundColor: c.surfaceMuted,
+                                ),
+                              ),
+                              const SizedBox(height: Space.x2),
+                              Text(s.transferDemo, textAlign: TextAlign.center, style: t.caption),
+                            ],
                           ],
                         ),
                       ),
@@ -93,14 +124,20 @@ class _FileTransferScreenState extends State<FileTransferScreen> {
                         Container(
                           width: 40,
                           height: 40,
-                          decoration: BoxDecoration(
-                            color: c.surfaceMuted,
-                            borderRadius: BorderRadius.circular(Radii.md),
-                          ),
+                          decoration: BoxDecoration(color: c.surfaceMuted, borderRadius: BorderRadius.circular(Radii.md)),
                           child: Icon(Icons.history_rounded, size: IconSizes.md, color: c.textTertiary),
                         ),
                         const SizedBox(width: Space.x3),
-                        Expanded(child: Text(s.transferSoon, style: t.footnote)),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(s.transferNone, style: t.footnote.copyWith(color: c.text)),
+                              const SizedBox(height: 2),
+                              Text(s.transferSoon, style: t.caption),
+                            ],
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -109,51 +146,6 @@ class _FileTransferScreenState extends State<FileTransferScreen> {
             ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _Segmented extends StatelessWidget {
-  const _Segmented({required this.labels, required this.value, required this.onChanged});
-  final List<String> labels;
-  final int value;
-  final ValueChanged<int> onChanged;
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    final t = context.type;
-    return Container(
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(color: c.surfaceMuted, borderRadius: BorderRadius.circular(Radii.pill)),
-      child: Row(
-        children: [
-          for (var i = 0; i < labels.length; i++)
-            Expanded(
-              child: GestureDetector(
-                key: Key('segment-$i'),
-                onTap: () => onChanged(i),
-                child: AnimatedContainer(
-                  duration: Motion.normal,
-                  curve: Motion.curve,
-                  height: 38,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: i == value ? c.surface : c.surfaceMuted.withValues(alpha: 0),
-                    borderRadius: BorderRadius.circular(Radii.pill),
-                    boxShadow: i == value ? c.cardShadow : null,
-                  ),
-                  child: Text(
-                    labels[i],
-                    style: t.subhead.copyWith(
-                      color: i == value ? c.text : c.textSecondary,
-                      fontWeight: i == value ? FontWeight.w600 : FontWeight.w400,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-        ],
       ),
     );
   }
@@ -181,48 +173,67 @@ class _DashedBorder extends CustomPainter {
   bool shouldRepaint(_DashedBorder old) => old.color != color;
 }
 
-/// Task sync. What works today is real: pulling the session list and status from the computer
-/// (history syncs whenever a session opens). Files and assets are marked "Coming soon".
+/// Task sync structure. The dedicated sync protocol is not connected; the button only plays
+/// the "spin → check → rest" motion on placeholder state and never claims a real sync.
 class TaskSyncScreen extends StatefulWidget {
   const TaskSyncScreen({super.key});
   @override
   State<TaskSyncScreen> createState() => _TaskSyncScreenState();
 }
 
-class _TaskSyncScreenState extends State<TaskSyncScreen> {
-  bool _busy = false;
-  String _result = '';
-  bool _failed = false;
+enum _SyncPhase { idle, running, done }
 
-  Future<void> _sync() async {
-    final client = AppScope.of(context).client;
+class _TaskSyncScreenState extends State<TaskSyncScreen> {
+  final _on = [true, true, true];
+  _SyncPhase _phase = _SyncPhase.idle;
+  String _label = '';
+  Timer? _spin;
+  Timer? _reset;
+
+  @override
+  void dispose() {
+    _spin?.cancel();
+    _reset?.cancel();
+    super.dispose();
+  }
+
+  int get _selected => _on.where((v) => v).length;
+
+  Future<void> _start() async {
     final s = S.of(context);
+    if (_selected == 0) {
+      setState(() {
+        _phase = _SyncPhase.idle;
+        _label = s.syncPickOne;
+      });
+      return;
+    }
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    _spin?.cancel();
+    _reset?.cancel();
     setState(() {
-      _busy = true;
-      _result = '';
+      _phase = _SyncPhase.running;
+      _label = s.syncing;
     });
-    try {
-      await client.refreshSessions();
-      try {
-        await client.refreshDevices();
-      } on Object {
-        // Devices are a nicety here; the task list is what this page promises.
-      }
-      if (mounted) {
+    void finish() {
+      if (!mounted) return;
+      setState(() {
+        _phase = _SyncPhase.done;
+        _label = s.syncCompleted;
+      });
+      _reset = Timer(reduce ? Duration.zero : const Duration(milliseconds: 1600), () {
+        if (!mounted) return;
         setState(() {
-          _failed = false;
-          _result = '${s.synced(client.sessions.length)} · ${listTime(s, DateTime.now().millisecondsSinceEpoch)}';
+          _phase = _SyncPhase.idle;
+          _label = '';
         });
-      }
-    } on Object {
-      if (mounted) {
-        setState(() {
-          _failed = true;
-          _result = s.syncFailed;
-        });
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
+      });
+    }
+
+    if (reduce) {
+      finish();
+    } else {
+      _spin = Timer(const Duration(milliseconds: 650), finish);
     }
   }
 
@@ -232,174 +243,176 @@ class _TaskSyncScreenState extends State<TaskSyncScreen> {
     final s = S.of(context);
     final c = context.colors;
     final t = context.type;
+    final host = hostLabel(client, s);
+    final online = client.phase == Phase.online;
+    final items = [
+      (s.syncTasks, s.syncTasksNote, Icons.sync_rounded, const Key('sync-tasks')),
+      (s.syncHistory, s.syncHistoryNote, Icons.chat_bubble_outline_rounded, const Key('sync-history')),
+      (s.syncFiles, s.syncFilesNote, Icons.folder_open_rounded, const Key('sync-files')),
+    ];
+    final btnLabel = _label.isEmpty ? s.startSync : _label;
     return WarmScaffold(
       body: SafeArea(
         child: SignalBuilder(
           signal: client.changed,
-          builder: (context) {
-            final online = client.phase == Phase.online;
-            return Column(
-              children: [
-                PageHeader(title: s.quickSync, back: true),
-                Expanded(
-                  child: ListView(
-                    padding: const EdgeInsets.fromLTRB(Space.page, Space.x2, Space.page, Space.x6),
-                    children: [
-                      const _SyncArt(),
-                      const SizedBox(height: Space.x6),
-                      Text(s.syncTitle, textAlign: TextAlign.center, style: t.title),
-                      const SizedBox(height: Space.x1),
-                      Text(s.syncSub, textAlign: TextAlign.center, style: t.subhead),
-                      const SizedBox(height: Space.x6),
-                      AppCard(
-                        padding: const EdgeInsets.symmetric(horizontal: Space.x4, vertical: Space.x2),
-                        child: Column(
+          builder: (context) => Column(
+            children: [
+              PageHeader(
+                title: s.quickSync,
+                back: true,
+                subtitle: Text('$host  →  ${s.thisPhone}', style: t.footnote),
+              ),
+              Expanded(
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(Space.page, Space.x2, Space.page, Space.x6),
+                  children: [
+                    Row(
+                      children: [
+                        Text(s.syncScope, style: t.caption.copyWith(fontWeight: FontWeight.w800)),
+                        const Spacer(),
+                        const SoonBadge(),
+                        const SizedBox(width: Space.x2),
+                        Text(s.syncSelected(_selected, 3), style: t.caption),
+                      ],
+                    ),
+                    const SizedBox(height: Space.x3),
+                    for (var i = 0; i < items.length; i++) ...[
+                      _SyncCard(
+                        itemKey: items[i].$4,
+                        title: items[i].$1,
+                        note: items[i].$2,
+                        icon: items[i].$3,
+                        checked: _on[i],
+                        soon: i == 2,
+                        onTap: () => setState(() => _on[i] = !_on[i]),
+                      ),
+                      const SizedBox(height: Space.x2),
+                    ],
+                    const SizedBox(height: Space.x2),
+                    Row(
+                      children: [
+                        Expanded(child: Text(s.lastSyncNever, key: const Key('last-sync'), style: t.footnote)),
+                        Dot(color: online ? c.success : c.textTertiary, size: 7),
+                        const SizedBox(width: 6),
+                        Text(online ? s.channelOk : s.channelOff, style: t.caption.copyWith(color: online ? c.success : c.textSecondary)),
+                      ],
+                    ),
+                    const SizedBox(height: Space.x2),
+                    Text(s.syncDemo, style: t.caption),
+                    const SizedBox(height: Space.x4),
+                    Pressable(
+                      onTap: _phase == _SyncPhase.running ? null : _start,
+                      borderRadius: BorderRadius.circular(Radii.sm),
+                      child: Container(
+                        key: const Key('start-sync'),
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        decoration: BoxDecoration(color: c.accent, borderRadius: BorderRadius.circular(Radii.sm)),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            _SyncItem(title: s.syncTasks, note: s.syncTasksNote, ok: true),
-                            Container(
-                              height: Sizes.hairline,
-                              color: c.separator,
-                              margin: const EdgeInsets.only(left: 36),
-                            ),
-                            _SyncItem(title: s.syncHistory, note: s.syncHistoryNote, ok: true),
-                            Container(
-                              height: Sizes.hairline,
-                              color: c.separator,
-                              margin: const EdgeInsets.only(left: 36),
-                            ),
-                            _SyncItem(key: const Key('sync-files'), title: s.syncFiles, ok: false),
+                            _SyncIcon(phase: _phase, color: c.onAccent),
+                            const SizedBox(width: Space.x2),
+                            Text(btnLabel, style: t.label.copyWith(color: c.onAccent)),
                           ],
                         ),
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(Space.page, 0, Space.page, Space.x4),
-                  child: Column(
-                    children: [
-                      if (!online || _result.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: Space.x3),
-                          child: Text(
-                            !online ? s.syncNeedsOnline : _result,
-                            key: const Key('sync-result'),
-                            style: t.footnote.copyWith(color: online && !_failed ? c.success : c.textSecondary),
-                          ),
-                        ),
-                      GradientButton(
-                        key: const Key('start-sync'),
-                        label: s.startSync,
-                        icon: Icons.sync_rounded,
-                        busy: _busy,
-                        onPressed: online ? _sync : null,
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            );
-          },
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 }
 
-class _SyncItem extends StatelessWidget {
-  const _SyncItem({super.key, required this.title, this.note, required this.ok});
+class _SyncCard extends StatelessWidget {
+  const _SyncCard({
+    required this.itemKey,
+    required this.title,
+    required this.note,
+    required this.icon,
+    required this.checked,
+    required this.onTap,
+    this.soon = false,
+  });
+  final Key itemKey;
   final String title;
-  final String? note;
-  final bool ok;
+  final String note;
+  final IconData icon;
+  final bool checked;
+  final bool soon;
+  final VoidCallback onTap;
+
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
     final t = context.type;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: Space.x3),
+    return AppCard(
+      key: itemKey,
+      onTap: onTap,
+      padding: const EdgeInsets.all(Space.x3 + 2),
       child: Row(
         children: [
           Container(
-            width: 24,
-            height: 24,
-            decoration: BoxDecoration(color: ok ? c.success : c.surfaceMuted, shape: BoxShape.circle),
-            child: Icon(
-              ok ? Icons.check_rounded : Icons.schedule_rounded,
-              size: 16,
-              color: ok ? c.onAccent : c.textTertiary,
-            ),
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(color: c.surfaceMuted, borderRadius: BorderRadius.circular(Radii.xs + 2)),
+            child: Icon(icon, size: IconSizes.md, color: c.text),
           ),
           const SizedBox(width: Space.x3),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  title,
-                  style: t.callout.copyWith(color: ok ? c.text : c.textSecondary, fontWeight: FontWeight.w500),
-                ),
-                if (note != null) ...[
-                  const SizedBox(height: 2),
-                  Text(note!, style: t.caption.copyWith(color: c.textSecondary)),
-                ],
+                Text(title, style: t.rowTitle.copyWith(fontWeight: FontWeight.w700)),
+                const SizedBox(height: 2),
+                Text(note, style: t.footnote),
               ],
             ),
           ),
-          if (!ok) const SoonBadge(),
+          const SizedBox(width: Space.x2),
+          if (soon) ...[const SoonBadge(), const SizedBox(width: Space.x2)],
+          Container(
+            width: 22,
+            height: 22,
+            decoration: BoxDecoration(
+              color: checked ? c.accent : Colors.transparent,
+              borderRadius: BorderRadius.circular(6),
+              border: checked ? null : Border.all(color: c.border, width: 1.4),
+            ),
+            child: checked ? Icon(Icons.check_rounded, size: 14, color: c.onAccent) : null,
+          ),
         ],
       ),
     );
   }
 }
 
-/// Laptop ⇄ phone with an orange arrow, on a soft white glow.
-class _SyncArt extends StatelessWidget {
-  const _SyncArt();
+class _SyncIcon extends StatelessWidget {
+  const _SyncIcon({required this.phase, required this.color});
+  final _SyncPhase phase;
+  final Color color;
   @override
   Widget build(BuildContext context) {
-    final c = context.colors;
+    final reduce = MediaQuery.disableAnimationsOf(context);
     return SizedBox(
-      height: 190,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          Container(
-            width: 250,
-            height: 190,
-            decoration: BoxDecoration(gradient: RadialGradient(colors: [c.surface, c.surface.withValues(alpha: 0)])),
-          ),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              const LaptopArt(width: 132),
-              const SizedBox(width: Space.x3),
-              Padding(
-                padding: const EdgeInsets.only(bottom: 34),
-                child: Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    gradient: c.accentGradient,
-                    shape: BoxShape.circle,
-                    boxShadow: [
-                      BoxShadow(
-                        color: c.accent.withValues(alpha: 0.35),
-                        blurRadius: 14,
-                        spreadRadius: -4,
-                        offset: const Offset(0, 5),
-                      ),
-                    ],
-                  ),
-                  child: Icon(Icons.sync_alt_rounded, color: c.onAccent, size: IconSizes.lg),
-                ),
+      width: 18,
+      height: 18,
+      child: switch (phase) {
+        _SyncPhase.running => reduce
+            ? Icon(Icons.sync_rounded, size: 16, color: color)
+            : SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(strokeWidth: 2.2, color: color),
               ),
-              const SizedBox(width: Space.x3),
-              const PhoneArt(height: 86),
-            ],
-          ),
-        ],
-      ),
+        _SyncPhase.done => Icon(Icons.check_rounded, size: 18, color: color, key: const Key('sync-check')),
+        _SyncPhase.idle => Icon(Icons.sync_rounded, size: 16, color: color),
+      },
     );
   }
 }

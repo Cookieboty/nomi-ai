@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/client.dart';
 import '../core/models.dart';
+import 'chrome.dart';
 import 'features_screen.dart';
 import 'format.dart';
 import 'scope.dart';
@@ -598,3 +599,185 @@ class _ActivityRow extends StatelessWidget {
     );
   }
 }
+
+/// Bottom sheet: switch the computer linked to this workspace. Only real pairings, only online selectable.
+Future<void> showDeviceSheet(BuildContext context) {
+  return showModalBottomSheet<void>(
+    context: context,
+    backgroundColor: Colors.transparent,
+    barrierColor: context.colors.text.withValues(alpha: 0.35),
+    isScrollControlled: true,
+    builder: (context) => const DeviceSheet(),
+  );
+}
+
+class DeviceSheet extends StatelessWidget {
+  const DeviceSheet({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final client = AppScope.of(context).client;
+    final s = S.of(context);
+    final c = context.colors;
+    final t = context.type;
+    return SignalBuilder(
+      signal: client.changed,
+      builder: (context) {
+        final online = client.phase == Phase.online;
+        final name = hostLabel(client, s);
+        final last = lastActiveText(s, client);
+        return SafeArea(
+          top: false,
+          child: Container(
+            key: const Key('device-sheet'),
+            margin: const EdgeInsets.fromLTRB(Space.x3, 0, Space.x3, Space.x3),
+            padding: const EdgeInsets.fromLTRB(Space.x4, Space.x3, Space.x4, Space.x4),
+            decoration: BoxDecoration(
+              color: c.surface,
+              borderRadius: BorderRadius.circular(Radii.xl),
+              boxShadow: c.cardShadow,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    RoundIconButton(
+                      key: const Key('device-sheet-close'),
+                      icon: Icons.close_rounded,
+                      tooltip: s.back,
+                      onPressed: () => Navigator.of(context).maybePop(),
+                    ),
+                    const SizedBox(width: Space.x3),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(s.selectDevice, style: t.headline.copyWith(fontWeight: FontWeight.w800)),
+                          const SizedBox(height: 2),
+                          Text(s.selectDeviceSub, style: t.footnote),
+                        ],
+                      ),
+                    ),
+                    Text(
+                      s.devicesOnlineCount(online ? 1 : 0),
+                      style: t.caption.copyWith(color: online ? c.success : c.textSecondary, fontWeight: FontWeight.w700),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: Space.x4),
+                _DeviceOption(
+                  name: name,
+                  subtitle: online ? s.onlineCurrent : s.offlineLastSeen(last),
+                  selected: true,
+                  enabled: online,
+                  onTap: online ? () => Navigator.of(context).maybePop() : null,
+                ),
+                const SizedBox(height: Space.x3),
+                Text(s.onlyThisComputer, style: t.caption),
+                const SizedBox(height: Space.x3),
+                Pressable(
+                  onTap: () {
+                    Navigator.of(context).maybePop();
+                    push(context, const MyDevicesScreen());
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: Space.x2),
+                    child: Row(
+                      children: [
+                        Icon(Icons.tune_rounded, size: IconSizes.sm, color: c.accentText),
+                        const SizedBox(width: Space.x2),
+                        Expanded(child: Text(s.managePairing, style: t.footnote.copyWith(color: c.accentText))),
+                        const ScanButton(),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _DeviceOption extends StatelessWidget {
+  const _DeviceOption({
+    required this.name,
+    required this.subtitle,
+    required this.selected,
+    required this.enabled,
+    this.onTap,
+  });
+  final String name;
+  final String subtitle;
+  final bool selected;
+  final bool enabled;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final t = context.type;
+    final s = S.of(context);
+    return Opacity(
+      opacity: enabled ? 1 : 0.65,
+      child: Pressable(
+        enabled: enabled,
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(Radii.md),
+        child: Container(
+          key: const Key('device-option-current'),
+          padding: const EdgeInsets.all(Space.x3 + 2),
+          decoration: BoxDecoration(
+            color: selected ? c.accentSoft : c.bg,
+            borderRadius: BorderRadius.circular(Radii.md),
+            border: Border.all(color: selected ? c.accent.withValues(alpha: 0.35) : c.border, width: selected ? 2 : 1),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: selected ? c.accent : c.surfaceMuted,
+                  borderRadius: BorderRadius.circular(Radii.xs + 2),
+                ),
+                child: Icon(Icons.laptop_mac_rounded, color: selected ? c.onAccent : c.text, size: IconSizes.md),
+              ),
+              const SizedBox(width: Space.x3),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodyStrong),
+                    const SizedBox(height: 2),
+                    Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.footnote),
+                    if (!enabled) ...[
+                      const SizedBox(height: 2),
+                      Text(s.deviceOfflineLocked, style: t.caption),
+                    ],
+                  ],
+                ),
+              ),
+              Container(
+                width: 20,
+                height: 20,
+                decoration: BoxDecoration(
+                  color: selected ? c.accent : Colors.transparent,
+                  borderRadius: BorderRadius.circular(6),
+                  border: selected ? null : Border.all(color: c.border),
+                ),
+                child: selected ? Icon(Icons.check_rounded, size: 14, color: c.onAccent) : null,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+

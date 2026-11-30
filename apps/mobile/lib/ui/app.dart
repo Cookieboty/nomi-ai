@@ -13,7 +13,7 @@ import 'strings.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-/// The whole app: welcome + pairing when there is no credential, the three-tab home otherwise. Deep links arrive on [links].
+/// The whole app: welcome + pairing when there is no credential, the four-tab home otherwise. Deep links arrive on [links].
 class NomiApp extends StatefulWidget {
   const NomiApp({super.key, required this.client, required this.prefs, this.links, this.scanner});
   final NomiClient client;
@@ -135,6 +135,7 @@ class _NomiAppState extends State<NomiApp> {
         debugShowCheckedModeBanner: false,
         theme: buildTheme(Brightness.light),
         darkTheme: buildTheme(Brightness.dark),
+        themeMode: widget.prefs.materialThemeMode,
         locale: widget.prefs.locale,
         supportedLocales: S.supported,
         localizationsDelegates: GlobalMaterialLocalizations.delegates,

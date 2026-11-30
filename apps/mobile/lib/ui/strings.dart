@@ -69,7 +69,7 @@ class S {
   String mdImageLocal(String path) => _t('本地图片不可用：$path', 'Local image unavailable: $path');
   String get approvalEyebrow => _t('需要你批准', 'NEEDS YOUR APPROVAL');
   String get planTitle => _t('执行计划', 'Plan');
-  String get composerHint => _t('发给电脑上的这个会话', 'Message this session on the computer');
+  String get composerHint => _t('继续这段会话···', 'Continue this session…');
   String get composerOffline => _t('离线时只能看缓存', 'Offline: read-only cache');
   String get send => _t('发送', 'Send');
   String get stop => _t('停止', 'Stop');
@@ -160,8 +160,8 @@ class S {
   String get appearance => _t('外观', 'Appearance');
   String get showMascot => _t('显示诺米形象', 'Show Nomi character');
   String get showMascotFooter => _t(
-    '打开后首页、Agents、设备等页面会显示诺米的插画。欢迎页始终显示。',
-    'Shows Nomi illustrations on Home, Agents, devices and other pages. The welcome page always shows it.',
+    '打开后工作台、Agents、设备等页面会显示诺米的插画。欢迎页始终显示。',
+    'Shows Nomi illustrations on the workbench, Agents, devices and other pages. The welcome page always shows it.',
   );
   String get revoke => _t('撤销这台手机', 'Revoke this phone');
   String get revokeBody => _t(
@@ -183,13 +183,42 @@ class S {
   String get getStarted => _t('开始使用', 'Get started');
   String get back => _t('返回', 'Back');
 
-  // ---- tabs ----
-  String get tabHome => _t('首页', 'Home');
-  String get tabTasks => _t('任务', 'Tasks');
-  String get tabMe => _t('我的', 'Me');
+  // ---- tabs (v2 four-tab IA) ----
+  String get tabSessions => _t('会话', 'Chats');
+  String get tabWorkbench => _t('工作台', 'Workbench');
+  String get tabAgents => 'Agents';
+  String get tabSettings => _t('设置', 'Settings');
+  // Kept so older call sites / comments still compile if referenced.
+  String get tabHome => tabWorkbench;
+  String get tabTasks => tabAgents;
+  String get tabMe => tabSettings;
 
   // ---- home ----
   String get greeting => _t('你好！有什么可以帮你的吗？', 'Hi! What can I help you with?');
+  String get sessionsSubtitle => _t('当前设备的对话记录', 'Conversations on this computer');
+  String get newSession => _t('新建会话', 'New chat');
+  String get newSessionSoon => _t(
+    '手机还不能在电脑上新建会话，协议接通后这里会直接开一个。',
+    'This phone cannot start a new session on the computer yet. The button will do that once the protocol supports it.',
+  );
+  String get pinnedSection => _t('置顶重点', 'Pinned');
+  String runningNow(int n) => _t('$n 项进行中', n == 1 ? '1 in progress' : '$n in progress');
+  String get recentTimeline => _t('最近时间流', 'Recent');
+  String sessionCount(int n) => _t('共 $n 条', n == 1 ? '1 chat' : '$n chats');
+  String get selectDevice => _t('选择设备', 'Choose a computer');
+  String get selectDeviceSub => _t('切换当前工作空间关联的主机', 'Switch the computer linked to this workspace');
+  String devicesOnlineCount(int n) => _t('$n 台在线', n == 1 ? '1 online' : '$n online');
+  String get currentDevice => _t('当前设备', 'Current');
+  String get onlineCurrent => _t('在线 · 当前设备', 'Online · current');
+  String get onlineFree => _t('在线 · 空闲', 'Online · idle');
+  String offlineLastSeen(String when) => _t('离线 · 上次连接 $when', 'Offline · last seen $when');
+  String get deviceOfflineLocked => _t('离线设备不能切换为当前工作空间', 'An offline computer cannot be selected as the current workspace');
+  String get onlyThisComputer => _t(
+    '目前只列出已配对的这一台电脑。多台主机切换会在后续接上，不会把示例设备写进列表。',
+    'Only the computer this phone is paired with is listed. Switching among several hosts comes later; sample names are never treated as real pairings.',
+  );
+  String get managePairing => _t('管理设备与配对权限', 'Manage pairing and permissions');
+
   String get myAgents => _t('我的 Agents', 'My Agents');
   String get viewAll => _t('查看全部', 'View all');
   String tasksRunning(int n) => _t('$n 个任务正在运行', n == 1 ? '1 task running' : '$n tasks running');
@@ -201,18 +230,29 @@ class S {
   String get onlineIdle => _t('在线 · 空闲', 'Online · idle');
   String get offlineShort => _t('离线', 'Offline');
   String get connectingShort => _t('正在连接', 'Connecting');
-  String get quickTransfer => _t('传输文件', 'Send files');
-  String get quickAssist => _t('远程协助', 'Remote help');
+  String get quickTransfer => _t('文件传输', 'File transfer');
+  String get quickAssist => _t('远程协助', 'Remote assist');
   String get quickSync => _t('任务同步', 'Task sync');
+  String get workbench => _t('工作台', 'Workbench');
+  String get mobileWorkspace => _t('移动工作空间', 'Mobile workspace');
+  String get viewAllArrow => _t('查看全部 →', 'See all →');
+  String get recentSessions => _t('最近会话', 'Recent chats');
+  String get quickActionsGrid => _t('快捷操作', 'Shortcuts');
+  String get agentsSubtitle => _t('查看助手进度与待确认事项', 'Progress and items waiting on you');
+  String get runningLabel => _t('运行中', 'Running');
+  String get confirmLabel => _t('待确认', 'Needs you');
   String get scanCode => _t('扫码', 'Scan');
 
   // ---- agents ----
   String get agents => 'Agents';
   String get filterAll => _t('全部', 'All');
   String get filterRunning => _t('运行中', 'Running');
+  String get filterConfirm => _t('待确认', 'Needs you');
   String get filterDone => _t('已完成', 'Finished');
   String get noRunning => _t('现在没有运行中的任务', 'Nothing is running right now');
+  String get noConfirm => _t('现在没有待确认的事项', 'Nothing is waiting on you');
   String get noDone => _t('还没有完成的任务', 'Nothing finished yet');
+  String agentAction(String status) => status;
   String get promoTitle => _t('多个 Agents 并行工作', 'Agents working in parallel');
   String get promoBody => _t('在电脑上同时开几个会话，\n这里一眼看全', 'Start several on your computer\nand follow them all here');
 
@@ -223,10 +263,16 @@ class S {
   String get fileTransfer => _t('文件传输', 'File transfer');
   String get sendToComputer => _t('发送到电脑', 'Send to computer');
   String get receiveFromComputer => _t('从电脑接收', 'Receive');
-  String get pickFile => _t('点击选择文件', 'Tap to choose files');
-  String get orDrop => _t('或拖拽文件到此处', 'or drop files here');
-  String get manyTypes => _t('支持多种文件类型', 'Many file types supported');
+  String get pickFile => _t('从手机选取文件', 'Choose files on this phone');
+  String get pickPhoto => _t('选取照片', 'Choose photos');
+  String get orDrop => _t('文件或照片 · 即将支持', 'Files or photos · coming soon');
+  String get receiveHint => _t('从电脑接收文件 · 即将支持', 'Receive files from the computer · coming soon');
+  String get manyTypes => _t('支持文件或照片，协议接通后可在这里传', 'Files or photos, once the transfer protocol is connected');
   String get recentTransfers => _t('最近传输', 'Recent transfers');
+  String get transferTarget => _t('目标设备', 'Destination');
+  String transferCount(int n) => _t('$n 个文件', n == 1 ? '1 file' : '$n files');
+  String get transferDemo => _t('传输协议尚未接通，进度条只作动效演示。', 'The transfer protocol is not connected yet; the progress bar is only a motion demo.');
+  String get transferNone => _t('还没有传输记录', 'No transfers yet');
   String get transferSoon =>
       _t('文件传输即将支持，上线后传过的文件会列在这里。', 'File transfer is coming soon; files you send will be listed here.');
 
@@ -255,19 +301,48 @@ class S {
   String get connectionInfo => _t('连接信息', 'Connection');
 
   // ---- task sync ----
-  String get syncTitle => _t('跨设备同步任务与进度', 'Sync tasks across devices');
-  String get syncSub => _t('无缝衔接你的工作流', 'Pick up right where you left off');
-  String get syncTasks => _t('同步当前任务', 'Sync current tasks');
-  String get syncTasksNote => _t('从电脑拉取会话列表与状态', 'Pull the session list and status from the computer');
-  String get syncHistory => _t('同步会话记录', 'Sync conversation history');
-  String get syncHistoryNote => _t('打开会话时自动同步并缓存', 'Synced and cached when you open a session');
-  String get syncFiles => _t('同步文件与素材', 'Sync files and assets');
-  String get startSync => _t('开始同步', 'Start syncing');
+  String get syncTitle => _t('任务同步', 'Task sync');
+  String get syncSub => _t('把电脑上的任务状态同步到这台手机', 'Bring task state from the computer onto this phone');
+  String get syncScope => _t('同步范围', 'What to sync');
+  String syncSelected(int n, int total) => _t('已选 $n/$total 项', '$n of $total selected');
+  String get syncTasks => _t('当前任务', 'Current tasks');
+  String get syncTasksNote => _t('任务状态、进度与运行结果', 'Status, progress and results');
+  String get syncHistory => _t('会话记录', 'Conversation history');
+  String get syncHistoryNote => _t('此项目中的对话内容', 'Chats in this workspace');
+  String get syncFiles => _t('文件与素材', 'Files and assets');
+  String get syncFilesNote => _t('项目引用的附件', 'Attachments this project references');
+  String get startSync => _t('开始同步', 'Start sync');
+  String get syncing => _t('正在同步数据...', 'Syncing…');
+  String get syncCompleted => _t('已完成同步', 'Synced');
+  String get syncPickOne => _t('请至少选择 1 项', 'Select at least one item');
+  String get lastSyncNever => _t('尚未同步', 'Not synced yet');
+  String lastSyncAt(String when) => _t('上次同步于$when', 'Last synced $when');
+  String get channelOk => _t('通道正常', 'Link is up');
+  String get channelOff => _t('当前离线', 'Offline right now');
+  String get syncDemo => _t('同步协议尚未接通，按钮动效只作演示，不会改电脑上的数据。', 'The sync protocol is not connected yet. The button animation is only a demo and does not change data on the computer.');
   String synced(int n) => _t('已同步 $n 个任务', n == 1 ? 'Synced 1 task' : 'Synced $n tasks');
   String get syncNeedsOnline => _t('连上电脑后才能同步', 'Connect to the computer to sync');
   String get syncFailed => _t('同步失败，请重试', 'Sync failed, try again');
 
-  // ---- me ----
+  // ---- settings / me ----
+  String get settingsSubtitle => _t('此手机的连接与偏好', 'Connection and preferences on this phone');
+  String get appearanceTheme => _t('外观主题', 'Appearance');
+  String get themeLight => _t('浅色', 'Light');
+  String get themeLightSub => _t('浅色底与深色文字', 'Light canvas, dark text');
+  String get themeDark => _t('深色', 'Dark');
+  String get themeDarkSub => _t('深色底与浅色文字', 'Dark canvas, light text');
+  String get themeSystem => _t('跟随系统', 'System');
+  String get themeSystemSub => _t('随系统外观自动切换昼夜主题', 'Follow the system light or dark appearance');
+  String get themeCurrent => _t('当前', 'Current');
+  String get themeHighContrast => _t('高对比', 'Contrast');
+  String get themeAuto => _t('自动', 'Auto');
+  String get preferences => _t('偏好设置', 'Preferences');
+  String get taskReminders => _t('任务提醒', 'Task alerts');
+  String get taskRemindersSub => _t('请求确认与运行完成提醒', 'Approvals and when a run finishes');
+  String get taskRemindersFooter => _t(
+    '默认关闭。打开后走你可选的 ntfy，通知正文只有固定提示，不含会话内容。本页先记住开关，推送接线在后续切片。',
+    'Off by default. When on, alerts go through your optional ntfy; the body is a fixed prompt and never includes the conversation. This page only stores the switch; delivery is wired in a later slice.',
+  );
   String pairedWith(String host) => _t('已配对 $host', 'Paired with $host');
   String get notifications => _t('通知设置', 'Notifications');
   String get general => _t('通用设置', 'General');

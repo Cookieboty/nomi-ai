@@ -473,16 +473,49 @@ class AppCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.colors;
     final r = BorderRadius.circular(radius);
-    return DecoratedBox(
-      decoration: BoxDecoration(color: color ?? c.surface, borderRadius: r, boxShadow: c.cardShadow),
-      child: Material(
-        type: MaterialType.transparency,
-        borderRadius: r,
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(padding: padding, child: child),
+    return _PressScale(
+      enabled: onTap != null,
+      onTap: onTap,
+      child: DecoratedBox(
+        decoration: BoxDecoration(color: color ?? c.surface, borderRadius: r, boxShadow: c.cardShadow),
+        child: Material(
+          type: MaterialType.transparency,
+          borderRadius: r,
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            child: Padding(padding: padding, child: child),
+          ),
         ),
+      ),
+    );
+  }
+}
+
+/// Shared press scale (0.965, design tokens). Kept here so [AppCard] does not import chrome.dart.
+class _PressScale extends StatefulWidget {
+  const _PressScale({required this.child, this.onTap, this.enabled = true});
+  final Widget child;
+  final VoidCallback? onTap;
+  final bool enabled;
+  @override
+  State<_PressScale> createState() => _PressScaleState();
+}
+
+class _PressScaleState extends State<_PressScale> {
+  bool _down = false;
+  @override
+  Widget build(BuildContext context) {
+    final reduce = MediaQuery.disableAnimationsOf(context) || !widget.enabled || widget.onTap == null;
+    return Listener(
+      onPointerDown: widget.onTap == null || !widget.enabled ? null : (_) => setState(() => _down = true),
+      onPointerUp: (_) => setState(() => _down = false),
+      onPointerCancel: (_) => setState(() => _down = false),
+      child: AnimatedScale(
+        scale: !reduce && _down ? Motion.pressScale : 1,
+        duration: Motion.of(context, _down ? Motion.press : Motion.fast),
+        curve: _down ? Motion.pressCurve : Motion.spring,
+        child: widget.child,
       ),
     );
   }
@@ -1194,7 +1227,7 @@ class PhoneArt extends StatelessWidget {
   }
 }
 
-/// The three-item bottom navigation: selected item in the accent, others grey.
+/// Four-item bottom navigation. The selected icon sits in a soft accent orb.
 class BottomTabs extends StatelessWidget {
   const BottomTabs({super.key, required this.index, required this.onTap, required this.items});
   final int index;
@@ -1214,7 +1247,7 @@ class BottomTabs extends StatelessWidget {
       child: SafeArea(
         top: false,
         child: SizedBox(
-          height: 62,
+          height: 64,
           child: Row(
             children: [
               for (var i = 0; i < items.length; i++)
@@ -1228,18 +1261,38 @@ class BottomTabs extends StatelessWidget {
                       button: true,
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
+                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(
-                            i == index ? items[i].selected : items[i].icon,
-                            size: IconSizes.lg,
-                            color: i == index ? sel : c.textTertiary,
+                          AnimatedScale(
+                            scale: i == index ? 1 : 0.96,
+                            duration: Motion.of(context, Motion.fast),
+                            curve: Motion.spring,
+                            child: AnimatedContainer(
+                              duration: Motion.of(context, Motion.fast),
+                              curve: Motion.spring,
+                              width: 28,
+                              height: 28,
+                              decoration: BoxDecoration(
+                                color: i == index ? c.accentSoft : Colors.transparent,
+                                shape: BoxShape.circle,
+                              ),
+                              child: Icon(
+                                i == index ? items[i].selected : items[i].icon,
+                                size: IconSizes.md,
+                                color: i == index ? sel : c.textTertiary,
+                              ),
+                            ),
                           ),
-                          const SizedBox(height: 3),
+                          const SizedBox(height: 1),
                           Text(
                             items[i].label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: t.caption.copyWith(
                               color: i == index ? sel : c.textTertiary,
-                              fontWeight: i == index ? FontWeight.w600 : FontWeight.w500,
+                              fontWeight: i == index ? FontWeight.w700 : FontWeight.w500,
+                              fontSize: 11,
+                              height: 1.15,
                             ),
                           ),
                         ],

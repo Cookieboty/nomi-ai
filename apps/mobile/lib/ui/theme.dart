@@ -37,11 +37,26 @@ abstract final class Radii {
   static const double pill = 999;
 }
 
+/// Motion tokens from the v2 artboard (`--ease-spring` / `--ease-fluid` / `--ease-press`
+/// and the 110 / 180 / 300 / 520 ms steps). Colours stay on the desktop light / dark
+/// palette; these curves only move things. Respect [MediaQuery.disableAnimationsOf].
 abstract final class Motion {
-  static const fast = Duration(milliseconds: 120);
-  static const normal = Duration(milliseconds: 200);
-  static const slow = Duration(milliseconds: 320);
-  static const curve = Curves.easeOutCubic;
+  static const press = Duration(milliseconds: 110);
+  static const fast = Duration(milliseconds: 180);
+  static const normal = Duration(milliseconds: 300);
+  static const slow = Duration(milliseconds: 520);
+  /// CSS `cubic-bezier(0.22, 1.15, 0.36, 1)`.
+  static const spring = Cubic(0.22, 1.15, 0.36, 1);
+  /// CSS `cubic-bezier(0.32, 0.72, 0, 1)`.
+  static const fluid = Cubic(0.32, 0.72, 0, 1);
+  /// CSS `cubic-bezier(0.2, 0, 0, 1)`.
+  static const pressCurve = Cubic(0.2, 0, 0, 1);
+  /// Backward-compatible alias used by existing pages; same as [fluid].
+  static const curve = fluid;
+  static const pressScale = 0.965;
+
+  static Duration of(BuildContext context, Duration d) =>
+      MediaQuery.disableAnimationsOf(context) ? Duration.zero : d;
 }
 
 abstract final class IconSizes {
