@@ -391,10 +391,14 @@ export const tasksApi = {
     accountId?: string | null;
     presetId?: string | null;
   }) => api.tasks.update(patch) as unknown as Promise<Task>,
-  /** 前台长程任务主动转后台（并可中断当前前台请求） */
+  /**
+   * 前台长程任务主动转后台（并可中断当前前台请求）。
+   * 托管会话（内核单写者）直接发后台任务时带 messageId：两条会话记录由内核写，messageId 是用户那条的 id 与幂等键
+   */
   handoffFromChat: (input: {
     reqId?: string;
     conversationId: string;
+    messageId?: string;
     projectId?: string;
     title?: string;
     userGoal: string;

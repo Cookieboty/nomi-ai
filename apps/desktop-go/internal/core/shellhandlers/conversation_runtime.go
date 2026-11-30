@@ -56,7 +56,7 @@ func runtimeFail(err error) error {
 		code = "RUNTIME_STALE"
 	case errors.As(err, &budgetErr):
 		code = "RUNTIME_REQUEST_TOO_LARGE"
-	case errors.Is(err, cr.ErrBadEdit), errors.Is(err, cr.ErrPermission), errors.Is(err, convstore.ErrBadID), errors.Is(err, mainchat.ErrSwitchForbidden):
+	case errors.Is(err, cr.ErrBadEdit), errors.Is(err, cr.ErrPermission), errors.Is(err, convstore.ErrBadID), errors.Is(err, mainchat.ErrSwitchForbidden), errors.Is(err, mainchat.ErrHandoffConflict):
 		code = "BAD_INPUT"
 	}
 	return &contract.Error{Code: code, Message: err.Error()}

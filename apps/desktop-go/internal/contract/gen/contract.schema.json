@@ -39494,6 +39494,11 @@
       "type": "string",
       "minLength": 1
      },
+     "messageId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+     },
      "projectId": {
       "type": "string"
      },
