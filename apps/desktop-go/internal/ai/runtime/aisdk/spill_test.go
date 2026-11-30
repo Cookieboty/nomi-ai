@@ -7,7 +7,7 @@ import (
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/ai/bundleigbase/llm"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/ai/bundleigbase/tools"
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 func toolByName(ts []Tool, name string) *Tool {

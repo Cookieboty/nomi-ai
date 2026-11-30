@@ -3,7 +3,7 @@ package mcp
 import (
 	"testing"
 
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // #202：x-mcp-header 的 string 绑定拿到数字 / 布尔 / 数组 / 对象时返回 TypeError，不能 panic

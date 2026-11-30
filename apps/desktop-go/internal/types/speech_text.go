@@ -7,7 +7,7 @@ import (
 
 	"github.com/dlclark/regexp2"
 
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // JS 的 `\s` 与非 dotAll 的 `.`（regexp2 的 \s / . 与 V8 不同，显式展开）

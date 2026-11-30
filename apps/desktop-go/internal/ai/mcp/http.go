@@ -8,7 +8,7 @@ import (
 	"time"
 
 	gnet "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/net"
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 func isMessageEvent(e sseEvent) bool { return !e.HasEvent || e.Event == "message" }

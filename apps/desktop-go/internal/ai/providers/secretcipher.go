@@ -2,9 +2,8 @@ package providers
 
 import (
 	"encoding/base64"
-	"strings"
 
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // SecretCipher：'safeStorage' = 系统级加密；'none' = 未加密回退（仅 base64）
@@ -69,20 +68,6 @@ func CreateSafeStorageCipher(s SafeStorageLike) (c SecretCipher) {
 		return PlaintextCipher
 	}
 	return safeCipher{s}
-}
-
-// MaskSecret：`sk-abc…wxyz`；短 key 只保留末 2 位（按 UTF-16 单元，同 JS slice）
-func MaskSecret(secret string) string {
-	s := u.JSTrim(secret)
-	n := u.UTF16Len(s)
-	if n <= 8 {
-		r := n - 2
-		if r < 1 {
-			r = 1
-		}
-		return strings.Repeat("•", r) + u.UTF16Tail(s, 2)
-	}
-	return u.UTF16Slice0(s, 3) + "…" + u.UTF16Tail(s, 4)
 }
 
 // nodeBase64Decode：Buffer.from(s, 'base64').toString('utf8')——宽松解码（忽略非法字符、

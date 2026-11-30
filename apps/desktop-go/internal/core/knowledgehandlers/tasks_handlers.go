@@ -3,29 +3,16 @@ package knowledgehandlers
 // tasks.*：持续任务（docs/features/scheduling-calendar.md）。
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"strings"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/tasks"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract/gen"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/intelligence/tasks"
 )
-
-type taskIDIn struct {
-	ID string `json:"id"`
-}
-
-// taskEventsView：契约 TaskEventsView
-type taskEventsView struct {
-	Observed   []tasks.SourceEvent `json:"observed"`
-	LastPollAt *int64              `json:"lastPollAt,omitempty"`
-	LastError  *string             `json:"lastError,omitempty"`
-	Sources    []string            `json:"sources"`
-}
-
-// tasksErr：TriggerError → TASKS_BAD_TRIGGER、GrantError → TASKS_BAD_GRANT（mapped('TASKS', …)）
-func tasksErr(v any, err error) (any, error) { return mapped("TASKS", v, err) }
 
 // handoffErr：转后台没接管的错误码给视图（storage_error / image_unavailable / bad_input）。
 // 其余错误沿用原来的 BAD_INPUT
@@ -40,264 +27,293 @@ func handoffErr(err error) error {
 	return &contract.Error{Code: "BAD_INPUT", Message: err.Error()}
 }
 
-func taskHandlers(sv Services) map[string]H {
-	get := func() (*tasks.Service, error) { return need(sv.Tasks, "tasks") }
-	type T = tasks.Service
-	cmd := func(c tasks.Command) H {
-		return on(get, func(_ context.Context, s *T, raw json.RawMessage) (any, error) {
-			var in taskIDIn
-			if err := decode(raw, &in); err != nil {
-				return nil, err
+func callTaskCmd[In, Out any](get func() *tasks.Service, idOf func(In) string, c tasks.Command) func(context.Context, contract.Caller, In) (Out, error) {
+	return callMappedSvc[tasks.Service, In, Out](get, "tasks", "", func(_ context.Context, s *tasks.Service, in In) (tasks.CmdResult, error) {
+		return s.Command(idOf(in), c)
+	})
+}
+
+func decodeGrantInput(raw any, clis []string) (tasks.Grant, error) {
+	g, err := contract.Transcode[tasks.Grant](raw)
+	if err != nil {
+		return tasks.Grant{}, badInput(err)
+	}
+	if clis != nil {
+		cp := append([]string{}, clis...)
+		g.Clis = &cp
+	}
+	return g, nil
+}
+
+func toTasksPatch(in gen.TasksUpdateInputT, raw json.RawMessage) (tasks.Patch, error) {
+	var p tasks.Patch
+	p.Title = in.Title
+	p.Goal = in.Goal
+	p.DoneWhen = in.DoneWhen
+	if in.Acceptance != nil {
+		s := string(*in.Acceptance)
+		p.Acceptance = &s
+	}
+	if trimmed := bytes.TrimSpace(in.Trigger); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
+		var tr tasks.Trigger
+		if err := json.Unmarshal(trimmed, &tr); err != nil {
+			return tasks.Patch{}, badInput(err)
+		}
+		p.Trigger = &tr
+	}
+	if in.Budget != nil {
+		b := &tasks.BudgetInput{}
+		if in.Budget.MaxRetries != nil {
+			v := int(*in.Budget.MaxRetries)
+			b.MaxRetries = &v
+		}
+		p.Budget = b
+	}
+
+	var rawKeys map[string]json.RawMessage
+	if trimmed := bytes.TrimSpace(raw); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
+		_ = json.Unmarshal(trimmed, &rawKeys)
+	}
+	applyOpt := func(key string, val *string) tasks.NullableString {
+		if val != nil {
+			return tasks.SetString(*val)
+		}
+		if _, present := rawKeys[key]; present {
+			return tasks.ClearString()
+		}
+		return tasks.NullableString{}
+	}
+	var priorityStr, categoryStr, sourceStr *string
+	if in.Priority != nil {
+		s := string(*in.Priority)
+		priorityStr = &s
+	}
+	if in.Category != nil {
+		s := string(*in.Category)
+		categoryStr = &s
+	}
+	if in.Source != nil {
+		s := string(*in.Source)
+		sourceStr = &s
+	}
+	p.Priority = applyOpt("priority", priorityStr)
+	p.Category = applyOpt("category", categoryStr)
+	p.Model = applyOpt("model", in.Model)
+	p.ReasoningEffort = applyOpt("reasoningEffort", in.ReasoningEffort)
+	p.Source = applyOpt("source", sourceStr)
+	p.AccountID = applyOpt("accountId", in.AccountId)
+	p.PresetID = applyOpt("presetId", in.PresetId)
+	return p, nil
+}
+
+func registerTasks(r *contract.Router, sv Services) {
+	contract.CallTyped(r, gen.ProcTasksList, callSvc[tasks.Service, gen.TasksListInputT, gen.TasksListOutputT](sv.Tasks, "tasks", func(_ context.Context, s *tasks.Service, _ gen.TasksListInputT) (gen.TasksListOutputT, error) {
+		out, err := contract.Transcode[gen.TasksListOutputT](s.List())
+		if err != nil {
+			return gen.TasksListOutput{}, err
+		}
+		out.Tasks = contract.NonNilSlice(out.Tasks)
+		out.Legacy = contract.NonNilSlice(out.Legacy)
+		return out, nil
+	}))
+	contract.CallTyped(r, gen.ProcTasksInbox, callSlicePureSvc[tasks.Service, gen.TasksInboxInputT, gen.TasksInboxOutputItem](sv.Tasks, "tasks", func(_ context.Context, s *tasks.Service, _ gen.TasksInboxInputT) []tasks.Task {
+		return s.Inbox()
+	}))
+	contract.CallTyped(r, gen.ProcTasksGet, callMappedSvc[tasks.Service, gen.TasksGetInputT, gen.TasksGetOutputT](sv.Tasks, "tasks", "", func(_ context.Context, s *tasks.Service, in gen.TasksGetInputT) (*tasks.Record, error) {
+		return s.Get(in.Id), nil
+	}))
+	contract.CallTyped(r, gen.ProcTasksJournal, callSlicePureSvc[tasks.Service, gen.TasksJournalInputT, gen.TasksJournalOutputItem](sv.Tasks, "tasks", func(_ context.Context, s *tasks.Service, in gen.TasksJournalInputT) []tasks.JournalEntry {
+		return s.Journal(in.Id)
+	}))
+	contract.CallTyped(r, gen.ProcTasksTrace, callSvc[tasks.Service, gen.TasksTraceInputT, gen.TasksTraceOutputT](sv.Tasks, "tasks", func(_ context.Context, s *tasks.Service, in gen.TasksTraceInputT) (gen.TasksTraceOutputT, error) {
+		out, err := contract.Transcode[gen.TasksTraceOutputT](s.TraceView(in.Id))
+		if err != nil {
+			return gen.TasksTraceOutput{}, err
+		}
+		out.Lines = contract.NonNilSlice(out.Lines)
+		return out, nil
+	}))
+	contract.CallTyped(r, gen.ProcTasksCreate, callMappedSvc[tasks.Service, gen.TasksCreateInputT, gen.TasksCreateOutputT](sv.Tasks, "tasks", "TASKS", func(_ context.Context, s *tasks.Service, in gen.TasksCreateInputT) (tasks.Task, error) {
+		req, err := contract.Transcode[tasks.CreateRequest](in)
+		if err != nil {
+			return tasks.Task{}, badInput(err)
+		}
+		grant, err := decodeGrantInput(in.Grant, in.Grant.Clis)
+		if err != nil {
+			return tasks.Task{}, err
+		}
+		req.Grant = grant
+		return s.Create(req, "user")
+	}))
+	contract.CallTypedWithRaw(r, gen.ProcTasksUpdate, func(_ context.Context, _ contract.Caller, in gen.TasksUpdateInputT, raw json.RawMessage) (gen.TasksUpdateOutputT, error) {
+		s, err := need(sv.Tasks, "tasks")
+		if err != nil {
+			return gen.TasksUpdateOutput{}, err
+		}
+		patch, err := toTasksPatch(in, raw)
+		if err != nil {
+			return gen.TasksUpdateOutput{}, err
+		}
+		t, err := s.Update(in.Id, patch)
+		if err != nil {
+			var ie *tasks.InputError
+			if errors.As(err, &ie) {
+				return gen.TasksUpdateOutput{}, &contract.Error{Code: "BAD_INPUT", Message: ie.Error()}
 			}
-			return plain(s.Command(in.ID, c))
+			return gen.TasksUpdateOutput{}, mapDomainError("TASKS", err)
+		}
+		if t == nil {
+			return gen.TasksUpdateOutput{}, &contract.Error{Code: "TASKS_NOT_FOUND", Message: in.Id}
+		}
+		return contract.Transcode[gen.TasksUpdateOutputT](t)
+	})
+	contract.CallTyped(r, gen.ProcTasksGrant, callMappedSvc[tasks.Service, gen.TasksGrantInputT, gen.TasksGrantOutputT](sv.Tasks, "tasks", "TASKS", func(_ context.Context, s *tasks.Service, in gen.TasksGrantInputT) (tasks.CmdResult, error) {
+		grant, err := decodeGrantInput(in.Grant, in.Grant.Clis)
+		if err != nil {
+			return tasks.CmdResult{}, err
+		}
+		return s.Command(in.Id, tasks.Command{Type: "grant", Grant: &grant})
+	}))
+
+	contract.CallTyped(r, gen.ProcTasksRevoke, callTaskCmd[gen.TasksRevokeInputT, gen.TasksRevokeOutputT](sv.Tasks, func(in gen.TasksRevokeInputT) string { return in.Id }, tasks.Command{Type: "revoke"}))
+	contract.CallTyped(r, gen.ProcTasksPause, callTaskCmd[gen.TasksPauseInputT, gen.TasksPauseOutputT](sv.Tasks, func(in gen.TasksPauseInputT) string { return in.Id }, tasks.Command{Type: "pause"}))
+	contract.CallTyped(r, gen.ProcTasksResume, callTaskCmd[gen.TasksResumeInputT, gen.TasksResumeOutputT](sv.Tasks, func(in gen.TasksResumeInputT) string { return in.Id }, tasks.Command{Type: "resume"}))
+	contract.CallTyped(r, gen.ProcTasksCancel, callTaskCmd[gen.TasksCancelInputT, gen.TasksCancelOutputT](sv.Tasks, func(in gen.TasksCancelInputT) string { return in.Id }, tasks.Command{Type: "cancel"}))
+	contract.CallTyped(r, gen.ProcTasksRunNow, callTaskCmd[gen.TasksRunNowInputT, gen.TasksRunNowOutputT](sv.Tasks, func(in gen.TasksRunNowInputT) string { return in.Id }, tasks.Command{Type: "runNow"}))
+	contract.CallTyped(r, gen.ProcTasksAccept, callTaskCmd[gen.TasksAcceptInputT, gen.TasksAcceptOutputT](sv.Tasks, func(in gen.TasksAcceptInputT) string { return in.Id }, tasks.Command{Type: "accept"}))
+	contract.CallTyped(r, gen.ProcTasksArchive, callTaskCmd[gen.TasksArchiveInputT, gen.TasksArchiveOutputT](sv.Tasks, func(in gen.TasksArchiveInputT) string { return in.Id }, tasks.Command{Type: "archive", Outcome: "user"}))
+	contract.CallTyped(r, gen.ProcTasksUnarchive, callTaskCmd[gen.TasksUnarchiveInputT, gen.TasksUnarchiveOutputT](sv.Tasks, func(in gen.TasksUnarchiveInputT) string { return in.Id }, tasks.Command{Type: "unarchive"}))
+	contract.CallTyped(r, gen.ProcTasksAck, callTaskCmd[gen.TasksAckInputT, gen.TasksAckOutputT](sv.Tasks, func(in gen.TasksAckInputT) string { return in.Id }, tasks.Command{Type: "ack"}))
+
+	contract.CallTyped(r, gen.ProcTasksArchiveAllEnded, callSvc[tasks.Service, gen.TasksArchiveAllEndedInputT, gen.TasksArchiveAllEndedOutputT](sv.Tasks, "tasks", func(_ context.Context, s *tasks.Service, _ gen.TasksArchiveAllEndedInputT) (gen.TasksArchiveAllEndedOutputT, error) {
+		return gen.TasksArchiveAllEndedOutput{Archived: int64(s.ArchiveAllEnded())}, nil
+	}))
+	contract.CallTyped(r, gen.ProcTasksDecide, callMappedSvc[tasks.Service, gen.TasksDecideInputT, gen.TasksDecideOutputT](sv.Tasks, "tasks", "", func(_ context.Context, s *tasks.Service, in gen.TasksDecideInputT) (tasks.CmdResult, error) {
+		cmd := tasks.Command{
+			Type:      "decide",
+			RequestID: in.RequestId,
+			Approve:   in.Approve,
+			Input:     in.Input,
+		}
+		if in.Gen != nil {
+			g := int(*in.Gen)
+			cmd.Gen = &g
+		}
+		return s.Command(in.Id, cmd)
+	}))
+	contract.CallTyped(r, gen.ProcTasksReject, callMappedSvc[tasks.Service, gen.TasksRejectInputT, gen.TasksRejectOutputT](sv.Tasks, "tasks", "", func(_ context.Context, s *tasks.Service, in gen.TasksRejectInputT) (tasks.CmdResult, error) {
+		return s.Command(in.Id, tasks.Command{Type: "reject", Feedback: in.Feedback})
+	}))
+	contract.CallTyped(r, gen.ProcTasksSteer, callSvc[tasks.Service, gen.TasksSteerInputT, gen.TasksSteerOutputT](sv.Tasks, "tasks", func(_ context.Context, s *tasks.Service, in gen.TasksSteerInputT) (bool, error) {
+		return s.Steer(in.Id, in.Text), nil
+	}))
+	contract.CallTyped(r, gen.ProcTasksFollowUp, callPureSvc[tasks.Service, gen.TasksFollowUpInputT, gen.TasksFollowUpOutputT](sv.Tasks, "tasks", func(_ context.Context, s *tasks.Service, in gen.TasksFollowUpInputT) tasks.CmdResult {
+		imgs := make([]tasks.FollowUpImage, len(in.Images))
+		for i, im := range in.Images {
+			imgs[i] = tasks.FollowUpImage{Mime: string(im.Mime), Data: im.Data}
+		}
+		return s.FollowUpWithOptions(in.Id, in.Text, in.UpdateGoal != nil && *in.UpdateGoal, imgs...)
+	}))
+	contract.CallTyped(r, gen.ProcTasksAppendQueued, callPureSvc[tasks.Service, gen.TasksAppendQueuedInputT, gen.TasksAppendQueuedOutputT](sv.Tasks, "tasks", func(_ context.Context, s *tasks.Service, in gen.TasksAppendQueuedInputT) tasks.CmdResult {
+		imgs := make([]tasks.FollowUpImage, len(in.Images))
+		for i, im := range in.Images {
+			imgs[i] = tasks.FollowUpImage{Mime: string(im.Mime), Data: im.Data}
+		}
+		return s.AppendQueued(in.Id, in.Text, imgs...)
+	}))
+	// 转后台：先让后台接管（任务落盘、附图写入、启动态落盘、合法排队），只有接管成功后
+	// 才中止前台这一轮（AbortChatReq）；失败把 HandoffError.Code 映射给视图，前台流不动（#413 / #414）
+	contract.CallTyped(r, gen.ProcTasksHandoffFromChat, callSvc[tasks.Service, gen.TasksHandoffFromChatInputT, gen.TasksHandoffFromChatOutputT](sv.Tasks, "tasks", func(_ context.Context, s *tasks.Service, in gen.TasksHandoffFromChatInputT) (gen.TasksHandoffFromChatOutputT, error) {
+		reqID := derefStr(in.ReqId)
+		projectID := derefStr(in.ProjectId)
+		var cwd string
+		var paths []string
+		if sv.ResolveWorkspace != nil && projectID != "" {
+			cwd, paths = sv.ResolveWorkspace(projectID)
+		}
+		imgs := make([]tasks.FollowUpImage, len(in.Images))
+		for i, im := range in.Images {
+			imgs[i] = tasks.FollowUpImage{Mime: string(im.Mime), Data: im.Data}
+		}
+		task, err := s.CreateHandoff(tasks.HandoffInput{
+			SourceID:        reqID,
+			ConversationID:  in.ConversationId,
+			ProjectID:       projectID,
+			Title:           derefStr(in.Title),
+			UserGoal:        in.UserGoal,
+			PartialContent:  derefStr(in.PartialContent),
+			ProgressSummary: derefStr(in.ProgressSummary),
+			HistoryContext:  derefStr(in.HistoryContext),
+			Cwd:             cwd,
+			Paths:           paths,
+			Images:          imgs,
 		})
-	}
-	return map[string]H{
-		"tasks.list":  on(get, func(_ context.Context, s *T, _ json.RawMessage) (any, error) { return s.List(), nil }),
-		"tasks.inbox": on(get, func(_ context.Context, s *T, _ json.RawMessage) (any, error) { return s.Inbox(), nil }),
-		"tasks.get": on(get, func(_ context.Context, s *T, raw json.RawMessage) (any, error) {
-			var in taskIDIn
-			if err := decode(raw, &in); err != nil {
-				return nil, err
+		if err != nil {
+			return gen.TasksHandoffFromChatOutput{}, handoffErr(err)
+		}
+		if reqID != "" && sv.AbortChatReq != nil {
+			sv.AbortChatReq(reqID)
+		}
+		return contract.Transcode[gen.TasksHandoffFromChatOutputT](task)
+	}))
+	contract.CallTyped(r, gen.ProcTasksReconcile, callMappedSvc[tasks.Service, gen.TasksReconcileInputT, gen.TasksReconcileOutputT](sv.Tasks, "tasks", "", func(_ context.Context, s *tasks.Service, in gen.TasksReconcileInputT) (tasks.CmdResult, error) {
+		return s.Command(in.Id, tasks.Command{Type: "reconcile", Outcome: string(in.Outcome)})
+	}))
+	contract.CallTyped(r, gen.ProcTasksApplyWorktree, callSvc[tasks.Service, gen.TasksApplyWorktreeInputT, gen.TasksApplyWorktreeOutputT](sv.Tasks, "tasks", func(_ context.Context, s *tasks.Service, in gen.TasksApplyWorktreeInputT) (gen.TasksApplyWorktreeOutputT, error) {
+		apply := sv.ApplyWorktree
+		if apply == nil {
+			// 没有桌面能力：一个都不写（mayWrite 为 false）
+			apply = func(_ tasks.CliIsolation, files []string, _ string) tasks.WorktreeApply {
+				return tasks.WorktreeApply{Applied: []string{}, Skipped: []string{}, Conflicted: []string{}, Denied: append([]string{}, files...)}
 			}
-			if r := s.Get(in.ID); r != nil {
-				return r, nil
-			}
+		}
+		res := s.ApplyWorktree(in.Id, apply)
+		if res == nil {
 			return nil, nil
-		}),
-		"tasks.journal": on(get, func(_ context.Context, s *T, raw json.RawMessage) (any, error) {
-			var in taskIDIn
-			if err := decode(raw, &in); err != nil {
-				return nil, err
-			}
-			return s.Journal(in.ID), nil
-		}),
-		"tasks.trace": on(get, func(_ context.Context, s *T, raw json.RawMessage) (any, error) {
-			var in taskIDIn
-			if err := decode(raw, &in); err != nil {
-				return nil, err
-			}
-			return s.TraceView(in.ID), nil
-		}),
-		"tasks.create": on(get, func(_ context.Context, s *T, raw json.RawMessage) (any, error) {
-			var in tasks.CreateRequest
-			if err := decode(raw, &in); err != nil {
-				return nil, err
-			}
-			return tasksErr(s.Create(in, "user"))
-		}),
-		"tasks.update": on(get, func(_ context.Context, s *T, raw json.RawMessage) (any, error) {
-			var in struct {
-				ID string `json:"id"`
-				tasks.Patch
-			}
-			if err := decode(raw, &in); err != nil {
-				return nil, err
-			}
-			t, err := s.Update(in.ID, in.Patch)
-			if err != nil {
-				var ie *tasks.InputError
-				if errors.As(err, &ie) {
-					return nil, &contract.Error{Code: "BAD_INPUT", Message: ie.Error()}
-				}
-				return tasksErr(nil, err)
-			}
-			if t == nil {
-				return nil, &contract.Error{Code: "TASKS_NOT_FOUND", Message: in.ID}
-			}
-			return t, nil
-		}),
-		"tasks.grant": on(get, func(_ context.Context, s *T, raw json.RawMessage) (any, error) {
-			var in struct {
-				ID    string      `json:"id"`
-				Grant tasks.Grant `json:"grant"`
-			}
-			if err := decode(raw, &in); err != nil {
-				return nil, err
-			}
-			return tasksErr(s.Command(in.ID, tasks.Command{Type: "grant", Grant: &in.Grant}))
-		}),
-		"tasks.revoke":    cmd(tasks.Command{Type: "revoke"}),
-		"tasks.pause":     cmd(tasks.Command{Type: "pause"}),
-		"tasks.resume":    cmd(tasks.Command{Type: "resume"}),
-		"tasks.cancel":    cmd(tasks.Command{Type: "cancel"}),
-		"tasks.runNow":    cmd(tasks.Command{Type: "runNow"}),
-		"tasks.accept":    cmd(tasks.Command{Type: "accept"}),
-		"tasks.archive":   cmd(tasks.Command{Type: "archive", Outcome: "user"}),
-		"tasks.unarchive": cmd(tasks.Command{Type: "unarchive"}),
-		"tasks.ack":       cmd(tasks.Command{Type: "ack"}),
-		"tasks.archiveAllEnded": on(get, func(_ context.Context, s *T, _ json.RawMessage) (any, error) {
-			return map[string]int{"archived": s.ArchiveAllEnded()}, nil
-		}),
-		"tasks.decide": on(get, func(_ context.Context, s *T, raw json.RawMessage) (any, error) {
-			var in struct {
-				ID string `json:"id"`
-				tasks.Command
-			}
-			if err := decode(raw, &in); err != nil {
-				return nil, err
-			}
-			in.Command.Type = "decide"
-			return plain(s.Command(in.ID, in.Command))
-		}),
-		"tasks.reject": on(get, func(_ context.Context, s *T, raw json.RawMessage) (any, error) {
-			var in struct {
-				ID       string `json:"id"`
-				Feedback string `json:"feedback"`
-			}
-			if err := decode(raw, &in); err != nil {
-				return nil, err
-			}
-			return plain(s.Command(in.ID, tasks.Command{Type: "reject", Feedback: in.Feedback}))
-		}),
-		"tasks.steer": on(get, func(_ context.Context, s *T, raw json.RawMessage) (any, error) {
-			var in struct {
-				ID   string `json:"id"`
-				Text string `json:"text"`
-			}
-			if err := decode(raw, &in); err != nil {
-				return nil, err
-			}
-			return s.Steer(in.ID, in.Text), nil
-		}),
-		"tasks.followUp": on(get, func(_ context.Context, s *T, raw json.RawMessage) (any, error) {
-			var in struct {
-				ID         string                `json:"id"`
-				Text       string                `json:"text"`
-				UpdateGoal bool                  `json:"updateGoal"`
-				Images     []tasks.FollowUpImage `json:"images"`
-			}
-			if err := decode(raw, &in); err != nil {
-				return nil, err
-			}
-			return s.FollowUpWithOptions(in.ID, in.Text, in.UpdateGoal, in.Images...), nil
-		}),
-		"tasks.appendQueued": on(get, func(_ context.Context, s *T, raw json.RawMessage) (any, error) {
-			var in struct {
-				ID     string                `json:"id"`
-				Text   string                `json:"text"`
-				Images []tasks.FollowUpImage `json:"images"`
-			}
-			if err := decode(raw, &in); err != nil {
-				return nil, err
-			}
-			return s.AppendQueued(in.ID, in.Text, in.Images...), nil
-		}),
-		// 转后台：先让后台接管（任务落盘、附图写入、启动态落盘、合法排队），只有接管成功后
-		// 才中止前台这一轮（AbortChatReq）；失败把 HandoffError.Code 映射给视图，前台流不动（#413 / #414）
-		"tasks.handoffFromChat": on(get, func(_ context.Context, s *T, raw json.RawMessage) (any, error) {
-			var in struct {
-				ReqID           string                `json:"reqId"`
-				ConversationID  string                `json:"conversationId"`
-				ProjectID       string                `json:"projectId"`
-				Title           string                `json:"title"`
-				UserGoal        string                `json:"userGoal"`
-				PartialContent  string                `json:"partialContent"`
-				ProgressSummary string                `json:"progressSummary"`
-				HistoryContext  string                `json:"historyContext"`
-				Images          []tasks.FollowUpImage `json:"images"`
-			}
-			if err := decode(raw, &in); err != nil {
-				return nil, err
-			}
-			var cwd string
-			var paths []string
-			if sv.ResolveWorkspace != nil && in.ProjectID != "" {
-				cwd, paths = sv.ResolveWorkspace(in.ProjectID)
-			}
-			task, err := s.CreateHandoff(tasks.HandoffInput{
-				SourceID:        in.ReqID,
-				ConversationID:  in.ConversationID,
-				ProjectID:       in.ProjectID,
-				Title:           in.Title,
-				UserGoal:        in.UserGoal,
-				PartialContent:  in.PartialContent,
-				ProgressSummary: in.ProgressSummary,
-				HistoryContext:  in.HistoryContext,
-				Cwd:             cwd,
-				Paths:           paths,
-				Images:          in.Images,
-			})
-			if err != nil {
-				return nil, handoffErr(err)
-			}
-			if in.ReqID != "" && sv.AbortChatReq != nil {
-				sv.AbortChatReq(in.ReqID)
-			}
-			return task, nil
-		}),
-		"tasks.reconcile": on(get, func(_ context.Context, s *T, raw json.RawMessage) (any, error) {
-			var in struct {
-				ID      string `json:"id"`
-				Outcome string `json:"outcome"`
-			}
-			if err := decode(raw, &in); err != nil {
-				return nil, err
-			}
-			return plain(s.Command(in.ID, tasks.Command{Type: "reconcile", Outcome: in.Outcome}))
-		}),
-		"tasks.applyWorktree": on(get, func(_ context.Context, s *T, raw json.RawMessage) (any, error) {
-			var in taskIDIn
-			if err := decode(raw, &in); err != nil {
-				return nil, err
-			}
-			apply := sv.ApplyWorktree
-			if apply == nil {
-				// 没有桌面能力：一个都不写（mayWrite 为 false）
-				apply = func(_ tasks.CliIsolation, files []string, _ string) tasks.WorktreeApply {
-					return tasks.WorktreeApply{Applied: []string{}, Skipped: []string{}, Conflicted: []string{}, Denied: append([]string{}, files...)}
-				}
-			}
-			if r := s.ApplyWorktree(in.ID, apply); r != nil {
-				return r, nil
-			}
-			return nil, nil
-		}),
-		"tasks.remove": on(get, func(_ context.Context, s *T, raw json.RawMessage) (any, error) {
-			var in taskIDIn
-			if err := decode(raw, &in); err != nil {
-				return nil, err
-			}
-			return s.Remove(in.ID), nil
-		}),
-		// 事件任务：观察到的事件、最近一次拉取
-		"tasks.events": on(get, func(_ context.Context, s *T, raw json.RawMessage) (any, error) {
-			var in taskIDIn
-			if err := decode(raw, &in); err != nil {
-				return nil, err
-			}
-			st := s.Events.Status(in.ID)
-			return taskEventsView{Observed: s.Events.Observed(in.ID), LastPollAt: st.LastPollAt, LastError: st.LastError,
-				Sources: s.Events.SourceIDs()}, nil
-		}),
-		"tasks.processObserved": on(get, func(_ context.Context, s *T, raw json.RawMessage) (any, error) {
-			var in taskIDIn
-			if err := decode(raw, &in); err != nil {
-				return nil, err
-			}
-			return s.Events.ProcessObserved(in.ID), nil
-		}),
-		"tasks.clearObserved": on(get, func(_ context.Context, s *T, raw json.RawMessage) (any, error) {
-			var in taskIDIn
-			if err := decode(raw, &in); err != nil {
-				return nil, err
-			}
-			s.Events.ClearObserved(in.ID)
-			return true, nil
-		}),
-		// 只记录 ↔ 自动执行；改成自动执行是放宽授权（契约里 dangerous）
-		"tasks.setMode": on(get, func(_ context.Context, s *T, raw json.RawMessage) (any, error) {
-			var in struct {
-				ID   string `json:"id"`
-				Mode string `json:"mode"`
-			}
-			if err := decode(raw, &in); err != nil {
-				return nil, err
-			}
-			if t := s.SetMode(in.ID, in.Mode); t != nil {
-				return t, nil
-			}
-			return nil, nil
-		}),
-	}
+		}
+		out, err := contract.Transcode[gen.TasksApplyWorktreeOutputT](res)
+		if err != nil {
+			return nil, err
+		}
+		if out != nil {
+			out.Applied = contract.NonNilSlice(out.Applied)
+			out.Skipped = contract.NonNilSlice(out.Skipped)
+			out.Conflicted = contract.NonNilSlice(out.Conflicted)
+			out.Denied = contract.NonNilSlice(out.Denied)
+		}
+		return out, nil
+	}))
+	contract.CallTyped(r, gen.ProcTasksRemove, callSvc[tasks.Service, gen.TasksRemoveInputT, gen.TasksRemoveOutputT](sv.Tasks, "tasks", func(_ context.Context, s *tasks.Service, in gen.TasksRemoveInputT) (bool, error) {
+		return s.Remove(in.Id), nil
+	}))
+	// 事件任务：观察到的事件、最近一次拉取
+	contract.CallTyped(r, gen.ProcTasksEvents, callSvc[tasks.Service, gen.TasksEventsInputT, gen.TasksEventsOutputT](sv.Tasks, "tasks", func(_ context.Context, s *tasks.Service, in gen.TasksEventsInputT) (gen.TasksEventsOutputT, error) {
+		st := s.Events.Status(in.Id)
+		observed, err := contract.Transcode[[]gen.TasksEventsOutputObservedItem](s.Events.Observed(in.Id))
+		if err != nil {
+			return gen.TasksEventsOutput{}, err
+		}
+		var lastPoll *float64
+		if st.LastPollAt != nil {
+			v := float64(*st.LastPollAt)
+			lastPoll = &v
+		}
+		return gen.TasksEventsOutput{
+			Observed:   contract.NonNilSlice(observed),
+			LastPollAt: lastPoll,
+			LastError:  st.LastError,
+			Sources:    contract.NonNilSlice(s.Events.SourceIDs()),
+		}, nil
+	}))
+	contract.CallTyped(r, gen.ProcTasksProcessObserved, callPureSvc[tasks.Service, gen.TasksProcessObservedInputT, gen.TasksProcessObservedOutputT](sv.Tasks, "tasks", func(_ context.Context, s *tasks.Service, in gen.TasksProcessObservedInputT) tasks.CmdResult {
+		return s.Events.ProcessObserved(in.Id)
+	}))
+	contract.CallTyped(r, gen.ProcTasksClearObserved, callSvc[tasks.Service, gen.TasksClearObservedInputT, gen.TasksClearObservedOutputT](sv.Tasks, "tasks", func(_ context.Context, s *tasks.Service, in gen.TasksClearObservedInputT) (bool, error) {
+		s.Events.ClearObserved(in.Id)
+		return true, nil
+	}))
+	// 只记录 ↔ 自动执行；改成自动执行是放宽授权（契约里 dangerous）
+	contract.CallTyped(r, gen.ProcTasksSetMode, callMappedSvc[tasks.Service, gen.TasksSetModeInputT, gen.TasksSetModeOutputT](sv.Tasks, "tasks", "", func(_ context.Context, s *tasks.Service, in gen.TasksSetModeInputT) (*tasks.Task, error) {
+		return s.SetMode(in.Id, string(in.Mode)), nil
+	}))
 }

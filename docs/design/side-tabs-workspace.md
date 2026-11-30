@@ -99,11 +99,11 @@
 - 面板（`components/SideChat`）用主对话同一套组件：对话区 `ConversationView`（Markdown、工具步骤、重新生成、编辑后重发、排队的消息），输入栏 `MessageInput`（引用 / 文件胶囊、图片附件、排队、停止）。和主对话不同的只有：不能委派 agent、不显示模式 / 权限按钮。
 - 模型：输入栏上是主对话同一个模型选择器（`NomiModelSwitch` + `ModelEffortChip`：供应商分组、第三方模型、思考深度），只是选择记在这个侧边聊天上（`binding`），不改主对话的模型分配；没选时跟随 Nomi 主模型。思考深度按主对话同一个规则解析（`resolveThinkingLevel`：选过且在这个模型的档位里就用它，否则用这个模型的默认档）。只列 Nomi 自己的运行时能用的模型（统一网关里启用的模型），没有 agent（CLI）。
 - 临时：内容只在内存里（`services/sideChat.ts`，按聊天 id）；不进会话列表 / 历史 / 记忆，不落盘；关掉标签就丢掉，关掉应用就没了。切换主列会话再回来，侧边聊天标签和内容都在（按会话分）；**重开应用后不恢复**（标签状态写本地存储时去掉侧边聊天，读的时候也不认）。
-- 只用 Nomi：请求走 `ai.chat.agentStream`（角色 `chat`），`extra.sideChat = true`。内核（`internal/core/sidechat`）在发出前收紧：
+- 只用 Nomi：请求走 `ai.chat.agentStream`（角色 `chat`），`extra.sideChat = true`。内核（`internal/core/chat/sidechat`）在发出前收紧：
   - 去掉 `provider` / `model` 和会话归属（`conversationId` / `turnId` / `tabId` / 委派相关），只走 Nomi 的统一网关路由，不冒桌面角色气泡；
   - 工具只给只读的一组（看 / 搜项目文件、知识库、记忆检索、只读网页等，与后台任务授权里的 read / web 两类一致），没有写文件、跑命令、委派给 agent（Codex / Claude Code / Grok 等 CLI）和派后台任务的工具；
   - 系统提示后追加一段说明（这里只读、不能委派，需要的话回主会话说）；不加主会话的「派出去」提示。
-- 模型路由：选了模型时请求带 `extra.sideChatModel`，内核改成 `model:<供应商/模型>` 角色（不认前端传的其它角色），`gwstore.NomiRoute` 按它选路由、隐私检查和上下文预算；思考深度 `extra.reasoningEffort` 原样保留，和主对话一样变成网关的 `x-nomi-reasoning-effort` 头。端到端单测：`internal/core/gwstore/sidechat_e2e_test.go`（假网关记下请求里的模型、思考深度头和工具名）。
+- 模型路由：选了模型时请求带 `extra.sideChatModel`，内核改成 `model:<供应商/模型>` 角色（不认前端传的其它角色），`gwstore.NomiRoute` 按它选路由、隐私检查和上下文预算；思考深度 `extra.reasoningEffort` 原样保留，和主对话一样变成网关的 `x-nomi-reasoning-effort` 头。端到端单测：`internal/core/provider/gwstore/sidechat_e2e_test.go`（假网关记下请求里的模型、思考深度头和工具名）。
 - 图片：模型能看图（模型元数据写明了以它为准，否则按名字猜）时可以附图；原图只在发这一轮时发出，之后的轮次里换成「之前附过 N 张图」的说明（和主对话一样）；交接快照只带缩略图。
 - 项目上下文：带上当前会话所属的项目（`extra.projectId`，`App` 同步给标签区），工作区提示照常加，文件工具在项目文件夹里只读。
 

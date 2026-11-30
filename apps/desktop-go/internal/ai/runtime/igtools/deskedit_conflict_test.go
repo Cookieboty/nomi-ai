@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/ai/bundleigbase/tools"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/desktop"
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/workspace/desktop"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // holdUI：确认请求先挂起，由测试决定何时放行（fs_edit 并发用例）

@@ -22,4 +22,4 @@
 - macOS 原地替换（`swap_unix.go`）：zip 解压到 Nomi.app 旁边的隐藏暂存目录，校验签名有效、Bundle ID 一致、与当前应用同一个 Team ID，
   然后由一个独立的小脚本等 Nomi 退出、把新 Nomi.app 换进原位置（换失败就恢复旧的）并重新打开。
 - Windows 以 `/S --updated --force-run` 运行 NSIS 安装器（`packaging/windows/installer.nsi`）。
-- 代码：`apps/desktop-go/internal/core/updates`（`service.go` 检查时机与状态，`github.go` 下载与安装，`releasenotes.go` 更新说明）；清单由 `apps/desktop-go/packaging/update-manifest.py` 生成。发布流程见 [发布](../RELEASE.md)。
+- 代码：`apps/desktop-go/internal/core/app/updates`（`service.go` 检查时机与状态，`github.go` 下载与安装，`releasenotes.go` 更新说明）；清单由 `apps/desktop-go/packaging/update-manifest.py` 生成。发布流程见 [发布](../RELEASE.md)。

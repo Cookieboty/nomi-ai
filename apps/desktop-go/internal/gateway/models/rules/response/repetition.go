@@ -3,7 +3,7 @@ package response
 import (
 	"regexp"
 
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // RepeatWindow / RepeatDistinct are REPEAT_WINDOW / REPEAT_DISTINCT.

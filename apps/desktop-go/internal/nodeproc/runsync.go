@@ -44,11 +44,13 @@ func RunSync(file string, args []string, o Options, timeout time.Duration) ([]by
 	if !o.IgnoreStdout {
 		cmd.Stdout = &out
 	}
-	if err := cmd.Start(); err != nil {
+	box, err := startSyncCmd(cmd)
+	if err != nil {
 		return nil, &SpawnError{Code: codeOf(err), Errno: errnoOf(err), Syscall: "spawnSync " + file, Path: file}
 	}
+	defer releaseCmdBox(box, cmd)
 	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
+	go func() { done <- waitCmd(box, cmd) }()
 	var timer <-chan time.Time
 	if timeout > 0 {
 		timer = time.After(timeout)
@@ -129,11 +131,13 @@ func ExecFile(file string, args []string, o Options, timeout time.Duration, maxB
 	so := &capWriter{max: maxBuffer, over: over, once: once}
 	se := &capWriter{max: maxBuffer, over: over, once: once}
 	cmd.Stdout, cmd.Stderr = so, se
-	if serr := cmd.Start(); serr != nil {
+	box, serr := startSyncCmd(cmd)
+	if serr != nil {
 		return nil, nil, &SpawnError{Code: codeOf(serr), Errno: errnoOf(serr), Syscall: "spawn " + file, Path: file}
 	}
+	defer releaseCmdBox(box, cmd)
 	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
+	go func() { done <- waitCmd(box, cmd) }()
 	var timer <-chan time.Time
 	if timeout > 0 {
 		timer = time.After(timeout)

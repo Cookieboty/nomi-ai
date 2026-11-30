@@ -73,7 +73,9 @@ const DELEGATE_SANDBOX: Record<DelegateMeta['sandboxStatus'], string> = {
 /** 委派确认卡批准前可见的实际权限档与宿主保护状态 */
 const DelegateNote: React.FC<{ meta: DelegateMeta }> = ({ meta }) => {
   const mode = DELEGATE_MODE[meta.permissionMode] ?? DELEGATE_MODE.manual;
-  const protections: string[] = [t(DELEGATE_SANDBOX[meta.sandboxStatus] ?? DELEGATE_SANDBOX.unsupported)];
+  const protections: string[] = [
+    t(DELEGATE_SANDBOX[meta.sandboxStatus] ?? DELEGATE_SANDBOX.unsupported),
+  ];
   if (meta.workspaceGuard || meta.envScrub) {
     protections.push(t('ui.chat-settings.delegate-protection-workspace-env'));
   }
@@ -85,13 +87,17 @@ const DelegateNote: React.FC<{ meta: DelegateMeta }> = ({ meta }) => {
       data-sandbox={meta.sandboxStatus}
     >
       <div className={styles.delegateRow}>
-        <span className={styles.reviewLabel}>{t('ui.chat-settings.delegate-permission-label')}</span>
+        <span className={styles.reviewLabel}>
+          {t('ui.chat-settings.delegate-permission-label')}
+        </span>
         <Badge tone={mode.tone} data-testid="desktop-confirm-delegate-mode">
           {t(mode.label)}
         </Badge>
       </div>
       <div className={styles.delegateRow} data-testid="desktop-confirm-delegate-protections">
-        <span className={styles.reviewLabel}>{t('ui.chat-settings.delegate-host-protections')}</span>
+        <span className={styles.reviewLabel}>
+          {t('ui.chat-settings.delegate-host-protections')}
+        </span>
         <span>{protections.join(' · ')}</span>
       </div>
     </div>

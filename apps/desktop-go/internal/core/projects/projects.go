@@ -21,7 +21,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/utils"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/foundation/utils"
 )
 
 // Project：落盘的项目

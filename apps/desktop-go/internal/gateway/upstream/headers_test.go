@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/config"
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // 供应商声明 quirks.sessionHeader 时，把会话稳定 ID 放进该头；没有 quirk 或没有会话时不发。

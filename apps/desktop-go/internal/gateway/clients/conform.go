@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/stream/sse"
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 func noteDropped(spec, typ string) string { return "已丢掉 " + spec + " 不接受的事件 " + typ }

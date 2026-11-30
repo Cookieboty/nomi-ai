@@ -358,5 +358,18 @@
   "ui.usage-tools.your-turn": "轮到你啦！",
   "ui.usage-tools.zoom-in": "放大",
   "ui.usage-tools.zoom-out": "缩小",
-  "ui.usage-tools.local-image-unavailable": "无法显示这张本机图片"
+  "ui.usage-tools.local-image-unavailable": "无法显示这张本机图片",
+  "ui.usage-tools.plan-title": "执行计划",
+  "ui.usage-tools.plan-progress": "已完成 {0}/{1}",
+  "ui.usage-tools.allow-once": "允许一次",
+  "ui.usage-tools.reject-once": "拒绝一次",
+  "ui.usage-tools.reject-always": "始终拒绝",
+  "ui.usage-tools.ran-command-desc": "已运行",
+  "ui.usage-tools.thinking-fixed": "思考中…",
+  "ui.usage-tools.restore-checkpoint": "恢复至此轮前的工作区状态",
+  "ui.usage-tools.restore-checkpoint-title": "确认恢复工作区检查点？",
+  "ui.usage-tools.restore-checkpoint-confirm": "将把工作区恢复到该消息发送前的快照，以下 {0} 个文件的后续改动将被还原或清理（.gitignore 忽略的私有文件如 .env 不会被触碰）：{1}",
+  "ui.usage-tools.restore-checkpoint-action": "恢复检查点",
+  "ui.usage-tools.checkpoint-unavailable": "这一轮未记录可用工作区检查点（可能在只读模式下发送或未关联工作目录）。",
+  "ui.usage-tools.checkpoint-no-changes": "工作区与该轮检查点完全一致，无需恢复。"
 }

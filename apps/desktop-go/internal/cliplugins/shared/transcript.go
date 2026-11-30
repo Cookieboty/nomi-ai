@@ -7,8 +7,7 @@ import (
 	"strings"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/desktop/reminders"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 const (
@@ -78,7 +77,7 @@ func When(v any, fallback float64) float64 {
 			return x * 1000
 		}
 	case string:
-		if n, ok := reminders.DateParse(x); ok {
+		if n, ok := util.DateParse(x); ok {
 			return n
 		}
 	}

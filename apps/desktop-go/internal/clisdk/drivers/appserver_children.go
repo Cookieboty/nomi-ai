@@ -13,9 +13,9 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk/rpc"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // appChild：一个子代理线程的状态。
@@ -40,25 +40,25 @@ var ErrUnknownChild = errors.New("unknown child thread")
 
 const directInputRejected = "direct app-server input is not allowed"
 
-func (d *AppServerDriver) isMainThread(id string) bool {
+func (d *AppServerDriver) isMainThreadLocked(id string) bool {
 	return id != "" && d.ThreadID != nil && *d.ThreadID == id
 }
 
-// knownChild：threadID 是已登记的子代理（含它的 fork 目标 / 别名），且不是主线程。
-func (d *AppServerDriver) knownChild(threadID string) bool {
-	if threadID == "" || d.isMainThread(threadID) {
+// knownChildLocked：threadID 是已登记的子代理（含它的 fork 目标 / 别名），且不是主线程。须持有 d.mu。
+func (d *AppServerDriver) knownChildLocked(threadID string) bool {
+	if threadID == "" || d.isMainThreadLocked(threadID) {
 		return false
 	}
 	if d.children[threadID] != nil {
 		return true
 	}
-	if f := d.forks[threadID]; f != "" && f != threadID && !d.isMainThread(f) && d.children[f] != nil {
+	if f := d.forks[threadID]; f != "" && f != threadID && !d.isMainThreadLocked(f) && d.children[f] != nil {
 		return true
 	}
 	return false
 }
 
-func (d *AppServerDriver) child(threadID string) *appChild {
+func (d *AppServerDriver) childLocked(threadID string) *appChild {
 	if d.children == nil {
 		d.children = map[string]*appChild{}
 	}
@@ -72,10 +72,16 @@ func (d *AppServerDriver) child(threadID string) *appChild {
 
 // NoteChild：登记一个子代理线程（threadID）和派出它的调用（callID，可空）。重复登记只补上缺的调用 id。
 func (d *AppServerDriver) NoteChild(threadID, callID string) {
+	d.mu.Lock()
+	d.noteChildLocked(threadID, callID)
+	d.mu.Unlock()
+}
+
+func (d *AppServerDriver) noteChildLocked(threadID, callID string) {
 	if threadID == "" || (d.ThreadID != nil && threadID == *d.ThreadID) {
 		return
 	}
-	c := d.child(threadID)
+	c := d.childLocked(threadID)
 	if c.callID == "" {
 		c.callID = callID
 	}
@@ -83,13 +89,18 @@ func (d *AppServerDriver) NoteChild(threadID, callID string) {
 
 // ChildRunning：这个子代理线程正有一轮在跑。
 func (d *AppServerDriver) ChildRunning(threadID string) bool {
-	c := d.children[d.forkOf(threadID)]
-	return c != nil && c.running
+	d.mu.Lock()
+	c := d.children[d.forkOfLocked(threadID)]
+	running := c != nil && c.running
+	d.mu.Unlock()
+	return running
 }
 
 // HasActiveChildren：正在运行或直接输入尚未应答的子线程。遍历所有线程而非仅 fork 目标：
-// 原子代理与它的副本可能同时工作。调用方与通知处理一样须持 jsrt 锁。
+// 原子代理与它的副本可能同时工作。
 func (d *AppServerDriver) HasActiveChildren() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	for _, c := range d.children {
 		if c.running || c.sending {
 			return true
@@ -99,9 +110,14 @@ func (d *AppServerDriver) HasActiveChildren() bool {
 }
 
 // IsChild：threadID 是已登记的子代理线程。
-func (d *AppServerDriver) IsChild(threadID string) bool { return d.children[threadID] != nil }
+func (d *AppServerDriver) IsChild(threadID string) bool {
+	d.mu.Lock()
+	ok := d.children[threadID] != nil
+	d.mu.Unlock()
+	return ok
+}
 
-func (d *AppServerDriver) forkOf(threadID string) string {
+func (d *AppServerDriver) forkOfLocked(threadID string) string {
 	if f := d.forks[threadID]; f != "" {
 		return f
 	}
@@ -110,6 +126,12 @@ func (d *AppServerDriver) forkOf(threadID string) string {
 
 // SetFork：之前 fork 过的子代理（进程重启后从标签上恢复）：之后发给 threadID 的话改发给 fork。
 func (d *AppServerDriver) SetFork(threadID, fork string) {
+	d.mu.Lock()
+	d.setForkLocked(threadID, fork)
+	d.mu.Unlock()
+}
+
+func (d *AppServerDriver) setForkLocked(threadID, fork string) {
 	if threadID == "" || fork == "" {
 		return
 	}
@@ -117,8 +139,8 @@ func (d *AppServerDriver) SetFork(threadID, fork string) {
 		d.forks = map[string]string{}
 	}
 	d.forks[threadID] = fork
-	src := d.child(threadID)
-	c := d.child(fork)
+	src := d.childLocked(threadID)
+	c := d.childLocked(fork)
 	if c.callID == "" {
 		c.callID = src.callID
 		if c.callID == "" {
@@ -127,19 +149,19 @@ func (d *AppServerDriver) SetFork(threadID, fork string) {
 	}
 }
 
-func (d *AppServerDriver) childKey(threadID string, c *appChild) string {
+func (d *AppServerDriver) childKeyLocked(threadID string, c *appChild) string {
 	if c.callID != "" {
 		return c.callID
 	}
 	return threadID
 }
 
-func (d *AppServerDriver) emitChild(threadID string, ev Json) {
-	d.hub.Emit(O("kind", "harness", "event", ev, "child", threadID))
+func buildChildEvent(threadID string, ev Json) clisdk.SessionEvent {
+	return O("kind", "harness", "event", ev, "child", threadID)
 }
 
-// noteSpawn：主线程（或子线程）的 spawn_agent 调用：它派出的线程登记成子代理，归到这次调用下面。
-func (d *AppServerDriver) noteSpawn(item Json) {
+// noteSpawnLocked：主线程（或子线程）的 spawn_agent 调用：它派出的线程登记成子代理，归到这次调用下面。须持有 d.mu。
+func (d *AppServerDriver) noteSpawnLocked(item Json) {
 	if item == nil || item.Get("type") != "collabAgentToolCall" {
 		return
 	}
@@ -147,14 +169,14 @@ func (d *AppServerDriver) noteSpawn(item Json) {
 	if ids, ok := item.Get("receiverThreadIds").([]any); ok {
 		for _, x := range ids {
 			if s, ok := x.(string); ok {
-				d.NoteChild(s, callID)
+				d.noteChildLocked(s, callID)
 			}
 		}
 	}
 }
 
-// onThreadStarted：新线程的父线程是主线程或已知的子线程 → 它是子代理。
-func (d *AppServerDriver) onThreadStarted(params Json) {
+// onThreadStartedLocked：新线程的父线程是主线程或已知的子线程 → 它是子代理。须持有 d.mu。
+func (d *AppServerDriver) onThreadStartedLocked(params Json) {
 	th, _ := params.Get("thread").(*util.Obj)
 	if th == nil {
 		return
@@ -167,7 +189,7 @@ func (d *AppServerDriver) onThreadStarted(params Json) {
 	if (d.ThreadID == nil || parent != *d.ThreadID) && d.children[parent] == nil {
 		return
 	}
-	d.NoteChild(id, "")
+	d.noteChildLocked(id, "")
 	c := d.children[id]
 	if c != nil && c.label == "" {
 		if s, ok := th.Get("agentNickname").(string); ok && s != "" {
@@ -180,7 +202,9 @@ func (d *AppServerDriver) onThreadStarted(params Json) {
 
 // onChildNotification：子代理线程的通知 → 带 parentId 的事件（不进主线程这一轮的正文）。
 func (d *AppServerDriver) onChildNotification(threadID string, c *appChild, method string, params Json) {
-	key := d.childKey(threadID, c)
+	var emitEvs []clisdk.SessionEvent
+	d.mu.Lock()
+	key := d.childKeyLocked(threadID, c)
 	switch method {
 	case "turn/started":
 		c.turnVersion++
@@ -195,26 +219,31 @@ func (d *AppServerDriver) onChildNotification(threadID string, c *appChild, meth
 		if c.label != "" {
 			ev.Set("label", c.label)
 		}
-		d.emitChild(threadID, ev)
+		emitEvs = append(emitEvs, buildChildEvent(threadID, ev))
+		d.mu.Unlock()
 	case "item/agentMessage/delta":
 		item, _ := params.Get("itemId").(string)
 		delta, _ := params.Get("delta").(string)
 		if delta == "" {
+			d.mu.Unlock()
 			return
 		}
 		c.text[item] += delta
-		d.emitChild(threadID, O("type", "agent-text-delta", "text", delta, "parentId", key, "itemId", item))
+		emitEvs = append(emitEvs, buildChildEvent(threadID, O("type", "agent-text-delta", "text", delta, "parentId", key, "itemId", item)))
+		d.mu.Unlock()
 	case "item/started", "item/completed":
 		item, _ := params.Get("item").(*util.Obj)
 		if item == nil {
+			d.mu.Unlock()
 			return
 		}
 		if method == "item/completed" {
-			d.noteSpawn(item)
+			d.noteSpawnLocked(item)
 		}
 		itemID, _ := item.Get("id").(string)
 		if item.Get("type") == "agentMessage" {
 			if method != "item/completed" {
+				d.mu.Unlock()
 				return
 			}
 			text, _ := item.Get("text").(string)
@@ -223,36 +252,39 @@ func (d *AppServerDriver) onChildNotification(threadID string, c *appChild, meth
 			}
 			delete(c.text, itemID)
 			if strings.TrimSpace(text) != "" {
-				d.emitChild(threadID, O("type", "agent-text", "text", text, "parentId", key, "itemId", itemID))
+				emitEvs = append(emitEvs, buildChildEvent(threadID, O("type", "agent-text", "text", text, "parentId", key, "itemId", itemID)))
 			}
+			d.mu.Unlock()
+		} else if item.Get("type") == "userMessage" || item.Get("type") == "contextCompaction" || d.o.MapItem == nil {
+			d.mu.Unlock()
 			return
-		}
-		if item.Get("type") == "userMessage" || item.Get("type") == "contextCompaction" || d.o.MapItem == nil {
-			return
-		}
-		phase := "completed"
-		if method == "item/started" {
-			phase = "started"
-		}
-		for _, ev := range d.o.MapItem(phase, item) {
-			switch ev.Get("type") {
-			case "text", "text-delta", "done", "user-message", "context", "status":
-				continue
-			case "agent":
-				// 子代理再派出的子代理：照常是 agent 事件（按它自己的调用 id 归位）
-				d.emitChild(threadID, ev)
-				continue
+		} else {
+			d.mu.Unlock()
+			phase := "completed"
+			if method == "item/started" {
+				phase = "started"
 			}
-			x := ev.Clone()
-			if !util.Truthy(x.Get("parentId")) {
-				x.Set("parentId", key)
+			for _, ev := range d.o.MapItem(phase, item) {
+				switch ev.Get("type") {
+				case "text", "text-delta", "done", "user-message", "context", "status":
+					continue
+				case "agent":
+					// 子代理再派出的子代理：照常是 agent 事件（按它自己的调用 id 归位）
+					emitEvs = append(emitEvs, buildChildEvent(threadID, ev))
+					continue
+				}
+				x := ev.Clone()
+				if !util.Truthy(x.Get("parentId")) {
+					x.Set("parentId", key)
+				}
+				emitEvs = append(emitEvs, buildChildEvent(threadID, x))
 			}
-			d.emitChild(threadID, x)
 		}
 	case "turn/completed":
 		turn := params.Get("turn")
 		if c.turnID != nil {
 			if s, ok := getp(turn, "id").(string); ok && s != *c.turnID {
+				d.mu.Unlock()
 				return
 			}
 		}
@@ -270,13 +302,15 @@ func (d *AppServerDriver) onChildNotification(threadID string, c *appChild, meth
 		if c.callID != "" {
 			ev.Set("callId", c.callID)
 		}
-		d.emitChild(threadID, ev)
+		emitEvs = append(emitEvs, buildChildEvent(threadID, ev))
+		d.mu.Unlock()
 	case "error":
 		// app-server may report a terminal child-turn failure before (or
 		// without) turn/completed.  Clear the child lifecycle state and emit
 		// the same end event used by turn/completed; otherwise the UI keeps
 		// the sub-agent in the running state indefinitely.
 		if params.Get("willRetry") == true || !c.running {
+			d.mu.Unlock()
 			return
 		}
 		c.running = false
@@ -285,102 +319,152 @@ func (d *AppServerDriver) onChildNotification(threadID string, c *appChild, meth
 		if c.callID != "" {
 			ev.Set("callId", c.callID)
 		}
-		d.emitChild(threadID, ev)
+		emitEvs = append(emitEvs, buildChildEvent(threadID, ev))
+		d.mu.Unlock()
+	default:
+		d.mu.Unlock()
+		return
+	}
+
+	for _, ev := range emitEvs {
+		d.hub.Emit(ev)
 	}
 }
 
 // SendToThread：直接对子代理线程说话。在跑（且 steer 为真）→ turn/steer 进它这一轮；空闲 → turn/start
 // 在它的线程上开新一轮（线程已卸载时先 thread/resume）。返回 "steer" / "start" / "fork"；
 // 在跑但 steer 为假或插不进去时返回 "busy"（调用方排队，等这一轮结束再发）。
-func (d *AppServerDriver) SendToThread(threadID string, input []any, params Json, steer bool) *jsrt.Promise[string] {
-	return jsrt.Async(func() (string, error) {
-		if d.Closed() {
-			return "", errors.New("app-server process exited")
+func (d *AppServerDriver) SendToThread(threadID string, input []any, params Json, steer bool) *util.Future[string] {
+	if d.Closed() {
+		return util.RejectedFuture[string](errors.New("app-server process exited"))
+	}
+
+	var reserved []*appChild
+	reserveLocked := func(c *appChild) bool {
+		for _, held := range reserved {
+			if held == c {
+				return true
+			}
 		}
-		// 只接受这个标签已经发现的子代理；拒绝主线程和未登记的 id（不会因此新建 child 状态）。
-		if !d.knownChild(threadID) {
-			return "", ErrUnknownChild
+		if c.sending {
+			return false
 		}
-		target := d.forkOf(threadID)
-		if d.isMainThread(target) || (d.children[target] == nil && d.children[threadID] == nil) {
-			return "", ErrUnknownChild
+		c.sending = true
+		reserved = append(reserved, c)
+		return true
+	}
+	release := func() {
+		d.mu.Lock()
+		for _, c := range reserved {
+			c.sending = false
 		}
-		// 先占住原 id 与实际目标：两个别名不能在 turn/start 应答前各开一轮，
-		// fork / resume 等待期间也不能重复 fork 或被空闲回收。
-		reserved := []*appChild{}
-		reserve := func(c *appChild) bool {
+		d.mu.Unlock()
+	}
+
+	d.mu.Lock()
+	// 只接受这个标签已经发现的子代理；拒绝主线程和未登记的 id（不会因此新建 child 状态）。
+	if !d.knownChildLocked(threadID) {
+		d.mu.Unlock()
+		return util.RejectedFuture[string](ErrUnknownChild)
+	}
+	target := d.forkOfLocked(threadID)
+	if d.isMainThreadLocked(target) || (d.children[target] == nil && d.children[threadID] == nil) {
+		d.mu.Unlock()
+		return util.RejectedFuture[string](ErrUnknownChild)
+	}
+	c := d.children[target]
+	if c == nil {
+		c = d.children[threadID]
+	}
+	src := d.children[threadID]
+	if src == nil {
+		src = c
+	}
+	if c == nil || src == nil {
+		d.mu.Unlock()
+		return util.RejectedFuture[string](ErrUnknownChild)
+	}
+	if !reserveLocked(src) || !reserveLocked(c) {
+		for _, held := range reserved {
+			held.sending = false
+		}
+		d.mu.Unlock()
+		return util.ResolvedFuture("busy")
+	}
+	if c.running {
+		if !steer || c.turnID == nil {
 			for _, held := range reserved {
-				if held == c {
-					return true
-				}
+				held.sending = false
 			}
-			if c.sending {
-				return false
-			}
-			c.sending = true
-			reserved = append(reserved, c)
-			return true
+			d.mu.Unlock()
+			return util.ResolvedFuture("busy")
 		}
-		defer func() {
-			for _, c := range reserved {
-				c.sending = false
-			}
-		}()
-		c := d.children[target]
-		if c == nil {
-			c = d.children[threadID]
-		}
-		src := d.children[threadID]
-		if src == nil {
-			src = c
-		}
-		if c == nil || src == nil {
-			return "", ErrUnknownChild
-		}
-		if !reserve(src) || !reserve(c) {
-			return "busy", nil
-		}
-		if c.running {
-			if !steer || c.turnID == nil {
-				return "busy", nil
-			}
-			_, err := jsrt.Await(d.Conn.Request("turn/steer", O("threadId", target, "expectedTurnId", *c.turnID, "input", input), rpc.RequestOptions{}))
-			if err != nil {
+		turnID := *c.turnID
+		d.mu.Unlock()
+		req := d.Conn.Request("turn/steer", O("threadId", target, "expectedTurnId", turnID, "input", input), rpc.RequestOptions{})
+		return util.AsyncFuture(func() (string, error) {
+			defer release()
+			if _, err := req.Wait(); err != nil {
 				return "busy", nil
 			}
 			return "steer", nil
+		})
+	}
+
+	// 空闲：同步发起首个 turn/start，并在后台异步等待结果与恢复链。
+	firstVersion := c.turnVersion
+	d.mu.Unlock()
+
+	buildStartParams := func(tid string) Json {
+		p := O("threadId", tid, "input", input)
+		if params != nil {
+			p.Assign(params)
 		}
+		return p
+	}
+	firstReq := d.Conn.Request("turn/start", buildStartParams(target), rpc.RequestOptions{})
+
+	return util.AsyncFuture(func() (string, error) {
+		defer release()
 		startBusy := errors.New("child thread busy")
-		start := func(tid string) error {
-			cc := d.children[tid]
-			if cc == nil {
-				return ErrUnknownChild
-			}
-			if !reserve(cc) || cc.running {
-				return startBusy
-			}
-			version := cc.turnVersion
-			p := O("threadId", tid, "input", input)
-			if params != nil {
-				p.Assign(params)
-			}
-			r, err := jsrt.Await(d.Conn.Request("turn/start", p, rpc.RequestOptions{}))
+		applyStartResult := func(cc *appChild, version uint64, r any, err error) error {
 			if err != nil {
 				return err
 			}
 			// stdout 一批里可能已处理 started → completed，甚至又 started 下一轮。
 			// 只在没有更新通知时用应答补状态，不能把结束的轮次复活或覆盖新轮次。
+			d.mu.Lock()
 			if cc.turnVersion == version {
 				if s, ok := getp(getp(r, "turn"), "id").(string); ok && s != "" {
 					cc.turnID = &s
 				}
 				cc.running = true
 			}
+			d.mu.Unlock()
 			return nil
 		}
-		err := start(target)
+		start := func(tid string) error {
+			d.mu.Lock()
+			cc := d.children[tid]
+			if cc == nil {
+				d.mu.Unlock()
+				return ErrUnknownChild
+			}
+			if !reserveLocked(cc) || cc.running {
+				d.mu.Unlock()
+				return startBusy
+			}
+			version := cc.turnVersion
+			d.mu.Unlock()
+
+			r, err := d.Conn.Request("turn/start", buildStartParams(tid), rpc.RequestOptions{}).Wait()
+			return applyStartResult(cc, version, r, err)
+		}
+
+		r, err := firstReq.Wait()
+		err = applyStartResult(c, firstVersion, r, err)
 		if err != nil && strings.Contains(err.Error(), "thread not found") {
-			if _, e := jsrt.Await(d.Conn.Request("thread/resume", O("threadId", target), rpc.RequestOptions{})); e == nil {
+			if _, e := d.Conn.Request("thread/resume", O("threadId", target), rpc.RequestOptions{}).Wait(); e == nil {
 				err = start(target)
 			}
 		}
@@ -394,11 +478,11 @@ func (d *AppServerDriver) SendToThread(threadID string, input []any, params Json
 			return "", errors.New(rpc.InnermostMessage(err.Error()))
 		}
 		// multi-agent v2：子代理只听它的主代理。fork 出一份带着它全部上下文的普通线程，直接和副本说话
-		r, e := jsrt.Await(d.Conn.Request("thread/fork", O("threadId", target), rpc.RequestOptions{}))
+		fr, e := d.Conn.Request("thread/fork", O("threadId", target), rpc.RequestOptions{}).Wait()
 		if e != nil {
 			return "", ErrDirectInputRejected
 		}
-		fork, _ := threadIDOf(r)
+		fork, _ := threadIDOf(fr)
 		if fork == "" {
 			return "", ErrDirectInputRejected
 		}
@@ -415,13 +499,25 @@ func (d *AppServerDriver) SendToThread(threadID string, input []any, params Json
 
 // InterruptThread：打断子代理线程正在跑的这一轮（不等应答）。
 func (d *AppServerDriver) InterruptThread(threadID string) {
-	target := d.forkOf(threadID)
-	c := d.children[target]
-	if c == nil || !c.running || c.turnID == nil || d.Closed() {
+	if d.Closed() {
 		return
 	}
-	d.Conn.Request("turn/interrupt", O("threadId", target, "turnId", *c.turnID), rpc.RequestOptions{})
+	d.mu.Lock()
+	target := d.forkOfLocked(threadID)
+	c := d.children[target]
+	if c == nil || !c.running || c.turnID == nil {
+		d.mu.Unlock()
+		return
+	}
+	turnID := *c.turnID
+	d.mu.Unlock()
+	d.Conn.Request("turn/interrupt", O("threadId", target, "turnId", turnID), rpc.RequestOptions{})
 }
 
 // ForkOf：threadID 被 fork 过时返回副本线程 id。
-func (d *AppServerDriver) ForkOf(threadID string) string { return d.forks[threadID] }
+func (d *AppServerDriver) ForkOf(threadID string) string {
+	d.mu.Lock()
+	f := d.forks[threadID]
+	d.mu.Unlock()
+	return f
+}

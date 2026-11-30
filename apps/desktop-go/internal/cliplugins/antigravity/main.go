@@ -6,7 +6,7 @@ import (
 
 	sh "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/shared"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/hostports"
 )
 
@@ -62,5 +62,10 @@ func CreateMain() *clisdk.CliMainImpl {
 		Models:      Models,
 		Permissions: Permissions,
 		Terminal:    sh.ResumeTerminal("agy", "--conversation"),
+		Acp: &clisdk.AcpCapability{
+			ClientInfo:         ClientInfo,
+			ClientCapabilities: ClientCapabilities,
+			DisableElicitation: true,
+		},
 	}
 }

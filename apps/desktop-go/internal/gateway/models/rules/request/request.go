@@ -1,6 +1,6 @@
 package request
 
-import u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+import u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 
 // ModelRequest is modelRequest (o is the caller's shallow copy, rewritten in place).
 func ModelRequest(wire string, o, m *u.Obj, notes *[]string) (*ParamChanges, error) {

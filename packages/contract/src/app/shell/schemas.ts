@@ -298,6 +298,8 @@ export const GatewayOptionsPatch = z.object({
   contextTier: z.number().optional(),
   /** 全局后台辅助轻量模型（网关 'provider/model' ref；null = 清除） */
   helperModel: z.string().nullable().optional(),
+  /** 是否开启 CLI 子请求（起标题 / 摘要等）自动分级路由至轻量模型 */
+  subrequestRouting: z.boolean().optional(),
   privacyMode: z.boolean().optional(),
   privacyStrict: z.boolean().optional(),
   privacyLocal: z.boolean().optional(),

@@ -122,7 +122,11 @@ describe('Nomi 发送准备期间切换会话（#184）', () => {
     });
 
     expect(f.sent).toHaveLength(1);
-    expect(f.sent[0]!.extra).toEqual({ conversationId: A, projectId: 'p_a' });
+    expect(f.sent[0]!.extra).toEqual({
+      conversationId: A,
+      projectId: 'p_a',
+      userMessageId: expect.any(String),
+    });
     expect(f.sent[0]!.messages?.at(-1)?.content).toBe('给 A 的消息');
     expect(store.getMessages(A).map((m) => [m.role, m.content])).toEqual([
       ['user', '给 A 的消息'],
@@ -152,7 +156,11 @@ describe('Nomi 发送准备期间切换会话（#184）', () => {
       await done;
     });
     expect(f.sent).toHaveLength(1);
-    expect(f.sent[0]!.extra).toEqual({ conversationId: A, projectId: 'p_a' });
+    expect(f.sent[0]!.extra).toEqual({
+      conversationId: A,
+      projectId: 'p_a',
+      userMessageId: expect.any(String),
+    });
     expect(ref.api.state.messages.map((m) => m.content)).toEqual(['q', 'ok']);
   });
 
@@ -198,7 +206,10 @@ describe('Nomi 发送准备期间切换会话（#184）', () => {
       await done;
     });
     expect(f.sent).toHaveLength(1);
-    expect(f.sent[0]!.extra).toEqual({ conversationId: C });
+    expect(f.sent[0]!.extra).toEqual({
+      conversationId: C,
+      userMessageId: expect.any(String),
+    });
   });
 
   it('不切会话的正常路径：只发送一次，带当前会话与项目', async () => {
@@ -207,7 +218,11 @@ describe('Nomi 发送准备期间切换会话（#184）', () => {
       await ref.api.actions.sendStreamMessage('hi');
     });
     expect(f.sent).toHaveLength(1);
-    expect(f.sent[0]!.extra).toEqual({ conversationId: A, projectId: 'p_a' });
+    expect(f.sent[0]!.extra).toEqual({
+      conversationId: A,
+      projectId: 'p_a',
+      userMessageId: expect.any(String),
+    });
     expect(store.getMessages(A).map((m) => m.content)).toEqual(['hi', 'ok']);
     expect(ref.api.state.messages.map((m) => m.content)).toEqual(['hi', 'ok']);
   });

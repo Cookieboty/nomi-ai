@@ -5,7 +5,7 @@ import (
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/dsh"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/grok"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 func TestDshAndGrokExtractNestedStreamErrors(t *testing.T) {

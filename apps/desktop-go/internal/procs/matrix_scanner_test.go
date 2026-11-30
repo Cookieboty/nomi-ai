@@ -82,13 +82,20 @@ func j(r *Router) {
 		r.Stream("ai.chat."+m, nil)
 	}
 }`,
+
+		// 5) 泛型强类型注册（CallTyped / StreamTyped）
+		`package probe
+func k(r *Router) {
+	contract.CallTyped(r, gen.ProcProjectList, nil)
+	contract.StreamTyped[any, any, any](r, gen.ProcVoiceStreamStart, nil)
+}`,
 	)
 
 	wantImpl := []string{
 		"agents.scan", "voice.streamStart",
 		"desktop.state", "mascot.report",
 		"ai.sessions.list", "kb.search",
-		"ai.chat.stream",
+		"ai.chat.stream", "project.list",
 	}
 	for _, name := range wantImpl {
 		if !real[name] {

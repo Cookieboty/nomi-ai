@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"syscall"
 
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/procbox"
 	"golang.org/x/sys/unix"
 )
 
@@ -13,7 +14,17 @@ func setProcAttrs(cmd *exec.Cmd, _ ShellSpec, _ string) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 }
 
-func killTree(cmd *exec.Cmd) {
+func startShellCmd(cmd *exec.Cmd) (*procbox.Box, error) {
+	return nil, cmd.Start()
+}
+
+func waitShellCmd(_ *procbox.Box, cmd *exec.Cmd) error {
+	return cmd.Wait()
+}
+
+func closeShellBox(*procbox.Box) {}
+
+func killTree(_ *procbox.Box, cmd *exec.Cmd) {
 	if cmd.Process == nil {
 		return
 	}

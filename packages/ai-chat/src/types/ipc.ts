@@ -25,7 +25,7 @@ export interface StreamSendOptions {
    * 发送前的准备（压缩 / 记忆召回等）期间用户可能切到别的会话，请求不能带上那个会话的 id 与工作区。
    * 会话已被删除则拒绝发送。缺省时沿用当前会话（旧调用方）。
    */
-  conversation?: { id: string | undefined; projectId?: string };
+  conversation?: { id: string | undefined; projectId?: string; userMessageId?: string };
   /** 这一轮新召回的长期记忆：放在本轮用户原话前面发（不进 system，system 每轮不变才能命中提示缓存） */
   memory?: string;
   /** 这一轮工具循环的消息（内核 steps 块）：存进回复的 steps，下一轮原样带回 */

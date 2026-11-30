@@ -358,5 +358,18 @@
   "ui.usage-tools.your-turn": "Your turn!",
   "ui.usage-tools.zoom-in": "Zoom in",
   "ui.usage-tools.zoom-out": "Zoom out",
-  "ui.usage-tools.local-image-unavailable": "Can't show this local image"
+  "ui.usage-tools.local-image-unavailable": "Can't show this local image",
+  "ui.usage-tools.plan-title": "Plan",
+  "ui.usage-tools.plan-progress": "{0}/{1} completed",
+  "ui.usage-tools.allow-once": "Allow once",
+  "ui.usage-tools.reject-once": "Reject once",
+  "ui.usage-tools.reject-always": "Always reject",
+  "ui.usage-tools.ran-command-desc": "Ran",
+  "ui.usage-tools.thinking-fixed": "Thinking…",
+  "ui.usage-tools.restore-checkpoint": "Restore workspace checkpoint before this turn",
+  "ui.usage-tools.restore-checkpoint-title": "Restore workspace checkpoint?",
+  "ui.usage-tools.restore-checkpoint-confirm": "This restores the workspace to the snapshot captured before this message. Subsequent changes to {0} file(s) will be reverted or removed (gitignored private files such as .env are untouched): {1}",
+  "ui.usage-tools.restore-checkpoint-action": "Restore checkpoint",
+  "ui.usage-tools.checkpoint-unavailable": "No workspace checkpoint is available for this turn (sent in read-only mode or without a workspace folder).",
+  "ui.usage-tools.checkpoint-no-changes": "The workspace already matches this turn's checkpoint."
 }

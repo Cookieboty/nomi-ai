@@ -4,7 +4,7 @@ import (
 	"math"
 	"strings"
 
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // ImageOmittedText is IMAGE_OMITTED_TEXT.

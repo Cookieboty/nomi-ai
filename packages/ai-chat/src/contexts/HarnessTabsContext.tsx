@@ -2,7 +2,8 @@
  * 对话标签状态：主进程是唯一数据源（标签元数据 + CLI 标签消息），这里只做订阅与缓存。
  * 标签 'main' 为原有对话（消息走 AiChatContext）；其它标签只绑定 agent 后端。
  *
- * 按职责分开（这里保留 Provider、标签元数据 / 消息缓存与上下文，下面几份从这里转出）：
+ * 按职责分开（这里保留 Provider、标签元数据与上下文，下面几份从这里转出）：
+ * - 消息缓存 / LRU 回收 / cwd 失效 / ACP 斜杠命令拉取：useHarnessTabCache；
  * - 发送与待发列表（队列状态机、重启后挂回）：harnessPendingQueue；
  * - 实时进度 / 实时事件的合批与 useHarnessLive / useHarnessDetached：harnessLiveEvents；
  * - 待发失败提示的形状、「是不是同一条」与挂回的附件缺失标记：harnessTabsHelpers。
@@ -27,6 +28,7 @@ import type { RunnerPreset } from '../services/delegateClient';
 import {
   MAIN_TAB_ID,
   harnessClient,
+  type AcpSlashCommand,
   type HarnessBackend,
   type HarnessTabMessage,
   type HarnessTabMeta,
@@ -35,7 +37,6 @@ import {
 import { replyPermissionRequest } from '../services/permissionReply';
 import { syncDelegateAliases } from '../utils/delegateAlias';
 import type { LiveStatus, TabLive } from '../utils/liveState';
-import type { PendingImage, PendingMode } from '../utils/pendingSends';
 import { findReusableTab, isEmptyTab } from '../utils/reusableTab';
 import { shareTabsState } from '../utils/shareTabsState';
 
@@ -47,14 +48,21 @@ import {
   type LiveMap,
 } from './harnessLiveEvents';
 import { useHarnessPendingQueue, type HarnessPendingQueueApi } from './harnessPendingQueue';
-import type { PendingSendFailure } from './harnessTabsHelpers';
+import {
+  EMPTY_CACHE_STORE,
+  EMPTY_COMMANDS,
+  EMPTY_COMMANDS_STORE,
+  EMPTY_MESSAGES,
+  EMPTY_PIN,
+  useHarnessTabCache,
+  type CacheStore,
+  type CommandsStore,
+  type TabCacheApi,
+} from './useHarnessTabCache';
 
 export type { TabLive, LiveStatus };
 export { useHarnessDetached, useHarnessLive } from './harnessLiveEvents';
 export { sameFailedSend, type PendingSendFailure } from './harnessTabsHelpers';
-
-/** 内存里最多缓存几个标签的消息（含当前）：其余切走后丢弃，回来时重新从主进程读取 */
-const MAX_CACHED_TABS = 4;
 
 /**
  * 不含完整标签列表的部分：后台标签的状态 / 未读变化不会让它换引用（activeTab 经结构共享，
@@ -90,14 +98,14 @@ export interface HarnessTabsCore extends HarnessPendingQueueApi {
   replyPermission: (
     requestId: string,
     allow: boolean,
-    opts?: { approvePlan?: 'acceptEdits' | 'manual' | 'deny' },
+    opts?: { approvePlan?: 'acceptEdits' | 'manual' | 'deny'; optionId?: string },
   ) => Promise<void>;
   /** 回指定标签的权限（侧栏里的委派标签不是当前标签） */
   replyPermissionFor: (
     tabId: string,
     requestId: string,
     allow: boolean,
-    opts?: { approvePlan?: 'acceptEdits' | 'manual' | 'deny' },
+    opts?: { approvePlan?: 'acceptEdits' | 'manual' | 'deny'; optionId?: string },
   ) => Promise<void>;
   /** 从指定标签的某条用户消息重新发送 */
   resendFromTab: (tabId: string, messageId: string, text: string) => Promise<void>;
@@ -114,42 +122,10 @@ export interface HarnessTabsValue extends HarnessTabsCore {
 
 const Ctx = createContext<HarnessTabsValue | null>(null);
 const CoreCtx = createContext<HarnessTabsCore | null>(null);
-
-interface CacheStore {
-  get(): Record<string, HarnessTabMessage[]>;
-  set(next: Record<string, HarnessTabMessage[]>): void;
-  subscribe(listener: () => void): () => void;
-}
-
-function createCacheStore(): CacheStore {
-  let cache: Record<string, HarnessTabMessage[]> = {};
-  const listeners = new Set<() => void>();
-  return {
-    get: () => cache,
-    set(next) {
-      if (next === cache) return;
-      cache = next;
-      for (const l of [...listeners]) l();
-    },
-    subscribe(listener) {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-  };
-}
-
-const EMPTY_CACHE_STORE = createCacheStore();
 const CacheCtx = createContext<CacheStore>(EMPTY_CACHE_STORE);
-
-interface TabCacheApi {
-  pin(id: string): void;
-  unpin(id: string): void;
-  seed(id: string, list: HarnessTabMessage[]): void;
-}
-
-const EMPTY_PIN: TabCacheApi = { pin() {}, unpin() {}, seed() {} };
+const CommandsCtx = createContext<CommandsStore>(EMPTY_COMMANDS_STORE);
 const PinCtx = createContext<TabCacheApi>(EMPTY_PIN);
-const EMPTY_MESSAGES: HarnessTabMessage[] = [];
+
 const LAST_BACKEND_KEY = 'nomi.tabs.lastBackend';
 
 /** 还有后台子代理 / 后台任务时，停止或关闭前确认（它们会随进程一起结束） */
@@ -170,13 +146,21 @@ export function HarnessTabsProvider({ children }: { children: React.ReactNode })
   useLayoutEffect(() => {
     stateRef.current = state;
   });
-  const [cache, setCache] = useState<Record<string, HarnessTabMessage[]>>({});
-  const [cacheStore] = useState(createCacheStore);
-  useLayoutEffect(() => {
-    cacheStore.set(cache);
-  }, [cache, cacheStore]);
-  /** 每个标签最近一次已观察到的工作目录；换目录即丢弃旧会话的渲染缓存。 */
-  const cwdRef = useRef<Record<string, string>>({});
+
+  const activeId = state?.activeTabId ?? MAIN_TAB_ID;
+  const activeTab = state?.tabs.find((tab) => tab.id === activeId) ?? null;
+  const isCliTab = !!activeTab && activeTab.id !== MAIN_TAB_ID;
+
+  const {
+    cache,
+    setCache,
+    cacheStore,
+    commandsStore,
+    tabCacheApi,
+    dropTabCache,
+    applyRawCommands,
+  } = useHarnessTabCache({ available, state, activeId, isCliTab });
+
   const [live, setLive] = useState<LiveMap>({});
   // 提交后再发布给 useHarnessLive 的订阅方（同 aiChatStore）
   const [liveStore] = useState(createLiveStore);
@@ -188,6 +172,7 @@ export function HarnessTabsProvider({ children }: { children: React.ReactNode })
   useLayoutEffect(() => {
     detachedStore.set(detached);
   }, [detachedStore, detached]);
+
   const [lastBackend, setLastBackend] = useState<HarnessBackend>(() => {
     try {
       const v = localStorage.getItem(LAST_BACKEND_KEY);
@@ -201,8 +186,7 @@ export function HarnessTabsProvider({ children }: { children: React.ReactNode })
   const queue = useHarnessPendingQueue({
     stateRef,
     state,
-    // 当前标签：下面算出来之前队列用不上（send / flushPending 都先看 isCliTab）
-    activeId: state?.activeTabId ?? MAIN_TAB_ID,
+    activeId,
     isCliTab: !!state?.activeTabId && state.activeTabId !== MAIN_TAB_ID,
     liveStore,
     setLive,
@@ -236,10 +220,10 @@ export function HarnessTabsProvider({ children }: { children: React.ReactNode })
       // 结束运行的标签清掉实时进度
       setLive((cur) => {
         let next: Record<string, TabLive> | null = null;
-        for (const t of s.tabs)
-          if (t.status !== 'running' && cur[t.id]) {
+        for (const tab of s.tabs)
+          if (tab.status !== 'running' && cur[tab.id]) {
             next ??= { ...cur };
-            delete next[t.id];
+            delete next[tab.id];
           }
         return next ?? cur;
       });
@@ -276,8 +260,16 @@ export function HarnessTabsProvider({ children }: { children: React.ReactNode })
           return next;
         });
     });
-    const off3 = harnessClient.onEvents((batch) => batch.forEach(stream.handle));
-    const off4 = harnessClient.onEvent(stream.handle);
+    const off3 = harnessClient.onEvents((batch) => {
+      for (const item of batch) {
+        applyRawCommands(item);
+        stream.handle(item);
+      }
+    });
+    const off4 = harnessClient.onEvent((raw) => {
+      applyRawCommands(raw);
+      stream.handle(raw);
+    });
     return () => {
       off1();
       off2();
@@ -285,62 +277,7 @@ export function HarnessTabsProvider({ children }: { children: React.ReactNode })
       off4();
       stream.dispose();
     };
-  }, [available, queue.deliverSteer]);
-
-  useEffect(() => {
-    if (!state) return;
-    const previous = cwdRef.current;
-    const changed = state.tabs
-      .filter((tab) => previous[tab.id] !== undefined && previous[tab.id] !== tab.cwd)
-      .map((tab) => tab.id);
-    cwdRef.current = Object.fromEntries(state.tabs.map((tab) => [tab.id, tab.cwd]));
-    if (!changed.length) return;
-    setCache((cur) => {
-      let next: Record<string, HarnessTabMessage[]> | null = null;
-      for (const id of changed) {
-        if (!cur[id]) continue;
-        next ??= { ...cur };
-        delete next[id];
-      }
-      return next ?? cur;
-    });
-  }, [state]);
-
-  const activeId = state?.activeTabId ?? MAIN_TAB_ID;
-  const activeTab = state?.tabs.find((t) => t.id === activeId) ?? null;
-  const isCliTab = !!activeTab && activeTab.id !== MAIN_TAB_ID;
-
-  // 切到 CLI 标签时拉取消息（首次）
-  useEffect(() => {
-    if (!available || !isCliTab || cache[activeId]) return;
-    void harnessClient
-      .tabMessages(activeId)
-      .then((list) => setCache((cur) => ({ ...cur, [activeId]: list })))
-      .catch(() => startupBrandIntro.taskDone('tabs'));
-  }, [available, isCliTab, activeId, cache]);
-
-  useEffect(() => {
-    if (state && (!isCliTab || cache[activeId])) startupBrandIntro.taskDone('tabs');
-  }, [state, isCliTab, activeId, cache]);
-
-  // 缓存只留最近用过的几个标签：切走后不再占内存，回来时重新读取。
-  // 侧栏钉住的标签（委派会话）不在当前标签里，也不能被这轮回收丢掉。
-  const recentRef = useRef<string[]>([]);
-  const pinsRef = useRef(new Set<string>());
-  useEffect(() => {
-    recentRef.current = [activeId, ...recentRef.current.filter((x) => x !== activeId)].slice(
-      0,
-      MAX_CACHED_TABS,
-    );
-    setCache((cur) => {
-      const keep = new Set([...recentRef.current, ...pinsRef.current]);
-      const keys = Object.keys(cur);
-      if (keys.every((k) => keep.has(k))) return cur;
-      const next: Record<string, HarnessTabMessage[]> = {};
-      for (const k of keys) if (keep.has(k) && cur[k]) next[k] = cur[k]!;
-      return next;
-    });
-  }, [activeId, cache]);
+  }, [available, queue.deliverSteer, applyRawCommands, setCache]);
 
   const close = useCallback(
     async (id: string) => {
@@ -349,13 +286,9 @@ export function HarnessTabsProvider({ children }: { children: React.ReactNode })
       if (!(await confirmStopBackground(stateRef.current?.tabs.find((x) => x.id === id)))) return;
       await harnessClient.closeTab(id);
       queue.dropTab(id);
-      setCache((cur) => {
-        const next = { ...cur };
-        delete next[id];
-        return next;
-      });
+      dropTabCache(id);
     },
-    [queue.dropTab],
+    [queue.dropTab, dropTabCache],
   );
   const rename = useCallback(async (id: string, title: string) => {
     await harnessClient.renameTab(id, title);
@@ -389,7 +322,9 @@ export function HarnessTabsProvider({ children }: { children: React.ReactNode })
       projectId?: string,
       preset?: Pick<RunnerPreset, 'source' | 'accountId' | 'model' | 'reasoningEffort'>,
     ) => {
-      const prevActive = stateRef.current?.tabs.find((t) => t.id === stateRef.current?.activeTabId);
+      const prevActive = stateRef.current?.tabs.find(
+        (tab) => tab.id === stateRef.current?.activeTabId,
+      );
       const reusable = findReusableTab(stateRef.current?.tabs, backend, projectId);
       const tab =
         reusable ??
@@ -430,10 +365,10 @@ export function HarnessTabsProvider({ children }: { children: React.ReactNode })
       // 复用的是已经存在的空标签：它多半不是当前标签，切过去
       if (reusable) await activate(tab.id);
     },
-    [activate, cacheStore, queue.hasQueued],
+    [activate, cacheStore, queue.hasQueued, setCache],
   );
   // 只在标签增删 / 重排时换引用：cycle / selectIndex 不随后台标签的状态广播变化
-  const idsKey = state?.tabs.map((t) => t.id).join('\u0000') ?? '';
+  const idsKey = state?.tabs.map((tab) => tab.id).join('\u0000') ?? '';
   const ids = useMemo(() => (idsKey ? idsKey.split('\u0000') : []), [idsKey]);
   const cycle = useCallback(
     (dir: 1 | -1) => {
@@ -451,18 +386,18 @@ export function HarnessTabsProvider({ children }: { children: React.ReactNode })
     [ids, activate],
   );
   const hasTab = useCallback(
-    (tabId: string) => !!stateRef.current?.tabs.some((t) => t.id === tabId),
+    (tabId: string) => !!stateRef.current?.tabs.some((tab) => tab.id === tabId),
     [],
   );
   const resendFromTab = useCallback(
     async (tabId: string, messageId: string, text: string) => {
       if (tabId === MAIN_TAB_ID) return;
-      if (!stateRef.current?.tabs.some((t) => t.id === tabId)) return;
+      if (!stateRef.current?.tabs.some((tab) => tab.id === tabId)) return;
       const kept = await harnessClient.rewindTab(tabId, messageId);
       setCache((cur) => ({ ...cur, [tabId]: kept }));
       await queue.sendToTab(tabId, text);
     },
-    [queue.sendToTab],
+    [queue.sendToTab, setCache],
   );
   const resendFrom = useCallback(
     async (messageId: string, text: string) => {
@@ -487,15 +422,16 @@ export function HarnessTabsProvider({ children }: { children: React.ReactNode })
       tabId: string,
       requestId: string,
       allow: boolean,
-      opts?: { approvePlan?: 'acceptEdits' | 'manual' | 'deny' },
+      opts?: { approvePlan?: 'acceptEdits' | 'manual' | 'deny'; optionId?: string },
     ) => {
       if (tabId === MAIN_TAB_ID) return;
-      const tab = stateRef.current?.tabs.find((t) => t.id === tabId);
+      const tab = stateRef.current?.tabs.find((item) => item.id === tabId);
       if (!tab) return;
       const taskId = tab.delegation?.taskId;
       // 持续任务的委派先经任务回应，失败再回标签（与主列同一条 replyPermissionRequest）
       const ok = await replyPermissionRequest(tabId, requestId, allow, {
         ...(opts?.approvePlan ? { approvePlan: opts.approvePlan } : {}),
+        ...(opts?.optionId ? { optionId: opts.optionId } : {}),
         ...(taskId ? { taskId } : {}),
       }).catch(() => false);
       if (!ok) return;
@@ -513,7 +449,7 @@ export function HarnessTabsProvider({ children }: { children: React.ReactNode })
     async (
       requestId: string,
       allow: boolean,
-      opts?: { approvePlan?: 'acceptEdits' | 'manual' | 'deny' },
+      opts?: { approvePlan?: 'acceptEdits' | 'manual' | 'deny'; optionId?: string },
     ) => {
       if (!isCliTab) return;
       await replyPermissionFor(activeId, requestId, allow, opts);
@@ -597,27 +533,15 @@ export function HarnessTabsProvider({ children }: { children: React.ReactNode })
     ],
   );
   const value = useMemo<HarnessTabsValue>(() => ({ ...core, state }), [core, state]);
-  const tabCacheApi = useMemo<TabCacheApi>(
-    () => ({
-      pin(id: string) {
-        pinsRef.current.add(id);
-      },
-      unpin(id: string) {
-        pinsRef.current.delete(id);
-      },
-      seed(id: string, list: HarnessTabMessage[]) {
-        setCache((cur) => (cur[id] ? cur : { ...cur, [id]: list }));
-      },
-    }),
-    [],
-  );
   return (
     <Ctx.Provider value={value}>
       <CoreCtx.Provider value={core}>
         <LiveCtx.Provider value={liveStore}>
           <DetachedCtx.Provider value={detachedStore}>
             <CacheCtx.Provider value={cacheStore}>
-              <PinCtx.Provider value={tabCacheApi}>{children}</PinCtx.Provider>
+              <CommandsCtx.Provider value={commandsStore}>
+                <PinCtx.Provider value={tabCacheApi}>{children}</PinCtx.Provider>
+              </CommandsCtx.Provider>
             </CacheCtx.Provider>
           </DetachedCtx.Provider>
         </LiveCtx.Provider>
@@ -702,5 +626,15 @@ export function useHarnessTabMessages(tabId: string | null): readonly HarnessTab
     store.subscribe,
     () => (tabId ? store.get()[tabId] : undefined) ?? EMPTY_MESSAGES,
     () => EMPTY_MESSAGES,
+  );
+}
+
+/** 订阅指定标签缓存的 ACP 动态斜杠命令（跨回合保留，不受回合末清空 TabLive 影响） */
+export function useHarnessTabCommands(tabId: string | null): readonly AcpSlashCommand[] {
+  const store = useContext(CommandsCtx);
+  return useSyncExternalStore(
+    store.subscribe,
+    () => (tabId ? store.get()[tabId] : undefined) ?? EMPTY_COMMANDS,
+    () => EMPTY_COMMANDS,
   );
 }

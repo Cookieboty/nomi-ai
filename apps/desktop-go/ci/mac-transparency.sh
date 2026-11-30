@@ -14,7 +14,7 @@ curl -s --max-time 5 "http://$CTL/ctl?op=show-island" || true
 sleep 5
 screencapture -x "$OUT/mac-fullscreen.png" || echo "fullscreen capture failed"
 ok=1
-# 岛窗口尺寸见 internal/core/island/geometry.go（胶囊宽 440 + 左右投影留白 14×2，高 = 上下 5 + 一行 54 + 底部留白 18）：无刘海 runner 上为 468x82
+# 岛窗口尺寸见 internal/core/companion/island/geometry.go（胶囊宽 440 + 左右投影留白 14×2，高 = 上下 5 + 一行 54 + 底部留白 18）：无刘海 runner 上为 468x82
 for t in mascot:330x355 island:468x82; do
   n=${t%%:*}; WID=$(swift ci/mac-window.swift id "$PID" "${t#*:}" 2>>"$OUT/windows.txt") || { echo "window '$t' not found"; ok=0; continue; }
   f="$OUT/mac-window-$n.png"

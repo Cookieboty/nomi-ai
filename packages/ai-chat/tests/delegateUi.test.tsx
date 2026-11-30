@@ -6,11 +6,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   balanceCutFence,
   DelegateCard,
+  DelegateGroup,
   delegateFiles,
   delegateView,
   plainSummary,
 } from '../src/components/Conversation/DelegateCard';
 import { DelegateSettings } from '../src/components/ProvidersPage/DelegateSettings';
+import { resetDelegateResultsCache } from '../src/components/SessionDetails/useDelegateResults';
 import { HarnessTabsProvider } from '../src/contexts/HarnessTabsContext';
 import { ResourceScopeProvider } from '../src/contexts/ResourceContext';
 import { setChatMode } from '../src/services/chatPrefs';
@@ -99,17 +101,38 @@ function mockIpc(tabs: HarnessTabMeta[], settings?: Record<string, unknown>) {
       pins.delete(String(i?.turnId));
       return true;
     }
+    if (ch === 'delegate.status') return null;
     return true;
   });
   const fake = installFakeApi(invoke);
   return {
+    state,
     invoke,
-    emit: (events: unknown[]) => act(() => fake.emit('harness.events', events)),
+    emit: async (events: unknown[]) => {
+      await act(async () => {
+        await fake.emit('harness.events', events);
+      });
+    },
+    emitTabs: async (nextTabs: HarnessTabMeta[]) => {
+      state.tabs = nextTabs;
+      await act(async () => {
+        await fake.emit('harness.tabsChanged', { ...state, tabs: nextTabs });
+      });
+    },
+    emitCompleted: async (result: Record<string, unknown>) => {
+      await act(async () => {
+        await fake.emit('delegate.completed', result);
+      });
+    },
   };
 }
 
-beforeEach(() => setChatMode('dev'));
+beforeEach(() => {
+  resetDelegateResultsCache();
+  setChatMode('dev');
+});
 afterEach(() => {
+  resetDelegateResultsCache();
   cleanup();
   bindNextDelegateConversation('c-a');
   setNextDelegate(null);
@@ -511,5 +534,240 @@ describe('delegate approval lifecycle', () => {
         expect.objectContaining({ choice: 'acceptEdits' }),
       ),
     );
+  });
+});
+
+describe('delegate error -> manual continue synchronization', () => {
+  it('delegateView tracks manual follow-up running, waiting, and completion states after an initial error', () => {
+    const failedCall = call({
+      status: 'done',
+      output: done({
+        taskId: 'd1',
+        status: 'error',
+        error: 'error_during_execution',
+        report: { done: '之前出错', changedFiles: [] },
+      }),
+    });
+    const runningFollow = delegateView(failedCall, tab({ status: 'running' }), undefined);
+    expect(runningFollow.phase).toBe('running');
+    expect(runningFollow.isFollowUpRunning).toBe(true);
+
+    const waitingFollow = delegateView(failedCall, tab({ status: 'running' }), {
+      text: '',
+      permissions: [{ id: 'p-follow', summary: 'write file' }],
+    });
+    expect(waitingFollow.phase).toBe('waiting');
+    expect(waitingFollow.isFollowUpRunning).toBe(true);
+
+    const doneFollow = delegateView(failedCall, tab({ status: 'idle' }), undefined, {
+      taskId: 'd1',
+      cli: 'codex',
+      status: 'done',
+      followUp: true,
+      summary: '手动继续后已全部完成',
+      filesVerified: true,
+      approvals: { asked: 0, denied: 0, timedOut: 0 },
+      durationMs: 2500,
+    });
+    expect(doneFollow.phase).toBe('done');
+    expect(doneFollow.isFollowUpRunning).toBeUndefined();
+    expect(doneFollow.result?.summary).toBe('手动继续后已全部完成');
+    expect(doneFollow.result?.error).toBeUndefined();
+    expect(doneFollow.result?.report).toBeUndefined();
+  });
+
+  it('DelegateCard switches from error -> running -> done when the user manually continues and cancels via tabCancel', async () => {
+    const failedCall = call({
+      status: 'done',
+      output: done({
+        taskId: 'd1',
+        status: 'error',
+        error: 'error_during_execution',
+        summary: '',
+      }),
+    });
+    const ipc = mockIpc([tab({ status: 'error' })]);
+    const r = render(
+      <HarnessTabsProvider>
+        <DelegateCard call={failedCall} />
+      </HarnessTabsProvider>,
+    );
+    await waitFor(() => expect(r.getByTestId('delegate-card').dataset.phase).toBe('error'));
+    expect(r.getByTestId('delegate-report').textContent).toContain('error_during_execution');
+
+    // 用户在子任务里手动点继续：tab 进入 running → 卡片立即转运行态、隐藏旧错误、停止走 tabCancel
+    await ipc.emitTabs([tab({ status: 'running', updatedAt: Date.now() })]);
+    await waitFor(() => expect(r.getByTestId('delegate-card').dataset.phase).toBe('running'));
+    expect(r.queryByTestId('delegate-report')).toBeNull();
+
+    fireEvent.click(r.getByTestId('delegate-stop'));
+    await waitFor(() => expect(ipc.invoke).toHaveBeenCalledWith('harness.tabCancel', { id: 'd1' }));
+    expect(ipc.invoke).not.toHaveBeenCalledWith('tasks.cancel', expect.anything());
+
+    // 等待审批时变成 waiting
+    await ipc.emit([
+      { tabId: 'd1', type: 'permission', id: 'p-manual', summary: 'create 8 tasks' },
+    ]);
+    await waitFor(() => expect(r.getByTestId('delegate-card').dataset.phase).toBe('waiting'));
+
+    // 手动继续跑完后收到 followUp delegate.completed，tab 回到 idle → 卡片同步为 done 与新总结
+    await ipc.emitTabs([tab({ status: 'idle', updatedAt: Date.now() })]);
+    await ipc.emitCompleted({
+      taskId: 'd1',
+      tabId: 'd1',
+      cli: 'codex',
+      status: 'done',
+      followUp: true,
+      summary: '已完成 8 个独立项目创建',
+      filesVerified: true,
+      approvals: { asked: 0, denied: 0, timedOut: 0 },
+      startedAt: Date.now() - 3000,
+      durationMs: 3000,
+    });
+    await waitFor(() => expect(r.getByTestId('delegate-card').dataset.phase).toBe('done'));
+    expect(r.getByTestId('delegate-summary').textContent).toContain('已完成 8 个独立项目创建');
+    expect(r.getByTestId('delegate-report').textContent).not.toContain('error_during_execution');
+  });
+
+  it('DelegateCard syncs followUp done result from delegate.status upon remount', async () => {
+    const failedCall = call({
+      status: 'done',
+      output: done({
+        taskId: 'd-remount',
+        status: 'error',
+        error: 'error_during_execution',
+        summary: '',
+      }),
+    });
+    const ipc = mockIpc([
+      tab({
+        id: 'd-remount',
+        status: 'idle',
+        delegation: {
+          by: 'nomi',
+          callId: 'call-1',
+          taskId: 'd-remount',
+          goal: '修复登录 bug',
+          approvals: { asked: 0, denied: 0, timedOut: 0 },
+        },
+      }),
+    ]);
+    ipc.invoke.mockImplementation(async (ch: string) => {
+      if (ch === 'harness.tabs') return ipc.state;
+      if (ch === 'harness.tabMessages') return [];
+      if (ch === 'delegate.status') {
+        return {
+          taskId: 'd-remount',
+          tabId: 'd-remount',
+          cli: 'claude',
+          status: 'done',
+          followUp: true,
+          summary: '切回对话后通过 delegate.status 同步完成',
+          filesVerified: false,
+          approvals: { asked: 0, denied: 0, timedOut: 0 },
+          durationMs: 1800,
+        };
+      }
+      return null;
+    });
+    const r = render(
+      <HarnessTabsProvider>
+        <DelegateCard call={failedCall} />
+      </HarnessTabsProvider>,
+    );
+    await waitFor(() => expect(r.getByTestId('delegate-card').dataset.phase).toBe('done'));
+    expect(r.getByTestId('delegate-summary').textContent).toContain(
+      '切回对话后通过 delegate.status 同步完成',
+    );
+  });
+
+  it('DelegateGroup updates running count and stops follow-up tabs via tabCancel', async () => {
+    const c1 = call({
+      id: 'call-g1',
+      status: 'done',
+      output: done({ taskId: 't-g1', status: 'error', error: 'boom' }),
+    });
+    const c2 = call({
+      id: 'call-g2',
+      status: 'done',
+      output: done({ taskId: 't-g2', status: 'done', summary: 'ok' }),
+    });
+    const ipc = mockIpc([
+      tab({
+        id: 'tab-g1',
+        status: 'error',
+        delegation: {
+          by: 'nomi',
+          callId: 'call-g1',
+          taskId: 't-g1',
+          goal: 'g1',
+          approvals: { asked: 0, denied: 0, timedOut: 0 },
+        },
+      }),
+      tab({
+        id: 'tab-g2',
+        status: 'idle',
+        delegation: {
+          by: 'nomi',
+          callId: 'call-g2',
+          taskId: 't-g2',
+          goal: 'g2',
+          approvals: { asked: 0, denied: 0, timedOut: 0 },
+        },
+      }),
+    ]);
+    const r = render(
+      <HarnessTabsProvider>
+        <DelegateGroup calls={[c1, c2]} />
+      </HarnessTabsProvider>,
+    );
+    await waitFor(() => expect(r.queryByTestId('delegate-stop-all')).toBeNull());
+
+    await ipc.emitTabs([
+      tab({
+        id: 'tab-g1',
+        status: 'running',
+        delegation: {
+          by: 'nomi',
+          callId: 'call-g1',
+          taskId: 't-g1',
+          goal: 'g1',
+          approvals: { asked: 0, denied: 0, timedOut: 0 },
+        },
+      }),
+      ipc.state.tabs[1]!,
+    ]);
+    await waitFor(() => expect(r.getByTestId('delegate-stop-all')).toBeTruthy());
+    fireEvent.click(r.getByTestId('delegate-stop-all'));
+    await waitFor(() =>
+      expect(ipc.invoke).toHaveBeenCalledWith('harness.tabCancel', { id: 'tab-g1' }),
+    );
+    expect(ipc.invoke).not.toHaveBeenCalledWith('tasks.cancel', expect.anything());
+
+    await ipc.emitTabs([
+      tab({
+        id: 'tab-g1',
+        status: 'idle',
+        delegation: {
+          by: 'nomi',
+          callId: 'call-g1',
+          taskId: 't-g1',
+          goal: 'g1',
+          approvals: { asked: 0, denied: 0, timedOut: 0 },
+        },
+      }),
+      ipc.state.tabs[1]!,
+    ]);
+    await ipc.emitCompleted({
+      taskId: 't-g1',
+      cli: 'claude',
+      status: 'done',
+      followUp: true,
+      summary: 'g1 fixed',
+      filesVerified: true,
+      approvals: { asked: 0, denied: 0, timedOut: 0 },
+      durationMs: 1200,
+    });
+    await waitFor(() => expect(r.queryByTestId('delegate-stop-all')).toBeNull());
   });
 });

@@ -1,6 +1,7 @@
 package shellhandlers
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,8 +9,9 @@ import (
 	"time"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/convstore"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/mainchat"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract/gen"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/convstore"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/mainchat"
 )
 
 // OnConversationDeleted：会话删掉时收起还挂着的提问、中止这一轮（main 里接上）
@@ -60,19 +62,33 @@ func (w *ConversationWrites) WaitIdle(max, quiet time.Duration) bool {
 	return true
 }
 
+func toRawMessages(msgs []any) ([]json.RawMessage, error) {
+	if msgs == nil {
+		return nil, nil
+	}
+	out := make([]json.RawMessage, len(msgs))
+	for i, m := range msgs {
+		b, err := json.Marshal(m)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = b
+	}
+	return out, nil
+}
+
+func strVal(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
 // InstallConversations 挂 conversations.*（对话窗口的会话存储，userData/conversations/）。
 // 每次写完推 conversations.changed（带调用方传的 source），别的窗口据此重新取索引。
 // 返回写入的进行情况（退出前等写完）。
 func InstallConversations(r *contract.Router, s *convstore.Store, runtimes ...*mainchat.Registry) *ConversationWrites {
 	w := &ConversationWrites{}
-	// 写入类的处理函数：记进行中 / 最近一次写
-	write := func(name string, f contract.CallFunc) {
-		r.Call(name, func(ctx context.Context, c contract.Caller, raw json.RawMessage) (any, error) {
-			w.begin()
-			defer w.end()
-			return f(ctx, c, raw)
-		})
-	}
 	emit := func(source string, index bool, ids ...string) {
 		if ids == nil {
 			ids = []string{}
@@ -91,97 +107,107 @@ func InstallConversations(r *contract.Router, s *convstore.Store, runtimes ...*m
 		return err
 	}
 
-	r.Call("conversations.state", func(context.Context, contract.Caller, json.RawMessage) (any, error) {
+	contract.CallTyped(r, gen.ProcConversationsState, func(context.Context, contract.Caller, gen.ConversationsStateInputT) (gen.ConversationsStateOutputT, error) {
 		st, err := s.State()
 		if err != nil {
-			return nil, fail(err)
+			return gen.ConversationsStateOutputT{}, fail(err)
 		}
-		return st, nil
-	})
-	r.Call("conversations.messages", func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
-		var in struct {
-			ID    string `json:"id"`
-			Limit int    `json:"limit"`
-		}
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, badInput(err)
-		}
-		msgs, err := s.Messages(in.ID, in.Limit)
+		out, err := contract.Transcode[gen.ConversationsStateOutputT](st)
 		if err != nil {
-			return nil, fail(err)
+			return gen.ConversationsStateOutputT{}, err
+		}
+		out.Conversations = contract.NonNilSlice(out.Conversations)
+		return out, nil
+	})
+	contract.CallTyped(r, gen.ProcConversationsMessages, func(_ context.Context, _ contract.Caller, in gen.ConversationsMessagesInputT) (gen.ConversationsMessagesOutputT, error) {
+		limit := 0
+		if in.Limit != nil {
+			limit = int(*in.Limit)
+		}
+		msgs, err := s.Messages(in.Id, limit)
+		if err != nil {
+			return gen.ConversationsMessagesOutputT{}, fail(err)
 		}
 		n := 0
 		for _, m := range msgs {
 			n += len(m) + 1
 		}
-		return map[string]any{"messages": msgs, "bytes": n}, nil
-	})
-	write("conversations.append", func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
-		var in struct {
-			Source   string            `json:"source"`
-			ID       string            `json:"id"`
-			Messages []json.RawMessage `json:"messages"`
-			Meta     json.RawMessage   `json:"meta"`
-			Preview  *string           `json:"preview"`
-			Max      int               `json:"max"`
+		out, err := contract.Transcode[gen.ConversationsMessagesOutputT](map[string]any{"messages": msgs, "bytes": n})
+		if err != nil {
+			return gen.ConversationsMessagesOutputT{}, err
 		}
-		if err := json.Unmarshal(raw, &in); err != nil {
+		out.Messages = contract.NonNilSlice(out.Messages)
+		return out, nil
+	})
+	contract.CallTyped(r, gen.ProcConversationsAppend, func(_ context.Context, _ contract.Caller, in gen.ConversationsAppendInputT) (gen.ConversationsAppendOutputT, error) {
+		w.begin()
+		defer w.end()
+		msgs, err := toRawMessages(in.Messages)
+		if err != nil {
 			return nil, badInput(err)
 		}
-		if err := s.Append(convstore.AppendInput{ID: in.ID, Messages: in.Messages, Meta: in.Meta, Preview: in.Preview, Max: in.Max}); err != nil {
+		var meta json.RawMessage
+		if in.Meta != nil {
+			if meta, err = json.Marshal(in.Meta); err != nil {
+				return nil, badInput(err)
+			}
+		}
+		maxN := 0
+		if in.Max != nil {
+			maxN = int(*in.Max)
+		}
+		if err := s.Append(convstore.AppendInput{ID: in.Id, Messages: msgs, Meta: meta, Preview: in.Preview, Max: maxN}); err != nil {
 			return nil, fail(err)
 		}
-		emit(in.Source, len(in.Meta) > 0, in.ID)
+		emit(strVal(in.Source), len(meta) > 0, in.Id)
 		return nil, nil
 	})
-	write("conversations.replace", func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
-		var in struct {
-			Source   string            `json:"source"`
-			ID       string            `json:"id"`
-			Messages []json.RawMessage `json:"messages"`
-			Meta     json.RawMessage   `json:"meta"`
-			Preview  *string           `json:"preview"`
-		}
-		if err := json.Unmarshal(raw, &in); err != nil {
+	contract.CallTyped(r, gen.ProcConversationsReplace, func(_ context.Context, _ contract.Caller, in gen.ConversationsReplaceInputT) (gen.ConversationsReplaceOutputT, error) {
+		w.begin()
+		defer w.end()
+		msgs, err := toRawMessages(in.Messages)
+		if err != nil {
 			return nil, badInput(err)
 		}
-		if in.Messages == nil {
-			in.Messages = []json.RawMessage{}
+		if msgs == nil {
+			msgs = []json.RawMessage{}
 		}
-		if err := s.Replace(in.ID, in.Messages, in.Meta, in.Preview); err != nil {
+		var meta json.RawMessage
+		if in.Meta != nil {
+			if meta, err = json.Marshal(in.Meta); err != nil {
+				return nil, badInput(err)
+			}
+		}
+		if err := s.Replace(in.Id, msgs, meta, in.Preview); err != nil {
 			return nil, fail(err)
 		}
-		emit(in.Source, len(in.Meta) > 0, in.ID)
+		emit(strVal(in.Source), len(meta) > 0, in.Id)
 		return nil, nil
 	})
-	write("conversations.put", func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
-		var in struct {
-			Source   string            `json:"source"`
-			Meta     json.RawMessage   `json:"meta"`
-			Messages []json.RawMessage `json:"messages"`
-			Preview  *string           `json:"preview"`
-		}
-		if err := json.Unmarshal(raw, &in); err != nil {
+	contract.CallTyped(r, gen.ProcConversationsPut, func(_ context.Context, _ contract.Caller, in gen.ConversationsPutInputT) (gen.ConversationsPutOutputT, error) {
+		w.begin()
+		defer w.end()
+		meta, err := json.Marshal(in.Meta)
+		if err != nil {
 			return nil, badInput(err)
 		}
-		id, err := s.Put(in.Meta, in.Messages, in.Preview)
+		msgs, err := toRawMessages(in.Messages)
+		if err != nil {
+			return nil, badInput(err)
+		}
+		id, err := s.Put(meta, msgs, in.Preview)
 		if err != nil {
 			return nil, fail(err)
 		}
-		emit(in.Source, true, id)
+		emit(strVal(in.Source), true, id)
 		return nil, nil
 	})
-	write("conversations.delete", func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
-		var in struct {
-			Source string `json:"source"`
-			ID     string `json:"id"`
-		}
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, badInput(err)
-		}
-		err := s.Delete(in.ID)
+	contract.CallTyped(r, gen.ProcConversationsDelete, func(_ context.Context, _ contract.Caller, in gen.ConversationsDeleteInputT) (gen.ConversationsDeleteOutputT, error) {
+		w.begin()
+		defer w.end()
+		err := s.Delete(in.Id)
 		if errors.Is(err, convstore.ErrManaged) && len(runtimes) > 0 {
-			err = runtimes[0].Delete(in.ID)
+			err = runtimes[0].Delete(in.Id)
 			if err != nil {
 				return nil, runtimeFail(err)
 			}
@@ -189,59 +215,58 @@ func InstallConversations(r *contract.Router, s *convstore.Store, runtimes ...*m
 			return nil, fail(err)
 		}
 		if OnConversationDeleted != nil {
-			OnConversationDeleted(in.ID)
+			OnConversationDeleted(in.Id)
 		}
-		emit(in.Source, true, in.ID)
+		emit(strVal(in.Source), true, in.Id)
 		return nil, nil
 	})
-	write("conversations.setPointers", func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
-		var in struct {
-			Source   string          `json:"source"`
+	contract.CallTypedWithRaw(r, gen.ProcConversationsSetPointers, func(_ context.Context, _ contract.Caller, in gen.ConversationsSetPointersInputT, raw json.RawMessage) (gen.ConversationsSetPointersOutputT, error) {
+		w.begin()
+		defer w.end()
+		var rawFields struct {
 			Current  json.RawMessage `json:"current"`
 			LastNomi json.RawMessage `json:"lastNomi"`
 		}
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, badInput(err)
+		if trimmed := bytes.TrimSpace(raw); len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
+			if err := json.Unmarshal(trimmed, &rawFields); err != nil {
+				return nil, badInput(err)
+			}
 		}
-		cur, err := pointer(in.Current)
+		cur, err := pointer(rawFields.Current)
 		if err != nil {
 			return nil, badInput(err)
 		}
-		last, err := pointer(in.LastNomi)
+		last, err := pointer(rawFields.LastNomi)
 		if err != nil {
 			return nil, badInput(err)
 		}
 		if err := s.SetPointers(cur, last); err != nil {
 			return nil, fail(err)
 		}
-		emit(in.Source, true)
+		emit(strVal(in.Source), true)
 		return nil, nil
 	})
-	write("conversations.import", func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
-		var in struct {
-			Meta     json.RawMessage   `json:"meta"`
-			Messages []json.RawMessage `json:"messages"`
-			Preview  *string           `json:"preview"`
-			First    bool              `json:"first"`
-			Final    bool              `json:"final"`
-		}
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, badInput(err)
-		}
-		ok, err := s.Import(convstore.ImportInput{Meta: in.Meta, Messages: in.Messages, Preview: in.Preview, First: in.First, Final: in.Final})
+	contract.CallTyped(r, gen.ProcConversationsImport, func(_ context.Context, _ contract.Caller, in gen.ConversationsImportInputT) (gen.ConversationsImportOutputT, error) {
+		w.begin()
+		defer w.end()
+		meta, err := json.Marshal(in.Meta)
 		if err != nil {
-			return nil, fail(err)
+			return gen.ConversationsImportOutputT{}, badInput(err)
 		}
-		return map[string]any{"imported": ok}, nil
+		msgs, err := toRawMessages(in.Messages)
+		if err != nil {
+			return gen.ConversationsImportOutputT{}, badInput(err)
+		}
+		ok, err := s.Import(convstore.ImportInput{Meta: meta, Messages: msgs, Preview: in.Preview, First: in.First, Final: in.Final})
+		if err != nil {
+			return gen.ConversationsImportOutputT{}, fail(err)
+		}
+		return gen.ConversationsImportOutputT{Imported: ok}, nil
 	})
-	write("conversations.markMigrated", func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
-		var in struct {
-			Count int `json:"count"`
-		}
-		if err := json.Unmarshal(raw, &in); err != nil {
-			return nil, badInput(err)
-		}
-		if err := s.MarkMigrated(in.Count); err != nil {
+	contract.CallTyped(r, gen.ProcConversationsMarkMigrated, func(_ context.Context, _ contract.Caller, in gen.ConversationsMarkMigratedInputT) (gen.ConversationsMarkMigratedOutputT, error) {
+		w.begin()
+		defer w.end()
+		if err := s.MarkMigrated(int(in.Count)); err != nil {
 			return nil, err
 		}
 		emit("", true)

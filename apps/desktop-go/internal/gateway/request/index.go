@@ -2,7 +2,7 @@ package request
 
 import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/ir"
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // DecodeOptions are the decoder options.

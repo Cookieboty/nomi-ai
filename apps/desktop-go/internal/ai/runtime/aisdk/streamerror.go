@@ -9,7 +9,7 @@ import (
 	"strings"
 	"unicode/utf16"
 
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // describeStreamError: one short readable line for a stream error (#78).

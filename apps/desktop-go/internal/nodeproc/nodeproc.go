@@ -2,7 +2,7 @@
 // 按子进程 env 的 PATH 查找可执行文件（Windows：cwd 优先、.com/.exe、不跑 .cmd）、
 // 'error'（spawn <file> ENOENT）后 'close'(-errno, null)、被信号杀死 close(null, 'SIGTERM')、
 // stdout/stderr 按块回调（每块独立 UTF-8 解码，同 Buffer.toString('utf8')），
-// 回调都在 jsrt 锁内执行（= JS 主线程）。
+// 全部事件均在各自 goroutine 中以原生并发安全方式派发（无全局 GIL）。
 package nodeproc
 
 import (
@@ -14,7 +14,8 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
+	util "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/procbox"
 )
 
 // Options：spawn 的 options 子集。
@@ -27,6 +28,11 @@ type Options struct {
 	Detached bool
 	// Stdio "ignore" 的流（0/1/2）
 	IgnoreStdin, IgnoreStdout, IgnoreStderr bool
+	// RawCallbacks 保留兼容性：现已默认全部以原生并发安全方式派发，无 jsrt 全局锁。
+	RawCallbacks bool
+	// Setup 可选钩子：在启动 stdout/stderr 读取与 wait goroutine（或 spawn 失败事件）前同步调用，
+	// 用于零竞态地注册 OnStdout/OnStderr/OnError/OnClose 回调。
+	Setup func(*Child)
 }
 
 // SpawnError = Node 的 spawn 错误（err.code / err.errno / err.syscall / err.path / err.message）。
@@ -50,31 +56,52 @@ type Stdin struct {
 	OnWrite func(chunk string)
 }
 
-func (s *Stdin) Writable() bool { return s != nil && s.writable }
+func (s *Stdin) Writable() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	w := s.writable
+	s.mu.Unlock()
+	return w
+}
 
 // Write 异步写（不阻塞调用方；EPIPE 等错误被吞）。
 func (s *Stdin) Write(chunk string) bool {
 	if s != nil && s.OnWrite != nil {
 		s.OnWrite(chunk)
 	}
-	if s == nil || !s.writable {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	if !s.writable {
+		s.mu.Unlock()
 		return false
 	}
 	s.queue <- []byte(chunk)
+	s.mu.Unlock()
 	return true
 }
 
 // End = stdin.end()：写完排队的数据后关闭。
 func (s *Stdin) End() {
-	if s == nil || !s.writable {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	if !s.writable {
+		s.mu.Unlock()
 		return
 	}
 	s.writable = false
 	close(s.queue)
+	s.mu.Unlock()
 }
 
-// Child = ChildProcess。所有方法持 jsrt 锁调用。
+// Child = ChildProcess。全部回调均以原生并发安全方式派发。
 type Child struct {
+	mu         sync.Mutex
 	Pid        int
 	exitCode   *int
 	signalCode string
@@ -82,6 +109,14 @@ type Child struct {
 	termSignal string // Windows：libuv 记下发出的信号，退出时报 (null, signal)
 	Stdin      *Stdin
 	cmd        *exec.Cmd
+	box        *procbox.Box
+
+	errFired   bool
+	errVal     error
+	exitFired  bool
+	closeFired bool
+	replayQ    []func()
+	replaying  bool
 
 	onStdout, onStderr []func(string)
 	onStdoutBytes      []func([]byte)
@@ -90,19 +125,130 @@ type Child struct {
 	onExit             []func(code *int, signal string)
 }
 
-func (c *Child) ExitCode() *int          { return c.exitCode }
-func (c *Child) SignalCode() string      { return c.signalCode }
-func (c *Child) Killed() bool            { return c.killed }
-func (c *Child) OnStdout(f func(string)) { c.onStdout = append(c.onStdout, f) }
+func (c *Child) ExitCode() *int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.exitCode
+}
+
+func (c *Child) SignalCode() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.signalCode
+}
+
+func (c *Child) Killed() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.killed
+}
+
+func (c *Child) OnStdout(f func(string)) {
+	c.mu.Lock()
+	c.onStdout = append(c.onStdout, f)
+	c.mu.Unlock()
+}
 
 // OnStdoutBytes = stdout 'data' 未设编码时收到的 Buffer（原始字节）。
-func (c *Child) OnStdoutBytes(f func([]byte))             { c.onStdoutBytes = append(c.onStdoutBytes, f) }
-func (c *Child) OnStderr(f func(string))                  { c.onStderr = append(c.onStderr, f) }
-func (c *Child) OnClose(f func(code *int, signal string)) { c.onClose = append(c.onClose, f) }
-func (c *Child) OnExit(f func(code *int, signal string))  { c.onExit = append(c.onExit, f) }
-func (c *Child) OnError(f func(error))                    { c.onError = append(c.onError, f) }
+func (c *Child) OnStdoutBytes(f func([]byte)) {
+	c.mu.Lock()
+	c.onStdoutBytes = append(c.onStdoutBytes, f)
+	c.mu.Unlock()
+}
 
-// Spawn 持锁调用；事件在之后的宏任务里到来（与 Node 一样，spawn 同步返回后才可能收到事件）。
+func (c *Child) OnStderr(f func(string)) {
+	c.mu.Lock()
+	c.onStderr = append(c.onStderr, f)
+	c.mu.Unlock()
+}
+
+func (c *Child) queueReplayLocked(fn func()) {
+	c.replayQ = append(c.replayQ, fn)
+	if c.replaying {
+		return
+	}
+	c.replaying = true
+	go func() {
+		for {
+			c.mu.Lock()
+			if len(c.replayQ) == 0 {
+				c.replaying = false
+				c.mu.Unlock()
+				return
+			}
+			next := c.replayQ[0]
+			c.replayQ[0] = nil
+			c.replayQ = c.replayQ[1:]
+			c.mu.Unlock()
+			util.Dispatch(next)
+		}
+	}()
+}
+
+func (c *Child) OnClose(f func(code *int, signal string)) {
+	c.mu.Lock()
+	if c.closeFired {
+		code, sig := c.exitCode, c.signalCode
+		c.queueReplayLocked(func() { f(code, sig) })
+		c.mu.Unlock()
+		return
+	}
+	c.onClose = append(c.onClose, f)
+	c.mu.Unlock()
+}
+
+func (c *Child) OnExit(f func(code *int, signal string)) {
+	c.mu.Lock()
+	if c.exitFired {
+		code, sig := c.exitCode, c.signalCode
+		c.queueReplayLocked(func() { f(code, sig) })
+		c.mu.Unlock()
+		return
+	}
+	c.onExit = append(c.onExit, f)
+	c.mu.Unlock()
+}
+
+func (c *Child) OnError(f func(error)) {
+	c.mu.Lock()
+	if c.errFired && c.errVal != nil {
+		err := c.errVal
+		c.queueReplayLocked(func() { f(err) })
+		c.mu.Unlock()
+		return
+	}
+	c.onError = append(c.onError, f)
+	c.mu.Unlock()
+}
+
+func dispatchOne[A any](fns []func(A), arg A) {
+	for _, f := range fns {
+		if !util.Dispatch(func() { f(arg) }) {
+			return
+		}
+	}
+}
+
+func dispatchExit(fns []func(*int, string), code *int, sig string) {
+	for _, f := range fns {
+		if !util.Dispatch(func() { f(code, sig) }) {
+			return
+		}
+	}
+}
+
+func cloneFns[T any](mu *sync.Mutex, src *[]T) []T {
+	mu.Lock()
+	defer mu.Unlock()
+	if len(*src) == 0 {
+		return nil
+	}
+	out := make([]T, len(*src))
+	copy(out, *src)
+	return out
+}
+
+// Spawn 启动子进程；所有 stdio 与生命周期回调均以原生 goroutine 并发安全派发（无全局锁）。
 func Spawn(file string, args []string, o Options) *Child {
 	c := &Child{}
 	env := o.Env
@@ -119,24 +265,28 @@ func Spawn(file string, args []string, o Options) *Child {
 			}
 		}()
 		e := &SpawnError{Code: code, Errno: errno, Syscall: "spawn", Path: file}
-		jsrt.Go(func() {
+		runFail := func() {
 			v := errno
+			c.mu.Lock()
 			c.exitCode = &v
-			jsrt.Dispatch(func() {
-				for _, f := range c.onError {
-					f(e)
-				}
-			})
-			if !o.IgnoreStdin && c.Stdin.writable {
-				c.Stdin.writable = false
-				close(c.Stdin.queue)
+			c.errVal = e
+			c.errFired = true
+			errs := append([]func(error){}, c.onError...)
+			c.mu.Unlock()
+			dispatchOne(errs, error(e))
+			c.Stdin.End()
+			c.mu.Lock()
+			c.closeFired = true
+			for _, fn := range c.onClose {
+				closeFn := fn
+				c.queueReplayLocked(func() { closeFn(&v, "") })
 			}
-			jsrt.Dispatch(func() {
-				for _, f := range c.onClose {
-					f(&v, "")
-				}
-			})
-		})
+			c.mu.Unlock()
+		}
+		if o.Setup != nil {
+			o.Setup(c)
+		}
+		go runFail()
 		return c
 	}
 	if lerr != nil {
@@ -147,33 +297,59 @@ func Spawn(file string, args []string, o Options) *Child {
 			return fail(errnoOf(errENOENT), "ENOENT")
 		}
 	}
-	cmd := exec.Command(path, args...)
-	cmd.Args = append([]string{file}, args...)
-	cmd.Dir = o.Cwd
-	cmd.Env = env
-	setSysProcAttr(cmd, file, path, args, o)
 	var stdinW io.WriteCloser
 	var stdoutR, stderrR io.ReadCloser
-	var err error
-	if !o.IgnoreStdin {
-		if stdinW, err = cmd.StdinPipe(); err != nil {
-			return fail(errnoOf(err), codeOf(err))
+	buildCmd := func() (*exec.Cmd, error) {
+		cmd := exec.Command(path, args...)
+		cmd.Args = append([]string{file}, args...)
+		cmd.Dir = o.Cwd
+		cmd.Env = env
+		setSysProcAttr(cmd, file, path, args, o)
+		var inW io.WriteCloser
+		var outR, errR io.ReadCloser
+		var err error
+		if !o.IgnoreStdin {
+			if inW, err = cmd.StdinPipe(); err != nil {
+				return nil, err
+			}
 		}
-	}
-	if !o.IgnoreStdout {
-		if stdoutR, err = cmd.StdoutPipe(); err != nil {
-			return fail(errnoOf(err), codeOf(err))
+		if !o.IgnoreStdout {
+			if outR, err = cmd.StdoutPipe(); err != nil {
+				if inW != nil {
+					_ = inW.Close()
+				}
+				return nil, err
+			}
 		}
-	}
-	if !o.IgnoreStderr {
-		if stderrR, err = cmd.StderrPipe(); err != nil {
-			return fail(errnoOf(err), codeOf(err))
+		if !o.IgnoreStderr {
+			if errR, err = cmd.StderrPipe(); err != nil {
+				if inW != nil {
+					_ = inW.Close()
+				}
+				if outR != nil {
+					_ = outR.Close()
+				}
+				return nil, err
+			}
 		}
+		stdinW, stdoutR, stderrR = inW, outR, errR
+		return cmd, nil
 	}
-	if err := cmd.Start(); err != nil {
+	cmd, box, err := startChildCmd(buildCmd)
+	if err != nil {
+		if stdinW != nil {
+			_ = stdinW.Close()
+		}
+		if stdoutR != nil {
+			_ = stdoutR.Close()
+		}
+		if stderrR != nil {
+			_ = stderrR.Close()
+		}
 		return fail(errnoOf(err), codeOf(err))
 	}
 	c.cmd = cmd
+	c.box = box
 	c.Pid = cmd.Process.Pid
 	c.Stdin = &Stdin{c: c, w: stdinW, writable: stdinW != nil, queue: make(chan []byte, 4096)}
 	if stdinW != nil {
@@ -191,6 +367,9 @@ func Spawn(file string, args []string, o Options) *Child {
 		}()
 	}
 	var wg sync.WaitGroup
+	if o.Setup != nil {
+		o.Setup(c)
+	}
 	pump := func(r io.Reader, cbs func() []func(string), raw func() []func([]byte)) {
 		defer wg.Done()
 		buf := make([]byte, 65536)
@@ -199,18 +378,10 @@ func Spawn(file string, args []string, o Options) *Child {
 			if n > 0 {
 				rawc := append([]byte(nil), buf[:n]...)
 				chunk := DecodeChunk(rawc)
-				jsrt.Run(func() {
-					jsrt.Dispatch(func() {
-						for _, f := range cbs() {
-							f(chunk)
-						}
-						if raw != nil {
-							for _, f := range raw() {
-								f(rawc)
-							}
-						}
-					})
-				})
+				dispatchOne(cbs(), chunk)
+				if raw != nil {
+					dispatchOne(raw(), rawc)
+				}
 			}
 			if err != nil {
 				return
@@ -219,34 +390,27 @@ func Spawn(file string, args []string, o Options) *Child {
 	}
 	if stdoutR != nil {
 		wg.Add(1)
-		go pump(stdoutR, func() []func(string) { return c.onStdout }, func() []func([]byte) { return c.onStdoutBytes })
+		go pump(stdoutR, func() []func(string) { return cloneFns(&c.mu, &c.onStdout) }, func() []func([]byte) { return cloneFns(&c.mu, &c.onStdoutBytes) })
 	}
 	if stderrR != nil {
 		wg.Add(1)
-		go pump(stderrR, func() []func(string) { return c.onStderr }, nil)
+		go pump(stderrR, func() []func(string) { return cloneFns(&c.mu, &c.onStderr) }, nil)
 	}
 	go func() {
 		wg.Wait()
-		werr := cmd.Wait()
-		jsrt.Run(func() {
-			code, sig := exitStatus(cmd, werr, c.termSignal)
-			c.exitCode = code
-			c.signalCode = sig
-			if c.Stdin.writable {
-				c.Stdin.writable = false
-				close(c.Stdin.queue)
-			}
-			jsrt.Dispatch(func() {
-				for _, f := range c.onExit {
-					f(code, sig)
-				}
-			})
-			jsrt.Dispatch(func() {
-				for _, f := range c.onClose {
-					f(code, sig)
-				}
-			})
-		})
+		werr := waitCmd(c.box, cmd)
+		c.mu.Lock()
+		ts := c.termSignal
+		code, sig := exitStatus(cmd, werr, ts)
+		c.exitCode = code
+		c.signalCode = sig
+		c.exitFired = true
+		c.closeFired = true
+		releaseCmdBox(c.box, cmd)
+		c.mu.Unlock()
+		c.Stdin.End()
+		dispatchExit(cloneFns(&c.mu, &c.onExit), code, sig)
+		dispatchExit(cloneFns(&c.mu, &c.onClose), code, sig)
 	}()
 	return c
 }
@@ -256,14 +420,20 @@ func (c *Child) Kill(signal string) bool {
 	if signal == "" {
 		signal = "SIGTERM"
 	}
+	c.mu.Lock()
 	if c.cmd == nil || c.cmd.Process == nil || c.exitCode != nil {
+		c.mu.Unlock()
 		return false
 	}
-	if err := killProcess(c.cmd.Process, signal); err != nil {
+	proc := c.cmd.Process
+	c.mu.Unlock()
+	if err := killProcess(proc, signal); err != nil {
 		return false
 	}
+	c.mu.Lock()
 	c.killed = true
 	c.termSignal = signal
+	c.mu.Unlock()
 	return true
 }
 

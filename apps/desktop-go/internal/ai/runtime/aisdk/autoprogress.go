@@ -11,7 +11,7 @@ import (
 	"fmt"
 	"strings"
 
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // MaxPlanNudges：一轮里因为计划没做完最多提醒几次（只要每次提醒后模型有新的实质工具进展即可继续推进，

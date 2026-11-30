@@ -4,7 +4,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 func isHTTPTokenChar(b byte) bool {

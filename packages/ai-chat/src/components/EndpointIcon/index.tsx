@@ -1,7 +1,7 @@
 /**
  * 端点图标：Nomi 自有图形，其余使用 LobeHub 中对应的产品标识。
  * 产品与供应商共用 BrandIcon 的静态 SVG 数据，保留原色、渐变及深浅主题适配。
- * 名称通过 aria-label + 悬停提示给出。颜色与灵动岛（apps/desktop-go/internal/core/island/island.html）保持一致。
+ * 名称通过 aria-label + 悬停提示给出。颜色与灵动岛（apps/desktop-go/internal/core/companion/island/island.html）保持一致。
  */
 import { BrandIcon, ENDPOINT_BRAND_COLOR, ENDPOINT_GLYPHS, t } from '@nomi-ai/ui';
 import React from 'react';

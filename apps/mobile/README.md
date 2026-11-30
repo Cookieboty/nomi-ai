@@ -100,7 +100,7 @@ flutter build apk --release --target-platform android-arm64 \
 NOMI_SHOT_FONTS=/workspace/toolchains/shot-fonts NOMI_SHOTS=/workspace/nomi-mobile-artifacts/screenshots \
   flutter test test/screenshots_test.dart --update-goldens
 # 真实控制服务 + 中继跑 Dart 客户端（在 apps/desktop-go 下）：
-go test -race ./internal/core/mobilecp -run TestDartClientEndToEnd
+go test -race ./internal/core/app/mobilecp -run TestDartClientEndToEnd
 ```
 
 截图测试不是 golden 对比（各平台字体渲染不同），平时 `flutter test` 会跳过它。

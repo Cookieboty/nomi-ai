@@ -7,7 +7,10 @@
   "agents.scan": {
    "kind": "mutation",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat",
+    "settings"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema"
    },
@@ -90,7 +93,10 @@
   "agents.setSettings": {
    "kind": "mutation",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat",
+    "settings"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -154,7 +160,10 @@
   "agents.state": {
    "kind": "query",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat",
+    "settings"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema"
    },
@@ -7217,7 +7226,10 @@
   "cli.registry": {
    "kind": "query",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat",
+    "settings"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema"
    },
@@ -7276,7 +7288,10 @@
   "cliAccount.list": {
    "kind": "query",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat",
+    "settings"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -7330,7 +7345,10 @@
   "cliAccount.loginCancel": {
    "kind": "mutation",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat",
+    "settings"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -7350,8 +7368,11 @@
   },
   "cliAccount.loginInput": {
    "kind": "mutation",
-   "dangerous": false,
-   "surfaces": [],
+   "dangerous": true,
+   "surfaces": [
+    "chat",
+    "settings"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -7375,8 +7396,11 @@
   },
   "cliAccount.loginStart": {
    "kind": "mutation",
-   "dangerous": false,
-   "surfaces": [],
+   "dangerous": true,
+   "surfaces": [
+    "chat",
+    "settings"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -7417,7 +7441,10 @@
   "cliAccount.networkGet": {
    "kind": "query",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat",
+    "settings"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema"
    },
@@ -7444,8 +7471,11 @@
   },
   "cliAccount.networkSet": {
    "kind": "mutation",
-   "dangerous": false,
-   "surfaces": [],
+   "dangerous": true,
+   "surfaces": [
+    "chat",
+    "settings"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -7481,8 +7511,11 @@
   },
   "cliAccount.openUrl": {
    "kind": "mutation",
-   "dangerous": false,
-   "surfaces": [],
+   "dangerous": true,
+   "surfaces": [
+    "chat",
+    "settings"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -7503,7 +7536,10 @@
   "cliAccount.refresh": {
    "kind": "mutation",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat",
+    "settings"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -7559,8 +7595,11 @@
   },
   "cliAccount.remove": {
    "kind": "mutation",
-   "dangerous": false,
-   "surfaces": [],
+   "dangerous": true,
+   "surfaces": [
+    "chat",
+    "settings"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -7595,7 +7634,10 @@
   "cliAccount.rename": {
    "kind": "mutation",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat",
+    "settings"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -7653,7 +7695,10 @@
   "cliAccount.setDefault": {
    "kind": "mutation",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat",
+    "settings"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -7711,7 +7756,10 @@
   "cliUpdate.busy": {
    "kind": "query",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat",
+    "settings"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema"
    },
@@ -7726,7 +7774,10 @@
   "cliUpdate.dismiss": {
    "kind": "mutation",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat",
+    "settings"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -7747,7 +7798,10 @@
   "cliUpdate.environment": {
    "kind": "query",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat",
+    "settings"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema"
    },
@@ -7809,7 +7863,10 @@
   "cliUpdate.inspect": {
    "kind": "query",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat",
+    "settings"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -7868,7 +7925,10 @@
   "cliUpdate.job": {
    "kind": "query",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat",
+    "settings"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -7920,7 +7980,10 @@
   "cliUpdate.preview": {
    "kind": "query",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat",
+    "settings"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -7982,8 +8045,11 @@
   },
   "cliUpdate.run": {
    "kind": "mutation",
-   "dangerous": false,
-   "surfaces": [],
+   "dangerous": true,
+   "surfaces": [
+    "chat",
+    "settings"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -9590,6 +9656,74 @@
      "thinkingActive": {
       "type": "boolean"
      },
+     "contextTokens": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+     },
+     "contextWindow": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
+     },
+     "status": {
+      "type": "object",
+      "properties": {
+       "kind": {
+        "type": "string"
+       },
+       "text": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "kind"
+      ],
+      "additionalProperties": false
+     },
+     "notice": {
+      "type": "object",
+      "properties": {
+       "tag": {
+        "type": "string"
+       },
+       "text": {
+        "type": "string"
+       },
+       "at": {
+        "type": "integer",
+        "minimum": -9007199254740991,
+        "maximum": 9007199254740991
+       }
+      },
+      "required": [
+       "tag",
+       "text",
+       "at"
+      ],
+      "additionalProperties": false
+     },
+     "commands": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string"
+        },
+        "description": {
+         "type": "string"
+        },
+        "hint": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "name"
+       ],
+       "additionalProperties": false
+      }
+     },
      "detail": {
       "type": "string"
      },
@@ -9605,6 +9739,9 @@
        "type": "object",
        "properties": {
         "id": {
+         "type": "string"
+        },
+        "kind": {
          "type": "string"
         },
         "tool": {
@@ -9624,6 +9761,27 @@
         },
         "rationale": {
          "type": "string"
+        },
+        "options": {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "properties": {
+           "id": {
+            "type": "string"
+           },
+           "kind": {
+            "type": "string"
+           },
+           "name": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "id"
+          ],
+          "additionalProperties": false
+         }
         }
        },
        "required": [
@@ -9661,6 +9819,16 @@
         "at": {
          "type": "integer",
          "minimum": -9007199254740991,
+         "maximum": 9007199254740991
+        },
+        "endedAt": {
+         "type": "integer",
+         "minimum": -9007199254740991,
+         "maximum": 9007199254740991
+        },
+        "textAt": {
+         "type": "integer",
+         "minimum": 0,
          "maximum": 9007199254740991
         }
        },
@@ -10109,6 +10277,10 @@
      },
      "allow": {
       "type": "boolean"
+     },
+     "optionId": {
+      "type": "string",
+      "minLength": 1
      }
     },
     "required": [
@@ -10169,6 +10341,74 @@
      "thinkingActive": {
       "type": "boolean"
      },
+     "contextTokens": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+     },
+     "contextWindow": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
+     },
+     "status": {
+      "type": "object",
+      "properties": {
+       "kind": {
+        "type": "string"
+       },
+       "text": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "kind"
+      ],
+      "additionalProperties": false
+     },
+     "notice": {
+      "type": "object",
+      "properties": {
+       "tag": {
+        "type": "string"
+       },
+       "text": {
+        "type": "string"
+       },
+       "at": {
+        "type": "integer",
+        "minimum": -9007199254740991,
+        "maximum": 9007199254740991
+       }
+      },
+      "required": [
+       "tag",
+       "text",
+       "at"
+      ],
+      "additionalProperties": false
+     },
+     "commands": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string"
+        },
+        "description": {
+         "type": "string"
+        },
+        "hint": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "name"
+       ],
+       "additionalProperties": false
+      }
+     },
      "detail": {
       "type": "string"
      },
@@ -10184,6 +10424,9 @@
        "type": "object",
        "properties": {
         "id": {
+         "type": "string"
+        },
+        "kind": {
          "type": "string"
         },
         "tool": {
@@ -10203,6 +10446,27 @@
         },
         "rationale": {
          "type": "string"
+        },
+        "options": {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "properties": {
+           "id": {
+            "type": "string"
+           },
+           "kind": {
+            "type": "string"
+           },
+           "name": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "id"
+          ],
+          "additionalProperties": false
+         }
         }
        },
        "required": [
@@ -10240,6 +10504,16 @@
         "at": {
          "type": "integer",
          "minimum": -9007199254740991,
+         "maximum": 9007199254740991
+        },
+        "endedAt": {
+         "type": "integer",
+         "minimum": -9007199254740991,
+         "maximum": 9007199254740991
+        },
+        "textAt": {
+         "type": "integer",
+         "minimum": 0,
          "maximum": 9007199254740991
         }
        },
@@ -10724,6 +10998,74 @@
      "thinkingActive": {
       "type": "boolean"
      },
+     "contextTokens": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+     },
+     "contextWindow": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
+     },
+     "status": {
+      "type": "object",
+      "properties": {
+       "kind": {
+        "type": "string"
+       },
+       "text": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "kind"
+      ],
+      "additionalProperties": false
+     },
+     "notice": {
+      "type": "object",
+      "properties": {
+       "tag": {
+        "type": "string"
+       },
+       "text": {
+        "type": "string"
+       },
+       "at": {
+        "type": "integer",
+        "minimum": -9007199254740991,
+        "maximum": 9007199254740991
+       }
+      },
+      "required": [
+       "tag",
+       "text",
+       "at"
+      ],
+      "additionalProperties": false
+     },
+     "commands": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string"
+        },
+        "description": {
+         "type": "string"
+        },
+        "hint": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "name"
+       ],
+       "additionalProperties": false
+      }
+     },
      "detail": {
       "type": "string"
      },
@@ -10739,6 +11081,9 @@
        "type": "object",
        "properties": {
         "id": {
+         "type": "string"
+        },
+        "kind": {
          "type": "string"
         },
         "tool": {
@@ -10758,6 +11103,27 @@
         },
         "rationale": {
          "type": "string"
+        },
+        "options": {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "properties": {
+           "id": {
+            "type": "string"
+           },
+           "kind": {
+            "type": "string"
+           },
+           "name": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "id"
+          ],
+          "additionalProperties": false
+         }
         }
        },
        "required": [
@@ -10795,6 +11161,16 @@
         "at": {
          "type": "integer",
          "minimum": -9007199254740991,
+         "maximum": 9007199254740991
+        },
+        "endedAt": {
+         "type": "integer",
+         "minimum": -9007199254740991,
+         "maximum": 9007199254740991
+        },
+        "textAt": {
+         "type": "integer",
+         "minimum": 0,
          "maximum": 9007199254740991
         }
        },
@@ -11587,6 +11963,74 @@
      "thinkingActive": {
       "type": "boolean"
      },
+     "contextTokens": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+     },
+     "contextWindow": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
+     },
+     "status": {
+      "type": "object",
+      "properties": {
+       "kind": {
+        "type": "string"
+       },
+       "text": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "kind"
+      ],
+      "additionalProperties": false
+     },
+     "notice": {
+      "type": "object",
+      "properties": {
+       "tag": {
+        "type": "string"
+       },
+       "text": {
+        "type": "string"
+       },
+       "at": {
+        "type": "integer",
+        "minimum": -9007199254740991,
+        "maximum": 9007199254740991
+       }
+      },
+      "required": [
+       "tag",
+       "text",
+       "at"
+      ],
+      "additionalProperties": false
+     },
+     "commands": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string"
+        },
+        "description": {
+         "type": "string"
+        },
+        "hint": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "name"
+       ],
+       "additionalProperties": false
+      }
+     },
      "detail": {
       "type": "string"
      },
@@ -11602,6 +12046,9 @@
        "type": "object",
        "properties": {
         "id": {
+         "type": "string"
+        },
+        "kind": {
          "type": "string"
         },
         "tool": {
@@ -11621,6 +12068,27 @@
         },
         "rationale": {
          "type": "string"
+        },
+        "options": {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "properties": {
+           "id": {
+            "type": "string"
+           },
+           "kind": {
+            "type": "string"
+           },
+           "name": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "id"
+          ],
+          "additionalProperties": false
+         }
         }
        },
        "required": [
@@ -11658,6 +12126,16 @@
         "at": {
          "type": "integer",
          "minimum": -9007199254740991,
+         "maximum": 9007199254740991
+        },
+        "endedAt": {
+         "type": "integer",
+         "minimum": -9007199254740991,
+         "maximum": 9007199254740991
+        },
+        "textAt": {
+         "type": "integer",
+         "minimum": 0,
          "maximum": 9007199254740991
         }
        },
@@ -12177,6 +12655,74 @@
      "thinkingActive": {
       "type": "boolean"
      },
+     "contextTokens": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+     },
+     "contextWindow": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
+     },
+     "status": {
+      "type": "object",
+      "properties": {
+       "kind": {
+        "type": "string"
+       },
+       "text": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "kind"
+      ],
+      "additionalProperties": false
+     },
+     "notice": {
+      "type": "object",
+      "properties": {
+       "tag": {
+        "type": "string"
+       },
+       "text": {
+        "type": "string"
+       },
+       "at": {
+        "type": "integer",
+        "minimum": -9007199254740991,
+        "maximum": 9007199254740991
+       }
+      },
+      "required": [
+       "tag",
+       "text",
+       "at"
+      ],
+      "additionalProperties": false
+     },
+     "commands": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string"
+        },
+        "description": {
+         "type": "string"
+        },
+        "hint": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "name"
+       ],
+       "additionalProperties": false
+      }
+     },
      "detail": {
       "type": "string"
      },
@@ -12192,6 +12738,9 @@
        "type": "object",
        "properties": {
         "id": {
+         "type": "string"
+        },
+        "kind": {
          "type": "string"
         },
         "tool": {
@@ -12211,6 +12760,27 @@
         },
         "rationale": {
          "type": "string"
+        },
+        "options": {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "properties": {
+           "id": {
+            "type": "string"
+           },
+           "kind": {
+            "type": "string"
+           },
+           "name": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "id"
+          ],
+          "additionalProperties": false
+         }
         }
        },
        "required": [
@@ -12248,6 +12818,16 @@
         "at": {
          "type": "integer",
          "minimum": -9007199254740991,
+         "maximum": 9007199254740991
+        },
+        "endedAt": {
+         "type": "integer",
+         "minimum": -9007199254740991,
+         "maximum": 9007199254740991
+        },
+        "textAt": {
+         "type": "integer",
+         "minimum": 0,
          "maximum": 9007199254740991
         }
        },
@@ -12735,6 +13315,74 @@
      "thinkingActive": {
       "type": "boolean"
      },
+     "contextTokens": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+     },
+     "contextWindow": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
+     },
+     "status": {
+      "type": "object",
+      "properties": {
+       "kind": {
+        "type": "string"
+       },
+       "text": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "kind"
+      ],
+      "additionalProperties": false
+     },
+     "notice": {
+      "type": "object",
+      "properties": {
+       "tag": {
+        "type": "string"
+       },
+       "text": {
+        "type": "string"
+       },
+       "at": {
+        "type": "integer",
+        "minimum": -9007199254740991,
+        "maximum": 9007199254740991
+       }
+      },
+      "required": [
+       "tag",
+       "text",
+       "at"
+      ],
+      "additionalProperties": false
+     },
+     "commands": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string"
+        },
+        "description": {
+         "type": "string"
+        },
+        "hint": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "name"
+       ],
+       "additionalProperties": false
+      }
+     },
      "detail": {
       "type": "string"
      },
@@ -12750,6 +13398,9 @@
        "type": "object",
        "properties": {
         "id": {
+         "type": "string"
+        },
+        "kind": {
          "type": "string"
         },
         "tool": {
@@ -12769,6 +13420,27 @@
         },
         "rationale": {
          "type": "string"
+        },
+        "options": {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "properties": {
+           "id": {
+            "type": "string"
+           },
+           "kind": {
+            "type": "string"
+           },
+           "name": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "id"
+          ],
+          "additionalProperties": false
+         }
         }
        },
        "required": [
@@ -12806,6 +13478,16 @@
         "at": {
          "type": "integer",
          "minimum": -9007199254740991,
+         "maximum": 9007199254740991
+        },
+        "endedAt": {
+         "type": "integer",
+         "minimum": -9007199254740991,
+         "maximum": 9007199254740991
+        },
+        "textAt": {
+         "type": "integer",
+         "minimum": 0,
          "maximum": 9007199254740991
         }
        },
@@ -13288,6 +13970,74 @@
      "thinkingActive": {
       "type": "boolean"
      },
+     "contextTokens": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+     },
+     "contextWindow": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
+     },
+     "status": {
+      "type": "object",
+      "properties": {
+       "kind": {
+        "type": "string"
+       },
+       "text": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "kind"
+      ],
+      "additionalProperties": false
+     },
+     "notice": {
+      "type": "object",
+      "properties": {
+       "tag": {
+        "type": "string"
+       },
+       "text": {
+        "type": "string"
+       },
+       "at": {
+        "type": "integer",
+        "minimum": -9007199254740991,
+        "maximum": 9007199254740991
+       }
+      },
+      "required": [
+       "tag",
+       "text",
+       "at"
+      ],
+      "additionalProperties": false
+     },
+     "commands": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string"
+        },
+        "description": {
+         "type": "string"
+        },
+        "hint": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "name"
+       ],
+       "additionalProperties": false
+      }
+     },
      "detail": {
       "type": "string"
      },
@@ -13303,6 +14053,9 @@
        "type": "object",
        "properties": {
         "id": {
+         "type": "string"
+        },
+        "kind": {
          "type": "string"
         },
         "tool": {
@@ -13322,6 +14075,27 @@
         },
         "rationale": {
          "type": "string"
+        },
+        "options": {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "properties": {
+           "id": {
+            "type": "string"
+           },
+           "kind": {
+            "type": "string"
+           },
+           "name": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "id"
+          ],
+          "additionalProperties": false
+         }
         }
        },
        "required": [
@@ -13359,6 +14133,16 @@
         "at": {
          "type": "integer",
          "minimum": -9007199254740991,
+         "maximum": 9007199254740991
+        },
+        "endedAt": {
+         "type": "integer",
+         "minimum": -9007199254740991,
+         "maximum": 9007199254740991
+        },
+        "textAt": {
+         "type": "integer",
+         "minimum": 0,
          "maximum": 9007199254740991
         }
        },
@@ -13913,6 +14697,74 @@
      "thinkingActive": {
       "type": "boolean"
      },
+     "contextTokens": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+     },
+     "contextWindow": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
+     },
+     "status": {
+      "type": "object",
+      "properties": {
+       "kind": {
+        "type": "string"
+       },
+       "text": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "kind"
+      ],
+      "additionalProperties": false
+     },
+     "notice": {
+      "type": "object",
+      "properties": {
+       "tag": {
+        "type": "string"
+       },
+       "text": {
+        "type": "string"
+       },
+       "at": {
+        "type": "integer",
+        "minimum": -9007199254740991,
+        "maximum": 9007199254740991
+       }
+      },
+      "required": [
+       "tag",
+       "text",
+       "at"
+      ],
+      "additionalProperties": false
+     },
+     "commands": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string"
+        },
+        "description": {
+         "type": "string"
+        },
+        "hint": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "name"
+       ],
+       "additionalProperties": false
+      }
+     },
      "detail": {
       "type": "string"
      },
@@ -13928,6 +14780,9 @@
        "type": "object",
        "properties": {
         "id": {
+         "type": "string"
+        },
+        "kind": {
          "type": "string"
         },
         "tool": {
@@ -13947,6 +14802,27 @@
         },
         "rationale": {
          "type": "string"
+        },
+        "options": {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "properties": {
+           "id": {
+            "type": "string"
+           },
+           "kind": {
+            "type": "string"
+           },
+           "name": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "id"
+          ],
+          "additionalProperties": false
+         }
         }
        },
        "required": [
@@ -13984,6 +14860,16 @@
         "at": {
          "type": "integer",
          "minimum": -9007199254740991,
+         "maximum": 9007199254740991
+        },
+        "endedAt": {
+         "type": "integer",
+         "minimum": -9007199254740991,
+         "maximum": 9007199254740991
+        },
+        "textAt": {
+         "type": "integer",
+         "minimum": 0,
          "maximum": 9007199254740991
         }
        },
@@ -14515,6 +15401,74 @@
      "thinkingActive": {
       "type": "boolean"
      },
+     "contextTokens": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+     },
+     "contextWindow": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
+     },
+     "status": {
+      "type": "object",
+      "properties": {
+       "kind": {
+        "type": "string"
+       },
+       "text": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "kind"
+      ],
+      "additionalProperties": false
+     },
+     "notice": {
+      "type": "object",
+      "properties": {
+       "tag": {
+        "type": "string"
+       },
+       "text": {
+        "type": "string"
+       },
+       "at": {
+        "type": "integer",
+        "minimum": -9007199254740991,
+        "maximum": 9007199254740991
+       }
+      },
+      "required": [
+       "tag",
+       "text",
+       "at"
+      ],
+      "additionalProperties": false
+     },
+     "commands": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string"
+        },
+        "description": {
+         "type": "string"
+        },
+        "hint": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "name"
+       ],
+       "additionalProperties": false
+      }
+     },
      "detail": {
       "type": "string"
      },
@@ -14530,6 +15484,9 @@
        "type": "object",
        "properties": {
         "id": {
+         "type": "string"
+        },
+        "kind": {
          "type": "string"
         },
         "tool": {
@@ -14549,6 +15506,27 @@
         },
         "rationale": {
          "type": "string"
+        },
+        "options": {
+         "type": "array",
+         "items": {
+          "type": "object",
+          "properties": {
+           "id": {
+            "type": "string"
+           },
+           "kind": {
+            "type": "string"
+           },
+           "name": {
+            "type": "string"
+           }
+          },
+          "required": [
+           "id"
+          ],
+          "additionalProperties": false
+         }
         }
        },
        "required": [
@@ -14586,6 +15564,16 @@
         "at": {
          "type": "integer",
          "minimum": -9007199254740991,
+         "maximum": 9007199254740991
+        },
+        "endedAt": {
+         "type": "integer",
+         "minimum": -9007199254740991,
+         "maximum": 9007199254740991
+        },
+        "textAt": {
+         "type": "integer",
+         "minimum": 0,
          "maximum": 9007199254740991
         }
        },
@@ -15202,7 +16190,9 @@
   "delegate.clearPin": {
    "kind": "mutation",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -15223,7 +16213,9 @@
   "delegate.dispatch": {
    "kind": "mutation",
    "dangerous": true,
-   "surfaces": [],
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -15323,7 +16315,9 @@
   "delegate.pin": {
    "kind": "mutation",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -15358,8 +16352,11 @@
   },
   "delegate.setSettings": {
    "kind": "mutation",
-   "dangerous": false,
-   "surfaces": [],
+   "dangerous": true,
+   "surfaces": [
+    "chat",
+    "settings"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -15536,7 +16533,10 @@
   "delegate.settings": {
    "kind": "query",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat",
+    "settings"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema"
    },
@@ -15725,7 +16725,9 @@
   "delegate.status": {
    "kind": "query",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -20899,7 +21901,9 @@
   "fleet.archive": {
    "kind": "mutation",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -21281,7 +22285,9 @@
   "fleet.closeIdle": {
    "kind": "mutation",
    "dangerous": true,
-   "surfaces": [],
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -21667,7 +22673,9 @@
   "fleet.pause": {
    "kind": "mutation",
    "dangerous": true,
-   "surfaces": [],
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -22049,7 +23057,9 @@
   "fleet.resume": {
    "kind": "mutation",
    "dangerous": true,
-   "surfaces": [],
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -22431,7 +23441,9 @@
   "fleet.setAutoPause": {
    "kind": "mutation",
    "dangerous": true,
-   "surfaces": [],
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -22813,7 +23825,9 @@
   "fleet.setPolicy": {
    "kind": "mutation",
    "dangerous": true,
-   "surfaces": [],
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -23200,7 +24214,9 @@
   "fleet.state": {
    "kind": "query",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema"
    },
@@ -25082,6 +26098,9 @@
        "null"
       ]
      },
+     "subrequestRouting": {
+      "type": "boolean"
+     },
      "privacyMode": {
       "type": "boolean"
      },
@@ -25870,7 +26889,9 @@
   "harness.geminiTrustFolder": {
    "kind": "mutation",
    "dangerous": true,
-   "surfaces": [],
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -25918,7 +26939,9 @@
   "harness.gitBranch": {
    "kind": "query",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -25958,7 +26981,9 @@
   "harness.gitBranches": {
    "kind": "query",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -26007,8 +27032,10 @@
   },
   "harness.gitCheckout": {
    "kind": "mutation",
-   "dangerous": false,
-   "surfaces": [],
+   "dangerous": true,
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -26048,8 +27075,10 @@
   },
   "harness.gitCommit": {
    "kind": "mutation",
-   "dangerous": false,
-   "surfaces": [],
+   "dangerous": true,
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -26098,8 +27127,10 @@
   },
   "harness.gitCommitUndo": {
    "kind": "mutation",
-   "dangerous": false,
-   "surfaces": [],
+   "dangerous": true,
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -26136,7 +27167,9 @@
   "harness.gitDiff": {
    "kind": "query",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -26184,8 +27217,10 @@
   },
   "harness.gitDiscard": {
    "kind": "mutation",
-   "dangerous": false,
-   "surfaces": [],
+   "dangerous": true,
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -26224,8 +27259,10 @@
   },
   "harness.gitDiscardUndo": {
    "kind": "mutation",
-   "dangerous": false,
-   "surfaces": [],
+   "dangerous": true,
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -26264,8 +27301,10 @@
   },
   "harness.gitFetch": {
    "kind": "mutation",
-   "dangerous": false,
-   "surfaces": [],
+   "dangerous": true,
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -26297,8 +27336,10 @@
   },
   "harness.gitPull": {
    "kind": "mutation",
-   "dangerous": false,
-   "surfaces": [],
+   "dangerous": true,
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -26330,8 +27371,10 @@
   },
   "harness.gitPush": {
    "kind": "mutation",
-   "dangerous": false,
-   "surfaces": [],
+   "dangerous": true,
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -26363,8 +27406,10 @@
   },
   "harness.gitStage": {
    "kind": "mutation",
-   "dangerous": false,
-   "surfaces": [],
+   "dangerous": true,
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -26404,7 +27449,9 @@
   "harness.gitSuggestMessage": {
    "kind": "mutation",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -26450,7 +27497,9 @@
   "harness.gitSummary": {
    "kind": "query",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -26495,7 +27544,9 @@
   "harness.gitSyncStatus": {
    "kind": "query",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -26549,8 +27600,10 @@
   },
   "harness.gitUnstage": {
    "kind": "mutation",
-   "dangerous": false,
-   "surfaces": [],
+   "dangerous": true,
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -26589,8 +27642,10 @@
   },
   "harness.gitWorktrees": {
    "kind": "mutation",
-   "dangerous": false,
-   "surfaces": [],
+   "dangerous": true,
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -26638,6 +27693,76 @@
       "type": "null"
      }
     ]
+   }
+  },
+  "harness.listAcpSessions": {
+   "kind": "query",
+   "dangerous": false,
+   "surfaces": [
+    "chat"
+   ],
+   "input": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "backend": {
+      "type": "string"
+     },
+     "cwd": {
+      "type": "string"
+     },
+     "cursor": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "backend",
+     "cwd"
+    ]
+   },
+   "output": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "supported": {
+      "type": "boolean"
+     },
+     "sessions": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "sessionId": {
+         "type": "string"
+        },
+        "cwd": {
+         "type": "string"
+        },
+        "title": {
+         "type": "string"
+        },
+        "updatedAt": {
+         "type": [
+          "number",
+          "string"
+         ]
+        }
+       },
+       "required": [
+        "sessionId"
+       ],
+       "additionalProperties": false
+      }
+     },
+     "nextCursor": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "supported",
+     "sessions"
+    ],
+    "additionalProperties": false
    }
   },
   "harness.messageAgent": {
@@ -26738,7 +27863,10 @@
   "harness.modelCatalog": {
    "kind": "query",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat",
+    "settings"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -26801,8 +27929,10 @@
   },
   "harness.openTerminal": {
    "kind": "mutation",
-   "dangerous": false,
-   "surfaces": [],
+   "dangerous": true,
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -26822,8 +27952,11 @@
   },
   "harness.permissionDefaults": {
    "kind": "mutation",
-   "dangerous": false,
-   "surfaces": [],
+   "dangerous": true,
+   "surfaces": [
+    "chat",
+    "settings"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -26992,8 +28125,10 @@
   },
   "harness.pickDir": {
    "kind": "mutation",
-   "dangerous": false,
-   "surfaces": [],
+   "dangerous": true,
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -27415,7 +28550,9 @@
   "harness.recentCwds": {
    "kind": "query",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema"
    },
@@ -27430,7 +28567,9 @@
   "harness.replyApprovePlan": {
    "kind": "mutation",
    "dangerous": true,
-   "surfaces": [],
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -27464,7 +28603,9 @@
   "harness.replyPermission": {
    "kind": "mutation",
    "dangerous": true,
-   "surfaces": [],
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -27485,6 +28626,9 @@
        "manual",
        "deny"
       ]
+     },
+     "optionId": {
+      "type": "string"
      }
     },
     "required": [
@@ -27501,7 +28645,9 @@
   "harness.sandboxReply": {
    "kind": "mutation",
    "dangerous": true,
-   "surfaces": [],
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -27532,92 +28678,12 @@
     "type": "boolean"
    }
   },
-  "harness.send": {
-   "kind": "mutation",
-   "dangerous": false,
-   "surfaces": [],
-   "input": {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "type": "object",
-    "properties": {
-     "prompt": {
-      "type": "string"
-     }
-    },
-    "required": [
-     "prompt"
-    ]
-   },
-   "output": {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "type": "object",
-    "properties": {
-     "text": {
-      "type": "string"
-     },
-     "sessionId": {
-      "type": [
-       "string",
-       "null"
-      ]
-     }
-    },
-    "required": [
-     "text",
-     "sessionId"
-    ],
-    "additionalProperties": {}
-   }
-  },
-  "harness.setBackend": {
-   "kind": "mutation",
-   "dangerous": false,
-   "surfaces": [],
-   "input": {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "type": "object",
-    "properties": {
-     "backend": {
-      "type": "string"
-     }
-    },
-    "required": [
-     "backend"
-    ]
-   },
-   "output": {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "type": "object",
-    "properties": {
-     "backend": {
-      "type": "string"
-     },
-     "cwd": {
-      "type": "string"
-     },
-     "cliSessionId": {
-      "type": [
-       "string",
-       "null"
-      ]
-     },
-     "busy": {
-      "type": "boolean"
-     }
-    },
-    "required": [
-     "backend",
-     "cwd",
-     "cliSessionId",
-     "busy"
-    ],
-    "additionalProperties": {}
-   }
-  },
   "harness.slashDiscover": {
    "kind": "query",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -27675,7 +28741,9 @@
   "harness.slashExpand": {
    "kind": "query",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -27728,7 +28796,10 @@
   "harness.state": {
    "kind": "query",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat",
+    "settings"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema"
    },
@@ -27764,7 +28835,9 @@
   "harness.stopAgent": {
    "kind": "mutation",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -27789,7 +28862,9 @@
   "harness.tabAccount": {
    "kind": "mutation",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -27910,7 +28985,9 @@
   "harness.tabActivate": {
    "kind": "mutation",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -28071,7 +29148,9 @@
   "harness.tabApplyAutoTitle": {
    "kind": "mutation",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -28195,8 +29274,10 @@
   },
   "harness.tabBackend": {
    "kind": "mutation",
-   "dangerous": false,
-   "surfaces": [],
+   "dangerous": true,
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -28314,7 +29395,9 @@
   "harness.tabCancel": {
    "kind": "mutation",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -28335,7 +29418,9 @@
   "harness.tabCarryClear": {
    "kind": "mutation",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -28449,7 +29534,9 @@
   "harness.tabClose": {
    "kind": "mutation",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -28607,10 +29694,62 @@
     "additionalProperties": {}
    }
   },
+  "harness.tabCommands": {
+   "kind": "query",
+   "dangerous": false,
+   "surfaces": [
+    "chat"
+   ],
+   "input": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "tabId": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "tabId"
+    ]
+   },
+   "output": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "commands": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "name": {
+         "type": "string"
+        },
+        "description": {
+         "type": "string"
+        },
+        "hint": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "name"
+       ],
+       "additionalProperties": false
+      }
+     }
+    },
+    "required": [
+     "commands"
+    ],
+    "additionalProperties": false
+   }
+  },
   "harness.tabContext": {
    "kind": "query",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -28646,8 +29785,10 @@
   },
   "harness.tabCreate": {
    "kind": "mutation",
-   "dangerous": false,
-   "surfaces": [],
+   "dangerous": true,
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -28798,7 +29939,9 @@
   "harness.tabEffort": {
    "kind": "mutation",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -28919,7 +30062,9 @@
   "harness.tabLongContext": {
    "kind": "mutation",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -29040,7 +30185,9 @@
   "harness.tabMessages": {
    "kind": "query",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -29088,7 +30235,9 @@
   "harness.tabModel": {
    "kind": "mutation",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -29214,7 +30363,9 @@
   "harness.tabPermissionMode": {
    "kind": "mutation",
    "dangerous": true,
-   "surfaces": [],
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -29345,8 +30496,10 @@
   },
   "harness.tabProject": {
    "kind": "mutation",
-   "dangerous": false,
-   "surfaces": [],
+   "dangerous": true,
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -29470,7 +30623,9 @@
   "harness.tabRename": {
    "kind": "mutation",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -29587,8 +30742,10 @@
   },
   "harness.tabRewind": {
    "kind": "mutation",
-   "dangerous": false,
-   "surfaces": [],
+   "dangerous": true,
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -29639,8 +30796,10 @@
   },
   "harness.tabSeed": {
    "kind": "mutation",
-   "dangerous": false,
-   "surfaces": [],
+   "dangerous": true,
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -29784,8 +30943,10 @@
   },
   "harness.tabSend": {
    "kind": "mutation",
-   "dangerous": false,
-   "surfaces": [],
+   "dangerous": true,
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -29860,7 +31021,9 @@
   "harness.tabSource": {
    "kind": "mutation",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -29991,8 +31154,10 @@
   },
   "harness.tabSteer": {
    "kind": "mutation",
-   "dangerous": false,
-   "surfaces": [],
+   "dangerous": true,
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -30018,7 +31183,10 @@
   "harness.tabs": {
    "kind": "query",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat",
+    "settings"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema"
    },
@@ -30169,8 +31337,10 @@
   },
   "harness.workspaceDelete": {
    "kind": "mutation",
-   "dangerous": false,
-   "surfaces": [],
+   "dangerous": true,
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -30206,8 +31376,10 @@
   },
   "harness.workspaceGitCheckout": {
    "kind": "mutation",
-   "dangerous": false,
-   "surfaces": [],
+   "dangerous": true,
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -30244,7 +31416,9 @@
   "harness.workspaceList": {
    "kind": "query",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -30277,7 +31451,9 @@
   "harness.workspaceRead": {
    "kind": "query",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -30313,8 +31489,10 @@
   },
   "harness.workspaceWrite": {
    "kind": "mutation",
-   "dangerous": false,
-   "surfaces": [],
+   "dangerous": true,
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -30354,8 +31532,10 @@
   },
   "history.delete": {
    "kind": "mutation",
-   "dangerous": false,
-   "surfaces": [],
+   "dangerous": true,
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -30389,7 +31569,9 @@
   "history.deleteTab": {
    "kind": "mutation",
    "dangerous": true,
-   "surfaces": [],
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -30419,7 +31601,9 @@
   "history.index": {
    "kind": "query",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -30494,7 +31678,9 @@
   "history.list": {
    "kind": "query",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -30569,7 +31755,9 @@
   "history.open": {
    "kind": "mutation",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -31588,6 +32776,9 @@
      },
      "topK": {
       "type": "number"
+     },
+     "cliEnabled": {
+      "type": "boolean"
      }
     },
     "additionalProperties": {}
@@ -31663,6 +32854,9 @@
      },
      "topK": {
       "type": "number"
+     },
+     "cliEnabled": {
+      "type": "boolean"
      }
     },
     "required": [
@@ -31756,6 +32950,9 @@
        },
        "topK": {
         "type": "number"
+       },
+       "cliEnabled": {
+        "type": "boolean"
        }
       },
       "required": [
@@ -33937,6 +35134,9 @@
      },
      "minMessages": {
       "type": "number"
+     },
+     "cliEnabled": {
+      "type": "boolean"
      }
     },
     "additionalProperties": {}
@@ -33959,6 +35159,9 @@
      },
      "minMessages": {
       "type": "number"
+     },
+     "cliEnabled": {
+      "type": "boolean"
      }
     },
     "required": [
@@ -33999,6 +35202,9 @@
        },
        "minMessages": {
         "type": "number"
+       },
+       "cliEnabled": {
+        "type": "boolean"
        }
       },
       "required": [
@@ -36228,7 +37434,9 @@
   "project.create": {
    "kind": "mutation",
    "dangerous": true,
-   "surfaces": [],
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -36296,7 +37504,9 @@
   "project.list": {
    "kind": "query",
    "dangerous": false,
-   "surfaces": [],
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema"
    },
@@ -36348,8 +37558,10 @@
   },
   "project.remove": {
    "kind": "mutation",
-   "dangerous": false,
-   "surfaces": [],
+   "dangerous": true,
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -36369,7 +37581,9 @@
   "project.update": {
    "kind": "mutation",
    "dangerous": true,
-   "surfaces": [],
+   "surfaces": [
+    "chat"
+   ],
    "input": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
     "type": "object",
@@ -46132,6 +47346,108 @@
    "output": {
     "$schema": "https://json-schema.org/draft/2020-12/schema"
    }
+  },
+  "workspace.checkpointRestore": {
+   "kind": "mutation",
+   "dangerous": true,
+   "surfaces": [
+    "chat"
+   ],
+   "input": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "scopeId": {
+      "type": "string"
+     },
+     "turnId": {
+      "type": "string"
+     },
+     "cwd": {
+      "type": "string"
+     },
+     "projectId": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "scopeId",
+     "turnId"
+    ]
+   },
+   "output": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "ok": {
+      "type": "boolean"
+     },
+     "restoredCount": {
+      "type": "number"
+     },
+     "error": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "ok",
+     "restoredCount"
+    ],
+    "additionalProperties": false
+   }
+  },
+  "workspace.checkpointStatus": {
+   "kind": "query",
+   "dangerous": false,
+   "surfaces": [
+    "chat"
+   ],
+   "input": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "scopeId": {
+      "type": "string"
+     },
+     "turnId": {
+      "type": "string"
+     },
+     "cwd": {
+      "type": "string"
+     },
+     "projectId": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "scopeId",
+     "turnId"
+    ]
+   },
+   "output": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "available": {
+      "type": "boolean"
+     },
+     "changedCount": {
+      "type": "number"
+     },
+     "files": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     }
+    },
+    "required": [
+     "available",
+     "changedCount",
+     "files"
+    ],
+    "additionalProperties": false
+   }
   }
  },
  "events": {
@@ -46951,6 +48267,74 @@
     "thinkingActive": {
      "type": "boolean"
     },
+    "contextTokens": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 9007199254740991
+    },
+    "contextWindow": {
+     "type": "integer",
+     "exclusiveMinimum": 0,
+     "maximum": 9007199254740991
+    },
+    "status": {
+     "type": "object",
+     "properties": {
+      "kind": {
+       "type": "string"
+      },
+      "text": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "kind"
+     ],
+     "additionalProperties": false
+    },
+    "notice": {
+     "type": "object",
+     "properties": {
+      "tag": {
+       "type": "string"
+      },
+      "text": {
+       "type": "string"
+      },
+      "at": {
+       "type": "integer",
+       "minimum": -9007199254740991,
+       "maximum": 9007199254740991
+      }
+     },
+     "required": [
+      "tag",
+      "text",
+      "at"
+     ],
+     "additionalProperties": false
+    },
+    "commands": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "name": {
+        "type": "string"
+       },
+       "description": {
+        "type": "string"
+       },
+       "hint": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "name"
+      ],
+      "additionalProperties": false
+     }
+    },
     "detail": {
      "type": "string"
     },
@@ -46966,6 +48350,9 @@
       "type": "object",
       "properties": {
        "id": {
+        "type": "string"
+       },
+       "kind": {
         "type": "string"
        },
        "tool": {
@@ -46985,6 +48372,27 @@
        },
        "rationale": {
         "type": "string"
+       },
+       "options": {
+        "type": "array",
+        "items": {
+         "type": "object",
+         "properties": {
+          "id": {
+           "type": "string"
+          },
+          "kind": {
+           "type": "string"
+          },
+          "name": {
+           "type": "string"
+          }
+         },
+         "required": [
+          "id"
+         ],
+         "additionalProperties": false
+        }
        }
       },
       "required": [
@@ -47022,6 +48430,16 @@
        "at": {
         "type": "integer",
         "minimum": -9007199254740991,
+        "maximum": 9007199254740991
+       },
+       "endedAt": {
+        "type": "integer",
+        "minimum": -9007199254740991,
+        "maximum": 9007199254740991
+       },
+       "textAt": {
+        "type": "integer",
+        "minimum": 0,
         "maximum": 9007199254740991
        }
       },
@@ -50314,6 +51732,7 @@
   "FLEET_CLOSE_FAILED",
   "FLEET_CLOSE_UNVERIFIED",
   "FLEET_NOT_PAUSABLE",
+  "CHECKPOINT_CWD_DENIED",
   "KB_DENIED",
   "KB_EMPTY",
   "KB_LOCAL_ONLY",

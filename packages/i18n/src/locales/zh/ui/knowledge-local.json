@@ -259,5 +259,9 @@
   "ui.knowledge-local.your-data-stays-on-this-device": "数据都在本机",
   "ui.knowledge-local.add-images-or-files": "添加图片或文件…",
   "ui.knowledge-local.reference-a-file-or-folder": "引用文件或文件夹",
-  "ui.knowledge-local.set-up-voice-input": "设置语音输入…"
+  "ui.knowledge-local.set-up-voice-input": "设置语音输入…",
+  "ui.knowledge-local.share-memory-with-cli-agents": "共享给 CLI Agents",
+  "ui.knowledge-local.share-memory-with-cli-agents-hint": "允许 Claude Code、Codex 等外部 CLI 会话通过本地 MCP 检索和记录长期记忆。",
+  "ui.knowledge-local.share-kb-with-cli-agents": "共享知识库给 CLI Agents",
+  "ui.knowledge-local.share-kb-with-cli-agents-hint": "允许 Claude Code、Codex 等外部 CLI 会话通过本地 MCP 检索已授权的知识库目录。"
 }

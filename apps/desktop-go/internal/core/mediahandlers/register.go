@@ -7,9 +7,10 @@ import (
 	"encoding/json"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/tts"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/voice"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract/gen"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/media/tts"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/media/voice"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // Deps：服务与宿主动作
@@ -26,19 +27,6 @@ type Deps struct {
 
 func bad(msg string) error { return &contract.Error{Code: "BAD_INPUT", Message: msg} }
 
-// parseObj：输入必须是对象（z.object）
-func parseObj(raw json.RawMessage) (*util.Obj, error) {
-	v, err := util.Parse(raw)
-	if err != nil {
-		return nil, bad(err.Error())
-	}
-	o, ok := v.(*util.Obj)
-	if !ok {
-		return nil, bad("expected object")
-	}
-	return o, nil
-}
-
 func str(o *util.Obj, k string, required bool) (string, error) {
 	switch v := o.Get(k).(type) {
 	case string:
@@ -51,152 +39,121 @@ func str(o *util.Obj, k string, required bool) (string, error) {
 	return "", bad(k + ": expected string")
 }
 
-func bytesField(raw json.RawMessage, k string) ([]byte, error) {
-	var m map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &m); err != nil {
+func toUtilVal(v any) (any, error) {
+	b, err := json.Marshal(v)
+	if err != nil {
 		return nil, bad(err.Error())
 	}
-	var b contract.Bytes
-	if err := json.Unmarshal(m[k], &b); err != nil || m[k] == nil {
-		return nil, bad(k + ": expected Uint8Array")
+	parsed, err := util.Parse(b)
+	if err != nil {
+		return nil, bad(err.Error())
 	}
-	return b, nil
+	return parsed, nil
 }
 
-type call func(raw json.RawMessage) (any, error)
+func toUtilObj(v any) (*util.Obj, error) {
+	parsed, err := toUtilVal(v)
+	if err != nil {
+		return nil, err
+	}
+	o, ok := parsed.(*util.Obj)
+	if !ok {
+		return nil, bad("expected object")
+	}
+	return o, nil
+}
 
 // Install 注册全部过程（surfaces 由 procs.Install 按生成表限制）
 func Install(r *contract.Router, d Deps) {
-	reg := func(name string, f call) {
-		r.Call(name, func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) { return f(raw) })
-	}
-	regCtx := func(name string, f func(ctx context.Context, raw json.RawMessage) (any, error)) {
-		r.Call(name, func(ctx context.Context, _ contract.Caller, raw json.RawMessage) (any, error) { return f(ctx, raw) })
-	}
 	v, t := d.Voice, d.TTS
-	byID := func(raw json.RawMessage) (string, error) {
-		o, err := parseObj(raw)
-		if err != nil {
-			return "", err
-		}
-		return str(o, "id", true)
-	}
 
 	// ── 语音输入 ──
-	reg("voice.state", func(json.RawMessage) (any, error) { return v.State(), nil })
-	reg("voice.setSettings", func(raw json.RawMessage) (any, error) {
-		o, err := parseObj(raw)
-		if err != nil {
-			return nil, err
-		}
-		return v.SetSettings(o), nil
+	contract.CallTyped(r, gen.ProcVoiceState, func(context.Context, contract.Caller, gen.VoiceStateInputT) (gen.VoiceStateOutputT, error) {
+		return contract.Transcode[gen.VoiceStateOutputT](v.State())
 	})
-	reg("voice.ackCloud", func(json.RawMessage) (any, error) { return v.AckCloud(), nil })
-	reg("voice.download", func(raw json.RawMessage) (any, error) {
-		id, err := byID(raw)
+	contract.CallTyped(r, gen.ProcVoiceSetSettings, func(_ context.Context, _ contract.Caller, in gen.VoiceSetSettingsInputT) (gen.VoiceSetSettingsOutputT, error) {
+		o, err := toUtilObj(in)
 		if err != nil {
-			return nil, err
+			return gen.VoiceSetSettingsOutput{}, err
 		}
-		return v.Download(id), nil
+		return contract.Transcode[gen.VoiceSetSettingsOutputT](v.SetSettings(o))
 	})
-	reg("voice.cancel", func(raw json.RawMessage) (any, error) {
-		id, err := byID(raw)
-		if err != nil {
-			return nil, err
-		}
-		return v.Cancel(id), nil
+	contract.CallTyped(r, gen.ProcVoiceAckCloud, func(context.Context, contract.Caller, gen.VoiceAckCloudInputT) (gen.VoiceAckCloudOutputT, error) {
+		return contract.Transcode[gen.VoiceAckCloudOutputT](v.AckCloud())
 	})
-	reg("voice.remove", func(raw json.RawMessage) (any, error) {
-		id, err := byID(raw)
-		if err != nil {
-			return nil, err
-		}
-		return v.Remove(id), nil
+	contract.CallTyped(r, gen.ProcVoiceDownload, func(_ context.Context, _ contract.Caller, in gen.VoiceDownloadInputT) (gen.VoiceDownloadOutputT, error) {
+		return contract.Transcode[gen.VoiceDownloadOutputT](v.Download(in.Id))
+	})
+	contract.CallTyped(r, gen.ProcVoiceCancel, func(_ context.Context, _ contract.Caller, in gen.VoiceCancelInputT) (gen.VoiceCancelOutputT, error) {
+		return v.Cancel(in.Id), nil
+	})
+	contract.CallTyped(r, gen.ProcVoiceRemove, func(_ context.Context, _ contract.Caller, in gen.VoiceRemoveInputT) (gen.VoiceRemoveOutputT, error) {
+		return v.Remove(in.Id), nil
 	})
 	// VAD：Silero 留在渲染进程 WASM，宿主只回能量检测
-	reg("voice.vadOpen", func(json.RawMessage) (any, error) { return util.NewObj("kind", "energy"), nil })
-	reg("voice.vadProb", func(json.RawMessage) (any, error) { return 0, nil })
-	reg("voice.vadClose", func(json.RawMessage) (any, error) { return nil, nil })
-	regCtx("voice.transcribe", func(ctx context.Context, raw json.RawMessage) (any, error) {
-		o, err := parseObj(raw)
+	contract.CallTyped(r, gen.ProcVoiceVadOpen, func(context.Context, contract.Caller, gen.VoiceVadOpenInputT) (gen.VoiceVadOpenOutputT, error) {
+		return gen.VoiceVadOpenOutput{Kind: gen.VoiceVadOpenOutputKindEnergy}, nil
+	})
+	contract.CallTyped(r, gen.ProcVoiceVadProb, func(context.Context, contract.Caller, gen.VoiceVadProbInputT) (gen.VoiceVadProbOutputT, error) {
+		return 0, nil
+	})
+	contract.CallTyped(r, gen.ProcVoiceVadClose, func(context.Context, contract.Caller, gen.VoiceVadCloseInputT) (gen.VoiceVadCloseOutputT, error) {
+		return nil, nil
+	})
+	contract.CallTyped(r, gen.ProcVoiceTranscribe, func(ctx context.Context, _ contract.Caller, in gen.VoiceTranscribeInputT) (gen.VoiceTranscribeOutputT, error) {
+		if in.Wav == nil {
+			return nil, bad("wav: expected Uint8Array")
+		}
+		wav, err := contract.DecodeBytes(in.Wav)
 		if err != nil {
 			return nil, err
 		}
-		wav, err := bytesField(raw, "wav")
-		if err != nil {
-			return nil, err
+		source := "chat"
+		if in.Source != nil {
+			source = *in.Source
 		}
-		source, err := str(o, "source", false)
-		if err != nil {
-			return nil, err
-		}
-		if !o.Has("source") || o.Get("source") == nil {
-			source = "chat"
-		}
-		purpose, err := str(o, "purpose", false)
-		if err != nil {
-			return nil, err
+		purpose := ""
+		if in.Purpose != nil {
+			purpose = *in.Purpose
 		}
 		if purpose != "" && purpose != "command" && purpose != "wake" {
 			return nil, bad("purpose: invalid enum value")
 		}
-		return v.TranscribeResult(context.WithoutCancel(ctx), wav, source, purpose), nil
+		return json.Marshal(v.TranscribeResult(context.WithoutCancel(ctx), wav, source, purpose))
 	})
-	reg("voice.activity", func(raw json.RawMessage) (any, error) {
-		o, err := parseObj(raw)
-		if err != nil {
-			return nil, err
-		}
-		if _, err := str(o, "activity", true); err != nil {
-			return nil, err
-		}
-		if _, err := str(o, "source", true); err != nil {
-			return nil, err
-		}
-		return v.ReportActivity(o.Get("activity"), o.Get("source")), nil
+	contract.CallTyped(r, gen.ProcVoiceActivity, func(_ context.Context, _ contract.Caller, in gen.VoiceActivityInputT) (gen.VoiceActivityOutputT, error) {
+		return v.ReportActivity(in.Activity, in.Source), nil
 	})
-	reg("voice.sendToChat", func(raw json.RawMessage) (any, error) {
-		o, err := parseObj(raw)
-		if err != nil {
-			return nil, err
-		}
-		text, err := str(o, "text", true)
-		if err != nil {
-			return nil, err
-		}
-		v.SendToChat(util.UTF16Slice0(text, 4000))
+	contract.CallTyped(r, gen.ProcVoiceSendToChat, func(_ context.Context, _ contract.Caller, in gen.VoiceSendToChatInputT) (gen.VoiceSendToChatOutputT, error) {
+		v.SendToChat(util.UTF16Slice0(in.Text, 4000))
 		return nil, nil
 	})
-	reg("voice.volcSetKey", func(raw json.RawMessage) (any, error) {
-		o, err := parseObj(raw)
-		if err != nil {
-			return nil, err
-		}
-		if _, err := str(o, "key", true); err != nil {
-			return nil, err
-		}
-		return v.SetVolcKey(o.Get("key")), nil
+	contract.CallTyped(r, gen.ProcVoiceVolcSetKey, func(_ context.Context, _ contract.Caller, in gen.VoiceVolcSetKeyInputT) (gen.VoiceVolcSetKeyOutputT, error) {
+		return contract.Transcode[gen.VoiceVolcSetKeyOutputT](v.SetVolcKey(in.Key))
 	})
-	reg("voice.volcClearKey", func(json.RawMessage) (any, error) { return v.ClearVolcKey(), nil })
-	reg("voice.volcTest", func(json.RawMessage) (any, error) { return v.VolcTest(), nil })
+	contract.CallTyped(r, gen.ProcVoiceVolcClearKey, func(context.Context, contract.Caller, gen.VoiceVolcClearKeyInputT) (gen.VoiceVolcClearKeyOutputT, error) {
+		return v.ClearVolcKey(), nil
+	})
+	contract.CallTyped(r, gen.ProcVoiceVolcTest, func(context.Context, contract.Caller, gen.VoiceVolcTestInputT) (gen.VoiceVolcTestOutputT, error) {
+		return contract.Transcode[gen.VoiceVolcTestOutputT](v.VolcTest())
+	})
 	// 流式识别（豆包 2.0）：第一条 chunk 是启动结果，之后是这个会话的临时结果 / 错误；stop / cancel 后流结束
 	streams := d.streams
 	if streams == nil {
 		streams = newVoiceStreams()
 	}
-	r.Stream("voice.streamStart", func(ctx context.Context, c contract.Caller, raw json.RawMessage, emit func(any) error) (any, error) {
-		o, err := parseObj(raw)
-		if err != nil {
-			return nil, err
-		}
-		source, err := str(o, "source", true)
-		if err != nil {
-			return nil, err
+	contract.StreamTyped(r, gen.ProcVoiceStreamStart, func(ctx context.Context, c contract.Caller, in gen.VoiceStreamStartInputT, emit func(gen.VoiceStreamStartChunkT) error) (any, error) {
+		emitRaw := func(val any) error {
+			b, err := json.Marshal(val)
+			if err != nil {
+				return err
+			}
+			return emit(json.RawMessage(b))
 		}
 		wc := streams.senderFor(c)
-		res := v.StreamStart(wc, source)
+		res := v.StreamStart(wc, in.Source)
 		if res.Get("ok") != true {
-			if err := emit(util.NewObj("type", "start").Assign(res)); err != nil {
+			if err := emitRaw(util.NewObj("type", "start").Assign(res)); err != nil {
 				return nil, err
 			}
 			return nil, nil
@@ -208,7 +165,7 @@ func Install(r *contract.Router, d Deps) {
 		for {
 			items, done := ps.next()
 			for _, it := range items {
-				if err := emit(it); err != nil {
+				if err := emitRaw(it); err != nil {
 					v.StreamCancel(wc, sid)
 					streams.close(sid, wc.ID())
 					return nil, err
@@ -227,52 +184,39 @@ func Install(r *contract.Router, d Deps) {
 			}
 		}
 	})
-	r.Call("voice.streamPush", func(_ context.Context, c contract.Caller, raw json.RawMessage) (any, error) {
-		o, err := parseObj(raw)
-		if err != nil {
-			return nil, err
+	contract.CallTyped(r, gen.ProcVoiceStreamPush, func(_ context.Context, c contract.Caller, in gen.VoiceStreamPushInputT) (gen.VoiceStreamPushOutputT, error) {
+		if in.Pcm == nil {
+			return false, bad("pcm: expected Uint8Array")
 		}
-		id, err := str(o, "id", true)
+		pcm, err := contract.DecodeBytes(in.Pcm)
 		if err != nil {
-			return nil, err
-		}
-		pcm, err := bytesField(raw, "pcm")
-		if err != nil {
-			return nil, err
+			return false, err
 		}
 		if pcm == nil {
 			pcm = []byte{}
 		}
-		return v.StreamPush(streams.senderFor(c), id, pcm), nil
+		return v.StreamPush(streams.senderFor(c), in.Id, pcm), nil
 	})
-	r.Call("voice.streamStop", func(_ context.Context, c contract.Caller, raw json.RawMessage) (any, error) {
-		id, err := byID(raw)
-		if err != nil {
-			return nil, err
-		}
+	contract.CallTyped(r, gen.ProcVoiceStreamStop, func(_ context.Context, c contract.Caller, in gen.VoiceStreamStopInputT) (gen.VoiceStreamStopOutputT, error) {
 		wc := streams.senderFor(c)
-		defer streams.close(id, wc.ID())
-		return v.StreamStop(wc, id), nil
+		defer streams.close(in.Id, wc.ID())
+		return json.Marshal(v.StreamStop(wc, in.Id))
 	})
-	r.Call("voice.streamCancel", func(_ context.Context, c contract.Caller, raw json.RawMessage) (any, error) {
-		id, err := byID(raw)
-		if err != nil {
-			return nil, err
-		}
+	contract.CallTyped(r, gen.ProcVoiceStreamCancel, func(_ context.Context, c contract.Caller, in gen.VoiceStreamCancelInputT) (gen.VoiceStreamCancelOutputT, error) {
 		wc := streams.senderFor(c)
-		ok := v.StreamCancel(wc, id)
-		streams.close(id, wc.ID())
+		ok := v.StreamCancel(wc, in.Id)
+		streams.close(in.Id, wc.ID())
 		return ok, nil
 	})
-	reg("voice.getMascotSettings", func(json.RawMessage) (any, error) {
+	contract.CallTyped(r, gen.ProcVoiceGetMascotSettings, func(context.Context, contract.Caller, gen.VoiceGetMascotSettingsInputT) (gen.VoiceGetMascotSettingsOutputT, error) {
 		s := voice.GetMascotVoiceSettings(d.Mascot)
-		if _, u := s.(util.JSUndefined); u {
+		if _, u := s.(util.JSUndefined); u || s == nil {
 			return nil, nil
 		}
-		return s, nil
+		return contract.Transcode[gen.VoiceGetMascotSettingsOutputT](s)
 	})
-	reg("voice.saveMascotSettings", func(raw json.RawMessage) (any, error) {
-		o, err := parseObj(raw)
+	contract.CallTyped(r, gen.ProcVoiceSaveMascotSettings, func(_ context.Context, _ contract.Caller, in gen.VoiceSaveMascotSettingsInputT) (gen.VoiceSaveMascotSettingsOutputT, error) {
+		o, err := toUtilObj(in)
 		if err != nil {
 			return nil, err
 		}
@@ -281,97 +225,67 @@ func Install(r *contract.Router, d Deps) {
 	})
 
 	// ── 朗读 ──
-	reg("tts.getConfig", func(json.RawMessage) (any, error) { return t.GetConfig(), nil })
-	reg("tts.saveConfig", func(raw json.RawMessage) (any, error) {
-		in, err := util.Parse(raw)
-		if err != nil {
-			return nil, bad(err.Error())
+	contract.CallTyped(r, gen.ProcTtsGetConfig, func(context.Context, contract.Caller, gen.TtsGetConfigInputT) (gen.TtsGetConfigOutputT, error) {
+		cfg := t.GetConfig()
+		if cfg == nil {
+			return nil, nil
 		}
-		if _, err := t.SaveConfig(in); err != nil {
+		return contract.Transcode[gen.TtsGetConfigOutputT](cfg)
+	})
+	contract.CallTyped(r, gen.ProcTtsSaveConfig, func(_ context.Context, _ contract.Caller, in gen.TtsSaveConfigInputT) (gen.TtsSaveConfigOutputT, error) {
+		parsed, err := toUtilVal(in)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := t.SaveConfig(parsed); err != nil {
 			return nil, err
 		}
 		return nil, nil
 	})
-	reg("tts.testConnection", func(raw json.RawMessage) (any, error) {
+	contract.CallTyped(r, gen.ProcTtsTestConnection, func(_ context.Context, _ contract.Caller, in gen.TtsTestConnectionInputT) (gen.TtsTestConnectionOutputT, error) {
+		parsed, err := toUtilVal(in)
+		if err != nil {
+			return gen.TtsTestConnectionOutput{}, err
+		}
+		return contract.Transcode[gen.TtsTestConnectionOutputT](t.TestConnection(parsed))
+	})
+	contract.CallTyped(r, gen.ProcTtsResetConfig, func(context.Context, contract.Caller, gen.TtsResetConfigInputT) (gen.TtsResetConfigOutputT, error) {
+		return nil, t.ResetConfig()
+	})
+	contract.CallTyped(r, gen.ProcTtsVoices, func(context.Context, contract.Caller, gen.TtsVoicesInputT) (gen.TtsVoicesOutputT, error) {
+		return contract.Transcode[gen.TtsVoicesOutputT](t.Voices())
+	})
+	contract.CallTyped(r, gen.ProcTtsPreview, func(_ context.Context, _ contract.Caller, in gen.TtsPreviewInputT) (gen.TtsPreviewOutputT, error) {
+		return contract.Transcode[gen.TtsPreviewOutputT](t.Preview(in.Text, in.Provider, in.EdgeVoice, in.Rate))
+	})
+	contract.CallTyped(r, gen.ProcTtsStatus, func(context.Context, contract.Caller, gen.TtsStatusInputT) (gen.TtsStatusOutputT, error) {
+		return contract.Transcode[gen.TtsStatusOutputT](t.Status())
+	})
+	contract.CallTyped(r, gen.ProcTtsStop, func(context.Context, contract.Caller, gen.TtsStopInputT) (gen.TtsStopOutputT, error) {
+		return t.Stop(), nil
+	})
+	contract.CallTyped(r, gen.ProcTtsReply, func(_ context.Context, _ contract.Caller, raw gen.TtsReplyInputT) (gen.TtsReplyOutputT, error) {
 		in, err := util.Parse(raw)
 		if err != nil {
-			return nil, bad(err.Error())
-		}
-		return t.TestConnection(in), nil
-	})
-	reg("tts.resetConfig", func(json.RawMessage) (any, error) { return nil, t.ResetConfig() })
-	reg("tts.voices", func(json.RawMessage) (any, error) { return t.Voices(), nil })
-	reg("tts.preview", func(raw json.RawMessage) (any, error) {
-		o, err := parseObj(raw)
-		if err != nil {
-			return nil, err
-		}
-		text, err := str(o, "text", true)
-		if err != nil {
-			return nil, err
-		}
-		provider, err := str(o, "provider", true)
-		if err != nil {
-			return nil, err
-		}
-		var ev *string
-		if s, ok := o.Get("edgeVoice").(string); ok {
-			ev = &s
-		} else if _, err := str(o, "edgeVoice", false); err != nil {
-			return nil, err
-		}
-		var rate *float64
-		switch x := o.Get("rate").(type) {
-		case float64:
-			rate = &x
-		case nil, util.JSUndefined:
-		default:
-			return nil, bad("rate: expected number")
-		}
-		return t.Preview(text, provider, ev, rate), nil
-	})
-	reg("tts.status", func(json.RawMessage) (any, error) { return t.Status(), nil })
-	reg("tts.stop", func(json.RawMessage) (any, error) { return t.Stop(), nil })
-	reg("tts.reply", func(raw json.RawMessage) (any, error) {
-		in, err := util.Parse(raw)
-		if err != nil {
-			return nil, bad(err.Error())
+			return false, bad(err.Error())
 		}
 		if err := validReply(in); err != nil {
-			return nil, err
+			return false, err
 		}
 		return t.Reply(in), nil
 	})
-	reg("tts.speak", func(raw json.RawMessage) (any, error) {
-		o, err := parseObj(raw)
-		if err != nil {
-			return nil, err
-		}
-		text, err := str(o, "text", true)
-		if err != nil {
-			return nil, err
-		}
-		return t.Speak(text), nil
+	contract.CallTyped(r, gen.ProcTtsSpeak, func(_ context.Context, _ contract.Caller, in gen.TtsSpeakInputT) (gen.TtsSpeakOutputT, error) {
+		return contract.Transcode[gen.TtsSpeakOutputT](t.Speak(in.Text))
 	})
-	reg("tts.health", func(raw json.RawMessage) (any, error) {
-		var provider *string
-		if len(raw) > 0 && string(raw) != "null" {
-			o, err := parseObj(raw)
-			if err != nil {
-				return nil, err
-			}
-			if s, ok := o.Get("provider").(string); ok {
-				provider = &s
-			} else if _, err := str(o, "provider", false); err != nil {
-				return nil, err
-			}
-		}
-		return t.Health(provider), nil
+	contract.CallTyped(r, gen.ProcTtsHealth, func(_ context.Context, _ contract.Caller, in gen.TtsHealthInputT) (gen.TtsHealthOutputT, error) {
+		return contract.Transcode[gen.TtsHealthOutputT](t.Health(in.Provider))
 	})
-	reg("tts.promptVoice", func(json.RawMessage) (any, error) { return t.PromptVoice(), nil })
+	contract.CallTyped(r, gen.ProcTtsPromptVoice, func(context.Context, contract.Caller, gen.TtsPromptVoiceInputT) (gen.TtsPromptVoiceOutputT, error) {
+		return t.PromptVoice(), nil
+	})
 
 	// ── 导航 ──
-	reg("nav.openVoiceSettings", func(json.RawMessage) (any, error) {
+	contract.CallTyped(r, gen.ProcNavOpenVoiceSettings, func(context.Context, contract.Caller, gen.NavOpenVoiceSettingsInputT) (gen.NavOpenVoiceSettingsOutputT, error) {
 		if d.OpenVoiceSettings != nil {
 			d.OpenVoiceSettings()
 		}

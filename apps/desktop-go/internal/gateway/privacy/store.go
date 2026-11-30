@@ -1,6 +1,6 @@
 package privacy
 
-import u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+import u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 
 // MinKnown is MIN_KNOWN.
 const MinKnown = 8

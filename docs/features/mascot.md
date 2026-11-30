@@ -118,5 +118,5 @@
 ## 实现
 
 - 角色引擎：`packages/avatar-runtime`（动作 `src/rig/actions.ts`，分层骨架 `src/layeredRig.ts` 供 `sprite` 模式的角色包使用）；诺米窗口：`packages/renderer`。
-- 窗口、拖动物理与大小：`apps/desktop-go/internal/core/mascot`（`controller.go`、`physics.go`、`mascot_size.go`）。
+- 窗口、拖动物理与大小：`apps/desktop-go/internal/core/companion/mascot`（`controller.go`、`physics.go`、`mascot_size.go`）。
 - Linux 的点击穿透用窗口形状实现；Wayland 下拿不到全局光标位置。

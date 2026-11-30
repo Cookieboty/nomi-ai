@@ -1,10 +1,10 @@
 # CI 触发规则 / CI triggers
 
-| Workflow                                                                   | 内容                                                                                                         |
-| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| [`ci.yml`](../../.github/workflows/ci.yml)                                 | 视图、共享包与仓库脚本：quality（许可、i18n、角色名扫描、typecheck / lint / 测试 / 构建）、changeset status  |
-| [`desktop-go.yml`](../../.github/workflows/desktop-go.yml)                 | Go 内核：三平台 `go vet` / `go test -race`、契约漂移检查、构建与体积、macOS 透明窗口验证、内存实测（只报告） |
-| [`desktop-go-package.yml`](../../.github/workflows/desktop-go-package.yml) | 安装包：三平台打包 + 安装 / 启动 / 签名验证 + `latest-go.json`；tag 上 draft → 自动发布 Release              |
+| Workflow                                                                   | 内容                                                                                                                          |
+| -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| [`ci.yml`](../../.github/workflows/ci.yml)                                 | 视图、共享包与仓库脚本：quality（许可、i18n、角色名扫描、typecheck / lint / 测试 / 构建）、changeset status                   |
+| [`desktop-go.yml`](../../.github/workflows/desktop-go.yml)                 | Go 内核：三平台 `go vet` / `go test -race`、契约漂移检查、构建与体积、macOS 透明窗口验证、内存实测（只报告）、Ubuntu 无头 E2E |
+| [`desktop-go-package.yml`](../../.github/workflows/desktop-go-package.yml) | 安装包：三平台打包 + 安装 / 启动 / 签名验证 + `latest-go.json`；tag 上 draft → 自动发布 Release                               |
 
 ## `ci.yml` 触发矩阵
 
@@ -24,12 +24,12 @@
 
 ## Go workflows
 
-| Workflow                 | 触发                                                                                                              |
-| ------------------------ | ----------------------------------------------------------------------------------------------------------------- |
-| `desktop-go.yml`         | push `main`；PR → `main`（改到 `apps/desktop-go`、`packages`、`characters`、契约生成脚本、`scripts/mock-cli` 时） |
-| `desktop-go-package.yml` | PR 带 `ci:full`；push tag `v*`（≥ v2.0.5，不重跑测试）；手动                                                      |
+| Workflow                 | 触发                                                                                                                             |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| `desktop-go.yml`         | push `main`；PR → `main`（改到 `apps/desktop-go`、`packages`、`characters`、契约生成脚本、`scripts/mock-cli`、`scripts/e2e` 时） |
+| `desktop-go-package.yml` | PR 带 `ci:full`；push tag `v*`（≥ v2.0.5，不重跑测试）；手动                                                                     |
 
-`desktop-go.yml` 分成两个并行 job：`test`（契约漂移检查、`go vet` / `go test -race`）与 `build`（构建、体积、macOS 透明窗口验证、内存实测；内存实测只报告）。PR 上新提交取消旧 run。
+`desktop-go.yml` 分成三个并行 job：`test`（契约漂移检查、`go vet` / `go test -race`）、`build`（构建、体积、macOS 透明窗口验证、内存实测；内存实测只报告）与 `e2e`（Ubuntu 上 `pnpm test:e2e`，失败时上传截图与日志）。PR 上新提交取消旧 run。
 
 ## 什么时候加 `ci:full`
 

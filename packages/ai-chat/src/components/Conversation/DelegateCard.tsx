@@ -49,6 +49,7 @@ import { parseInput, type FileDiff, type ToolCall } from '../../utils/toolTrace'
 import { workspaceRelPath } from '../../utils/workspacePath';
 import { AgentHoverCard } from '../AgentHoverCard';
 import { EndpointIcon } from '../EndpointIcon';
+import { useDelegateResults } from '../SessionDetails/useDelegateResults';
 
 import { ApprovePlanCard } from './ApprovePlanCard';
 import { buildCliSlots } from './cliSlots';
@@ -90,6 +91,8 @@ export interface DelegateView {
   phase: Phase;
   backend: HarnessBackend | null;
   goal: string;
+  /** 初始委派已结束（如出错），用户手动继续 / 追问使关联标签重新进入运行态 */
+  isFollowUpRunning?: boolean;
 }
 
 /**
@@ -106,28 +109,98 @@ export function delegateTab(
   call: ToolCall,
   tabs: readonly HarnessTabMeta[] | undefined,
 ): HarnessTabMeta | null {
-  return tabs?.find((x) => x.delegation?.callId === call.id) ?? null;
+  if (!tabs?.length) return null;
+  const own = tabs.find((x) => x.delegation?.callId === call.id);
+  if (own) return own;
+  const taskId = parseOutput(call.output).result?.taskId;
+  if (!taskId) return null;
+  return (
+    tabs.find(
+      (x) => !x.delegation?.callId && (x.delegation?.taskId === taskId || x.id === taskId),
+    ) ?? null
+  );
+}
+
+function mergeFollowUpResult(
+  base: DelegateResult | undefined,
+  followUp: DelegateResult,
+): DelegateResult {
+  return {
+    ...(base?.background !== undefined ? { background: base.background } : {}),
+    ...(base?.isolationNote !== undefined ? { isolationNote: base.isolationNote } : {}),
+    ...(base?.conversationId !== undefined ? { conversationId: base.conversationId } : {}),
+    ...followUp,
+    tabId: followUp.tabId ?? base?.tabId,
+    cli: followUp.cli ?? base?.cli,
+  };
 }
 
 export function delegateView(
   call: ToolCall,
   tab: HarnessTabMeta | null,
   tl: TabLive | undefined,
+  followUp?: DelegateResult,
 ): DelegateView {
   const { result, error } = parseOutput(call.output);
   const input = parseInput(call.input);
   const goal = tab?.delegation?.goal ?? (typeof input?.goal === 'string' ? input.goal : '') ?? '';
-  const backend = (tab?.backend ?? result?.cli ?? null) as HarnessBackend | null;
+  const backend = (tab?.backend ?? result?.cli ?? followUp?.cli ?? null) as HarnessBackend | null;
+  const initialRunning = call.status === 'running' || result?.status === 'running';
+  const tabActive = Boolean(tab && (tab.status === 'running' || tab.status === 'queued'));
+  const hasFollowUp = Boolean(followUp && followUp.status !== 'running');
+
   let phase: Phase;
-  if (call.status === 'running' || result?.status === 'running') {
+  let effectiveResult = result;
+  let effectiveError = error;
+  let isFollowUpRunning = false;
+
+  if (initialRunning) {
     // 工具已返回但后台仍在跑（P2 异步默认）：跟标签实时状态
-    if (!tab) phase = call.status === 'running' ? 'confirming' : 'running';
-    // 标签已经出错停下（最终结果还没到）：按出错显示，不再一直「运行中」
-    else if (tab.status === 'error') phase = 'error';
-    else phase = tl?.permissions?.length || tab.sandboxPending?.length ? 'waiting' : 'running';
-  } else if (result) phase = result.status === 'done' ? 'done' : result.status;
-  else phase = error || call.status === 'error' ? 'error' : 'done';
-  return { call, tab, live: tl, result, error, phase, backend, goal };
+    if (!tab) {
+      if (hasFollowUp && followUp) {
+        effectiveResult = mergeFollowUpResult(result, followUp);
+        effectiveError = undefined;
+        phase = followUp.status === 'done' ? 'done' : followUp.status;
+      } else {
+        phase = call.status === 'running' ? 'confirming' : 'running';
+      }
+    } else if (tabActive) {
+      phase = tl?.permissions?.length || tab.sandboxPending?.length ? 'waiting' : 'running';
+    } else if (hasFollowUp && followUp) {
+      effectiveResult = mergeFollowUpResult(result, followUp);
+      effectiveError = undefined;
+      phase = followUp.status === 'done' ? 'done' : followUp.status;
+    } else if (tab.status === 'error') {
+      // 标签已经出错停下（最终结果还没到）：按出错显示，不再一直「运行中」
+      phase = 'error';
+    } else {
+      phase = tl?.permissions?.length || tab.sandboxPending?.length ? 'waiting' : 'running';
+    }
+  } else if (tabActive && tab) {
+    isFollowUpRunning = true;
+    effectiveError = undefined;
+    phase = tl?.permissions?.length || tab.sandboxPending?.length ? 'waiting' : 'running';
+  } else if (hasFollowUp && followUp) {
+    effectiveResult = mergeFollowUpResult(result, followUp);
+    effectiveError = undefined;
+    phase = followUp.status === 'done' ? 'done' : followUp.status;
+  } else if (result) {
+    phase = result.status === 'done' ? 'done' : result.status;
+  } else {
+    phase = error || call.status === 'error' ? 'error' : 'done';
+  }
+
+  return {
+    call,
+    tab,
+    live: tl,
+    result: effectiveResult,
+    error: effectiveError,
+    phase,
+    backend,
+    goal,
+    ...(isFollowUpRunning ? { isFollowUpRunning: true } : {}),
+  };
 }
 
 function phaseLabel(p: Phase): string {
@@ -573,33 +646,24 @@ const DelegateCardImpl: React.FC<{ call: ToolCall }> = ({ call }) => {
   // 只订阅自己这个标签的实时进度（别的标签每帧的输出不让这张卡片重渲染）
   const tl = useHarnessLive((l) => (tabMeta ? l[tabMeta.id] : undefined));
   const parsed = parseOutput(call.output);
-  const taskId = parsed.result?.taskId ?? tabMeta?.id;
-  const [liveResult, setLiveResult] = useState<DelegateResult | undefined>();
-  // 异步委派：工具输出是 running 占位，完成后主进程广播 / 可查 status
-  useEffect(() => {
-    if (!taskId) return;
-    if (parsed.result?.status !== 'running' && liveResult?.status !== 'running') return;
-    let alive = true;
-    const apply = (r: DelegateResult) => {
-      // 子任务里后续轮次的结果写进对话，不覆盖卡片上委派本身的汇报
-      if (alive && r.taskId === taskId && !r.followUp) setLiveResult(r);
-    };
-    const off = delegateClient.onCompleted(apply);
-    void delegateClient
-      .status(taskId)
-      .then((r) => {
-        if (r) apply(r);
-      })
-      .catch(() => undefined);
-    return () => {
-      alive = false;
-      off();
-    };
-    // liveResult 故意不进依赖：只在工具输出仍为 running 时挂订阅
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [taskId, parsed.result?.status]);
+  const taskId = parsed.result?.taskId ?? tabMeta?.delegation?.taskId ?? tabMeta?.id;
+  const needStatusQuery = Boolean(
+    taskId &&
+    (parsed.result?.status === 'running' ||
+      tabMeta ||
+      parsed.result?.status === 'error' ||
+      parsed.error),
+  );
+  const taskIds = useMemo(() => (taskId ? [taskId] : []), [taskId]);
+  const queryIds = useMemo(
+    () => (needStatusQuery && taskId ? [taskId] : []),
+    [needStatusQuery, taskId],
+  );
+  const { results, followUps } = useDelegateResults(taskIds, queryIds);
+  const liveResult = taskId ? results[taskId] : undefined;
+  const followUpResult = taskId ? followUps[taskId] : undefined;
   const callForView = withDelegateResult(call, liveResult);
-  const v = delegateView(callForView, tabMeta, tl);
+  const v = delegateView(callForView, tabMeta, tl, followUpResult);
   const [open, setOpen] = useState(true);
   const [drawer, setDrawer] = useState(false);
   /** 已失效（任务结束 / 请求不在等待里）的审批：不再显示卡片，否则按钮点了永远没反应 */
@@ -609,19 +673,40 @@ const DelegateCardImpl: React.FC<{ call: ToolCall }> = ({ call }) => {
   const subagentPane = useSubagentPane();
   const [stopping, setStopping] = useState(false);
   const running = v.phase === 'running' || v.phase === 'waiting';
-  const elapsed = useElapsed(
-    call.startedAt,
-    running
-      ? undefined
-      : liveResult?.durationMs != null && call.startedAt != null
-        ? call.startedAt + liveResult.durationMs
-        : (call.endedAt ?? call.startedAt),
-  );
+  useEffect(() => {
+    if (!running) setStopping(false);
+  }, [running]);
+  const followUpDone =
+    !running && followUpResult && followUpResult.status !== 'running' ? followUpResult : undefined;
+  const elapsedSince = v.isFollowUpRunning
+    ? (tl?.startedAt ?? tabMeta?.updatedAt)
+    : followUpDone
+      ? (followUpDone.startedAt ?? call.startedAt)
+      : call.startedAt;
+  const elapsedUntil = v.isFollowUpRunning
+    ? undefined
+    : followUpDone
+      ? elapsedSince != null
+        ? elapsedSince + followUpDone.durationMs
+        : undefined
+      : running
+        ? undefined
+        : liveResult?.durationMs != null && call.startedAt != null
+          ? call.startedAt + liveResult.durationMs
+          : (call.endedAt ?? call.startedAt);
+  const elapsed = useElapsed(elapsedSince, elapsedUntil);
   const step = running ? currentStep(v.live) : null;
   const tab = v.tab;
   // 标签被后来的同类委派接着用了：仍能从这张卡片打开它接着说（同一个会话）
-  const openTab = tab ?? delegateOpenTab(call, tabs.state?.tabs, liveResult);
-  const aliasId = openTab?.id ?? liveResult?.tabId ?? parsed.result?.tabId ?? taskId ?? call.id;
+  const openTab =
+    tab ?? delegateOpenTab(callForView, tabs.state?.tabs, liveResult ?? followUpResult);
+  const aliasId =
+    openTab?.id ??
+    liveResult?.tabId ??
+    followUpResult?.tabId ??
+    parsed.result?.tabId ??
+    taskId ??
+    call.id;
   const name =
     v.backend && v.backend !== 'nomi'
       ? delegateAlias(aliasId, { peers: tabs.state?.tabs, locale })
@@ -638,7 +723,12 @@ const DelegateCardImpl: React.FC<{ call: ToolCall }> = ({ call }) => {
   // relative files in whichever main workspace happens to be active now.
   const fileCwd = tab?.cwd ?? openTab?.cwd;
   const roots = fileCwd ? [...new Set([fileCwd, mainCwd].filter((x): x is string => !!x))] : [];
-  const childMessages = useTabMessages(tab?.id, tab?.updatedAt, running, !running && open);
+  const childMessages = useTabMessages(
+    tab?.id ?? openTab?.id,
+    tab?.updatedAt ?? openTab?.updatedAt,
+    running,
+    !running && open,
+  );
   const backend = v.backend ?? 'claude';
   const childConv = (childMessages ?? []).map((m) => fromHarnessMessage(m, backend));
   const reported =
@@ -679,7 +769,10 @@ const DelegateCardImpl: React.FC<{ call: ToolCall }> = ({ call }) => {
   const stop = () => {
     if (!tab) return;
     setStopping(true);
-    const done = tabTaskId ? api.tasks.cancel({ id: tabTaskId }) : harnessClient.cancelTab(tab.id);
+    const done =
+      tabTaskId && !v.isFollowUpRunning
+        ? api.tasks.cancel({ id: tabTaskId })
+        : harnessClient.cancelTab(tab.id);
     void Promise.resolve(done).catch(() => setStopping(false));
   };
   /**
@@ -696,7 +789,7 @@ const DelegateCardImpl: React.FC<{ call: ToolCall }> = ({ call }) => {
     try {
       const ok = await replyPermissionRequest(tab.id, requestId, allow, {
         ...(approvePlan ? { approvePlan } : {}),
-        ...(tabTaskId ? { taskId: tabTaskId } : {}),
+        ...(tabTaskId && !v.isFollowUpRunning ? { taskId: tabTaskId } : {}),
       });
       if (!ok) setDead((d) => (d.includes(requestId) ? d : [...d, requestId]));
       return ok;
@@ -854,13 +947,46 @@ const WAITING_LIVE = { permissions: [{}] } as unknown as TabLive;
 const DelegateGroupImpl: React.FC<{ calls: ToolCall[] }> = ({ calls }) => {
   const tabs = useHarnessTabs();
   const groupTabs = calls.map((c) => delegateTab(c, tabs.state?.tabs));
+  const groupCallTaskIds = calls.map((c, i) => {
+    const parsed = parseOutput(c.output);
+    const tab = groupTabs[i] ?? null;
+    return parsed.result?.taskId ?? tab?.delegation?.taskId ?? tab?.id;
+  });
+  const groupTaskIds = [...new Set(groupCallTaskIds.filter((id): id is string => Boolean(id)))];
+  const groupQueryIds = [
+    ...new Set(
+      calls
+        .map((c, i) => {
+          const parsed = parseOutput(c.output);
+          const tab = groupTabs[i] ?? null;
+          const id = groupCallTaskIds[i];
+          if (!id) return undefined;
+          return parsed.result?.status === 'running' ||
+            tab ||
+            parsed.result?.status === 'error' ||
+            parsed.error
+            ? id
+            : undefined;
+        })
+        .filter((id): id is string => Boolean(id)),
+    ),
+  ];
+  const { results, followUps } = useDelegateResults(groupTaskIds, groupQueryIds);
   // 只订阅这组标签「有没有待批准」（一位一个标签的字符串）：别的标签 / 本组标签的流式输出不让组头重渲染
   const waitingKey = useHarnessLive((l) =>
     groupTabs.map((tab) => (tab && l[tab.id]?.permissions?.length ? '1' : '0')).join(''),
   );
   const views = calls.map((c, i) => {
     const tab = groupTabs[i] ?? null;
-    return delegateView(c, tab, tab && waitingKey[i] === '1' ? WAITING_LIVE : undefined);
+    const id = groupCallTaskIds[i];
+    const liveResult = id ? results[id] : undefined;
+    const followUpResult = id ? followUps[id] : undefined;
+    return delegateView(
+      withDelegateResult(c, liveResult),
+      tab,
+      tab && waitingKey[i] === '1' ? WAITING_LIVE : undefined,
+      followUpResult,
+    );
   });
   const running = views.filter((x) => x.phase === 'running' || x.phase === 'waiting');
   const waiting = views.filter((x) => x.phase === 'waiting').length;
@@ -885,9 +1011,10 @@ const DelegateGroupImpl: React.FC<{ calls: ToolCall[] }> = ({ calls }) => {
               for (const x of running) {
                 if (!x.tab) continue;
                 const taskId = x.tab.delegation?.taskId;
-                const done = taskId
-                  ? api.tasks.cancel({ id: taskId })
-                  : harnessClient.cancelTab(x.tab.id);
+                const done =
+                  taskId && !x.isFollowUpRunning
+                    ? api.tasks.cancel({ id: taskId })
+                    : harnessClient.cancelTab(x.tab.id);
                 void Promise.resolve(done).catch(() => undefined);
               }
             }}

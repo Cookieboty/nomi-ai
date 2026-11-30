@@ -160,14 +160,11 @@ export function useSidebarSessions({
         return;
       }
 
-      // 先把主进程侧的标签 / 后端切换发出去（已经在 Nomi 主标签时完全不发），
+      // 先把主进程侧的标签切换发出去（已经在 Nomi 主标签时完全不发），
       // 本地会话切换与消息加载不等它们，两边并行
-      const mainTab = tabs.state?.tabs.find((x) => x.id === MAIN_TAB_ID);
       const pending: Promise<unknown>[] = [];
       if (tabs.available && tabs.state?.activeTabId !== MAIN_TAB_ID)
         pending.push(tabs.activate(MAIN_TAB_ID));
-      if (harnessClient.available() && mainTab?.backend !== 'nomi')
-        pending.push(harnessClient.setBackend('nomi').catch(() => undefined));
       if (id !== current) {
         await ipc.switchConversation(id);
         await actions.loadChatHistory();
@@ -191,8 +188,6 @@ export function useSidebarSessions({
     try {
       if (backend === 'nomi') {
         if (tabs.available) await tabs.activate(MAIN_TAB_ID);
-        if (harnessClient.available())
-          await harnessClient.setBackend('nomi').catch(() => undefined);
         // 新建是异步操作。必须等它创建并切换到新的 Nomi 会话后再刷新侧栏，
         // 否则 ensureCurrent() 可能读到旧的 CLI 镜像项并把它改写成 Nomi。
         await onNewChat({ projectId: pid });
@@ -230,11 +225,8 @@ export function useSidebarSessions({
         return;
       }
       // Nomi 会话：若当前还停在 CLI 标签则切回 Nomi 主标签，再把指针切到目标会话
-      const keep = latest.current.tabs.state?.tabs.find((x) => x.id === MAIN_TAB_ID);
       if (latest.current.tabs.available && latest.current.tabs.state?.activeTabId !== MAIN_TAB_ID)
         void latest.current.tabs.activate(MAIN_TAB_ID);
-      if (harnessClient.available() && keep?.backend !== 'nomi')
-        void harnessClient.setBackend('nomi').catch(() => undefined);
       if (id !== ipc.currentConversationId?.()) {
         await ipc.switchConversation(id);
         await actions.loadChatHistory();

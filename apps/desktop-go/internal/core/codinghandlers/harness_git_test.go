@@ -12,8 +12,7 @@ import (
 	"time"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/cli/harness"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/coding/cli/harness"
 )
 
 // #197：harness.gitCommit 经 Router → 处理函数 → Orchestrator.GitCommitIn → cli.GitCommit 的完整边界。
@@ -54,11 +53,9 @@ func TestHarnessGitCommitPaths(t *testing.T) {
 	git("commit", "-q", "-m", "init")
 
 	idle := 0.0
-	o := jsrt.Call(func() *harness.Orchestrator {
-		return harness.New(harness.Deps{Root: filepath.Join(tmp, "harness"), Home: tmp,
-			DefaultCwd: work, LegacyDefaultCwd: tmp, Logger: nopLogger{}, Ports: nopPorts{}, IdleReclaimMs: &idle})
-	})
-	defer jsrt.Run(func() { o.FlushPersist(); o.Dispose() })
+	o := harness.New(harness.Deps{Root: filepath.Join(tmp, "harness"), Home: tmp,
+		DefaultCwd: work, LegacyDefaultCwd: tmp, Logger: nopLogger{}, Ports: nopPorts{}, IdleReclaimMs: &idle})
+	defer func() { o.FlushPersist(); o.Dispose() }()
 	r := contract.NewRouter()
 	RegisterHarness(r, func() *harness.Orchestrator { return o })
 	ch := make(chan contract.ServerFrame, 8)

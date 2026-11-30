@@ -3,10 +3,11 @@ package airouter
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 
 	blm "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/ai/bundleigbase/llm"
-	cr "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/conversationruntime"
+	cr "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/conversationruntime"
 	"github.com/google/uuid"
 )
 
@@ -88,11 +89,13 @@ func (m *managedText) Start(ctx context.Context, r cr.RuntimeRequest, accept fun
 			delivered = true
 			return true
 		}
+		var fullText strings.Builder
 		err := m.run(operation, r, func(text string) {
-			if !ack() {
+			if text == "" || !ack() {
 				return
 			}
-			e := event(cr.EventText)
+			fullText.WriteString(text)
+			e := event(cr.EventStream)
 			e.Text = text
 			if accept(e) != nil {
 				cancel()
@@ -105,6 +108,13 @@ func (m *managedText) Start(ctx context.Context, r cr.RuntimeRequest, accept fun
 			return
 		}
 		if ack() {
+			if fullText.Len() > 0 {
+				te := event(cr.EventText)
+				te.Text = fullText.String()
+				if accept(te) != nil {
+					return
+				}
+			}
 			e := event(cr.EventCompleted)
 			e.Work = cr.Activity{Known: true}
 			_ = accept(e)

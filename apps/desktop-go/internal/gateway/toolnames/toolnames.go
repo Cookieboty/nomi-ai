@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 var legal = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)

@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/mobilecp/relaycrypto"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/app/mobilecp/relaycrypto"
 	"github.com/coder/websocket"
 )
 

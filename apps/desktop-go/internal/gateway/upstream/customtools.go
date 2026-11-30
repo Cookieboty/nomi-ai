@@ -1,7 +1,7 @@
 package upstream
 
 import (
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // CustomToolNames is customToolNames (insertion-ordered set).

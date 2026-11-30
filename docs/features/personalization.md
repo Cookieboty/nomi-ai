@@ -113,5 +113,5 @@
 
 ## 实现
 
-- 主题：`packages/ui/src/theme.ts`，自定义主题的推导在 `packages/ui/src/customTheme.ts`，存储与主题包校验在 `apps/desktop-go/internal/core/theme`；快捷键：`packages/ai-chat/src/services/shortcuts.ts`；设置页：`packages/ai-chat/src/components/SettingsView`。
-- 应用图标切换：`apps/desktop-go/internal/core/appicon`。
+- 主题：`packages/ui/src/theme.ts`，自定义主题的推导在 `packages/ui/src/customTheme.ts`，存储与主题包校验在 `apps/desktop-go/internal/core/app/theme`；快捷键：`packages/ai-chat/src/services/shortcuts.ts`；设置页：`packages/ai-chat/src/components/SettingsView`。
+- 应用图标切换：`apps/desktop-go/internal/core/app/appicon`。

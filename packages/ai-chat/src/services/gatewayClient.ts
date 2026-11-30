@@ -212,6 +212,8 @@ export interface GatewayState {
   contextTier?: number;
   /** 全局后台辅助轻量模型（网关 'provider/model' ref） */
   helperModel?: string | null;
+  /** CLI 子请求（起标题 / 摘要 / 轻量分类）自动路由到辅助轻量模型 */
+  subrequestRouting?: boolean;
   /** 入站请求体上限（字节）；默认 32 MiB */
   maxRequestBodyBytes?: number;
   /** 隐私模式（默认开）：发往云端第三方供应商前把密钥换成占位符；旧主进程没有这个字段 */
@@ -413,6 +415,7 @@ export const gatewayClient = {
     maxRequestBodyBytes?: number;
     contextTier?: number;
     helperModel?: string | null;
+    subrequestRouting?: boolean;
     privacyMode?: boolean;
     privacyStrict?: boolean;
     privacyLocal?: boolean;

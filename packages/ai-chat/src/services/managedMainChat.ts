@@ -2,6 +2,7 @@ import { SDKError, SDKErrorCodes, type AppClient } from '@nomi-ai/ai-sdk-client'
 import { t } from '@nomi-ai/ui';
 
 import type { ChatMessage } from '../types/chat';
+import { normalizePlanEntries } from '../utils/toolTrace';
 
 import { stripInlineTextForPathAttachments } from './fileAttachments';
 import type { HarnessTraceEvent } from './harnessClient';
@@ -105,15 +106,61 @@ export function isAutoAbandonableState(
 
 function buildDraftTrace(state: ManagedRuntimeState): HarnessTraceEvent[] | undefined {
   const out: HarnessTraceEvent[] = [];
-  if (state.thinking) {
+  const hasTraceThinking = (state.trace ?? []).some((tr) => tr.kind === 'thinking');
+  if (state.thinking && !hasTraceThinking) {
     out.push({ type: 'thinking', text: state.thinking });
   }
   for (const tr of state.trace ?? []) {
+    if (tr.kind === 'agent') continue;
+    if (tr.kind === 'plan-removed') {
+      const targetId = tr.detail?.trim() || 'default';
+      for (let i = out.length - 1; i >= 0; i--) {
+        const cur = out[i]!;
+        if (cur.type === 'plan' && (cur.planId || 'default') === targetId) {
+          out.splice(i, 1);
+        }
+      }
+      continue;
+    }
     if (tr.kind === 'thinking') {
       const text = tr.detail || tr.summary;
       if (text) {
-        out.push({ type: 'thinking', text, ...(tr.at ? { at: tr.at } : {}) });
+        out.push({
+          type: 'thinking',
+          text,
+          ...(tr.at ? { at: tr.at } : {}),
+          ...(tr.endedAt ? { endedAt: tr.endedAt } : {}),
+          ...(tr.textAt !== undefined ? { textAt: tr.textAt } : {}),
+        });
       }
+      continue;
+    }
+    if (tr.kind === 'plan') {
+      if (!tr.detail) continue;
+      let parsed: Record<string, unknown> | null = null;
+      try {
+        const v = JSON.parse(tr.detail) as unknown;
+        if (v && typeof v === 'object' && !Array.isArray(v)) {
+          parsed = v as Record<string, unknown>;
+        }
+      } catch {
+        continue;
+      }
+      if (!parsed) continue;
+      const entries = normalizePlanEntries(parsed.entries);
+      const planId = typeof parsed.planId === 'string' ? parsed.planId.trim() : '';
+      const markdown = typeof parsed.markdown === 'string' ? parsed.markdown.trim() : '';
+      const uri = typeof parsed.uri === 'string' ? parsed.uri.trim() : '';
+      if (!entries.length && !markdown && !uri) continue;
+      out.push({
+        type: 'plan',
+        entries,
+        ...(planId ? { planId } : {}),
+        ...(markdown ? { markdown } : {}),
+        ...(uri ? { uri } : {}),
+        ...(tr.at ? { at: tr.at } : {}),
+        ...(tr.textAt !== undefined ? { textAt: tr.textAt } : {}),
+      });
       continue;
     }
     const status =
@@ -128,9 +175,12 @@ function buildDraftTrace(state: ManagedRuntimeState): HarnessTraceEvent[] | unde
       id: tr.id,
       name,
       status,
+      ...(tr.summary && tr.summary !== name ? { title: tr.summary } : {}),
       ...(tr.detail ? { input: tr.detail } : {}),
       ...(tr.output ? { output: tr.output } : {}),
       ...(tr.at ? { at: tr.at } : {}),
+      ...(tr.endedAt ? { endedAt: tr.endedAt } : {}),
+      ...(tr.textAt !== undefined ? { textAt: tr.textAt } : {}),
     });
   }
   return out.length ? out : undefined;
@@ -165,6 +215,7 @@ export async function sendManagedConversation(
   let events: ManagedRuntimeState[] = [];
   let revision = 0;
   let baseMessages: ChatMessage[] | null = null;
+  let baseMessagesPromise: Promise<ChatMessage[]> | null = null;
   let draftStartedAt = 0;
   let settled = false;
   let terminalSeen = false;
@@ -235,22 +286,39 @@ export async function sendManagedConversation(
       armIdleProbe();
     }
     const own = ++revision;
+    const isStreamingPhase = state.phase === 'running' || state.phase === 'canceling';
     let messages: ChatMessage[];
-    if (state.phase === 'running' && baseMessages !== null) {
+    if (isStreamingPhase && baseMessages !== null) {
       messages = baseMessages;
+    } else if (isStreamingPhase) {
+      if (!baseMessagesPromise) {
+        baseMessagesPromise = api.conversations.messages({ id }).then(
+          (res) => {
+            const fetched = res.messages as unknown as ChatMessage[];
+            if (baseMessagesPromise !== null) {
+              baseMessages = fetched;
+              baseMessagesPromise = null;
+            }
+            return fetched;
+          },
+          (err) => {
+            baseMessagesPromise = null;
+            throw err;
+          },
+        );
+      }
+      messages = await baseMessagesPromise;
+      if (own !== revision || settled) return;
     } else {
+      baseMessages = null;
+      baseMessagesPromise = null;
       const result = await api.conversations.messages({ id });
       if (own !== revision || settled) return;
       messages = result.messages as unknown as ChatMessage[];
-      if (state.phase === 'running') {
-        baseMessages = messages;
-      } else {
-        baseMessages = null;
-      }
     }
     const draftTrace = buildDraftTrace(state);
     const hasDraft =
-      state.phase === 'running' &&
+      isStreamingPhase &&
       Boolean(state.partial || state.thinking || state.thinkingActive || draftTrace?.length);
     if (hasDraft && !draftStartedAt) {
       draftStartedAt = Date.now();
@@ -269,7 +337,7 @@ export async function sendManagedConversation(
                 ? { modelId: state.model }
                 : {}),
               ...(draftTrace?.length ? { trace: draftTrace } : {}),
-              ...(state.thinkingActive ? { thinking: true } : {}),
+              thinking: Boolean(state.thinkingActive),
             },
           ]
         : messages,

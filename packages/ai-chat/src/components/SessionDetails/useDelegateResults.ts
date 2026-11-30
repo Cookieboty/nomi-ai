@@ -44,8 +44,12 @@ export function resetDelegateResultsCache() {
   cachedFollowUps.clear();
 }
 
-export function useDelegateResults(taskIds: readonly string[]): DelegateResults {
+export function useDelegateResults(
+  taskIds: readonly string[],
+  queryIds?: readonly string[],
+): DelegateResults {
   const key = taskIds.join('\n');
+  const queryKey = (queryIds ?? taskIds).join('\n');
   const [results, setResults] = useState<Record<string, DelegateResult>>(() =>
     readFromCache(cachedResults, taskIds),
   );
@@ -68,24 +72,38 @@ export function useDelegateResults(taskIds: readonly string[]): DelegateResults 
     let alive = true;
     const apply = (r: DelegateResult) => {
       if (!alive || !ids.has(r.taskId) || r.status === 'running') return;
-      const cache = r.followUp ? cachedFollowUps : cachedResults;
-      writeCache(cache, r.taskId, r);
-      const set = r.followUp ? setFollowUps : setResults;
-      set((m) => (m[r.taskId] === r ? m : { ...m, [r.taskId]: r }));
+      if (r.followUp) {
+        writeCache(cachedFollowUps, r.taskId, r);
+        setFollowUps((m) => (m[r.taskId] === r ? m : { ...m, [r.taskId]: r }));
+        return;
+      }
+      writeCache(cachedResults, r.taskId, r);
+      setResults((m) => (m[r.taskId] === r ? m : { ...m, [r.taskId]: r }));
+      // 新一轮官方终态落地时同步清掉过期的 followUp 缓存，与后端清理语义保持一致
+      cachedFollowUps.delete(r.taskId);
+      setFollowUps((m) => {
+        if (!Object.prototype.hasOwnProperty.call(m, r.taskId)) return m;
+        const next = { ...m };
+        delete next[r.taskId];
+        return next;
+      });
     };
     const off = delegateClient.onCompleted(apply);
-    for (const id of ids) {
-      void delegateClient
-        .status(id)
-        .then((r) => {
-          if (r) apply(r);
-        })
-        .catch(() => undefined);
+    const qIds = queryKey ? new Set(queryKey.split('\n').filter((id) => ids.has(id))) : null;
+    if (qIds) {
+      for (const id of qIds) {
+        void delegateClient
+          .status(id)
+          .then((r) => {
+            if (r) apply(r);
+          })
+          .catch(() => undefined);
+      }
     }
     return () => {
       alive = false;
       off();
     };
-  }, [key]);
+  }, [key, queryKey]);
   return useMemo(() => ({ results, followUps }), [results, followUps]);
 }

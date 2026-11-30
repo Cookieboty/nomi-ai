@@ -14,8 +14,8 @@ Go 进程（apps/desktop-go）
  └─ 辅助窗口                            灵动岛（Go 直接生成页面）等
 ```
 
-- 组合根是 `main.go` 与 `*_wiring.go`：创建各服务、注册契约过程、启动外壳。`internal/shell` 定义外壳接口，`wailsshell/` 是唯一依赖
-  Wails 的包；业务模块（`internal/core`）不依赖 Wails。
+- 组合根是 `main.go` 与 `*_wiring.go`（托管主对话接线已独立归位到 `internal/core/chat/mainchat/host`）：创建各服务、注册契约过程、启动外壳。`internal/shell` 定义完整宿主端口接口（对话框、环境、通知、应用图标、窗口焦点等），`wailsshell/` 是唯一依赖 Wails 的包；组合根与业务模块不直接向 `*wailsshell.Wails` 向下转型（由 `internal/archguard` 守卫）。
+- 共享 JS 风格对象 / 文本 / 正则工具位于底层的 `internal/jsutil`（`package util`），避免业务模块反向耦合到 `internal/gateway/*`；分层边界、`internal/jsrt` 使用白名单以及契约类型化要求由 `internal/archguard` 在测试期静态检查。
 - 视图只经契约访问内核：页面地址片段里有宿主给的 `ws://127.0.0.1:<端口>` 与本窗口的一次性 token，视图的 `services/api.ts`
   调 `installGoHostTransport` 装上 WebSocket 传输（每个视图包只在这一个文件里选传输、建客户端，eslint 拦下其余位置）。
   内核按 token 认出调用方的界面，过程声明的 `surfaces` 与 `dangerous` 由契约守卫判定；只给某个窗口的事件在契约的
@@ -73,25 +73,23 @@ flowchart LR
 
 - **插件**：`internal/clisdk` 定义契约（清单、能力接口、会话驱动、多选项权限回答）与四种会话驱动；`internal/cliplugins` 是五个内置插件。
   只有内置插件（不再支持用户添加的「外部 CLI」）；视图要的清单与界面信息在 `@nomi-ai/cli-catalog`。
-- **编排**：`internal/core/cli/harness` 管标签、持久化、来源（官方 / 第三方）、官方账号目录、回收与升级重启；协议细节都在驱动里，
+- **编排**：`internal/core/coding/cli/harness` 管标签、持久化、来源（官方 / 第三方）、官方账号目录、回收与升级重启；协议细节都在驱动里，
   每个 CLI 的解析（流式、历史转录、模型目录、斜杠布局）在插件里。
 - **网关分层**：请求方向经供应商适配器（`providers/`）和模型适配器（`models/`：目录、族规则、请求规则、错误修正器）；响应方向经
   规范化（`canonical/`，按 `spec/` 的协议规范表补齐与检测结束）、协议桥和客户端适配器（`clients/`）。路由计划在 `route/`。
-- **供应商存储**：第三方供应商与 Key 只存在网关存储（`userData/gateway/store.json`，`internal/core/gwstore`）；Nomi 对话、agent-tools、
+- **供应商存储**：第三方供应商与 Key 只存在网关存储（`userData/gateway/store.json`，`internal/core/provider/gwstore`）；Nomi 对话、agent-tools、
   summary 经网关解析模型。
-- **委派**：Nomi 可把任务异步交给 agent 标签（`delegate_to_cli`，默认后台）；默认直接在工作目录里改（同仓库并行按文件、按优先级让路），
-  指定别的分支做基线时才用 worktree；委派的标签与会话只在 Nomi 里看，同一种委派复用会话。见
-  [coding-agents.md](coding-agents.md)、[security.md](security.md)
-  （Python OS 沙箱：macOS `sandbox-exec` / Linux `bwrap`）。
+- **委派**：Nomi 可把任务异步交给 agent 标签（`delegate_to_cli`，默认后台）；无并发冲突时直接在工作目录原地改写并配合文件裁决与按作用域租约锁定（`InPlaceTracker`），检测到同仓库存在其他活跃写者或跨不同基线分支时自动升级为 git worktree 隔离并在支持平台通过 CoW（APFS `cp -cR` / reflink）零拷贝挂载 gitignored 依赖目录；委派的标签与会话只在 Nomi 里看，同一种委派复用会话。见 [coding-agents.md](coding-agents.md)、[security.md](security.md)（Python OS 沙箱：macOS `sandbox-exec` / Linux `bwrap`）。
+- **知识库索引与检查点**：本地知识库检索（`internal/core/intelligence/knowledge`）使用纯 Go SQLite（`modernc.org/sqlite`，WAL + FTS5 + float32 BLOB 向量列）替代全量单 JSON 文件存储；工作区非侵入式检查点（`internal/core/coding/shadowgit`）在用户发轮前以独立 `GIT_DIR` 保存工作区锚点，支持状态预览与保留 `.gitignore` 私有文件的精确回滚。
 - **标签绑定**：第三方标签每启动一个 CLI 进程，先签一个 `nomi-tab-` 令牌并向网关登记绑定（标签、代次、模型、思考深度）；网关按绑定
   解析模型，请求日志带标签 id；进程退出或标签关闭时作废。
-- **诊断**：`internal/core/diagnostics` 管开关、CLI 子进程收发记录与诊断包导出；网关追踪按请求生成追踪 id（响应头 `x-nomi-trace-id`）。
+- **诊断**：`internal/core/app/diagnostics` 管开关、CLI 子进程收发记录与诊断包导出；网关追踪按请求生成追踪 id（响应头 `x-nomi-trace-id`）。
 
 ## 关键约定
 
 - **数据**：全部保存在 userData（macOS `~/Library/Application Support/Nomi`、Windows `%APPDATA%\Nomi`、Linux `~/.config/Nomi`）下按功能划分的目录；
   API Key 存系统钥匙串。视图不把业务数据存在 WebView 的 localStorage 里（只放界面偏好）：对话会话在内核的 `userData/conversations/`
-  （`internal/core/convstore`，契约 `conversations.*`，见 [chat.md](../features/chat.md#会话保存在哪里)），开发与打包的页面来源不同也看到同一份。首次启动从旧 Electron 版的目录复制数据（`internal/migrate`）。
+  （`internal/core/chat/convstore`，契约 `conversations.*`，见 [chat.md](../features/chat.md#会话保存在哪里)），开发与打包的页面来源不同也看到同一份。首次启动从旧 Electron 版的目录复制数据（`internal/migrate`）。
 - **网络与命令**：外部请求经网关的网络守卫拦截本机 / 内网地址、DNS 钉 IP；执行命令做参数转义；私有文件以 0600 写入。
 - **日志**：视图用 `@nomi-ai/ui` 的 `createLogger`，不直接用 `console.log`；Go 内核用 `internal/core/services` 的 logger。
 - **界面**：CSS Modules + `var(--cd-*)` 设计令牌；功能面板懒加载；桌面角色 Rive 场景按需加载。

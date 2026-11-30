@@ -16,7 +16,7 @@ package llm
 import (
 	"context"
 
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // LanguageModel is LanguageModelV4 (doGenerate / doStream). Abort = ctx cancel

@@ -2,7 +2,7 @@
 //
 // 这是一个独立、可自托管的中继（cmd/mobilecp-relay）：桌面与手机各自连上来，它把二进制的
 // 密文帧在两边之间原样转发。它**看不到** relayKey、设备 token 或任何 mobilecp.v1 明文（加解密在
-// internal/core/mobilecp/relaycrypto 里做，本包的配置与 API 都不接收任何密钥），也**不存**任何帧：
+// internal/core/app/mobilecp/relaycrypto 里做，本包的配置与 API 都不接收任何密钥），也**不存**任何帧：
 // 对端不在线时这一帧直接丢掉，电脑才是真相源。默认不用；Nomi 不运营任何公共中继。
 //
 // 协议（docs/design/mobile-control-plane.md「可选中继（三期）：端到端加密」）：

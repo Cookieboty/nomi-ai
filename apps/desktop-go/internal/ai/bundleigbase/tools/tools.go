@@ -8,7 +8,7 @@ import (
 	"context"
 	"sync"
 
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // ToolCallProvider：实际接收工具结果的 provider

@@ -8,8 +8,7 @@ import (
 	"runtime"
 	"sync"
 
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/nodeproc"
 )
 
@@ -94,7 +93,7 @@ func (t *StdioTransport) Start() <-chan error {
 		args = []string{}
 	}
 	var parsed *crossParsed
-	opts := nodeproc.Options{Env: envList, Cwd: t.cfg.Cwd}
+	opts := nodeproc.Options{Env: envList, Cwd: t.cfg.Cwd, RawCallbacks: true}
 	if isWin {
 		cwd, _ := os.Getwd()
 		pathext, _ := processEnvLookup("PATHEXT")
@@ -104,11 +103,17 @@ func (t *StdioTransport) Start() <-chan error {
 		file, args, opts.Verbatim = p.command, p.args, p.verbatim
 	}
 
-	jsrt.Run(func() {
-		child := nodeproc.Spawn(file, args, opts)
+	stderr := t.cfg.Stderr
+	if stderr == nil {
+		stderr = os.Stderr
+	}
+	var aborted bool
+	opts.Setup = func(child *nodeproc.Child) {
 		t.mu.Lock()
-		t.child = child
-		aborted := t.aborted
+		aborted = t.aborted
+		if !aborted {
+			t.child = child
+		}
 		t.mu.Unlock()
 		child.OnError(func(err error) {
 			t.q.push(func() {
@@ -140,16 +145,19 @@ func (t *StdioTransport) Start() <-chan error {
 		child.OnStdoutBytes(func(b []byte) {
 			t.q.push(func() { t.append(b) })
 		})
-		stderr := t.cfg.Stderr
-		if stderr == nil {
-			stderr = os.Stderr
-		}
 		child.OnStderr(func(s string) { _, _ = io.WriteString(stderr, s) })
-		if child.Pid > 0 {
-			t.q.push(func() { settle(nil) }) // 'spawn'
+	}
+	child := nodeproc.Spawn(file, args, opts)
+	if aborted {
+		if child.Kill("SIGTERM") {
+			t.q.push(func() { t.emitClose() })
 		}
-		_ = aborted
-	})
+		t.q.push(func() { settle(nil) })
+		return done
+	}
+	if child.Pid > 0 {
+		t.q.push(func() { settle(nil) }) // 'spawn'
+	}
 	return done
 }
 
@@ -188,7 +196,7 @@ func (t *StdioTransport) Close(Signal) <-chan error {
 	t.hasBuf = false
 	t.mu.Unlock()
 	if child != nil {
-		killed := jsrt.Call(func() bool { return child.Kill("SIGTERM") })
+		killed := child.Kill("SIGTERM")
 		if killed {
 			t.emitClose()
 		}
@@ -204,11 +212,11 @@ func (t *StdioTransport) Send(msg *u.Obj, _ *SendOptions) <-chan error {
 		return resolved(newClientError("StdioClientTransport not connected"))
 	}
 	line := u.Stringify(msg) + "\n"
-	jsrt.Run(func() { child.Stdin.Write(line) })
+	child.Stdin.Write(line)
 	return resolved(nil)
 }
 
-// eventQueue：按序执行回调的队列（保证事件循环式的顺序，避免在 jsrt 锁内调用客户端）。
+// eventQueue：按序执行回调的队列（保证事件循环式的顺序）。
 // 有回调时才起一个 goroutine，排空就退出（同一时刻最多一个，保证顺序）；不常驻，传输关掉后不留 goroutine
 type eventQueue struct {
 	mu      sync.Mutex

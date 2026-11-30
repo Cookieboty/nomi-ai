@@ -5,12 +5,11 @@ package shellhandlers
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/providerlink"
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract/gen"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/provider/providerlink"
 )
 
 // ProviderLinkProcedures：本文件注册的过程
@@ -29,36 +28,51 @@ func linkErr(err error) error {
 
 // InstallProviderLink：svc 为 nil 时 UNAVAILABLE
 func InstallProviderLink(r *contract.Router, svc *providerlink.Service) {
-	call := func(name string, fn func(s *providerlink.Service, in *u.Obj) (any, error)) {
-		r.Call(name, func(_ context.Context, _ contract.Caller, raw json.RawMessage) (any, error) {
-			if svc == nil {
-				return nil, &contract.Error{Code: "UNAVAILABLE", Message: "Service 'providerLink' is not available"}
-			}
-			in, err := parseObj(raw)
-			if err != nil {
-				return nil, err
-			}
-			return fn(svc, in)
-		})
-	}
-	str := func(in *u.Obj, k string) string { s, _ := in.Get(k).(string); return s }
-	call("providerLink.list", func(s *providerlink.Service, _ *u.Obj) (any, error) { return s.List(), nil })
-	call("providerLink.accept", func(s *providerlink.Service, in *u.Obj) (any, error) {
-		res, err := s.Accept(str(in, "id"))
-		if err != nil {
-			return nil, linkErr(err)
+	need := func() (*providerlink.Service, error) {
+		if svc == nil {
+			return nil, &contract.Error{Code: "UNAVAILABLE", Message: "Service 'providerLink' is not available"}
 		}
-		return res, nil
+		return svc, nil
+	}
+	contract.CallTyped(r, gen.ProcProviderLinkList, func(context.Context, contract.Caller, gen.ProviderLinkListInputT) (gen.ProviderLinkListOutputT, error) {
+		s, err := need()
+		if err != nil {
+			return nil, err
+		}
+		out, err := contract.Transcode[gen.ProviderLinkListOutputT](s.List())
+		if err != nil {
+			return nil, err
+		}
+		return contract.NonNilSlice(out), nil
 	})
-	call("providerLink.reject", func(s *providerlink.Service, in *u.Obj) (any, error) {
-		s.Reject(str(in, "id"))
+	contract.CallTyped(r, gen.ProcProviderLinkAccept, func(_ context.Context, _ contract.Caller, in gen.ProviderLinkAcceptInputT) (gen.ProviderLinkAcceptOutputT, error) {
+		s, err := need()
+		if err != nil {
+			return gen.ProviderLinkAcceptOutputT{}, err
+		}
+		res, err := s.Accept(in.Id)
+		if err != nil {
+			return gen.ProviderLinkAcceptOutputT{}, linkErr(err)
+		}
+		return contract.Transcode[gen.ProviderLinkAcceptOutputT](res)
+	})
+	contract.CallTyped(r, gen.ProcProviderLinkReject, func(_ context.Context, _ contract.Caller, in gen.ProviderLinkRejectInputT) (gen.ProviderLinkRejectOutputT, error) {
+		s, err := need()
+		if err != nil {
+			return nil, err
+		}
+		s.Reject(in.Id)
 		return nil, nil
 	})
-	call("providerLink.connect", func(s *providerlink.Service, in *u.Obj) (any, error) {
-		res, err := s.Connect(str(in, "issuer"))
+	contract.CallTyped(r, gen.ProcProviderLinkConnect, func(_ context.Context, _ contract.Caller, in gen.ProviderLinkConnectInputT) (gen.ProviderLinkConnectOutputT, error) {
+		s, err := need()
 		if err != nil {
-			return nil, linkErr(err)
+			return gen.ProviderLinkConnectOutputT{}, err
 		}
-		return res, nil
+		res, err := s.Connect(in.Issuer)
+		if err != nil {
+			return gen.ProviderLinkConnectOutputT{}, linkErr(err)
+		}
+		return contract.Transcode[gen.ProviderLinkConnectOutputT](res)
 	})
 }

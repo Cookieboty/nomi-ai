@@ -8,33 +8,18 @@ import { createContext, useContext, useEffect, useSyncExternalStore } from 'reac
 import { harnessClient, type HarnessLiveEvent } from '../services/harnessClient';
 import { applyDetachedEvents, applyLiveEvents, type TabLive } from '../utils/liveState';
 
+import { createExternalStore, type ExternalStore } from './externalStore';
+
 export type LiveMap = Record<string, TabLive>;
 
 /**
  * 各标签的实时进度单独作为外部 store：流式期间约每帧更新一次，放进上下文 value 会让所有
  * useHarnessTabs() 的消费者（含 App）每帧重渲染。订阅方用 useHarnessLive 只取自己要的切片。
  */
-interface LiveStore {
-  get(): LiveMap;
-  set(next: LiveMap): void;
-  subscribe(listener: () => void): () => void;
-}
+type LiveStore = ExternalStore<LiveMap>;
 
 function createLiveStore(): LiveStore {
-  let live: LiveMap = {};
-  const listeners = new Set<() => void>();
-  return {
-    get: () => live,
-    set(next) {
-      if (next === live) return;
-      live = next;
-      for (const l of [...listeners]) l();
-    },
-    subscribe(listener) {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-  };
+  return createExternalStore<LiveMap>({});
 }
 
 const EMPTY_LIVE_STORE = createLiveStore();

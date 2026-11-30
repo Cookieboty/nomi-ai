@@ -238,6 +238,8 @@
   "ui.models.global-helper-model": "后台杂活统一轻量模型",
   "ui.models.global-helper-model-desc": "统一接管：自动起标题、上下文压缩摘要、CLI 辅助档位（Haiku）、命令审核；单助手另有指定时以其为准",
   "ui.models.helper-unset": "跟随各会话主模型（不单独降本）",
+  "ui.models.subrequest-routing": "CLI 子请求自动分级降本",
+  "ui.models.subrequest-routing-desc": "自动识别 CLI 发起的标题命名、摘要与轻量分类等辅助请求，改派到辅助轻量模型且不污染主会话历史与绑定",
   "ui.models.local-sign-in-detected": "已检测到本机登录",
   "ui.models.local-sign-in-undetected": "尚未在本机终端登录（仍可选用，或先在终端执行登录）",
   "ui.models.runner-picker-title": "选择执行方式与模型",

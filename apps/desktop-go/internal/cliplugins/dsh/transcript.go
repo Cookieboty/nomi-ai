@@ -4,7 +4,7 @@ import (
 	"regexp"
 
 	sh "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/shared"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 var toolEndRe = regexp.MustCompile(`(?i)^tool[/_-]?(result|end|output)`)

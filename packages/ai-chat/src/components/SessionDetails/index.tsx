@@ -59,6 +59,7 @@ import { useSessionTraceTarget } from '../TraceDrawer/useSessionTraceTarget';
 import {
   collectSessionAgents,
   countRunning,
+  delegateTaskIds,
   sideChatAgents,
   sortSessionAgents,
   pendingDelegateTaskIds,
@@ -314,8 +315,21 @@ const DetailsPanel: React.FC<
   // git 仓库里以工作区改动为准（委派出去的 agent 改的也算）；不是 git 仓库时退回本会话的改动
   const gitChanges = useWorkspaceChanges(cwd, messages.length);
   const changes = gitChanges ?? sessionChanges;
+  const allDelegateIds = useMemo(() => delegateTaskIds(agentMessages), [agentMessages]);
   const pending = useMemo(() => pendingDelegateTaskIds(agentMessages), [agentMessages]);
-  const { results, followUps } = useDelegateResults(pending);
+  const queryIds = useMemo(() => {
+    const out = [...pending];
+    const seen = new Set(out);
+    for (const tab of tabs.state?.tabs ?? []) {
+      const id = tab.delegation?.taskId ?? (tab.delegation ? tab.id : undefined);
+      if (id && allDelegateIds.includes(id) && !seen.has(id)) {
+        seen.add(id);
+        out.push(id);
+      }
+    }
+    return out;
+  }, [pending, allDelegateIds, tabs.state?.tabs]);
+  const { results, followUps } = useDelegateResults(allDelegateIds, queryIds);
   const sideChats = useSideChatsIn(pane?.scope ?? '');
   const agents = useMemo(
     () =>

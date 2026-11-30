@@ -38,22 +38,34 @@ describe('appContract · D3 coding', () => {
       'agents',
       'fleet',
       'history',
+      'workspace',
     ]);
     for (const name of [...Object.keys(codingProcedures), ...Object.keys(codingEvents)]) {
       expect(ns.has(name.split('.')[0]!)).toBe(true);
       expect(name).not.toMatch(/-/);
     }
+    const chatAndSettings = new Set([
+      'harness.state',
+      'harness.tabs',
+      'harness.permissionDefaults',
+      'harness.modelCatalog',
+      'cli.registry',
+      'delegate.settings',
+      'delegate.setSettings',
+    ]);
     for (const [name, d] of Object.entries(codingProcedures as Record<string, Def>)) {
       if (
-        name.startsWith('harness.preview') ||
-        name === 'harness.messageAgent' ||
-        name.startsWith('cli.launcher')
-      )
-        expect(d.surfaces).toEqual(['chat']);
-      else if (name.startsWith('cli.localAuth'))
-        // 对话窗口与设置页都会读登录状态、拉起 / 取消登录、退出
+        chatAndSettings.has(name) ||
+        name.startsWith('cli.localAuth') ||
+        name.startsWith('cliAccount.') ||
+        name.startsWith('cliUpdate.') ||
+        name.startsWith('agents.')
+      ) {
+        // 对话窗口与设置页共用的配置、账号、更新与巡检状态（绝不放行 mascot）
         expect([...d.surfaces!].sort()).toEqual(['chat', 'settings']);
-      else expect(d.surfaces).toBeUndefined();
+      } else {
+        expect(d.surfaces).toEqual(['chat']);
+      }
     }
     const dangerous = Object.entries(codingProcedures as Record<string, Def>)
       .filter(([, d]) => d.dangerous)
@@ -64,14 +76,35 @@ describe('appContract · D3 coding', () => {
       'cli.launcherTest',
       'cli.localAuthLoginStart',
       'cli.localAuthLogout',
+      'cliAccount.loginInput',
+      'cliAccount.loginStart',
+      'cliAccount.networkSet',
+      'cliAccount.openUrl',
+      'cliAccount.remove',
+      'cliUpdate.run',
       'delegate.dispatch',
+      'delegate.setSettings',
       'fleet.closeIdle',
       'fleet.pause',
       'fleet.resume',
       'fleet.setAutoPause',
       'fleet.setPolicy',
       'harness.geminiTrustFolder',
+      'harness.gitCheckout',
+      'harness.gitCommit',
+      'harness.gitCommitUndo',
+      'harness.gitDiscard',
+      'harness.gitDiscardUndo',
+      'harness.gitFetch',
+      'harness.gitPull',
+      'harness.gitPush',
+      'harness.gitStage',
+      'harness.gitUnstage',
+      'harness.gitWorktrees',
       'harness.messageAgent',
+      'harness.openTerminal',
+      'harness.permissionDefaults',
+      'harness.pickDir',
       'harness.previewExternal',
       'harness.previewListDirectory',
       'harness.previewOpen',
@@ -80,10 +113,23 @@ describe('appContract · D3 coding', () => {
       'harness.replyApprovePlan',
       'harness.replyPermission',
       'harness.sandboxReply',
+      'harness.tabBackend',
+      'harness.tabCreate',
       'harness.tabPermissionMode',
+      'harness.tabProject',
+      'harness.tabRewind',
+      'harness.tabSeed',
+      'harness.tabSend',
+      'harness.tabSteer',
+      'harness.workspaceDelete',
+      'harness.workspaceGitCheckout',
+      'harness.workspaceWrite',
+      'history.delete',
       'history.deleteTab',
       'project.create',
+      'project.remove',
       'project.update',
+      'workspace.checkpointRestore',
     ]);
   });
 

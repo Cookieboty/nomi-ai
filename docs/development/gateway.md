@@ -1,7 +1,7 @@
 # 统一网关
 
 一个第三方供应商配一次，Nomi 对话和所有 agent（Claude Code、Codex、Gemini CLI、Grok、dsh）都能用。网关是 Go 内核里的
-本机 HTTP 服务（`apps/desktop-go/internal/gateway`），只监听回环地址，默认端口 18721（`internal/core/gwstore`
+本机 HTTP 服务（`apps/desktop-go/internal/gateway`），只监听回环地址，默认端口 18721（`internal/core/provider/gwstore`
 `DefaultGatewayPort`）。它接收各家客户端协议的请求，转成中间表示，按路由计划发给上游供应商，再把响应流转回客户端的协议。
 
 ```
@@ -49,10 +49,11 @@ CLI / Nomi 对话 ──(Messages | Responses | Chat | Gemini)──▶ 入口�
 
 ## 供应商与模型
 
-- 第三方供应商与 Key 只存在网关存储 `userData/gateway/store.json`（`internal/core/gwstore`，Key 加密存储）；Nomi 对话、
+- 第三方供应商与 Key 只存在网关存储 `userData/gateway/store.json`（`internal/core/provider/gwstore`，Key 加密存储）；Nomi 对话、
   agent-tools、摘要都经网关解析模型。
 - 模型能力（上下文 / 输出上限、输入模态、工具调用、推理档位、采样参数）来自 `models/catalog.json`，供应商返回的模型列表与用户覆盖合并成有效模型。
 - 路由计划为每次请求选上游协议：供应商原生支持入口协议时直通，否则转换；同一供应商多个 Key / 协议按健康样本排序，失败时切换。
+- **子请求自动分级路由（Sub-request Tiered Routing）**：在设置开关开启（默认开启）且配置了客户端轻量槽位或全局 `helperModel` 时，`route/subrequest.go` 按原始入站 JSON 特征识别 CLI 辅助子请求（标题命名、摘要压缩、话题探测等；排除带 tools、heavy thinking 与长消息的主轮请求）并将其改派到轻量模型。经此通道改派的子请求严格隔离三项主会话副作用：不读写 `affinity` 粘性表、不覆写 `sessions.Record`、剥离主模型 `binding.Effort` 且不改写 `modelid.TabKey` 的当前主模型展示。
 
 ## 观测与排查
 

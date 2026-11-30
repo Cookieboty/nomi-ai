@@ -155,7 +155,6 @@ export function syncCurrentToPane(
     hasTabs: boolean;
     viewConvoId?: string;
     loadChatHistory?: () => Promise<void> | void;
-    setNomiBackend?: () => void;
     notifyChanged?: () => void;
   },
 ): void {
@@ -175,7 +174,6 @@ export function syncCurrentToPane(
     }
     if (deps.hasTabs && deps.currentTabId && deps.currentTabId !== MAIN_TAB_ID) {
       void deps.activateTab(MAIN_TAB_ID);
-      deps.setNomiBackend?.();
     }
     if (exists && (switched || deps.viewConvoId !== parsed.id)) {
       void deps.loadChatHistory?.();

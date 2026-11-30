@@ -28,6 +28,8 @@ export default tseslint.config(
       '**/.turbo/**',
       '**/*.min.js',
       'packages/renderer/public/**',
+      // 与 .prettierignore 一致：内嵌进 Go 程序的终端 runner 保持原样（CJS 字节级生成物）
+      'apps/desktop-go/internal/core/coding/terminal/nomi-runner.cjs',
     ],
   },
 

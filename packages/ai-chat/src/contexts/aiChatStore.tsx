@@ -3,6 +3,7 @@ import { createContext, useContext, useMemo, useSyncExternalStore } from 'react'
 // Fallback only (see useStoreContext): aliased so it is not mistaken for a conditional hook call.
 import { useAiChat as legacyAiChat } from './AiChatContext';
 import type { AiChatActionsValue, AiChatState } from './AiChatContext';
+import { createExternalStore, type ExternalStore } from './externalStore';
 
 /**
  * Chat state as an external store: the provider publishes each committed state here, and
@@ -15,25 +16,10 @@ export interface AiChatStore {
   subscribe(listener: () => void): () => void;
 }
 
-export interface AiChatStoreImpl extends AiChatStore {
-  set(state: AiChatState): void;
-}
+export type AiChatStoreImpl = ExternalStore<AiChatState>;
 
 export function createAiChatStore(initial: AiChatState): AiChatStoreImpl {
-  let state = initial;
-  const listeners = new Set<() => void>();
-  return {
-    get: () => state,
-    set(next) {
-      if (next === state) return;
-      state = next;
-      for (const l of [...listeners]) l();
-    },
-    subscribe(listener) {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-  };
+  return createExternalStore(initial);
 }
 
 export interface AiChatStoreContextValue extends AiChatActionsValue {

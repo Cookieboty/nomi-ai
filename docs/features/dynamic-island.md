@@ -23,7 +23,7 @@
 
 ## 工作台在屏幕上时
 
-每条通知先分类，再由一处判断决定弹不弹（`internal/core/island/policy.go` 的 `Classify` / `ShouldShow`，灵动岛与退回的系统通知共用）：
+每条通知先分类，再由一处判断决定弹不弹（`internal/core/companion/island/policy.go` 的 `Classify` / `ShouldShow`，灵动岛与退回的系统通知共用）：
 
 | 分类     | 包括                                                  | 工作台不在屏幕上 | 工作台在屏幕上（看别的会话 / 窗口不在前台） | 正看着它所属的会话         |
 | -------- | ----------------------------------------------------- | ---------------- | ------------------------------------------- | -------------------------- |
@@ -74,7 +74,7 @@
 
 ## 实现
 
-- `apps/desktop-go/internal/core/island`：通知路由 `notify.go`、等你处理的列表 `pending.go`、版式参数 `geometry.go`（纯函数，有单测）、页面 `island.html`（内嵌进程序）；窗口在 `internal/shell/wailsshell`。
+- `apps/desktop-go/internal/core/companion/island`：通知路由 `notify.go`、等你处理的列表 `pending.go`、版式参数 `geometry.go`（纯函数，有单测）、页面 `island.html`（内嵌进程序）；窗口在 `internal/shell/wailsshell`。
 - 等你处理的事从哪来、按钮接到哪：`apps/desktop-go/island_pending.go`（标签事件、任务变化、确认请求出现 / 收起时刷新，另有 5 秒兜底）。agent 权限请求的详情由编排器记下（`cli/harness/pending_perms.go`）。
 - 页面与内核的信号（postMessage）：`nomi:island:size:<高度>` 改窗口高度、`nomi:island:act:{id, action}` 点了按钮、`nomi:island:open` 打开对话、`nomi:island:hidden` 收起完成。
 - macOS 上岛窗口是真正的无边框窗口（Wails `MacWindowCornerTypeSquare`）：Wails 默认的 frameless 窗口仍带标题栏样式，系统会把它挪到菜单栏下面并加圆角，刘海模式就和刘海断开了。

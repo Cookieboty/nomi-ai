@@ -11,7 +11,7 @@
 
 ## 桌面能力（Nomi 的文件 / 命令工具）
 
-`apps/desktop-go/internal/core/desktop`：
+`apps/desktop-go/internal/core/workspace/desktop`：
 
 | 文件                                 | 作用                                                                                                                                                                                                                                                                            |
 | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -28,13 +28,13 @@
 
 ## Agents（CLI 子进程）
 
-Agents 以用户身份运行。Nomi 在 `internal/core/cli/harness` 加下面几条，与权限档位无关：
+Agents 以用户身份运行。Nomi 在 `internal/core/coding/cli/harness` 加下面几条，与权限档位无关：
 
 - **工作目录**：`Deps.CwdCheck`（接 `desktop.PermissionBroker.CheckCliWorkspace`，与 Nomi 对话工作区同一套：不能过宽、不能在内置或用户的受保护文件夹里）。
   新建标签、换目录、每次起 CLI 前都查（`spawn.go` 的 `cwdErr`）。
 - **项目的其余文件夹**：标签只记 projectId，其余文件夹每次启动时从 `core/projects` 实时取（建 / 改项目时已逐个过工作区根规则，取的时候再查），
   交给 CLI（`--add-dir` / `writableRoots` / `additionalDirectories`），系统沙箱里与工作目录一样可写（「计划」只读）。见 [coding-agents.md「项目」](coding-agents.md#项目)。
-- **环境变量**：`CliChildEnv` 先用 `cli.ScrubSecretEnv`（`internal/core/cli/envscrub.go`）去掉继承来的凭据类变量（令牌、密码、云账号密钥、
+- **环境变量**：`CliChildEnv` 先用 `cli.ScrubSecretEnv`（`internal/core/coding/cli/envscrub.go`）去掉继承来的凭据类变量（令牌、密码、云账号密钥、
   连接串），模型服务的凭据与用户放行的变量（`Deps.EnvAllow`）除外；Nomi 自己注入的变量（标签令牌、官方账号目录）不受影响。
   Nomi 的 `workspace_run` 用同一套环境（`igtools_wiring.go` 的 `desktopShellEnv`）。
 - **Codex 联网**：`codexNetwork` 默认关，落盘键 `codexNetworkAllowed`（只在用户打开过时为真）；「自动改文件」的审批策略是 `on-request`，
@@ -46,7 +46,7 @@ Agents 以用户身份运行。Nomi 在 `internal/core/cli/harness` 加下面几
 它是「默认放行 + 按位置拒绝」的黑名单，网络不限，进程能做的其余事情（起子进程、连非本机的服务）都照常。能把风险降下来的是拒读敏感内容、
 清理环境变量、只放行少数可写位置，以及下面这些不让借道的口子；更严格的隔离（容器、虚拟机）不在这里。
 
-`internal/core/cli/sandbox` + `harness/sandbox.go`。每个会话进程（Claude 常驻进程、Codex app-server / exec、ACP、每轮一个进程的 CLI）都用
+`internal/core/coding/cli/sandbox` + `harness/sandbox.go`。每个会话进程（Claude 常驻进程、Codex app-server / exec、ACP、每轮一个进程的 CLI）都用
 `/usr/bin/sandbox-exec -p <配置>` 包起来（`spawnCLI` → `spawnHarness`），配置按标签、按启动生成（`sandbox.Profile`）：
 
 - 默认放行，按类别**拒读内容**（`file-read-data`，列目录、stat 不拦）：SSH 与 Git 凭据（含 GitHub CLI 令牌）、云账号凭据（含主目录下的
@@ -92,27 +92,49 @@ Agents 以用户身份运行。Nomi 在 `internal/core/cli/harness` 加下面几
 - 告诉 agent 它在沙箱里（`prompts/text/cli-sandbox.md`）：Claude 用 `--append-system-prompt`，别的 CLI 在 CLI 会话的第一条消息前带上（`withSandboxNote`）；
   被拒时停下说明、结束这一轮，不要绕路。说明里也写明 CLI 自己的配置目录（技能、提示词、插件）与 `~/.agents` 可读可执行；
   运行脚本报 "Permission denied" / 退出码 126 是脚本没有执行位，不是沙箱（沙箱拒绝是 "Operation not permitted"），
-  改用解释器运行接着做，别当成沙箱拦截停下（`internal/core/cli/sandbox/skills_test.go` 守住各内置 CLI 的技能目录）。
+  改用解释器运行接着做，别当成沙箱拦截停下（`internal/core/coding/cli/sandbox/skills_test.go` 守住各内置 CLI 的技能目录）。
 - 开关（`cliSandboxOff`，缺省开）、受保护文件夹、「始终允许」变了：`watchSandboxPolicy` → `SandboxPolicyChanged` 让常驻 CLI 按新配置重开。
-- 其他平台 `sandbox.Supported()` 为假，CLI 照旧运行（状态 `unsupported`，界面提示）；工作目录检查与环境变量清理照常。
-  **没有系统沙箱时，普通（非委派）L3 后台任务不会切到 auto**：agent 权限档停在 `acceptEdits`（可自动改文件，命令仍要确认），「按风险自动判断」和前台「全部自动」也不会自动放行命令，保持逐条确认（不要在 Windows / Linux 上静默沿用 macOS 的自动执行）。对于 **Nomi 对话委派的子 agent**，同步与后台均按 `DelegatePermissionMode(cli)` 取该 CLI 支持的最高档（通常为 `bypass`），且必须在批准确认卡上直接展示实际权限档与当前适用的宿主保护（系统沙箱开启/关闭/不支持、工作目录校验与环境变量清理）。
+- 其他平台 / 未启用系统级 FS 沙箱时 `sandbox.Supported()` 为假，CLI 照旧运行（状态 `unsupported`，界面提示）；工作目录检查与环境变量清理照常。
+  **Windows `sandbox.Supported()` 必须始终返回 `false`**（Windows 下 `internal/procbox` 提供 Job Object 与 Restricted Token 进程边界加固，但不构成任意路径级文件系统沙箱）。
+  **没有系统 FS 沙箱时，普通（非委派）L3 后台任务不会切到 auto**：agent 权限档停在 `acceptEdits`（可自动改文件，命令仍要确认），「按风险自动判断」和前台「全部自动」也不会自动放行命令，保持逐条确认（不要在 Windows 或未安装 `bwrap` 的 Linux 上静默沿用 macOS 的自动执行）。对于 **Nomi 对话委派的子 agent**，同步与后台均按 `DelegatePermissionMode(cli)` 取该 CLI 支持的最高档（通常为 `bypass`），且必须在批准确认卡上直接展示实际权限档与当前适用的宿主保护（系统沙箱开启/关闭/不支持、工作目录校验与环境变量清理）。
+
+### 系统级沙箱（Linux `bwrap`）
+
+Linux 下当系统 `PATH` 存在 `bwrap`（bubblewrap）时，`internal/core/coding/cli/sandbox` 通过 `bwrap_linux.go` / `bwrap.go`（`WrapSpec` → `BuildBwrapArgs`）提供文件系统挂载命名空间隔离。未检测到 `bwrap`，或探测发现它起不来（启动时用基础参数跑一次 `bwrap --ro-bind / / --dev /dev --proc /proc --die-with-parent true`，限时 5 秒并缓存结果；例如 Ubuntu 24.04 默认 `kernel.apparmor_restrict_unprivileged_userns=1` 限制非特权用户命名空间，bwrap 报 `setting up uid map: Permission denied`）时 `Supported()` 为假，并打一行告警说明退回上述非沙箱确认策略：
+
+- **基础只读根与生命周期绑定**：`bwrap --ro-bind / / --dev /dev --proc /proc --die-with-parent`，父进程退出时自动销毁容器内进程。
+- **按需读写 `--bind`**：仅对非 `plan` 模式的 `Cwd`、真实存在的临时目录与可写家目录（CLI 自有目录、包管理器缓存、`.config` 等）及 `Writable` 开放 `--bind`；在可写家目录之后再用 `--ro-bind` 将高危配置（`execConfigHome`、`homeExecConfig`、`neverGrantHome`、`neverGrantFiles`）重锁为只读，防止篡改 hooks / 启动脚本导致沙箱外代码执行。
+- **敏感目录 `--tmpfs` 遮盖**：在 `--bind` 之后对真实存在的未授权类别目录（`Categories.Dirs`）、`NomiData` 及用户受保护目录 `Protected` 施加 `--tmpfs` 遮盖（受保护的单个文件以 `--ro-bind /dev/null` 遮盖；`NomiData` 下明确放行的 `ReadAllow` / `Writable` 子路径随后单独重绑恢复，受保护目录最后再次遮盖）。可授权的位置（类别目录、受保护目录）在 bwrap 支持 `--perms`（0.5+）时挂权限 `0000` 的空 tmpfs，沙箱里读写得到 `EACCES`（Permission denied）而不是「不存在」；`NomiData` 不可授权、且要在里面重绑子目录，仍是普通 tmpfs。类别 `Dirs` 里本身是文件的条目（`.pypirc`、各类 shell 历史）与受保护的单个文件同样按下文的占位文件遮盖。
+- **按文件名的拒读规则（`Categories.Files`）**：macOS 按路径正则直接拒读；bwrap 只能挂载，所以 `bwrap_files.go` 在起进程前用同一套正则、同样的根（主目录，工作目录在主目录外时再加上工作目录，任意深度）找出命中的文件（`.netrc`、`.git-credentials`、`.env*`（`Except` 里的 `.env.example` 等除外）、`*.key` / `*.p12` / `*-private*.pem`、`*.kdbx` 等），逐个把一个放在 `NomiData/sandbox/deny-mask`、权限 `0000` 的空占位文件 `--ro-bind` 上去：沙箱里读得到 `EACCES`（能被 `DetectBwrapDenials` 认出、弹授权请求），写 / 改权限得到 `EROFS`、删除 / 改名得到 `EBUSY`，真实内容不会露出；不用 `/dev/null`，否则 CLI 读到的是空文件，认不出被挡，授权请求不会出现（没有数据目录时才退回 `/dev/null`）。授权沿用现有规则：类别授权放开该类别的文件，密钥文件按文件授权（`ReadFiles`）只放开那一个。扫描有界：不跟随符号链接目录；命中的是符号链接文件时挂到解析后的真实文件上（挂载跟着 inode，别的链接指过去同样被挡）；跳过 `.git` / `node_modules` 等与主目录下的缓存目录（`.cache`、`.npm`、`go/pkg`、`.rustup`、`Library` 等）以及已经整个遮盖的目录；上限 20 万个条目、深度 16、2000 个挂载，结果缓存 20 秒。上限之外、跳过目录里、以及进程启动后才在沙箱外出现的文件不遮盖；与 macOS 只拒读不同，被遮盖的已有文件在 Linux 上也不能写（`EROFS`，不弹授权请求；授权读取后照常可写，新建文件不受影响）。工作目录里有 `.env` 不会让 `CwdBlocked` 拦下启动（只看目录遮盖）。
+- **违规 → 授权请求**：Linux 没有 macOS `log stream` 那样带 Nomi 标记的违规日志。`harness.emitEvent` 在 Linux 沙箱开着时把每条工具输出交给 `sandbox.DetectBwrapDenials`：同一行既有拒绝报错（Permission denied / Operation not permitted / EACCES / EPERM / PermissionError）、又有落在当前遮盖处的路径，才归成一条 `Denial`，之后与 macOS 共用 `Classify` → 标签上的授权请求 → 授权后下一轮按新配置重开。来源是 CLI 的输出而不是内核日志：伪造只会多弹一条仍需用户点允许的请求，`NomiData` 永不可授权。
+- **工作目录在遮盖处**：工作目录落在 `NomiData`（重绑回来的子目录除外）、受保护目录或未授权的类别目录里时，bwrap 会先挂工作目录、再被遮盖盖掉，`--chdir` 失败。`spawnCLI` 起进程前用 `sandbox.CwdBlocked` 判断并报 `electron.common.sandbox-cwd-blocked`（遮盖不放松）；工作目录是数据目录的上级（如主目录）不受影响。
+
+### Windows 进程边界加固（`internal/procbox`）
+
+`apps/desktop-go/internal/procbox` 为 Windows 子进程提供 Job Object 与 Restricted Token 原生边界，与上层工作区/路径守卫协同（**非**文件系统路径白名单沙箱）：
+
+- **Job Object 策略**（纯函数 `BuildWindowsPolicy` 校验）：强制开启 `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` 与 `JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION`（绝不设置 `BREAKAWAY_OK` / `SILENT_BREAKAWAY_OK`），按档位施加活跃进程数与作业内存上限，支持 `TerminateJobObject` 瞬间原子强杀整棵进程树（防孤儿孙进程残留）。
+  - `ProfileStrict`（代码执行 `CodeSandbox`、文档解析 `parse` worker）：全 8 项 UI 隔离（含句柄与剪贴板读写拦截 `UILimitHandles | UILimitReadClipboard | UILimitWriteClipboard | ...`），默认活跃进程上限 `16`（`parse` 收紧为 `4`）、内存上限（Python `512 MiB`、Node V8 `1024 MiB`、`parse` `memMb + 128 MiB`）。
+  - `ProfileCLI`（`nodeproc`、`igtools/deskshell`）：保留剪贴板与句柄交互，开启 5 项系统级 UI 隔离（`SystemParameters | DisplaySettings | GlobalAtoms | Desktop | ExitWindows`），默认活跃进程上限 `256`。
+- **Restricted Token 与零竞态挂起入组**：通过 `advapi32!CreateRestrictedToken`（`DISABLE_MAX_PRIVILEGE | LUA_TOKEN`，绝不加 `SANDBOX_INERT`）派生降权主令牌，剥离高危特权并将管理员 SID 转为 `deny-only`；子进程以 `CREATE_SUSPENDED` 创建并在主线程恢复前完成 `AssignProcessToJobObject`（入组失败立即 fail-closed 强杀），父进程启动后立即关闭持有的令牌句柄。极少数宿主拒绝 `CreateProcessAsUser`（`ERROR_PRIVILEGE_NOT_HELD` / `ERROR_ACCESS_DENIED`）时记录日志并清空 `Token` 优雅降级为纯 Job Object 隔离。
+- **安全红线**：Job Object + Restricted Token 不提供任意路径级 FS / 网络隔离，因此 `internal/core/coding/cli/sandbox.Supported()` 在 Windows 恒返回 `false`（L3 后台任务继续逐条确认），`internal/core/sandbox.PythonPlatformSandboxAvailable("win32").Available` 恒保持 `false`。
 
 ## 代码执行沙箱
 
-`apps/desktop-go/internal/core/sandbox`：
+`apps/desktop-go/internal/core/workspace/codesandbox`：
 
-| 语言 / 平台      | 隔离                                                                     | 回落                             |
-| ---------------- | ------------------------------------------------------------------------ | -------------------------------- |
-| JavaScript       | 本机 `node --permission`，只能读写临时目录，禁止由字符串生成代码，限内存 | —                                |
-| Python · macOS   | `sandbox-exec` + 内置 Seatbelt 配置（只写临时目录，默认禁网）            | 找不到二进制 → 裸 `python -I`    |
-| Python · Linux   | `bwrap`（只读系统目录、可写临时目录、`--unshare-net`）                   | 没装 bubblewrap → 裸 `python -I` |
-| Python · Windows | 无文件系统隔离                                                           | —                                |
+| 语言 / 平台      | 隔离                                                                                                                         | 回落                             |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
+| JavaScript       | 本机 `node --permission`，只能读写临时目录，禁止由字符串生成代码，限内存；Windows 另加 `procbox` (`ProfileStrict`, 1024 MiB) | —                                |
+| Python · macOS   | `sandbox-exec` + 内置 Seatbelt 配置（只写临时目录，默认禁网）                                                                | 找不到二进制 → 裸 `python -I`    |
+| Python · Linux   | `bwrap`（只读系统目录、可写临时目录、`--unshare-net`）                                                                       | 没装 bubblewrap → 裸 `python -I` |
+| Python · Windows | 无文件系统隔离（`Available == false`），由 `procbox` (`ProfileStrict`, 512 MiB) 限制特权/UI/进程树/内存                      | —                                |
 
 结果里的 `sandbox` 字段说明实际用了哪种隔离，界面据此提示；没有隔离时确认更严格。
 
 ## 委派的工作目录
 
-Nomi 用 `delegate_to_cli`（或持续任务的 agent 执行）把任务交给 agent 时（`internal/core/cli/delegate/`）：
+Nomi 用 `delegate_to_cli`（或持续任务的 agent 执行）把任务交给 agent 时（`internal/core/coding/cli/delegate/`）：
 
 1. 默认直接在工作目录里改（`in-place`），不开 worktree。同一个 git 仓库里并行的任务按文件登记谁在改
    （`claims.go`，来自 agent 改文件类工具事件的入参）；两个任务改到同一个文件时按优先级裁决
@@ -139,13 +161,13 @@ Agents 自带的沙箱（如 Codex 的 Seatbelt）照常生效；这一层只解
 
 ## 网络
 
-- 出站 URL 只允许公网 http(s)，拒绝内嵌凭据与保留地址（`internal/core/security/netguard.go`）；网关出站另有地址分类与 DNS 钉 IP
+- 出站 URL 只允许公网 http(s)，拒绝内嵌凭据与保留地址（`internal/core/foundation/security/netguard.go`）；网关出站另有地址分类与 DNS 钉 IP
   （`internal/gateway/net`），防解析后被重绑定到内网。
 - 网关、契约服务都只监听回环地址，并校验 `Host` 头。
 
 ### 手机控制面
 
-`apps/desktop-go/internal/core/mobilecp`（用户说明见 [隐私与安全「手机连接」](../features/privacy-security.md#手机连接可选默认关)，设计见
+`apps/desktop-go/internal/core/app/mobilecp`（用户说明见 [隐私与安全「手机连接」](../features/privacy-security.md#手机连接可选默认关)，设计见
 [mobile-control-plane.md](../design/mobile-control-plane.md)）。它是**另一个**端口，和上面的 UI 契约 WebSocket 无关；`internal/contract/websocket.go`
 的「回环 + 每窗口一次性 token」不因手机放宽。
 
@@ -173,6 +195,6 @@ Agents 自带的沙箱（如 Codex 的 Seatbelt）照常生效；这一层只解
 
 ## 密钥与隐私
 
-- API Key 等机密：系统钥匙串里存一把主密钥，磁盘上存加密后的 `enc:` 值（`internal/core/security/secretbox.go`）；钥匙串不可用时失败关闭，不落明文。
+- API Key 等机密：系统钥匙串里存一把主密钥，磁盘上存加密后的 `enc:` 值（`internal/core/foundation/security/secretbox.go`）；钥匙串不可用时失败关闭，不落明文。
 - 隐私模式：网关发给上游前把密钥、令牌等敏感串换成占位符，响应回来再换回（`internal/gateway/privacy`）。
 - 诊断日志与审计记录写入前脱敏（`internal/core/services/redact.go`、`audit_log.go`）。

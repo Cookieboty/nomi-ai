@@ -4,7 +4,7 @@ import (
 	"io"
 	"net/http"
 
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // StagedBody is the TransformStream of stagedResponse: Next yields each

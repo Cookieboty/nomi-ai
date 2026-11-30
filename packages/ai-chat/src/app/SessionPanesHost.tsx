@@ -49,7 +49,6 @@ export interface SyncPaneDeps {
   hasTabs: boolean;
   viewConvoId: string | undefined;
   loadChatHistory: () => Promise<void>;
-  setNomiBackend: () => void;
   notifyChanged: () => void;
 }
 
@@ -201,12 +200,6 @@ const SessionPanesSync: React.FC<{
     return () => window.removeEventListener(CONVERSATIONS_CHANGED_EVENT, onChanged);
   }, []);
   const tabIdOf = useCallback((key: string) => resolveTabId(tabList, key), [tabList]);
-  const setNomiBackend = useCallback(() => {
-    const main = tabList?.find((x) => x.id === MAIN_TAB_ID);
-    if (harnessClient.available() && main?.backend !== 'nomi') {
-      void harnessClient.setBackend('nomi').catch(() => undefined);
-    }
-  }, [tabList]);
   const deps = useMemo(
     () => ({
       store,
@@ -214,10 +207,9 @@ const SessionPanesSync: React.FC<{
       tabIdOf,
       viewConvoId,
       loadChatHistory: actions.loadChatHistory,
-      setNomiBackend,
       notifyChanged: notifyConversationsChanged,
     }),
-    [store, tabList, tabIdOf, viewConvoId, actions.loadChatHistory, setNomiBackend],
+    [store, tabList, tabIdOf, viewConvoId, actions.loadChatHistory],
   );
 
   // 1. 焦点面板 → 当前会话
@@ -355,4 +347,28 @@ export const SharedWorkspaceScopeProvider: React.FC<{
 
 export function useSharedWorkspaceScope(): SharedWorkspaceScopeValue | undefined {
   return useContext(SharedWorkspaceScopeContext) ?? undefined;
+}
+
+export interface FocusedSessionInfo {
+  focusedPaneKey: string | null;
+  focusedTab: HarnessTabMeta | null;
+  sessionKey: string | null;
+  nomiSessionId: string | undefined;
+  activeCliTab: HarnessTabMeta | null;
+  paneTabOf: (sessionKey: string | null) => PaneTabInfo | undefined;
+}
+
+const FocusedSessionContext = createContext<FocusedSessionInfo | null>(null);
+
+export const FocusedSessionProvider: React.FC<{
+  value: FocusedSessionInfo;
+  children: React.ReactNode;
+}> = ({ value, children }) => (
+  <FocusedSessionContext.Provider value={value}>{children}</FocusedSessionContext.Provider>
+);
+
+export function useFocusedSession(): FocusedSessionInfo {
+  const ctx = useContext(FocusedSessionContext);
+  if (!ctx) throw new Error('useFocusedSession must be used within FocusedSessionProvider');
+  return ctx;
 }

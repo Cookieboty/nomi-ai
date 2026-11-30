@@ -9,7 +9,7 @@ import 'package:nomi_mobile/core/relay_crypto.dart';
 import 'package:test/test.dart';
 
 final _vectorsPath =
-    '${Directory.current.path}/../desktop-go/internal/core/mobilecp/relaycrypto/testdata/vectors.json';
+    '${Directory.current.path}/../desktop-go/internal/core/app/mobilecp/relaycrypto/testdata/vectors.json';
 
 void main() {
   final v = jsonDecode(File(_vectorsPath).readAsStringSync()) as Map<String, dynamic>;

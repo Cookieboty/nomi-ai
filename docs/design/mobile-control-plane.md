@@ -1,6 +1,6 @@
 # 手机控制面（mobile control plane）
 
-状态：内核服务（配对 / 认证 / 设备 / 监听）、会话真相源适配器（`mobilecp.SessionSource`）与进程接线都已落地；设置页「手机」标签（契约 `mobileCp.*` 过程与界面）也已落地，默认关闭。手机端只有原生渲染的 Flutter App（`apps/mobile`）：控制服务只说 WebSocket，不提供网页、静态文件或证书下载，带 `Origin` 的握手（只有浏览器里的网页会带）一律拒绝。门面代码在 `apps/desktop-go/internal/core/mobilecp`，会话适配器在 `apps/desktop-go/mobilecp_sessions.go`。
+状态：内核服务（配对 / 认证 / 设备 / 监听）、会话真相源适配器（`mobilecp.SessionSource`）与进程接线都已落地；设置页「手机」标签（契约 `mobileCp.*` 过程与界面）也已落地，默认关闭。手机端只有原生渲染的 Flutter App（`apps/mobile`）：控制服务只说 WebSocket，不提供网页、静态文件或证书下载，带 `Origin` 的握手（只有浏览器里的网页会带）一律拒绝。门面代码在 `apps/desktop-go/internal/core/app/mobilecp`，会话适配器在 `apps/desktop-go/mobilecp_sessions.go`。
 
 ## 产品意图
 
@@ -148,7 +148,7 @@ mDNS 发现、隧道、中继、推送通知都不在阶段 1。手机只用配�
 
 ## mDNS（仅已配对发现，可选）
 
-- 服务类型 `_nomimobilecp._tcp.local.`，实例名 = 电脑名。只有在「允许手机连接」开着、`mobileCp.discoverable` 没关（缺键 = 开，显式 `false` = 关；契约 `mobileCp.setDiscoverable`）、控制服务确实在局域网上监听且没停的时候才广告；任何一条不满足就立刻撤回。实现见 `internal/core/mobilecp/discovery.go`（`github.com/libp2p/zeroconf/v2`）。
+- 服务类型 `_nomimobilecp._tcp.local.`，实例名 = 电脑名。只有在「允许手机连接」开着、`mobileCp.discoverable` 没关（缺键 = 开，显式 `false` = 关；契约 `mobileCp.setDiscoverable`）、控制服务确实在局域网上监听且没停的时候才广告；任何一条不满足就立刻撤回。实现见 `internal/core/app/mobilecp/discovery.go`（`github.com/libp2p/zeroconf/v2`）。
 - TXT 只有公开信息：`role`、`proto=1`、非秘密实例 id、地址提示、电脑名、TLS 公钥固定值（配对链接里本来就有）。没有配对密钥、设备 token、私钥。
 - 广告不是凭据：看到广告连不上（照样要设备 token），也不能省掉配对（新手机仍然要扫 / 粘配对链接）。已配对的手机只用它在电脑换了 IP / 端口后刷新 host:port，然后用保存的 token + 公钥固定值重连；固定值对不上就拒绝，不因为 mDNS 而信任新地址。
 - 手机 App 用 `multicast_dns` 查找（`apps/mobile/lib/core/discovery.dart`），只接受 TXT 里 `role` / `proto` 对得上、固定值与保存的一样的候选；Android 查找期间持有 MulticastLock。
@@ -163,7 +163,7 @@ mDNS 发现、隧道、中继、推送通知都不在阶段 1。手机只用配�
 
 三期加一个**可选中继**：用户在任意地方自托管，本地网络连不上时，桌面与手机经它转发字节。中继只是转发管道，**默认关闭**，**不存任何东西**，**永远不是真相源**。电脑必须在线（休眠 / 断网 / 关机 = 连不上）；会话、工具、agent 仍在电脑上跑，手机经中继看到的还是同一套 `mobilecp.v1`（解密后一字节不变）。
 
-加密层：Go `internal/core/mobilecp/relaycrypto` 与手机 App 的 Dart `apps/mobile/lib/core/relay_crypto.dart`，两边用同一份测试向量（`relaycrypto/testdata/vectors.json`）互相校验。`Session` 的 Seal / Open 都串行执行（Go 用互斥锁，Dart 用 Future 链），并发解同一帧也只有一次能通过。
+加密层：Go `internal/core/app/mobilecp/relaycrypto` 与手机 App 的 Dart `apps/mobile/lib/core/relay_crypto.dart`，两边用同一份测试向量（`relaycrypto/testdata/vectors.json`）互相校验。`Session` 的 Seal / Open 都串行执行（Go 用互斥锁，Dart 用 Future 链），并发解同一帧也只有一次能通过。
 
 ### 密钥与邮箱
 
@@ -191,7 +191,7 @@ mDNS 发现、隧道、中继、推送通知都不在阶段 1。手机只用配�
 
 ### 实现与测试
 
-- Go：`apps/desktop-go/internal/core/mobilecp/relaycrypto`（`relaycrypto.go`，只用标准库：`crypto/hkdf`、`crypto/aes`、`crypto/cipher`、`crypto/sha256`、`crypto/rand`）。API：`NewRelayKey`、`Derive`、`NewHandshake`、`ParseHandshake`、`NewSession` → `Session.Seal` / `Session.Open`；错误是 sentinel `ErrReplay` / `ErrBadFrame` / `ErrAuth`（`ErrKey`）。
+- Go：`apps/desktop-go/internal/core/app/mobilecp/relaycrypto`（`relaycrypto.go`，只用标准库：`crypto/hkdf`、`crypto/aes`、`crypto/cipher`、`crypto/sha256`、`crypto/rand`）。API：`NewRelayKey`、`Derive`、`NewHandshake`、`ParseHandshake`、`NewSession` → `Session.Seal` / `Session.Open`；错误是 sentinel `ErrReplay` / `ErrBadFrame` / `ErrAuth`（`ErrKey`）。
 - Dart：`apps/mobile/lib/core/relay_crypto.dart`（`package:cryptography` 的纯 Dart 实现：HKDF-SHA256、AES-256-GCM）。`deriveRelayIds`、`newHandshake`、`parseHandshake`、`RelaySession.create` → `seal` / `open`，错误码 `BAD_FRAME` / `AUTH` / `REPLAY` / `KEY`。
 - 共享测试向量 `relaycrypto/testdata/vectors.json`：固定 `relayKey`、两边盐、预期的 `mailboxId` / `relayAuth`，以及两个方向 counter 0..2 的整帧。Go 测试校验该文件（`go test ... -run Vectors -update` 重新生成），`apps/mobile/test/relay_crypto_test.dart` 用同一份文件验证 Dart 封出的帧与 Go 逐字节相同、能解开 Go 的帧；Go 测试 `TestVectorsInteropDart` 反过来跑这个 Dart 测试（没装 Dart 时跳过）。
 

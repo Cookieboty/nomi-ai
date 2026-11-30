@@ -25,7 +25,7 @@ import (
 	"github.com/zalando/go-keyring"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/mobilecp"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/app/mobilecp"
 )
 
 // 手机控制面的设置页过程（mobileCp.*）：临时 userData + 进程内钥匙串，假局域网地址（TEST-NET-2），

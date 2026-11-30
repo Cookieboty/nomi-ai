@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // Error shapes of @ai-sdk/provider + ai (dist/index.js). Each error carries the JS `name` so

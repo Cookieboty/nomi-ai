@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/convstore"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/convstore"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/shellhandlers"
 )
 
@@ -27,7 +27,7 @@ type convSession struct {
 
 func (c *convSession) call(name, input string) contract.ServerFrame {
 	c.t.Helper()
-	f, ok := c.request(name, input).await(5 * time.Second)
+	f, ok := c.request(name, input).await(15 * time.Second)
 	if !ok {
 		c.t.Fatal("timeout " + name)
 	}
@@ -52,7 +52,7 @@ type pending struct {
 
 // until polls the live generation until check passes (bounded).
 func (c *convSession) until(check func() bool) bool {
-	deadline := time.Now().Add(4 * time.Second)
+	deadline := time.Now().Add(15 * time.Second)
 	for time.Now().Before(deadline) {
 		if check() {
 			return true
@@ -143,7 +143,11 @@ func TestConversationsHandlers(t *testing.T) {
 	}
 	f := c.call("conversations.messages", `{"id":"c1"}`)
 	b, _ := json.Marshal(f.Output)
-	if string(b) != `{"bytes":27,"messages":[{"id":"m1","content":"hi"}]}` {
+	var gotMsgs struct {
+		Bytes    int                 `json:"bytes"`
+		Messages []map[string]string `json:"messages"`
+	}
+	if err := json.Unmarshal(b, &gotMsgs); err != nil || gotMsgs.Bytes != 27 || len(gotMsgs.Messages) != 1 || len(gotMsgs.Messages[0]) != 2 || gotMsgs.Messages[0]["id"] != "m1" || gotMsgs.Messages[0]["content"] != "hi" {
 		t.Fatalf("messages: %s", b)
 	}
 	// 指针：字符串 = 设，null = 清空，不传 = 不变

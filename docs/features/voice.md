@@ -57,5 +57,5 @@
 ## 实现
 
 - 视图：`packages/voice`（录音、VAD、唤醒词、设置面板），诺米的播放与口型 `packages/renderer/src/mascot/tts/audioPlayback.ts`，预录片段 `packages/renderer/src/mascot/voice/promptClips.ts`，朗读切句 `packages/ai-chat/src/services/replySpeech.ts`。
-- 内核：识别 `apps/desktop-go/internal/core/voice`（`whisper.go`、`cloudasr.go`、`volc.go`），朗读 `internal/core/tts`（Edge 客户端在 `tts/edge/`，项目自写，不需要安装 Edge）。
+- 内核：识别 `apps/desktop-go/internal/core/media/voice`（`whisper.go`、`cloudasr.go`、`volc.go`），朗读 `internal/core/media/tts`（Edge 客户端在 `tts/edge/`，项目自写，不需要安装 Edge）。
 - 预录片段生成脚本：`scripts/voice/gen.py`（需要 `pip install edge-tts` 和 ffmpeg）。

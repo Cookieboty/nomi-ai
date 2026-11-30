@@ -323,6 +323,13 @@ export const RoutingTab: React.FC<{ onOpenProviders: () => void }> = ({ onOpenPr
       .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
   };
 
+  const setSubrequestRouting = (next: boolean) => {
+    setError(null);
+    gatewayClient
+      .setOptions({ subrequestRouting: next })
+      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
+  };
+
   return (
     <div className={styles.stack} data-testid="ai-routing-tab">
       {error && (
@@ -680,6 +687,18 @@ export const RoutingTab: React.FC<{ onOpenProviders: () => void }> = ({ onOpenPr
             disabled={!gateway}
             aria-label={t('ui.models.global-helper-model')}
             data-testid="routing-helper-model"
+          />
+        </SettingRow>
+        <SettingRow
+          title={t('ui.models.subrequest-routing')}
+          description={t('ui.models.subrequest-routing-desc')}
+        >
+          <Switch
+            checked={gateway?.subrequestRouting !== false}
+            onChange={setSubrequestRouting}
+            disabled={!gateway}
+            aria-label={t('ui.models.subrequest-routing')}
+            data-testid="routing-subrequest-switch"
           />
         </SettingRow>
       </SettingsGroup>

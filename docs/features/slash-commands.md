@@ -63,4 +63,4 @@ Agents 标签里从输入框「+」菜单的「插件 / 命令」（或 `/plugin
 ## 实现
 
 - 视图：`packages/ai-chat/src/slash`（`registry.ts`、`adapters/<端点>.ts`、`atPathComplete.ts`）、`components/SlashPalette`、`components/PluginPanel`。
-- 内核：命令发现 `apps/desktop-go/internal/core/cli/slashdiscovery.go`。
+- 内核：命令发现 `apps/desktop-go/internal/core/coding/cli/slashdiscovery.go`。

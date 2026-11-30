@@ -9,7 +9,7 @@ import (
 	"sort"
 	"sync"
 
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // CLIENT_IDS.
@@ -204,9 +204,16 @@ type GatewayConfig struct {
 	FailoverEnabled     bool                      `json:"failoverEnabled,omitempty"`
 	MaxRequestBodyBytes *float64                  `json:"maxRequestBodyBytes,omitempty"`
 	RoutePlan           string                    `json:"routePlan,omitempty"`
+	HelperModel         string                    `json:"helperModel,omitempty"`
+	SubrequestRouting   *bool                     `json:"subrequestRouting,omitempty"`
 	Privacy             *PrivacyConfig            `json:"privacy,omitempty"`
 	// ClientOrder is the JS key order of clients (Object.values order); set by UnmarshalJSON.
 	ClientOrder []string `json:"-"`
+}
+
+// IsSubrequestRoutingEnabled reports whether auxiliary sub-request routing is enabled (defaults to true).
+func (c *GatewayConfig) IsSubrequestRoutingEnabled() bool {
+	return c != nil && (c.SubrequestRouting == nil || *c.SubrequestRouting)
 }
 
 // UnmarshalJSON decodes GatewayConfig and remembers the key order of clients.

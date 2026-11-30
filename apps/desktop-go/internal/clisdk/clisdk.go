@@ -10,9 +10,9 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // Ev is a HarnessEvent / SessionEvent / any JS object literal.
@@ -95,13 +95,18 @@ func AnswerAllows(a Ev, options []Ev) *bool {
 var crlfSplit = regexp.MustCompile(`\r?\n`)
 
 // LineSplitter splits a byte stream into lines.
-type LineSplitter struct{ parts []string }
+type LineSplitter struct {
+	mu    sync.Mutex
+	parts []string
+}
 
 // Push returns the newly completed lines (CRLF stripped).
 func (l *LineSplitter) Push(chunk string) []string {
 	if chunk == "" {
 		return []string{}
 	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	if !strings.Contains(chunk, "\n") {
 		l.parts = append(l.parts, chunk)
 		return []string{}
@@ -123,6 +128,8 @@ func (l *LineSplitter) Push(chunk string) []string {
 
 // Take returns and clears the unterminated remainder.
 func (l *LineSplitter) Take() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	rest := strings.Join(l.parts, "")
 	l.parts = nil
 	return rest
@@ -176,10 +183,15 @@ func fallbackT(key string, args ...any) string {
 	})
 }
 
-var currentT Translate = fallbackT
+var (
+	translateMu sync.RWMutex
+	currentT    Translate = fallbackT
+)
 
 // SetTranslate installs the translator (nil restores the key fallback).
 func SetTranslate(fn Translate) {
+	translateMu.Lock()
+	defer translateMu.Unlock()
 	if fn == nil {
 		currentT = fallbackT
 		return
@@ -188,7 +200,12 @@ func SetTranslate(fn Translate) {
 }
 
 // T translates key with the current translator.
-func T(key string, args ...any) string { return currentT(key, args...) }
+func T(key string, args ...any) string {
+	translateMu.RLock()
+	fn := currentT
+	translateMu.RUnlock()
+	return fn(key, args...)
+}
 
 /* ------------------------------ driver.ts ------------------------------ */
 
@@ -206,5 +223,5 @@ func AppendText(text string, ev Ev) string {
 	return text
 }
 
-// JSThrow = jsrt.JSThrow（解析器以 panic(JSThrow) 表示 JS 抛出；事件源用 jsrt.Dispatch 处理）。
-type JSThrow = jsrt.JSThrow
+// JSThrow = util.JSError（解析器以 panic(JSThrow) 表示 JS 抛出；事件源用 util.Dispatch 处理）。
+type JSThrow = util.JSError

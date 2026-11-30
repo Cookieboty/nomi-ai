@@ -3,10 +3,10 @@ package drivers
 
 import (
 	"errors"
+	"sync"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsrt"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 type (
@@ -60,27 +60,47 @@ type ExecDriverOptions struct {
 
 // ExecDriver：每轮起一个子进程的会话驱动。
 type ExecDriver struct {
-	o       ExecDriverOptions
-	hub     *clisdk.EventHub
-	child   clisdk.ChildLike
-	sid     *string
-	ended   bool
-	stopped bool
+	o        ExecDriverOptions
+	hub      *clisdk.EventHub
+	mu       sync.Mutex
+	child    clisdk.ChildLike
+	starting bool
+	sid      *string
+	ended    bool
+	stopped  bool
 }
 
 func NewExecDriver(o ExecDriverOptions) *ExecDriver {
 	return &ExecDriver{o: o, hub: clisdk.NewEventHub(), sid: o.ResumeID}
 }
 
-func (d *ExecDriver) Events() *clisdk.Iter                     { return d.hub.Iterate() }
-func (d *ExecDriver) On(fn func(SessionEvent)) func()          { return d.hub.On(fn) }
-func (d *ExecDriver) SessionID() *string                       { return d.sid }
-func (d *ExecDriver) Closed() bool                             { return d.ended }
-func (d *ExecDriver) InTurn() bool                             { return d.child != nil }
+func (d *ExecDriver) Events() *clisdk.Iter            { return d.hub.Iterate() }
+func (d *ExecDriver) On(fn func(SessionEvent)) func() { return d.hub.On(fn) }
+func (d *ExecDriver) SessionID() *string {
+	d.mu.Lock()
+	sid := d.sid
+	d.mu.Unlock()
+	return sid
+}
+func (d *ExecDriver) Closed() bool {
+	d.mu.Lock()
+	ended := d.ended
+	d.mu.Unlock()
+	return ended
+}
+func (d *ExecDriver) InTurn() bool {
+	d.mu.Lock()
+	in := d.child != nil || d.starting
+	d.mu.Unlock()
+	return in
+}
 func (d *ExecDriver) RespondPermission(string, *util.Obj) bool { return false }
 
-func (d *ExecDriver) Start(clisdk.StartOptions) *jsrt.Promise[StartResult] {
-	return jsrt.Resolved(O("sessionId", nullable(d.sid), "capabilities", O("loadSession", true)))
+func (d *ExecDriver) Start(clisdk.StartOptions) *util.Future[StartResult] {
+	d.mu.Lock()
+	sid := d.sid
+	d.mu.Unlock()
+	return util.ResolvedFuture(O("sessionId", nullable(sid), "capabilities", O("loadSession", true)))
 }
 
 func nullable(p *string) any {
@@ -90,32 +110,73 @@ func nullable(p *string) any {
 	return *p
 }
 
-func (d *ExecDriver) Send(input TurnInput) *jsrt.Promise[TurnResult] {
+func (d *ExecDriver) Send(input TurnInput) *util.Future[TurnResult] {
+	d.mu.Lock()
 	if d.ended {
-		return jsrt.Rejected[TurnResult](errors.New("driver closed"))
+		d.mu.Unlock()
+		return util.RejectedFuture[TurnResult](errors.New("driver closed"))
 	}
-	if d.child != nil {
-		return jsrt.Rejected[TurnResult](errors.New("previous turn still running"))
+	if d.child != nil || d.starting {
+		d.mu.Unlock()
+		return util.RejectedFuture[TurnResult](errors.New("previous turn still running"))
 	}
+	d.starting = true
+	d.stopped = false
+	sidSnapshot := d.sid
+	d.mu.Unlock()
+
 	turnID := pick(d.o.NewID)()
 	parse := d.o.Parser()
-	child := d.o.Spawn(d.o.Command, d.o.Args(input, d.sid), d.o.Cwd)
+	args := d.o.Args(input, sidSnapshot)
+	child := d.o.Spawn(d.o.Command, args, d.o.Cwd)
+
+	d.mu.Lock()
+	d.starting = false
+	if d.ended {
+		d.mu.Unlock()
+		clisdk.EndChild(child, d.o.Kill)
+		return util.RejectedFuture[TurnResult](errors.New("driver closed"))
+	}
 	d.child = child
-	d.stopped = false
+	stoppedEarly := d.stopped
+	d.mu.Unlock()
+
+	if stoppedEarly {
+		func() {
+			defer func() { _ = recover() }()
+			if !child.Killed() && child.ExitCode() == nil {
+				if d.o.Kill != nil {
+					d.o.Kill(child)
+				} else {
+					child.Kill("")
+				}
+			}
+		}()
+	}
+
 	offAbort := input.Signal.OnAbort(func() { d.Interrupt() })
-	p := jsrt.NewPromise[TurnResult]()
+	p := util.NewFuture[TurnResult]()
 	lines := &clisdk.LineSplitter{}
+
+	var turnMu sync.Mutex
 	text := ""
 	var lastError *string
 	var usage any
 	settled, completed := false, false
 	count := 0
 	strict := d.o.Completes != nil
+
 	handle := func(line string, tail bool) {
 		if clisdk.JSTrim(line) == "" {
 			return
 		}
+		// 锁外调用 parse：若抛出 util.JSError，中断当前 chunk 余下行并向上由 util.Dispatch 上报。
 		for _, ev := range parse(line) {
+			var newSID *string
+			keepEnd := false
+			var permEv SessionEvent
+
+			turnMu.Lock()
 			count++
 			text = clisdk.AppendText(text, ev)
 			if ev.Get("type") == "error" {
@@ -130,7 +191,8 @@ func (d *ExecDriver) Send(input TurnInput) *jsrt.Promise[TurnResult] {
 			}
 			if ev.Get("type") == "done" {
 				if s := util.Str(ev.Get("sessionId")); s != "" {
-					d.sid = &s
+					sc := s
+					newSID = &sc
 				}
 				if util.Truthy(ev.Get("usage")) {
 					usage = ev.Get("usage")
@@ -139,11 +201,22 @@ func (d *ExecDriver) Send(input TurnInput) *jsrt.Promise[TurnResult] {
 					text = util.Str(ev.Get("text"))
 				}
 				if d.o.KeepStdin {
-					func() { defer func() { _ = recover() }(); child.Stdin().End() }()
+					keepEnd = true
 				}
 			}
+			turnMu.Unlock()
+
+			if newSID != nil {
+				d.mu.Lock()
+				d.sid = newSID
+				d.mu.Unlock()
+			}
+			if keepEnd {
+				func() { defer func() { _ = recover() }(); child.Stdin().End() }()
+			}
 			if ev.Get("type") == "permission" {
-				d.hub.Emit(clisdk.WithOpt(O("kind", "permission"), "id", ev.Get("id"), "request", clisdk.WithOpt(O(), "summary", ev.Get("summary")), "turnId", turnID))
+				permEv = clisdk.WithOpt(O("kind", "permission"), "id", ev.Get("id"), "request", clisdk.WithOpt(O(), "summary", ev.Get("summary")), "turnId", turnID)
+				d.hub.Emit(permEv)
 			}
 			e := O("kind", "harness", "event", ev, "turnId", turnID)
 			if tail {
@@ -162,34 +235,56 @@ func (d *ExecDriver) Send(input TurnInput) *jsrt.Promise[TurnResult] {
 			d.o.OnStderr(c)
 		}
 	})
-	withUsage := func(r *util.Obj) *util.Obj {
-		if usage != nil {
-			r.Set("usage", usage)
-		}
-		return r
-	}
 	finish := func(code *int, err error, signal string) {
+		turnMu.Lock()
 		if settled {
+			turnMu.Unlock()
 			return
 		}
 		settled = true
+		turnMu.Unlock()
+
 		offAbort()
+		d.mu.Lock()
 		if d.child == child {
 			d.child = nil
 		}
+		d.mu.Unlock()
+
 		rest := lines.Take()
 		if clisdk.JSTrim(rest) != "" {
-			handle(rest, true) // 抛出（JSThrow）时沿 close 监听者向上（jsrt.Dispatch），本轮不 settle
+			handle(rest, true) // 抛出（JSThrow/util.JSError）时沿 close 监听者向上（util.Dispatch），本轮不 settle
 		}
 		if err != nil {
 			p.Reject(err)
 			return
 		}
+
+		d.mu.Lock()
+		stopped := d.stopped
+		sid := d.sid
+		d.mu.Unlock()
+
+		turnMu.Lock()
+		finalText := text
+		finalLastError := lastError
+		finalUsage := usage
+		finalCompleted := completed
+		finalCount := count
+		turnMu.Unlock()
+
+		withUsage := func(r *util.Obj) *util.Obj {
+			if finalUsage != nil {
+				r.Set("usage", finalUsage)
+			}
+			return r
+		}
+
 		aborted := errors.New(strOr(d.o.AbortedMessage, "aborted"))
 		codeNZ := code != nil && *code != 0
 		exitMsg := func() string {
-			if lastError != nil {
-				return *lastError
+			if finalLastError != nil {
+				return *finalLastError
 			}
 			if d.o.ExitMessage != nil {
 				return d.o.ExitMessage(code) // exitMessage 返回 string（非 undefined）
@@ -197,46 +292,46 @@ func (d *ExecDriver) Send(input TurnInput) *jsrt.Promise[TurnResult] {
 			return "exit code " + util.FormatNumber(float64(*code))
 		}
 		if strict {
-			if !completed && (d.stopped || (d.o.StopRequested != nil && d.o.StopRequested()) || signal != "") {
+			if !finalCompleted && (stopped || (d.o.StopRequested != nil && d.o.StopRequested()) || signal != "") {
 				p.Reject(aborted)
 				return
 			}
 			var silent *string
-			if count == 0 && !codeNZ && d.o.SilentExit != nil {
+			if finalCount == 0 && !codeNZ && d.o.SilentExit != nil {
 				silent = d.o.SilentExit()
 			}
 			if silent != nil && *silent != "" {
 				p.Reject(errors.New(*silent))
 				return
 			}
-			if codeNZ && !completed {
+			if codeNZ && !finalCompleted {
 				p.Reject(errors.New(exitMsg()))
 				return
 			}
-			if lastError != nil && clisdk.JSTrim(text) == "" {
-				p.Reject(errors.New(*lastError))
+			if finalLastError != nil && clisdk.JSTrim(finalText) == "" {
+				p.Reject(errors.New(*finalLastError))
 				return
 			}
-			p.Resolve(withUsage(O("turnId", turnID, "stopReason", "end_turn", "text", text, "sessionId", nullable(d.sid))))
+			p.Resolve(withUsage(O("turnId", turnID, "stopReason", "end_turn", "text", finalText, "sessionId", nullable(sid))))
 			return
 		}
-		if d.stopped && text == "" {
+		if stopped && finalText == "" {
 			p.Reject(aborted)
 			return
 		}
-		if codeNZ && text == "" {
+		if codeNZ && finalText == "" {
 			p.Reject(errors.New(exitMsg()))
 			return
 		}
 		stop := "end_turn"
-		if d.stopped {
+		if stopped {
 			stop = "cancelled"
 		} else if codeNZ {
 			stop = "exited"
 		}
-		r := withUsage(O("turnId", turnID, "stopReason", stop, "text", text, "sessionId", nullable(d.sid)))
-		if lastError != nil && text == "" {
-			r.Set("error", *lastError)
+		r := withUsage(O("turnId", turnID, "stopReason", stop, "text", finalText, "sessionId", nullable(sid)))
+		if finalLastError != nil && finalText == "" {
+			r.Set("error", *finalLastError)
 		}
 		p.Resolve(r)
 	}
@@ -256,12 +351,19 @@ func (d *ExecDriver) Send(input TurnInput) *jsrt.Promise[TurnResult] {
 	return p
 }
 
-func (d *ExecDriver) Interrupt() *jsrt.Promise[struct{}] {
+func (d *ExecDriver) Interrupt() *util.Future[struct{}] {
+	d.mu.Lock()
 	child := d.child
 	if child == nil {
-		return jsrt.Resolved(struct{}{})
+		if d.starting {
+			d.stopped = true
+		}
+		d.mu.Unlock()
+		return util.ResolvedFuture(struct{}{})
 	}
 	d.stopped = true
+	d.mu.Unlock()
+
 	func() {
 		defer func() { _ = recover() }()
 		if !child.Killed() && child.ExitCode() == nil {
@@ -272,12 +374,14 @@ func (d *ExecDriver) Interrupt() *jsrt.Promise[struct{}] {
 			}
 		}
 	}()
-	return jsrt.Resolved(struct{}{})
+	return util.ResolvedFuture(struct{}{})
 }
 
-func (d *ExecDriver) Close() *jsrt.Promise[struct{}] {
+func (d *ExecDriver) Close() *util.Future[struct{}] {
 	d.Interrupt()
+	d.mu.Lock()
 	d.ended = true
+	d.mu.Unlock()
 	d.hub.End()
-	return jsrt.Resolved(struct{}{})
+	return util.ResolvedFuture(struct{}{})
 }

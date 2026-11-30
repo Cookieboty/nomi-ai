@@ -4,7 +4,7 @@ import (
 	"log"
 	"strings"
 
-	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 func nonEmpty(v string, ok bool) (string, bool) {

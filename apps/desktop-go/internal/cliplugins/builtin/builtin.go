@@ -19,7 +19,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/minimax"
 	sh "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/shared"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/util"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
 // Entry：一个内置 CLI 的代码部分（数据都在清单里：cliplugins/catalog，唯一来源是 packages/cli-catalog）
@@ -174,6 +174,22 @@ func Transport(id string) string {
 		return util.Str(m.Get("transport"))
 	}
 	return ""
+}
+
+// FallbackTransport：清单的退路传输（如 grok 的 exec）；没有返回空
+func FallbackTransport(id string) string {
+	if m := Manifest(id); m != nil {
+		return util.Str(m.Get("fallbackTransport"))
+	}
+	return ""
+}
+
+// Acp：插件声明的 ACP 专属扩展能力；没有返回 nil
+func Acp(id string) *clisdk.AcpCapability {
+	if m := Impl(id); m != nil {
+		return m.Acp
+	}
+	return nil
 }
 
 // Binaries：可执行文件名（清单 binary.names）

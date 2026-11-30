@@ -48,6 +48,7 @@ export interface MemSettings {
   recall: boolean;
   topK: number;
   minMessages: number;
+  cliEnabled?: boolean;
 }
 
 export interface MemState {

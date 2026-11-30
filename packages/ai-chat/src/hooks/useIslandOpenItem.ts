@@ -33,13 +33,6 @@ export function useIslandOpenItem(
         // 问题卡或指定对话通知把对话 id 放在 nomi 的 id 上：先同步更新会话指针再切回主标签，避免恢复到上一个会话
         if (target === 'nomi' && id) openConversation?.(id);
         if (tabs.isCliTab) void tabs.activate(MAIN_TAB_ID);
-        if (
-          tabs.activeTab?.id === MAIN_TAB_ID &&
-          tabs.activeTab.backend !== 'nomi' &&
-          harnessClient.available()
-        ) {
-          void harnessClient.setBackend('nomi').catch(() => undefined);
-        }
       }),
     [openTask, leavePage, openConversation, onOpenTab, tabs],
   );

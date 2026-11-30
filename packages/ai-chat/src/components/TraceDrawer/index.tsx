@@ -24,12 +24,7 @@ import { formatMs, outcomeLabel, outcomeTone } from '../QualityPanel/format';
 import { formatTokens } from '../UsagePanel/format';
 
 import styles from './index.module.css';
-import {
-  filterTraceDocument,
-  offsetLabel,
-  type TraceKindFilter,
-  type TraceScope,
-} from './model';
+import { filterTraceDocument, offsetLabel, type TraceKindFilter, type TraceScope } from './model';
 import { useTraceData, type TraceSource, type TraceTarget } from './sessionLoader';
 import { AuditBadge, Block, CopyButton, RequestDetail } from './shared';
 import { TraceGraph } from './TraceGraph';
@@ -285,8 +280,7 @@ export const TraceWorkbench: React.FC<TraceWorkbenchProps> = ({
       const pool = filterResult.active ? filterResult.orderedMatches : doc.orderedNodeIds;
       if (!pool.length) return;
       const idx = selectedId ? pool.indexOf(selectedId) : -1;
-      const nextIdx =
-        idx < 0 ? 0 : (idx + dir + pool.length) % pool.length;
+      const nextIdx = idx < 0 ? 0 : (idx + dir + pool.length) % pool.length;
       const nextId = pool[nextIdx]!;
       setSelectedId(nextId);
       setFocusState((s) => ({ id: nextId, nonce: s.nonce + 1 }));
@@ -342,364 +336,382 @@ export const TraceWorkbench: React.FC<TraceWorkbenchProps> = ({
     { value: 'raw', label: t('ui.devtools.raw-events') },
   ];
 
-  const chips: Array<{ value: TraceKindFilter; label: string; count?: number; danger?: boolean }> = [
-    { value: 'all', label: t('ui.providers-schedule.all') },
-    { value: 'thinking', label: t('ui.voice-mascot.think'), count: doc.stats.thinkingCount },
-    { value: 'tool', label: t('ui.foundation.tool'), count: doc.stats.toolCount },
-    ...(doc.stats.subagentCount > 0
-      ? [{ value: 'subagent' as const, label: t('ui.usage-tools.subagent'), count: doc.stats.subagentCount }]
-      : []),
-    ...(doc.stats.requestCount > 0
-      ? [{ value: 'request' as const, label: t('ui.devtools.gateway-requests'), count: doc.stats.requestCount }]
-      : []),
-    ...(doc.stats.modelAnomalyCount > 0
-      ? [
-          {
-            value: 'mismatch' as const,
-            label: t('ui.devtools.filter-model-anomalies'),
-            count: doc.stats.modelAnomalyCount,
-            danger: modelSummary.mismatchCount > 0,
-          },
-        ]
-      : []),
-    ...(doc.stats.failedCount > 0
-      ? [
-          {
-            value: 'error' as const,
-            label: t('ui.devtools.filter-errors-only'),
-            count: doc.stats.failedCount,
-            danger: true,
-          },
-        ]
-      : []),
-    ...(doc.stats.slowCount > 0
-      ? [
-          {
-            value: 'slow' as const,
-            label: t('ui.devtools.filter-slow-steps'),
-            count: doc.stats.slowCount,
-          },
-        ]
-      : []),
-  ];
+  const chips: Array<{ value: TraceKindFilter; label: string; count?: number; danger?: boolean }> =
+    [
+      { value: 'all', label: t('ui.providers-schedule.all') },
+      { value: 'thinking', label: t('ui.voice-mascot.think'), count: doc.stats.thinkingCount },
+      { value: 'tool', label: t('ui.foundation.tool'), count: doc.stats.toolCount },
+      ...(doc.stats.subagentCount > 0
+        ? [
+            {
+              value: 'subagent' as const,
+              label: t('ui.usage-tools.subagent'),
+              count: doc.stats.subagentCount,
+            },
+          ]
+        : []),
+      ...(doc.stats.requestCount > 0
+        ? [
+            {
+              value: 'request' as const,
+              label: t('ui.devtools.gateway-requests'),
+              count: doc.stats.requestCount,
+            },
+          ]
+        : []),
+      ...(doc.stats.modelAnomalyCount > 0
+        ? [
+            {
+              value: 'mismatch' as const,
+              label: t('ui.devtools.filter-model-anomalies'),
+              count: doc.stats.modelAnomalyCount,
+              danger: modelSummary.mismatchCount > 0,
+            },
+          ]
+        : []),
+      ...(doc.stats.failedCount > 0
+        ? [
+            {
+              value: 'error' as const,
+              label: t('ui.devtools.filter-errors-only'),
+              count: doc.stats.failedCount,
+              danger: true,
+            },
+          ]
+        : []),
+      ...(doc.stats.slowCount > 0
+        ? [
+            {
+              value: 'slow' as const,
+              label: t('ui.devtools.filter-slow-steps'),
+              count: doc.stats.slowCount,
+            },
+          ]
+        : []),
+    ];
 
   const splitActive = view === 'graph' || view === 'timeline' || view === 'thinking';
 
   const content = (
     <div className={styles.root}>
       {/* 紧凑一行 KPI 汇总条 */}
-        <div className={styles.kpiStrip} data-testid="trace-kpi-strip">
-          <Badge tone="accent">{t(SCOPE_KEY[doc.scope])}</Badge>
+      <div className={styles.kpiStrip} data-testid="trace-kpi-strip">
+        <Badge tone="accent">{t(SCOPE_KEY[doc.scope])}</Badge>
+        <span className={styles.kpiItem}>
+          <span className={styles.kpiLabel}>{t('ui.model-quality.start')}</span>
+          <span className={styles.kpiVal}>{new Date(doc.from).toLocaleTimeString()}</span>
+        </span>
+        <span className={styles.kpiItem}>
+          <span className={styles.kpiLabel}>{t('ui.devtools.elapsed')}</span>
+          <span className={styles.kpiVal}>{formatDuration(doc.to - doc.from)}</span>
+        </span>
+        <span className={styles.kpiItem}>
+          <span className={styles.kpiLabel}>{t('ui.devtools.turns-count')}</span>
+          <span className={styles.kpiVal}>{doc.stats.turns}</span>
+        </span>
+        <span className={styles.kpiItem}>
+          <span className={styles.kpiLabel}>{t('ui.devtools.thinking-count')}</span>
+          <span className={styles.kpiVal}>{doc.stats.thinkingCount}</span>
+        </span>
+        <span className={styles.kpiItem}>
+          <span className={styles.kpiLabel}>{t('ui.models.tool-calls')}</span>
+          <span className={styles.kpiVal}>{doc.stats.toolCount}</span>
+        </span>
+        {doc.lanes.length > 1 && (
           <span className={styles.kpiItem}>
-            <span className={styles.kpiLabel}>{t('ui.model-quality.start')}</span>
-            <span className={styles.kpiVal}>{new Date(doc.from).toLocaleTimeString()}</span>
+            <span className={styles.kpiLabel}>{t('ui.devtools.agents-count')}</span>
+            <span className={styles.kpiVal}>{doc.lanes.length}</span>
           </span>
-          <span className={styles.kpiItem}>
-            <span className={styles.kpiLabel}>{t('ui.devtools.elapsed')}</span>
-            <span className={styles.kpiVal}>{formatDuration(doc.to - doc.from)}</span>
-          </span>
-          <span className={styles.kpiItem}>
-            <span className={styles.kpiLabel}>{t('ui.devtools.turns-count')}</span>
-            <span className={styles.kpiVal}>{doc.stats.turns}</span>
-          </span>
-          <span className={styles.kpiItem}>
-            <span className={styles.kpiLabel}>{t('ui.devtools.thinking-count')}</span>
-            <span className={styles.kpiVal}>{doc.stats.thinkingCount}</span>
-          </span>
-          <span className={styles.kpiItem}>
-            <span className={styles.kpiLabel}>{t('ui.models.tool-calls')}</span>
-            <span className={styles.kpiVal}>{doc.stats.toolCount}</span>
-          </span>
-          {doc.lanes.length > 1 && (
-            <span className={styles.kpiItem}>
-              <span className={styles.kpiLabel}>{t('ui.devtools.agents-count')}</span>
-              <span className={styles.kpiVal}>{doc.lanes.length}</span>
-            </span>
-          )}
-          {modelSummary.distinctModels.length > 0 && (
-            <span className={styles.kpiItem}>
-              <span className={styles.kpiLabel}>{t('ui.foundation.model')}</span>
-              <span className={styles.kpiVal}>
-                {t('ui.models.models', String(modelSummary.distinctModels.length))}
-                {modelSummary.switchCount > 0
-                  ? ` · ${t('ui.devtools.model-switches-count', String(modelSummary.switchCount))}`
-                  : ''}
-              </span>
-            </span>
-          )}
-          {modelSummary.totalAuditedRequests > 0 && (
-            <button
-              type="button"
-              className={styles.kpiAuditBtn}
-              data-testid="trace-kpi-audit"
-              onClick={() => setView('models')}
-            >
-              <AuditBadge verdict={modelSummary.overallVerdict} />
-            </button>
-          )}
-          {doc.stats.failedCount > 0 && (
-            <span className={styles.kpiItem} data-danger="true">
-              <span className={styles.kpiLabel}>{t('ui.devtools.failed-calls')}</span>
-              <span className={styles.kpiVal}>{doc.stats.failedCount}</span>
-            </span>
-          )}
-          {doc.stats.inputTokens > 0 && (
-            <span className={styles.kpiItem}>
-              <span className={styles.kpiLabel}>{t('ui.devtools.tokens')}</span>
-              <span className={styles.kpiVal}>
-                {formatTokens(doc.stats.inputTokens)} / {formatTokens(doc.stats.outputTokens)}
-              </span>
-            </span>
-          )}
-          {doc.stats.hitRate !== undefined && (
-            <span className={styles.kpiItem}>
-              <span className={styles.kpiLabel}>{t('ui.model-quality.cache-hit')}</span>
-              <span className={styles.kpiVal}>
-                {t(
-                  'ui.devtools.cache-hit-rate-value',
-                  formatHitRate(doc.stats.hitRate),
-                  formatTokens(doc.stats.cacheReadTokens),
-                )}
-              </span>
-            </span>
-          )}
-          {doc.subtitle && <span className={styles.kpiSubtitle} title={doc.subtitle}>{doc.subtitle}</span>}
-          {loadingDetails && (
-            <span className={styles.kpiLoading}>{t('ui.devtools.loading-subagents')}</span>
-          )}
-        </div>
-
-        {/* 视图切换与搜索筛选工具栏 */}
-        <div className={styles.navBar}>
-          <Tabs
-            variant="underline"
-            items={items}
-            value={view}
-            onChange={setView}
-            aria-label={t('ui.devtools.execution-trace')}
-          />
-          <div className={styles.navRight}>
-            {splitActive && (
-              <Tooltip content={t('ui.devtools.toggle-inspector')}>
-                <Button
-                  size="sm"
-                  variant={inspectorOpen ? 'secondary' : 'ghost'}
-                  aria-label={t('ui.devtools.toggle-inspector')}
-                  aria-pressed={inspectorOpen}
-                  onClick={() => setInspectorOpen((v) => !v)}
-                  data-testid="trace-toggle-inspector"
-                >
-                  <Icon icon={SidebarRightIcon} size={14} />
-                </Button>
-              </Tooltip>
-            )}
-          </div>
-        </div>
-
-        {splitActive && (
-          <div className={styles.filterBar}>
-            <div className={styles.searchBox}>
-              <Icon icon={SearchIcon} size={14} className={styles.searchIcon} />
-              <input
-                ref={searchRef}
-                type="text"
-                className={styles.searchInput}
-                value={searchQuery}
-                onChange={(e) => updateSearchQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    jumpMatch(e.shiftKey ? -1 : 1);
-                  } else if (e.key === 'Escape' && searchQuery) {
-                    e.stopPropagation();
-                    updateSearchQuery('');
-                  }
-                }}
-                placeholder={t('ui.devtools.search-placeholder')}
-                aria-label={t('ui.devtools.search-placeholder')}
-                data-testid="trace-search-input"
-              />
-              {searchQuery && (
-                <>
-                  <span className={styles.matchCount} data-testid="trace-search-count">
-                    {filterResult.orderedMatches.length > 0
-                      ? t(
-                          'ui.devtools.matched-counter',
-                          String(matchCursor + 1),
-                          String(filterResult.orderedMatches.length),
-                        )
-                      : t('ui.session-workspace.preview-find-empty')}
-                  </span>
-                  <Tooltip content={t('ui.devtools.prev-match')}>
-                    <button
-                      type="button"
-                      className={styles.searchStepBtn}
-                      aria-label={t('ui.devtools.prev-match')}
-                      disabled={!filterResult.orderedMatches.length}
-                      onClick={() => jumpMatch(-1)}
-                      data-testid="trace-search-prev"
-                    >
-                      <Icon icon={ChevronUp} size={13} />
-                    </button>
-                  </Tooltip>
-                  <Tooltip content={t('ui.devtools.next-match')}>
-                    <button
-                      type="button"
-                      className={styles.searchStepBtn}
-                      aria-label={t('ui.devtools.next-match')}
-                      disabled={!filterResult.orderedMatches.length}
-                      onClick={() => jumpMatch(1)}
-                      data-testid="trace-search-next"
-                    >
-                      <Icon icon={ChevronDown} size={13} />
-                    </button>
-                  </Tooltip>
-                  <Tooltip content={t('ui.cli-monitor.clear-search')}>
-                    <button
-                      type="button"
-                      className={styles.searchStepBtn}
-                      aria-label={t('ui.cli-monitor.clear-search')}
-                      onClick={() => updateSearchQuery('')}
-                      data-testid="trace-search-clear"
-                    >
-                      <Icon icon={X} size={13} />
-                    </button>
-                  </Tooltip>
-                </>
-              )}
-            </div>
-
-            <div className={styles.chipRow}>
-              {chips.map((c) => (
-                <button
-                  key={c.value}
-                  type="button"
-                  className={styles.filterChip}
-                  aria-pressed={kindFilter === c.value}
-                  data-danger={c.danger || undefined}
-                  data-testid={`trace-filter-${c.value}`}
-                  onClick={() => updateKindFilter(c.value)}
-                >
-                  <span>{c.label}</span>
-                  {c.count !== undefined && (
-                    <span className={styles.chipBadge}>{c.count}</span>
-                  )}
-                </button>
-              ))}
-              {doc.lanes.length > 1 && (
-                <Select
-                  size="sm"
-                  variant="chip"
-                  value={laneFilter}
-                  aria-label={t('ui.devtools.filter-all-agents')}
-                  onChange={(e) => updateLaneFilter(e.target.value)}
-                  options={[
-                    { value: 'all', label: t('ui.devtools.filter-all-agents') },
-                    ...doc.lanes.map((l) => ({
-                      value: l.id,
-                      label: `${l.name} (${l.stepCount})`,
-                    })),
-                  ]}
-                  data-testid="trace-lane-filter"
-                />
-              )}
-              {modelSummary.distinctModels.length > 1 && (
-                <Select
-                  size="sm"
-                  variant="chip"
-                  value={modelFilter}
-                  aria-label={t('ui.usage-tools.all-models')}
-                  onChange={(e) => updateModelFilter(e.target.value)}
-                  options={[
-                    { value: 'all', label: t('ui.usage-tools.all-models') },
-                    ...modelSummary.distinctModels.map((m) => ({
-                      value: m.key,
-                      label: m.name,
-                    })),
-                  ]}
-                  data-testid="trace-model-filter"
-                />
-              )}
-            </div>
-          </div>
         )}
+        {modelSummary.distinctModels.length > 0 && (
+          <span className={styles.kpiItem}>
+            <span className={styles.kpiLabel}>{t('ui.foundation.model')}</span>
+            <span className={styles.kpiVal}>
+              {t('ui.models.models', String(modelSummary.distinctModels.length))}
+              {modelSummary.switchCount > 0
+                ? ` · ${t('ui.devtools.model-switches-count', String(modelSummary.switchCount))}`
+                : ''}
+            </span>
+          </span>
+        )}
+        {modelSummary.totalAuditedRequests > 0 && (
+          <button
+            type="button"
+            className={styles.kpiAuditBtn}
+            data-testid="trace-kpi-audit"
+            onClick={() => setView('models')}
+          >
+            <AuditBadge verdict={modelSummary.overallVerdict} />
+          </button>
+        )}
+        {doc.stats.failedCount > 0 && (
+          <span className={styles.kpiItem} data-danger="true">
+            <span className={styles.kpiLabel}>{t('ui.devtools.failed-calls')}</span>
+            <span className={styles.kpiVal}>{doc.stats.failedCount}</span>
+          </span>
+        )}
+        {doc.stats.inputTokens > 0 && (
+          <span className={styles.kpiItem}>
+            <span className={styles.kpiLabel}>{t('ui.devtools.tokens')}</span>
+            <span className={styles.kpiVal}>
+              {formatTokens(doc.stats.inputTokens)} / {formatTokens(doc.stats.outputTokens)}
+            </span>
+          </span>
+        )}
+        {doc.stats.hitRate !== undefined && (
+          <span className={styles.kpiItem}>
+            <span className={styles.kpiLabel}>{t('ui.model-quality.cache-hit')}</span>
+            <span className={styles.kpiVal}>
+              {t(
+                'ui.devtools.cache-hit-rate-value',
+                formatHitRate(doc.stats.hitRate),
+                formatTokens(doc.stats.cacheReadTokens),
+              )}
+            </span>
+          </span>
+        )}
+        {doc.subtitle && (
+          <span className={styles.kpiSubtitle} title={doc.subtitle}>
+            {doc.subtitle}
+          </span>
+        )}
+        {loadingDetails && (
+          <span className={styles.kpiLoading}>{t('ui.devtools.loading-subagents')}</span>
+        )}
+      </div>
 
-        {/* 主分栏体 */}
-        <div className={styles.workspace} data-split={splitActive && inspectorOpen ? 'true' : undefined}>
-          <div className={styles.mainPane}>
-            {view === 'graph' && (
-              <TraceGraph
-                doc={doc}
-                filter={filterResult}
-                searchQuery={searchQuery}
-                selectedId={selectedId}
-                focusNodeId={focusState.id}
-                focusNonce={focusState.nonce}
-                onSelect={handleSelect}
-              />
-            )}
-            {view === 'timeline' && (
-              <TraceTimeline
-                doc={doc}
-                filter={filterResult}
-                searchQuery={searchQuery}
-                selectedId={selectedId}
-                inspectorOpen={inspectorOpen}
-                onSelect={handleSelect}
-              />
-            )}
-            {view === 'thinking' && (
-              <TraceThinkingView
-                doc={doc}
-                filter={filterResult}
-                searchQuery={searchQuery}
-                selectedId={selectedId}
-                onSelect={handleSelect}
-                onLocateInGraph={handleLocateInGraph}
-              />
-            )}
-            {view === 'models' && (
-              <TraceModelAuditView
-                doc={doc}
-                activeModelFilter={modelFilter}
-                onSelectModelFilter={updateModelFilter}
-                onLocateInGraph={handleLocateInGraph}
-              />
-            )}
-            {view === 'requests' && (
-              <div className={styles.scrollPane}>
-                <RequestList requests={requests} error={reqError} source={source} />
-              </div>
-            )}
-            {view === 'process' && (
-              <div className={styles.scrollPane}>
-                <ProcessLog result={proc} error={procError} from={doc.from} />
-              </div>
-            )}
-            {view === 'raw' && (
-              <div className={styles.rawPane}>
-                <Block
-                  label={t('ui.devtools.raw-events')}
-                  text={rawJson}
-                  testId="trace-raw"
-                  className={styles.rawBlock}
-                />
-              </div>
+      {/* 视图切换与搜索筛选工具栏 */}
+      <div className={styles.navBar}>
+        <Tabs
+          variant="underline"
+          items={items}
+          value={view}
+          onChange={setView}
+          aria-label={t('ui.devtools.execution-trace')}
+        />
+        <div className={styles.navRight}>
+          {splitActive && (
+            <Tooltip content={t('ui.devtools.toggle-inspector')}>
+              <Button
+                size="sm"
+                variant={inspectorOpen ? 'secondary' : 'ghost'}
+                aria-label={t('ui.devtools.toggle-inspector')}
+                aria-pressed={inspectorOpen}
+                onClick={() => setInspectorOpen((v) => !v)}
+                data-testid="trace-toggle-inspector"
+              >
+                <Icon icon={SidebarRightIcon} size={14} />
+              </Button>
+            </Tooltip>
+          )}
+        </div>
+      </div>
+
+      {splitActive && (
+        <div className={styles.filterBar}>
+          <div className={styles.searchBox}>
+            <Icon icon={SearchIcon} size={14} className={styles.searchIcon} />
+            <input
+              ref={searchRef}
+              type="text"
+              className={styles.searchInput}
+              value={searchQuery}
+              onChange={(e) => updateSearchQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  jumpMatch(e.shiftKey ? -1 : 1);
+                } else if (e.key === 'Escape' && searchQuery) {
+                  e.stopPropagation();
+                  updateSearchQuery('');
+                }
+              }}
+              placeholder={t('ui.devtools.search-placeholder')}
+              aria-label={t('ui.devtools.search-placeholder')}
+              data-testid="trace-search-input"
+            />
+            {searchQuery && (
+              <>
+                <span className={styles.matchCount} data-testid="trace-search-count">
+                  {filterResult.orderedMatches.length > 0
+                    ? t(
+                        'ui.devtools.matched-counter',
+                        String(matchCursor + 1),
+                        String(filterResult.orderedMatches.length),
+                      )
+                    : t('ui.session-workspace.preview-find-empty')}
+                </span>
+                <Tooltip content={t('ui.devtools.prev-match')}>
+                  <button
+                    type="button"
+                    className={styles.searchStepBtn}
+                    aria-label={t('ui.devtools.prev-match')}
+                    disabled={!filterResult.orderedMatches.length}
+                    onClick={() => jumpMatch(-1)}
+                    data-testid="trace-search-prev"
+                  >
+                    <Icon icon={ChevronUp} size={13} />
+                  </button>
+                </Tooltip>
+                <Tooltip content={t('ui.devtools.next-match')}>
+                  <button
+                    type="button"
+                    className={styles.searchStepBtn}
+                    aria-label={t('ui.devtools.next-match')}
+                    disabled={!filterResult.orderedMatches.length}
+                    onClick={() => jumpMatch(1)}
+                    data-testid="trace-search-next"
+                  >
+                    <Icon icon={ChevronDown} size={13} />
+                  </button>
+                </Tooltip>
+                <Tooltip content={t('ui.cli-monitor.clear-search')}>
+                  <button
+                    type="button"
+                    className={styles.searchStepBtn}
+                    aria-label={t('ui.cli-monitor.clear-search')}
+                    onClick={() => updateSearchQuery('')}
+                    data-testid="trace-search-clear"
+                  >
+                    <Icon icon={X} size={13} />
+                  </button>
+                </Tooltip>
+              </>
             )}
           </div>
 
-          {splitActive && inspectorOpen && (
-            <TraceInspector
+          <div className={styles.chipRow}>
+            {chips.map((c) => (
+              <button
+                key={c.value}
+                type="button"
+                className={styles.filterChip}
+                aria-pressed={kindFilter === c.value}
+                data-danger={c.danger || undefined}
+                data-testid={`trace-filter-${c.value}`}
+                onClick={() => updateKindFilter(c.value)}
+              >
+                <span>{c.label}</span>
+                {c.count !== undefined && <span className={styles.chipBadge}>{c.count}</span>}
+              </button>
+            ))}
+            {doc.lanes.length > 1 && (
+              <Select
+                size="sm"
+                variant="chip"
+                value={laneFilter}
+                aria-label={t('ui.devtools.filter-all-agents')}
+                onChange={(e) => updateLaneFilter(e.target.value)}
+                options={[
+                  { value: 'all', label: t('ui.devtools.filter-all-agents') },
+                  ...doc.lanes.map((l) => ({
+                    value: l.id,
+                    label: `${l.name} (${l.stepCount})`,
+                  })),
+                ]}
+                data-testid="trace-lane-filter"
+              />
+            )}
+            {modelSummary.distinctModels.length > 1 && (
+              <Select
+                size="sm"
+                variant="chip"
+                value={modelFilter}
+                aria-label={t('ui.usage-tools.all-models')}
+                onChange={(e) => updateModelFilter(e.target.value)}
+                options={[
+                  { value: 'all', label: t('ui.usage-tools.all-models') },
+                  ...modelSummary.distinctModels.map((m) => ({
+                    value: m.key,
+                    label: m.name,
+                  })),
+                ]}
+                data-testid="trace-model-filter"
+              />
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 主分栏体 */}
+      <div
+        className={styles.workspace}
+        data-split={splitActive && inspectorOpen ? 'true' : undefined}
+      >
+        <div className={styles.mainPane}>
+          {view === 'graph' && (
+            <TraceGraph
               doc={doc}
+              filter={filterResult}
+              searchQuery={searchQuery}
               selectedId={selectedId}
+              focusNodeId={focusState.id}
+              focusNonce={focusState.nonce}
               onSelect={handleSelect}
-              onStep={handleStep}
-              onLocateInGraph={handleLocateInGraph}
-              onQuickSearch={handleQuickSearch}
-              onOpenModelAudit={() => setView('models')}
-              onClose={() => setInspectorOpen(false)}
             />
           )}
+          {view === 'timeline' && (
+            <TraceTimeline
+              doc={doc}
+              filter={filterResult}
+              searchQuery={searchQuery}
+              selectedId={selectedId}
+              inspectorOpen={inspectorOpen}
+              onSelect={handleSelect}
+            />
+          )}
+          {view === 'thinking' && (
+            <TraceThinkingView
+              doc={doc}
+              filter={filterResult}
+              searchQuery={searchQuery}
+              selectedId={selectedId}
+              onSelect={handleSelect}
+              onLocateInGraph={handleLocateInGraph}
+            />
+          )}
+          {view === 'models' && (
+            <TraceModelAuditView
+              doc={doc}
+              activeModelFilter={modelFilter}
+              onSelectModelFilter={updateModelFilter}
+              onLocateInGraph={handleLocateInGraph}
+            />
+          )}
+          {view === 'requests' && (
+            <div className={styles.scrollPane}>
+              <RequestList requests={requests} error={reqError} source={source} />
+            </div>
+          )}
+          {view === 'process' && (
+            <div className={styles.scrollPane}>
+              <ProcessLog result={proc} error={procError} from={doc.from} />
+            </div>
+          )}
+          {view === 'raw' && (
+            <div className={styles.rawPane}>
+              <Block
+                label={t('ui.devtools.raw-events')}
+                text={rawJson}
+                testId="trace-raw"
+                className={styles.rawBlock}
+              />
+            </div>
+          )}
+        </div>
+
+        {splitActive && inspectorOpen && (
+          <TraceInspector
+            doc={doc}
+            selectedId={selectedId}
+            onSelect={handleSelect}
+            onStep={handleStep}
+            onLocateInGraph={handleLocateInGraph}
+            onQuickSearch={handleQuickSearch}
+            onOpenModelAudit={() => setView('models')}
+            onClose={() => setInspectorOpen(false)}
+          />
+        )}
       </div>
     </div>
   );
