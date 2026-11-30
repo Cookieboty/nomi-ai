@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:nomi_mobile/core/client.dart';
 
+import 'fake_files.dart';
 import 'fake_server.dart';
 import 'ui_harness.dart';
 
@@ -323,6 +324,35 @@ void main() {
     FocusManager.instance.primaryFocus?.unfocus();
     await settle(t);
     await _snap(t, 'pairing-code-en-dark', 'v2s3');
+    await h2.close(t);
+  }, skip: _skip);
+
+  testWidgets('file transfer v2s4', (t) async {
+    final light = fakeComputer();
+    installFakeFiles(light, toPhone: {'brief.pdf': List<int>.filled(2400, 1)});
+    final h = await boot(t, server: light, boundary: _shot, mascot: false);
+    h.picker.next.add(memoryFile('notes.txt', 'hello from the phone'.codeUnits));
+    await _tap(t, 'tab-workbench');
+    await _tap(t, 'quick-transfer');
+    await _snap(t, 'send-zh-light', 'v2s4');
+    await t.tap(find.byKey(const Key('transfer-drop')));
+    await settle(t, 30);
+    await _snap(t, 'delivered-zh-light', 'v2s4');
+    await t.tap(find.text('从电脑接收'));
+    await settle(t, 20);
+    await _snap(t, 'receive-zh-light', 'v2s4');
+    await h.close(t);
+
+    _dark(t);
+    final dark = fakeComputer();
+    installFakeFiles(dark, toPhone: {'brief.pdf': List<int>.filled(2400, 1)});
+    final h2 = await boot(t, server: dark, language: 'en', boundary: _shot, mascot: false);
+    await _tap(t, 'tab-workbench');
+    await _tap(t, 'quick-transfer');
+    await _snap(t, 'send-en-dark', 'v2s4');
+    await t.tap(find.text('Receive'));
+    await settle(t, 20);
+    await _snap(t, 'receive-en-dark', 'v2s4');
     await h2.close(t);
   }, skip: _skip);
 

@@ -19,6 +19,7 @@
  *   （`isRelayUrl` 先在这里挡一次，内核再校验）；运营方访问口令只写不读（存系统钥匙串，这里只知道
  *   「有没有」），保存后输入框清空。中继只转发端到端加密的密文、不是真相源，电脑仍然要开着。
  * - 可选的推送提醒（`mobileCp.setPush`，默认关，见 MobileCpPushSection）：只在开着时显示。
+ * - 文件传输落盘位置（`fileTransfer`）：只读，显示「From Phone / To Phone」路径与 25 MB 上限；旧内核没有该字段时不显示。
  */
 import { isRelayUrl } from '@nomi-ai/contract/app';
 import {
@@ -650,6 +651,35 @@ export const MobileCpSettings: React.FC = () => {
             return next;
           }}
         />
+      )}
+
+      {enabled && state?.fileTransfer && (
+        <SettingsGroup
+          title={t('ui.chat-settings.mobile-files-title')}
+          description={t('ui.chat-settings.mobile-files-desc')}
+        >
+          <SettingRow title={t('ui.chat-settings.mobile-files-from-phone')}>
+            <p
+              className={styles.hint}
+              data-testid="mobile-files-from-phone"
+              style={{ wordBreak: 'break-all' }}
+            >
+              {state.fileTransfer.fromPhone}
+            </p>
+          </SettingRow>
+          <SettingRow title={t('ui.chat-settings.mobile-files-to-phone')}>
+            <p
+              className={styles.hint}
+              data-testid="mobile-files-to-phone"
+              style={{ wordBreak: 'break-all' }}
+            >
+              {state.fileTransfer.toPhone}
+            </p>
+          </SettingRow>
+          <p className={styles.hint} data-testid="mobile-files-hint">
+            {t('ui.chat-settings.mobile-files-limit')}
+          </p>
+        </SettingsGroup>
       )}
 
       <SettingsGroup

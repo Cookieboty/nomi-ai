@@ -40,6 +40,8 @@ type Options struct {
 	LANAddresses func() []string
 	// Sessions：电脑侧会话的窄接口（切片 2）。nil = 会话类方法回 UNAVAILABLE（仍可配对、管设备）
 	Sessions SessionSource
+	// FileRoot：文件传输的根目录（空 = 用户文档下的「Nomi Mobile」）。测试注入，避免写到真的文档目录。
+	FileRoot string
 }
 
 // Service：手机控制面。
@@ -74,6 +76,8 @@ type Service struct {
 	relaySched *relayScheduler
 	// push：可选的推送提醒（默认关；自己的锁，见 push.go）
 	push *pusher
+	// files：手机 <-> 电脑的文件传输（只走已鉴权的连接，见 files.go）
+	files *fileStore
 
 	mu      sync.Mutex
 	enabled bool
@@ -114,6 +118,7 @@ func New(o Options) *Service {
 		conns:     map[*conn]struct{}{},
 		port:      o.Port,
 		sessions:  &sessionFacade{src: o.Sessions, hub: newLiveHub()},
+		files:     newFileStore(o.FileRoot, nil),
 	}
 	settings := s.settings.Load()
 	s.enabled = settings.AllowPhone
@@ -813,6 +818,8 @@ type State struct {
 	Relay RelayState `json:"relay"`
 	// Push：可选的推送提醒（默认关；只发到用户自己的 ntfy，正文不带会话内容）
 	Push PushState `json:"push"`
+	// FileTransfer：落盘位置与单文件上限（没有文件内容、没有临时路径）
+	FileTransfer FileTransferState `json:"fileTransfer"`
 }
 
 // RelayState：设置页看到的中继（设置 + 连接状态）。没有访问口令本身、没有 relayKey、没有邮箱名。
@@ -843,6 +850,7 @@ func (s *Service) State() State {
 		TLSPin:      s.certs.pin(),
 		Relay:       RelayState{RelayConfig: s.RelayConfig(), RelayStatus: s.RelayStatus()},
 		Push:        s.PushState(),
+		FileTransfer: s.files.state(),
 	}
 	if enabled {
 		st.LANAddresses = s.lan()

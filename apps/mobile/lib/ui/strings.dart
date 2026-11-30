@@ -283,16 +283,23 @@ class S {
   String get receiveFromComputer => _t('从电脑接收', 'Receive');
   String get pickFile => _t('从手机选取文件', 'Choose files on this phone');
   String get pickPhoto => _t('选取照片', 'Choose photos');
-  String get orDrop => _t('文件或照片 · 即将支持', 'Files or photos · coming soon');
-  String get receiveHint => _t('从电脑接收文件 · 即将支持', 'Receive files from the computer · coming soon');
-  String get manyTypes => _t('选取文件或照片。文件传输即将支持。', 'Pick a file or photo. File transfer is coming soon.');
+  String get orDrop => _t('文件或照片，单个不超过 25 MB', 'Files or photos, up to 25 MB each');
+  String get receiveHint => _t('电脑「Nomi Mobile / To Phone」文件夹里的文件会出现在这里。', 'Files in the computer\'s Nomi Mobile / To Phone folder show up here.');
+  String get manyTypes => _t('选取文件或照片，经已配对的连接传到电脑。', 'Pick a file or photo to send over the paired link.');
   String get recentTransfers => _t('最近传输', 'Recent transfers');
   String get transferTarget => _t('目标设备', 'Destination');
   String transferCount(int n) => _t('$n 个文件', n == 1 ? '1 file' : '$n files');
-  String get transferDemo => _t('文件传输即将支持，现在只会演示进度。', 'File transfer is coming soon; this only previews the progress.');
+  String get transferSending => _t('正在发送…', 'Sending…');
+  String get transferReceiving => _t('正在接收…', 'Receiving…');
   String get transferNone => _t('还没有传输记录', 'No transfers yet');
-  String get transferSoon =>
-      _t('文件传输即将支持，上线后传过的文件会列在这里。', 'File transfer is coming soon; files you send will be listed here.');
+  String get transferNeedLink => _t('先连上已配对的电脑，才能传输文件。', 'Connect to a paired computer to transfer files.');
+  String get transferTooLarge => _t('文件超过 25 MB，没有发送。', 'The file is larger than 25 MB and was not sent.');
+  String get transferFailed => _t('传输失败', 'Transfer failed');
+  String get transferEmptyList => _t('电脑那边还没有可接收的文件。把文件放到「Nomi Mobile / To Phone」后再刷新。', 'Nothing is waiting on the computer. Place files in Nomi Mobile / To Phone, then refresh.');
+  String get refreshList => _t('刷新列表', 'Refresh list');
+  String transferProgress(String done, String total) => _t('$done / $total', '$done / $total');
+  String transferDelivered(String host, String size) => _t('已送达 $host · $size', 'Delivered to $host · $size');
+  String transferSavedOnPhone(String size) => _t('已保存到本机 · $size', 'Saved on this phone · $size');
 
   // ---- devices ----
   String get myDevices => _t('我的设备', 'My devices');

@@ -7,9 +7,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:nomi_mobile/core/client.dart';
 import 'package:nomi_mobile/core/discovery.dart';
 import 'package:nomi_mobile/core/store.dart';
+import 'package:nomi_mobile/core/transfer_log.dart';
 import 'package:nomi_mobile/ui/app.dart';
 import 'package:nomi_mobile/ui/prefs.dart';
+import 'package:nomi_mobile/ui/transfer_scope.dart';
 
+import 'fake_files.dart';
 import 'fake_server.dart';
 
 final pin = 'ab' * 32;
@@ -100,15 +103,18 @@ List<Map<String, Object?>> _approvals(Object? id) => id != 'c:b'
 int _ago(int minutes) => DateTime.now().subtract(Duration(minutes: minutes)).millisecondsSinceEpoch;
 
 class Harness {
-  Harness(this.server, this.dialer, this.client, this.prefs, this.secrets);
+  Harness(this.server, this.dialer, this.client, this.prefs, this.secrets, this.picker, this.log);
   final FakeServer server;
   final FakeDialer dialer;
   final NomiClient client;
   final Prefs prefs;
   final MemorySecretStore secrets;
+  final ScriptedPicker picker;
+  final TransferLog log;
   final links = StreamController<Uri>.broadcast();
   final scanned = <String>[];
   String? scanResult;
+  final received = <String, List<int>>{};
 
   Future<void> close(WidgetTester t) async {
     await t.pumpWidget(const SizedBox());
@@ -172,20 +178,30 @@ Future<Harness> boot(
   final prefs = Prefs(MemoryPrefsStore())
     ..language = language
     ..showMascot = mascot;
-  final h = Harness(srv, dialer, client, prefs, secrets);
+  final picker = ScriptedPicker();
+  final log = TransferLog();
+  final h = Harness(srv, dialer, client, prefs, secrets, picker, log);
   await t.pumpWidget(
     RepaintBoundary(
       key: boundary,
-      child: NomiApp(
-        client: client,
-        prefs: prefs,
-        links: h.links.stream,
-        scanner: (context) => Scaffold(
-          body: Center(
-            child: TextButton(
-              key: const Key('fake-scan'),
-              onPressed: () => Navigator.of(context).pop(h.scanResult),
-              child: const Text('scan'),
+      child: TransferScope(
+        picker: picker,
+        log: log,
+        receiveWriter: (name, bytes) async {
+          h.received[name] = bytes;
+          return name;
+        },
+        child: NomiApp(
+          client: client,
+          prefs: prefs,
+          links: h.links.stream,
+          scanner: (context) => Scaffold(
+            body: Center(
+              child: TextButton(
+                key: const Key('fake-scan'),
+                onPressed: () => Navigator.of(context).pop(h.scanResult),
+                child: const Text('scan'),
+              ),
             ),
           ),
         ),

@@ -70,6 +70,7 @@ func (c *conn) loop(ctx context.Context) {
 	// 只结束这条逻辑连接，见 relayTransport.Close）
 	defer c.t.Close()
 	defer c.s.abortShortOffer(c)
+	defer c.s.files.abortConn(c)
 	for {
 		b, err := c.t.Read(ctx)
 		if err != nil {

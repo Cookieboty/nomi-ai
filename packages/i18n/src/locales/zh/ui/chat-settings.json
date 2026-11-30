@@ -947,5 +947,10 @@
   "ui.chat-settings.perm-hint-grok-bypass": "Grok 无限制模式（--yolo）：跳过权限询问，允许改任何文件与运行命令",
   "ui.chat-settings.perm-hint-dsh-plan": "dsh 只读模式（read-only）：仅检索与制定计划，不改写工作区文件",
   "ui.chat-settings.perm-hint-dsh-accept": "dsh 工作区可写（workspace-write）：无头执行期间允许自动改写工作区文件",
-  "ui.chat-settings.perm-hint-dsh-bypass": "dsh 完全放开（danger-full-access）：无沙箱无审批直接运行全部命令"
+  "ui.chat-settings.perm-hint-dsh-bypass": "dsh 完全放开（danger-full-access）：无沙箱无审批直接运行全部命令",
+  "ui.chat-settings.mobile-files-title": "与手机互传文件",
+  "ui.chat-settings.mobile-files-desc": "文件只走已经配对并鉴权的手机连接（局域网或你自己的中继 / 通道），不会上传到网盘或 Nomi 的服务器。单个文件不超过 25 MB。未传完的临时文件不会当成已送达。",
+  "ui.chat-settings.mobile-files-from-phone": "手机发来的文件保存在",
+  "ui.chat-settings.mobile-files-to-phone": "要发给手机的文件放在",
+  "ui.chat-settings.mobile-files-limit": "单个文件上限 25 MB。把要发给手机的文件放到「To Phone」文件夹后，在手机的「从电脑接收」里刷新即可。"
 }

@@ -35637,6 +35637,26 @@
        "lastError"
       ],
       "additionalProperties": {}
+     },
+     "fileTransfer": {
+      "type": "object",
+      "properties": {
+       "fromPhone": {
+        "type": "string"
+       },
+       "toPhone": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "fromPhone",
+       "toPhone",
+       "maxBytes"
+      ],
+      "additionalProperties": {}
      }
     },
     "required": [
@@ -35831,6 +35851,26 @@
        "hasToken",
        "lastSentAt",
        "lastError"
+      ],
+      "additionalProperties": {}
+     },
+     "fileTransfer": {
+      "type": "object",
+      "properties": {
+       "fromPhone": {
+        "type": "string"
+       },
+       "toPhone": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "fromPhone",
+       "toPhone",
+       "maxBytes"
       ],
       "additionalProperties": {}
      }
@@ -36038,6 +36078,26 @@
        "hasToken",
        "lastSentAt",
        "lastError"
+      ],
+      "additionalProperties": {}
+     },
+     "fileTransfer": {
+      "type": "object",
+      "properties": {
+       "fromPhone": {
+        "type": "string"
+       },
+       "toPhone": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "fromPhone",
+       "toPhone",
+       "maxBytes"
       ],
       "additionalProperties": {}
      }
@@ -36278,6 +36338,26 @@
        "lastError"
       ],
       "additionalProperties": {}
+     },
+     "fileTransfer": {
+      "type": "object",
+      "properties": {
+       "fromPhone": {
+        "type": "string"
+       },
+       "toPhone": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "fromPhone",
+       "toPhone",
+       "maxBytes"
+      ],
+      "additionalProperties": {}
      }
     },
     "required": [
@@ -36483,6 +36563,26 @@
        "hasToken",
        "lastSentAt",
        "lastError"
+      ],
+      "additionalProperties": {}
+     },
+     "fileTransfer": {
+      "type": "object",
+      "properties": {
+       "fromPhone": {
+        "type": "string"
+       },
+       "toPhone": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "fromPhone",
+       "toPhone",
+       "maxBytes"
       ],
       "additionalProperties": {}
      }
@@ -36691,6 +36791,26 @@
        "lastError"
       ],
       "additionalProperties": {}
+     },
+     "fileTransfer": {
+      "type": "object",
+      "properties": {
+       "fromPhone": {
+        "type": "string"
+       },
+       "toPhone": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "fromPhone",
+       "toPhone",
+       "maxBytes"
+      ],
+      "additionalProperties": {}
      }
     },
     "required": [
@@ -36896,6 +37016,26 @@
        "lastError"
       ],
       "additionalProperties": {}
+     },
+     "fileTransfer": {
+      "type": "object",
+      "properties": {
+       "fromPhone": {
+        "type": "string"
+       },
+       "toPhone": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "fromPhone",
+       "toPhone",
+       "maxBytes"
+      ],
+      "additionalProperties": {}
      }
     },
     "required": [
@@ -37099,6 +37239,26 @@
        "hasToken",
        "lastSentAt",
        "lastError"
+      ],
+      "additionalProperties": {}
+     },
+     "fileTransfer": {
+      "type": "object",
+      "properties": {
+       "fromPhone": {
+        "type": "string"
+       },
+       "toPhone": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "fromPhone",
+       "toPhone",
+       "maxBytes"
       ],
       "additionalProperties": {}
      }
@@ -37316,6 +37476,26 @@
        "lastError"
       ],
       "additionalProperties": {}
+     },
+     "fileTransfer": {
+      "type": "object",
+      "properties": {
+       "fromPhone": {
+        "type": "string"
+       },
+       "toPhone": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "fromPhone",
+       "toPhone",
+       "maxBytes"
+      ],
+      "additionalProperties": {}
      }
     },
     "required": [
@@ -37529,6 +37709,26 @@
        "hasToken",
        "lastSentAt",
        "lastError"
+      ],
+      "additionalProperties": {}
+     },
+     "fileTransfer": {
+      "type": "object",
+      "properties": {
+       "fromPhone": {
+        "type": "string"
+       },
+       "toPhone": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "fromPhone",
+       "toPhone",
+       "maxBytes"
       ],
       "additionalProperties": {}
      }
@@ -37755,6 +37955,26 @@
        "lastError"
       ],
       "additionalProperties": {}
+     },
+     "fileTransfer": {
+      "type": "object",
+      "properties": {
+       "fromPhone": {
+        "type": "string"
+       },
+       "toPhone": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "fromPhone",
+       "toPhone",
+       "maxBytes"
+      ],
+      "additionalProperties": {}
      }
     },
     "required": [
@@ -37949,6 +38169,26 @@
        "hasToken",
        "lastSentAt",
        "lastError"
+      ],
+      "additionalProperties": {}
+     },
+     "fileTransfer": {
+      "type": "object",
+      "properties": {
+       "fromPhone": {
+        "type": "string"
+       },
+       "toPhone": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "fromPhone",
+       "toPhone",
+       "maxBytes"
       ],
       "additionalProperties": {}
      }
@@ -51736,6 +51976,26 @@
       "hasToken",
       "lastSentAt",
       "lastError"
+     ],
+     "additionalProperties": {}
+    },
+    "fileTransfer": {
+     "type": "object",
+     "properties": {
+      "fromPhone": {
+       "type": "string"
+      },
+      "toPhone": {
+       "type": "string"
+      },
+      "maxBytes": {
+       "type": "number"
+      }
+     },
+     "required": [
+      "fromPhone",
+      "toPhone",
+      "maxBytes"
      ],
      "additionalProperties": {}
     }

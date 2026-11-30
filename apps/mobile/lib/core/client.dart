@@ -18,6 +18,7 @@ import 'dart:math';
 import 'discovery.dart';
 import 'short_code.dart';
 import 'errors.dart';
+import 'files.dart';
 import 'models.dart';
 import 'rpc.dart';
 import 'session_stream.dart';
@@ -648,4 +649,7 @@ class NomiClient {
     await _call(approve ? 'sessions.approve' : 'sessions.reject', {'sessionId': s.id, 'approvalId': a.id});
     s.removeApproval(a.id);
   }
+
+  /// File transfer over this authenticated link. Offline calls fail with DISCONNECTED.
+  FileTransferClient get files => FileTransferClient(_call);
 }

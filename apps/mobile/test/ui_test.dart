@@ -11,6 +11,9 @@ import 'package:nomi_mobile/ui/prefs.dart';
 import 'package:nomi_mobile/ui/theme.dart';
 import 'package:nomi_mobile/ui/widgets.dart';
 
+import 'package:nomi_mobile/core/files.dart';
+
+import 'fake_files.dart';
 import 'ui_harness.dart';
 
 void main() {
@@ -592,7 +595,7 @@ void main() {
       await h.close(t);
     });
 
-    testWidgets('placeholders stay honest: assist opens the device sheet, transfer does not invent files', (t) async {
+    testWidgets('placeholders stay honest: assist opens the device sheet; transfer does not invent files', (t) async {
       final h = await boot(t);
       await openWorkbench(t);
       await t.tap(find.byKey(const Key('quick-assist')));
@@ -606,12 +609,9 @@ void main() {
       await settle(t, 16);
       await t.tap(find.byKey(const Key('quick-transfer')));
       await settle(t);
-      expect(find.text('即将支持'), findsWidgets);
-      await t.tap(find.byKey(const Key('transfer-drop')));
-      await settle(t, 20);
-      expect(find.byKey(const Key('transfer-demo-progress')), findsOneWidget);
-      expect(find.textContaining('文件传输即将支持'), findsWidgets);
+      expect(find.textContaining('文件传输即将支持'), findsNothing);
       expect(find.text('设计稿.zip'), findsNothing);
+      expect(find.text('还没有传输记录'), findsOneWidget);
       await t.tap(find.byKey(const Key('page-back')));
       await settle(t, 16);
       await openSettings(t);
@@ -620,6 +620,53 @@ void main() {
       await t.tap(find.byKey(const Key('computer-card')));
       await settle(t);
       expect(find.descendant(of: find.byKey(const Key('metrics')), matching: find.text('—')), findsNWidgets(3));
+      await h.close(t);
+    });
+
+    testWidgets('file transfer send shows real progress then delivered', (t) async {
+      final h = await boot(t);
+      installFakeFiles(h.server);
+      h.picker.next.add(memoryFile('notes.txt', 'hello from the phone'.codeUnits));
+      await openWorkbench(t);
+      await t.tap(find.byKey(const Key('quick-transfer')));
+      await settle(t);
+      await t.tap(find.byKey(const Key('transfer-drop')));
+      await settle(t, 30);
+      expect(find.byKey(const Key('transfer-progress')), findsWidgets);
+      expect(find.textContaining('已送达'), findsWidgets);
+      expect(find.text('notes.txt'), findsWidgets);
+      expect(h.server.calls, contains('files.put.finish'));
+      expect(find.text('设计稿.zip'), findsNothing);
+      await h.close(t);
+    });
+
+    testWidgets('file transfer oversize is a clear error and does not call put', (t) async {
+      final h = await boot(t);
+      installFakeFiles(h.server);
+      h.picker.next.add(memoryFile('huge.bin', const [1, 2, 3], size: fileMaxBytes + 1));
+      await openWorkbench(t);
+      await t.tap(find.byKey(const Key('quick-transfer')));
+      await settle(t);
+      await t.tap(find.byKey(const Key('transfer-drop')));
+      await settle(t, 16);
+      expect(find.textContaining('超过 25 MB'), findsWidgets);
+      expect(h.server.calls.where((c) => c.startsWith('files.put')), isEmpty);
+      await h.close(t);
+    });
+
+    testWidgets('file transfer receive lists computer files and saves them', (t) async {
+      final h = await boot(t);
+      installFakeFiles(h.server, toPhone: {'brief.pdf': 'from the computer'.codeUnits});
+      await openWorkbench(t);
+      await t.tap(find.byKey(const Key('quick-transfer')));
+      await settle(t);
+      await t.tap(find.text('从电脑接收'));
+      await settle(t, 20);
+      expect(find.text('brief.pdf'), findsOneWidget);
+      await t.tap(find.byKey(const Key('transfer-remote-brief.pdf')));
+      await settle(t, 30);
+      expect(find.textContaining('已保存到本机'), findsWidgets);
+      expect(h.received['brief.pdf'], 'from the computer'.codeUnits);
       await h.close(t);
     });
 

@@ -630,6 +630,13 @@ export const MobileCpPendingPair = loose({
  * 没有配对密钥、没有配对链接、没有短码、没有设备 token、没有指纹：
  * 配对链接只在 `pairingLink` 的结果里出现一次，短码只在 `shortCode` 的结果里出现一次。
  */
+/** 文件传输的落盘位置与单文件上限（没有文件内容、没有临时路径） */
+export const MobileCpFileTransfer = loose({
+  fromPhone: z.string(),
+  toPhone: z.string(),
+  maxBytes: z.number(),
+});
+
 export const MobileCpState = loose({
   /** 「允许手机连接」；关 = 只听 127.0.0.1，也没有任何可用方法 */
   enabled: z.boolean(),
@@ -664,6 +671,8 @@ export const MobileCpState = loose({
   relay: MobileCpRelayState,
   /** 可选的推送提醒（默认关；只发到用户自己的 ntfy，正文不带会话内容） */
   push: MobileCpPushState,
+  /** 文件传输落盘位置与 25 MiB 上限（旧内核可能没有这个字段） */
+  fileTransfer: MobileCpFileTransfer.optional(),
 });
 export const MobileCpSetAllowPhoneInput = z.object({ allow: z.boolean() });
 /**

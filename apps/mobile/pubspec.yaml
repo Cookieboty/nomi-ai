@@ -41,6 +41,8 @@ dependencies:
   mobile_scanner: ^7.5.0
   app_links: ^7.2.2
   path_provider: ^2.1.6
+  file_picker: ^13.4.1
+  crypto: ^3.0.6
   intl: ^0.20.3
   flutter_localizations:
     sdk: flutter

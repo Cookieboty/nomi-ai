@@ -96,6 +96,8 @@ export interface MobileCpState {
   relay?: MobileCpRelayState;
   /** 可选的推送提醒（旧内核没有这个字段：按关处理） */
   push?: MobileCpPushState;
+  /** 文件传输落盘位置与单文件上限（旧内核可能没有） */
+  fileTransfer?: { fromPhone: string; toPhone: string; maxBytes: number };
 }
 
 /** 配对链接（口令）与它的二维码；`qrDataUrl` 是内核编码好的 data URL，直接当 `<img src>` 用 */

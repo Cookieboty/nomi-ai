@@ -57,6 +57,7 @@ func newTestService(t *testing.T, allow bool) (*Service, *fakeClock) {
 		SettingsFile: filepath.Join(dir, "settings.json"),
 		Now:          clk.Now,
 		LANAddresses: func() []string { return []string{"198.51.100.23"} },
+		FileRoot:     filepath.Join(dir, "Nomi Mobile"),
 	})
 	t.Cleanup(s.Stop)
 	return s, clk

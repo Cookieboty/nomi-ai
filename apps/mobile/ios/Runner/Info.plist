@@ -70,6 +70,12 @@
 	<string>Scan the pairing QR code shown on your computer. 扫描电脑上显示的配对二维码。</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Connect to your paired computer on this network. 连接同一网络里已配对的电脑。</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Choose photos to send to your paired computer. 选取要发到已配对电脑的照片。</string>
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_nomimobilecp._tcp</string>

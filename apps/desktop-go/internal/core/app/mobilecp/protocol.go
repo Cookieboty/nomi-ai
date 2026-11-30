@@ -127,6 +127,13 @@ var methods = []struct {
 	{"sessions.approve", StatusReady, "conversations.runtimeApprove / harness.replyPermission"},
 	{"sessions.reject", StatusReady, "conversations.runtimeApprove / harness.replyPermission"},
 	{"relay.info", StatusReady, "可选自托管中继的地址（手机在局域网 / 自建通道上连着时记下，离开后经中继连回来）"},
+	{"files.info", StatusReady, "落盘位置与单文件上限（25 MiB）"},
+	{"files.put.start", StatusReady, "手机发到电脑：开始（未完成前写在临时文件）"},
+	{"files.put.chunk", StatusReady, "手机发到电脑：按序写入一块"},
+	{"files.put.finish", StatusReady, "手机发到电脑：校验并落到「From Phone」"},
+	{"files.put.cancel", StatusReady, "取消一次未完成的发送"},
+	{"files.list", StatusReady, "列出电脑「To Phone」里可接收的文件"},
+	{"files.get.chunk", StatusReady, "从电脑接收：按偏移读一块"},
 }
 
 func methodPlan() map[string]any {
@@ -252,6 +259,20 @@ func (s *Service) dispatch(ctx context.Context, c *conn, method string, params j
 		return s.doApproval(ctx, params, false)
 	case "relay.info":
 		return s.relayInfo(*dev), nil
+	case "files.info":
+		return s.filesInfo(), nil
+	case "files.put.start":
+		return s.filesPutStart(c, params)
+	case "files.put.chunk":
+		return s.filesPutChunk(c, params)
+	case "files.put.finish":
+		return s.filesPutFinish(c, params)
+	case "files.put.cancel":
+		return s.filesPutCancel(c, params)
+	case "files.list":
+		return s.filesList()
+	case "files.get.chunk":
+		return s.filesGetChunk(params)
 	}
 	return s.unknownMethod(method)
 }

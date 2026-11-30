@@ -947,5 +947,10 @@
   "ui.chat-settings.perm-hint-grok-bypass": "Grok --yolo: bypass permission checks for all files and commands.",
   "ui.chat-settings.perm-hint-dsh-plan": "dsh read-only: analyze and plan without modifying workspace files.",
   "ui.chat-settings.perm-hint-dsh-accept": "dsh workspace-write: allow workspace file edits during headless runs.",
-  "ui.chat-settings.perm-hint-dsh-bypass": "dsh danger-full-access: run all commands without sandbox or confirmation."
+  "ui.chat-settings.perm-hint-dsh-bypass": "dsh danger-full-access: run all commands without sandbox or confirmation.",
+  "ui.chat-settings.mobile-files-title": "Send files to and from the phone",
+  "ui.chat-settings.mobile-files-desc": "Files travel only over an already paired and authenticated phone link (your LAN or your own relay / tunnel). They are not uploaded to a cloud drive or to Nomi's servers. Each file can be up to 25 MB. A partial write is never treated as delivered.",
+  "ui.chat-settings.mobile-files-from-phone": "Files from the phone are saved in",
+  "ui.chat-settings.mobile-files-to-phone": "Files for the phone go in",
+  "ui.chat-settings.mobile-files-limit": "Each file can be up to 25 MB. Place files for the phone in the To Phone folder, then refresh Receive on the phone."
 }

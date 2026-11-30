@@ -1,18 +1,25 @@
 import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
 import '../core/client.dart';
+import '../core/errors.dart';
+import '../core/files.dart';
+import '../core/transfer_log.dart';
+import '../platform/transfer_picker.dart';
 import 'chrome.dart';
 import 'pair_screen.dart';
 import 'scope.dart';
 import 'strings.dart';
 import 'theme.dart';
+import 'transfer_scope.dart';
 import 'widgets.dart';
 
-
-/// File transfer structure aligned with the v2 artboard. The protocol is not connected in this
-/// slice, so picks, lists and progress are clearly marked "coming soon" and never invent files.
+/// File transfer over the already-authenticated mobilecp link. Progress is the
+/// bytes the computer (or this phone) has actually accepted; "delivered" only
+/// appears after a successful finish, never after a partial write.
 class FileTransferScreen extends StatefulWidget {
   const FileTransferScreen({super.key});
   @override
@@ -21,22 +28,221 @@ class FileTransferScreen extends StatefulWidget {
 
 class _FileTransferScreenState extends State<FileTransferScreen> {
   int _dir = 0;
-  double? _demo; // null = idle; 0..1 = demo in flight; 1 = demo finished
+  TransferRecord? _active;
+  List<TransferRecord> _recent = [];
+  List<RemoteFile> _remote = [];
+  bool _listing = false;
+  String _listError = '';
+  TransferPicker? _picker;
+  TransferLog? _log;
+  Directory? _receiveDir;
+  Future<String> Function(String name, Uint8List bytes)? _writer;
+  var _ready = false;
 
-  Future<void> _runDemo() async {
-    if (_demo != null && _demo! < 1) return;
-    final reduce = MediaQuery.disableAnimationsOf(context);
-    setState(() => _demo = 0);
-    if (reduce) {
-      setState(() => _demo = 1);
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_ready) return;
+    _ready = true;
+    final scope = TransferScope.maybeOf(context);
+    _picker = scope?.picker;
+    _log = scope?.log ?? TransferLog();
+    _receiveDir = scope?.receiveDir;
+    _writer = scope?.receiveWriter;
+    unawaited(_boot());
+  }
+
+  Future<void> _boot() async {
+    await _log?.load();
+    _picker ??= FilePickerTransferPicker();
+    if (_receiveDir == null && _writer == null) {
+      try {
+        _receiveDir = await defaultReceiveDir();
+      } on Object {
+        // Tests or hosts without path_provider stay memory-only for the receive path.
+      }
+    }
+    if (!mounted) return;
+    setState(() => _recent = List.of(_log?.items ?? const []));
+    if (_dir == 1) await _refreshRemote();
+  }
+
+  Future<void> _refreshRemote() async {
+    final client = AppScope.of(context).client;
+    if (client.phase != Phase.online) {
+      setState(() {
+        _remote = [];
+        _listError = S.of(context).transferNeedLink;
+        _listing = false;
+      });
       return;
     }
-    const steps = 20;
-    for (var i = 1; i <= steps; i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 40));
+    setState(() {
+      _listing = true;
+      _listError = '';
+    });
+    try {
+      final list = await client.files.list();
       if (!mounted) return;
-      setState(() => _demo = i / steps);
+      setState(() {
+        _remote = list;
+        _listing = false;
+      });
+    } on Object catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _listing = false;
+        _listError = _errText(e, S.of(context));
+      });
     }
+  }
+
+  String _errText(Object e, S s) {
+    if (e is RpcError) {
+      if (e.message.contains('25 MiB') || e.message.contains('25 MB')) return s.transferTooLarge;
+      if (e.code == 'DISCONNECTED' || e.code == 'UNAUTHORIZED') return s.transferNeedLink;
+      if (e.message.isNotEmpty) return e.message;
+    }
+    return s.transferFailed;
+  }
+
+  Future<void> _pick({required bool photos}) async {
+    final client = AppScope.of(context).client;
+    final s = S.of(context);
+    if (client.phase != Phase.online) {
+      setState(() => _listError = s.transferNeedLink);
+      return;
+    }
+    if (_active?.status == 'running') return;
+    final picker = _picker;
+    if (picker == null) return;
+    final files = await picker.pick(photos: photos);
+    if (!mounted || files.isEmpty) return;
+    for (final f in files) {
+      await _send(f);
+      if (!mounted) return;
+    }
+  }
+
+  Future<void> _send(PickedLocalFile f) async {
+    final client = AppScope.of(context).client;
+    final s = S.of(context);
+    final host = hostLabel(client, s);
+    final clean = cleanFileName(f.name) ?? f.name;
+    if (f.size > fileMaxBytes) {
+      final rec = TransferRecord(
+        id: 'local-${DateTime.now().millisecondsSinceEpoch}',
+        name: clean,
+        size: f.size,
+        direction: 'send',
+        status: 'failed',
+        at: DateTime.now().millisecondsSinceEpoch,
+        host: host,
+        error: s.transferTooLarge,
+      );
+      await _commit(rec);
+      return;
+    }
+    late TransferRecord rec;
+    rec = TransferRecord(
+      id: 'up-${DateTime.now().millisecondsSinceEpoch}',
+      name: clean,
+      size: f.size,
+      direction: 'send',
+      status: 'running',
+      at: DateTime.now().millisecondsSinceEpoch,
+      host: host,
+    );
+    await _commit(rec);
+    try {
+      final bytes = await f.read();
+      if (bytes.length > fileMaxBytes) {
+        throw RpcError('BAD_INPUT', 'file is larger than 25 MiB');
+      }
+      final done = await client.files.put(
+        name: clean,
+        bytes: bytes,
+        onProgress: (got, total) {
+          if (!mounted) return;
+          setState(() => _active = rec = rec.copyWith(received: got, size: total));
+        },
+      );
+      rec = rec.copyWith(status: 'delivered', received: done.size == 0 ? bytes.length : done.size, at: DateTime.now().millisecondsSinceEpoch);
+      await _commit(rec);
+    } on Object catch (e) {
+      rec = rec.copyWith(status: 'failed', error: _errText(e, s), at: DateTime.now().millisecondsSinceEpoch);
+      await _commit(rec);
+    }
+  }
+
+  Future<void> _download(RemoteFile f) async {
+    final client = AppScope.of(context).client;
+    final s = S.of(context);
+    if (client.phase != Phase.online || _active?.status == 'running') return;
+    if (f.size > fileMaxBytes) {
+      final rec = TransferRecord(
+        id: 'over-${f.id}',
+        name: f.name,
+        size: f.size,
+        direction: 'receive',
+        status: 'failed',
+        at: DateTime.now().millisecondsSinceEpoch,
+        host: hostLabel(client, s),
+        error: s.transferTooLarge,
+      );
+      await _commit(rec);
+      return;
+    }
+    late TransferRecord rec;
+    rec = TransferRecord(
+      id: 'down-${f.id}-${DateTime.now().millisecondsSinceEpoch}',
+      name: f.name,
+      size: f.size,
+      direction: 'receive',
+      status: 'running',
+      at: DateTime.now().millisecondsSinceEpoch,
+      host: hostLabel(client, s),
+    );
+    await _commit(rec);
+    try {
+      final bytes = await client.files.get(
+        id: f.id,
+        size: f.size,
+        onProgress: (got, total) {
+          if (!mounted) return;
+          setState(() => _active = rec = rec.copyWith(received: got, size: total));
+        },
+      );
+      final saved = await _storeReceived(f.name, bytes);
+      rec = rec.copyWith(
+        status: 'delivered',
+        received: bytes.length,
+        savedPath: saved,
+        at: DateTime.now().millisecondsSinceEpoch,
+      );
+      await _commit(rec);
+    } on Object catch (e) {
+      rec = rec.copyWith(status: 'failed', error: _errText(e, s), at: DateTime.now().millisecondsSinceEpoch);
+      await _commit(rec);
+    }
+  }
+
+  Future<String> _storeReceived(String name, Uint8List bytes) async {
+    if (_writer != null) return _writer!(name, bytes);
+    final dir = _receiveDir;
+    if (dir == null) return '';
+    final file = await uniqueReceivedFile(dir, name);
+    await file.writeAsBytes(bytes, flush: true);
+    return file.path;
+  }
+
+  Future<void> _commit(TransferRecord rec) async {
+    await _log?.upsert(rec);
+    if (!mounted) return;
+    setState(() {
+      _active = rec;
+      _recent = List.of(_log?.items ?? [rec]);
+    });
   }
 
   @override
@@ -46,104 +252,302 @@ class _FileTransferScreenState extends State<FileTransferScreen> {
     final c = context.colors;
     final t = context.type;
     final host = hostLabel(client, s);
+    final online = client.phase == Phase.online;
+    final reduce = MediaQuery.disableAnimationsOf(context);
     return WarmScaffold(
       body: SafeArea(
-        child: Column(
-          children: [
-            PageHeader(
-              title: s.fileTransfer,
-              back: true,
-              subtitle: Text('${s.transferTarget} · $host', style: t.footnote),
-            ),
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(Space.page, Space.x2, Space.page, Space.x8),
-                children: [
-                  SlidingSegmented(
-                    labels: [s.sendToComputer, s.receiveFromComputer],
-                    index: _dir,
-                    onChanged: (v) => setState(() {
-                      _dir = v;
-                      _demo = null;
-                    }),
-                  ),
-                  const SizedBox(height: Space.x5),
-                  AppCard(
-                    key: const Key('transfer-drop'),
-                    padding: const EdgeInsets.all(Space.x5),
-                    onTap: _runDemo,
-                    child: CustomPaint(
-                      painter: _DashedBorder(color: c.border, radius: Radii.md),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: Space.x6, horizontal: Space.x3),
+        child: SignalBuilder(
+          signal: client.changed,
+          builder: (context) => Column(
+            children: [
+              PageHeader(
+                title: s.fileTransfer,
+                back: true,
+                subtitle: Text('${s.transferTarget} · $host', style: t.footnote),
+              ),
+              Expanded(
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(Space.page, Space.x2, Space.page, Space.x8),
+                  children: [
+                    SlidingSegmented(
+                      labels: [s.sendToComputer, s.receiveFromComputer],
+                      index: _dir,
+                      onChanged: (v) => setState(() {
+                        _dir = v;
+                        if (v == 1) unawaited(_refreshRemote());
+                      }),
+                    ),
+                    const SizedBox(height: Space.x5),
+                    if (_dir == 0) _sendCard(context, online: online, reduce: reduce) else _receiveCard(context, online: online),
+                    const SizedBox(height: Space.x6),
+                    SectionHeader(title: s.recentTransfers),
+                    if (_recent.isEmpty)
+                      AppCard(
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 40,
+                              height: 40,
+                              decoration: BoxDecoration(color: c.surfaceMuted, borderRadius: BorderRadius.circular(Radii.md)),
+                              child: Icon(Icons.history_rounded, size: IconSizes.md, color: c.textTertiary),
+                            ),
+                            const SizedBox(width: Space.x3),
+                            Expanded(child: Text(s.transferNone, style: t.footnote.copyWith(color: c.text))),
+                          ],
+                        ),
+                      )
+                    else
+                      AppCard(
+                        key: const Key('transfer-recent'),
+                        padding: EdgeInsets.zero,
                         child: Column(
                           children: [
-                            const Align(alignment: Alignment.topRight, child: SoonBadge()),
-                            const SizedBox(height: Space.x2),
-                            Container(
-                              width: 56,
-                              height: 56,
-                              decoration: BoxDecoration(color: c.accentSoft, shape: BoxShape.circle),
-                              child: Icon(
-                                _dir == 0 ? Icons.file_present_rounded : Icons.download_rounded,
-                                size: 28,
-                                color: c.accent,
-                              ),
-                            ),
-                            const SizedBox(height: Space.x3),
-                            Text(_dir == 0 ? s.pickFile : s.receiveFromComputer, style: t.headline),
-                            const SizedBox(height: Space.x1),
-                            Text(_dir == 0 ? s.orDrop : s.receiveHint, textAlign: TextAlign.center, style: t.footnote),
-                            const SizedBox(height: Space.x2),
-                            Text(s.pickPhoto, style: t.caption.copyWith(color: c.accentText, fontWeight: FontWeight.w700)),
-                            if (_demo != null) ...[
-                              const SizedBox(height: Space.x4),
-                              ClipRRect(
-                                borderRadius: BorderRadius.circular(Radii.pill),
-                                child: LinearProgressIndicator(
-                                  key: const Key('transfer-demo-progress'),
-                                  value: _demo,
-                                  minHeight: 8,
-                                  color: c.accent,
-                                  backgroundColor: c.surfaceMuted,
-                                ),
-                              ),
-                              const SizedBox(height: Space.x2),
-                              Text(s.transferDemo, textAlign: TextAlign.center, style: t.caption),
+                            for (var i = 0; i < _recent.length; i++) ...[
+                              if (i > 0) Divider(height: 1, color: c.border),
+                              _RecentTile(record: _recent[i], host: host),
                             ],
                           ],
                         ),
                       ),
-                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _sendCard(BuildContext context, {required bool online, required bool reduce}) {
+    final s = S.of(context);
+    final c = context.colors;
+    final t = context.type;
+    final active = _active;
+    return AppCard(
+      key: const Key('transfer-drop'),
+      padding: const EdgeInsets.all(Space.x5),
+      onTap: online && active?.status != 'running' ? () => unawaited(_pick(photos: false)) : null,
+      child: CustomPaint(
+        painter: _DashedBorder(color: c.border, radius: Radii.md),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: Space.x6, horizontal: Space.x3),
+          child: Column(
+            children: [
+              Container(
+                width: 56,
+                height: 56,
+                decoration: BoxDecoration(color: c.accentSoft, shape: BoxShape.circle),
+                child: Icon(Icons.file_present_rounded, size: 28, color: c.accent),
+              ),
+              const SizedBox(height: Space.x3),
+              Text(s.pickFile, style: t.headline),
+              const SizedBox(height: Space.x1),
+              Text(online ? s.orDrop : s.transferNeedLink, textAlign: TextAlign.center, style: t.footnote),
+              const SizedBox(height: Space.x2),
+              GestureDetector(
+                key: const Key('transfer-pick-photo'),
+                onTap: online && active?.status != 'running' ? () => unawaited(_pick(photos: true)) : null,
+                child: Text(s.pickPhoto, style: t.caption.copyWith(color: c.accentText, fontWeight: FontWeight.w700)),
+              ),
+              if (active != null && (active.direction == 'send' || _dir == 0)) _progressBlock(context, active, reduce: reduce),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _receiveCard(BuildContext context, {required bool online}) {
+    final s = S.of(context);
+    final c = context.colors;
+    final t = context.type;
+    final active = _active;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        AppCard(
+          key: const Key('transfer-drop'),
+          padding: const EdgeInsets.all(Space.x5),
+          onTap: online ? () => unawaited(_refreshRemote()) : null,
+          child: CustomPaint(
+            painter: _DashedBorder(color: c.border, radius: Radii.md),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: Space.x5, horizontal: Space.x3),
+              child: Column(
+                children: [
+                  Container(
+                    width: 56,
+                    height: 56,
+                    decoration: BoxDecoration(color: c.accentSoft, shape: BoxShape.circle),
+                    child: Icon(Icons.download_rounded, size: 28, color: c.accent),
                   ),
-                  const SizedBox(height: Space.x6),
-                  SectionHeader(title: s.recentTransfers, trailing: const SoonBadge()),
-                  AppCard(
-                    child: Row(
-                      children: [
-                        Container(
-                          width: 40,
-                          height: 40,
-                          decoration: BoxDecoration(color: c.surfaceMuted, borderRadius: BorderRadius.circular(Radii.md)),
-                          child: Icon(Icons.history_rounded, size: IconSizes.md, color: c.textTertiary),
-                        ),
-                        const SizedBox(width: Space.x3),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(s.transferNone, style: t.footnote.copyWith(color: c.text)),
-                              const SizedBox(height: 2),
-                              Text(s.transferSoon, style: t.caption),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
+                  const SizedBox(height: Space.x3),
+                  Text(s.receiveFromComputer, style: t.headline),
+                  const SizedBox(height: Space.x1),
+                  Text(online ? s.receiveHint : s.transferNeedLink, textAlign: TextAlign.center, style: t.footnote),
+                  const SizedBox(height: Space.x2),
+                  Text(s.refreshList, style: t.caption.copyWith(color: c.accentText, fontWeight: FontWeight.w700)),
+                  if (active != null && active.direction == 'receive') _progressBlock(context, active, reduce: MediaQuery.disableAnimationsOf(context)),
                 ],
               ),
             ),
+          ),
+        ),
+        const SizedBox(height: Space.x4),
+        if (_listing)
+          Padding(padding: const EdgeInsets.symmetric(vertical: Space.x3), child: Text(s.transferReceiving, textAlign: TextAlign.center, style: t.caption))
+        else if (_listError.isNotEmpty)
+          Text(_listError, textAlign: TextAlign.center, style: t.caption.copyWith(color: c.danger))
+        else if (_remote.isEmpty)
+          Text(s.transferEmptyList, textAlign: TextAlign.center, style: t.caption)
+        else
+          AppCard(
+            key: const Key('transfer-remote'),
+            padding: EdgeInsets.zero,
+            child: Column(
+              children: [
+                for (var i = 0; i < _remote.length; i++) ...[
+                  if (i > 0) Divider(height: 1, color: c.border),
+                  _RemoteTile(file: _remote[i], onTap: online ? () => unawaited(_download(_remote[i])) : null),
+                ],
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _progressBlock(BuildContext context, TransferRecord rec, {required bool reduce}) {
+    final s = S.of(context);
+    final c = context.colors;
+    final t = context.type;
+    final total = rec.size <= 0 ? 1 : rec.size;
+    final value = rec.status == 'delivered' ? 1.0 : (rec.received / total).clamp(0.0, 1.0);
+    final label = switch (rec.status) {
+      'delivered' => rec.direction == 'receive'
+          ? s.transferSavedOnPhone(formatFileSize(rec.size))
+          : s.transferDelivered(rec.host.isEmpty ? hostLabel(AppScope.of(context).client, s) : rec.host, formatFileSize(rec.size)),
+      'failed' => rec.error.isEmpty ? s.transferFailed : rec.error,
+      _ => rec.direction == 'receive' ? s.transferReceiving : s.transferSending,
+    };
+    final curve = reduce ? const Threshold(0) : Motion.fluid;
+    return Padding(
+      padding: const EdgeInsets.only(top: Space.x4),
+      child: Column(
+        children: [
+          TweenAnimationBuilder<double>(
+            key: ValueKey('bar-${rec.id}-${rec.status}'),
+            tween: Tween(begin: reduce ? value : 0, end: value),
+            duration: reduce ? Duration.zero : const Duration(milliseconds: 420),
+            curve: curve,
+            builder: (context, v, _) => ClipRRect(
+              borderRadius: BorderRadius.circular(Radii.pill),
+              child: LinearProgressIndicator(
+                key: const Key('transfer-progress'),
+                value: v,
+                minHeight: 8,
+                color: rec.status == 'failed' ? c.danger : c.accent,
+                backgroundColor: c.surfaceMuted,
+              ),
+            ),
+          ),
+          const SizedBox(height: Space.x2),
+          AnimatedSwitcher(
+            duration: reduce ? Duration.zero : const Duration(milliseconds: 380),
+            switchInCurve: reduce ? Curves.linear : Motion.spring,
+            child: Text(
+              rec.status == 'running' ? '${s.transferProgress(formatFileSize(rec.received), formatFileSize(rec.size))} · $label' : label,
+              key: Key('transfer-status-${rec.status}'),
+              textAlign: TextAlign.center,
+              style: t.caption.copyWith(color: rec.status == 'failed' ? c.danger : c.text, fontWeight: rec.status == 'delivered' ? FontWeight.w700 : FontWeight.w500),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RecentTile extends StatelessWidget {
+  const _RecentTile({required this.record, required this.host});
+  final TransferRecord record;
+  final String host;
+  @override
+  Widget build(BuildContext context) {
+    final s = S.of(context);
+    final c = context.colors;
+    final t = context.type;
+    final rec = record;
+    final sub = switch (rec.status) {
+      'delivered' => rec.direction == 'receive'
+          ? s.transferSavedOnPhone(formatFileSize(rec.size))
+          : s.transferDelivered(rec.host.isEmpty ? host : rec.host, formatFileSize(rec.size)),
+      'failed' => rec.error.isEmpty ? s.transferFailed : rec.error,
+      _ => rec.direction == 'receive' ? s.transferReceiving : s.transferSending,
+    };
+    final icon = rec.direction == 'receive' ? Icons.download_rounded : Icons.upload_rounded;
+    final color = rec.status == 'failed' ? c.danger : rec.status == 'delivered' ? c.accent : c.textSecondary;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: Space.x4, vertical: Space.x3),
+      child: Row(
+        children: [
+          Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(color: c.surfaceMuted, borderRadius: BorderRadius.circular(Radii.md)),
+            child: Icon(icon, size: IconSizes.md, color: color),
+          ),
+          const SizedBox(width: Space.x3),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(rec.name, style: t.bodyStrong, maxLines: 1, overflow: TextOverflow.ellipsis),
+                const SizedBox(height: 2),
+                Text(sub, style: t.caption.copyWith(color: rec.status == 'failed' ? c.danger : c.textSecondary), maxLines: 2, overflow: TextOverflow.ellipsis),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RemoteTile extends StatelessWidget {
+  const _RemoteTile({required this.file, this.onTap});
+  final RemoteFile file;
+  final VoidCallback? onTap;
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final t = context.type;
+    return InkWell(
+      key: Key('transfer-remote-${file.id}'),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: Space.x4, vertical: Space.x3),
+        child: Row(
+          children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(color: c.surfaceMuted, borderRadius: BorderRadius.circular(Radii.md)),
+              child: Icon(Icons.insert_drive_file_rounded, size: IconSizes.md, color: c.accent),
+            ),
+            const SizedBox(width: Space.x3),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(file.name, style: t.bodyStrong, maxLines: 1, overflow: TextOverflow.ellipsis),
+                  const SizedBox(height: 2),
+                  Text(formatFileSize(file.size), style: t.caption),
+                ],
+              ),
+            ),
+            Icon(Icons.download_rounded, size: IconSizes.md, color: c.textSecondary),
           ],
         ),
       ),

@@ -342,6 +342,16 @@ describe('shell · schema', () => {
       push: { enabled: false, url: '', hasToken: false, lastSentAt: 0, lastError: '' },
     };
     expect(S.MobileCpState.safeParse(state).success).toBe(true);
+    expect(
+      S.MobileCpState.safeParse({
+        ...state,
+        fileTransfer: {
+          fromPhone: '/Users/x/Documents/Nomi Mobile/From Phone',
+          toPhone: '/Users/x/Documents/Nomi Mobile/To Phone',
+          maxBytes: 26214400,
+        },
+      }).success,
+    ).toBe(true);
     // 用户自己搭的通道：配对地址是一个主机名，可达路径是 tunnel
     expect(
       S.MobileCpState.safeParse({
