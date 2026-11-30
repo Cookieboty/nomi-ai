@@ -26,10 +26,11 @@ export function useDispatchNomi(): (onBeforeStart?: () => void) => Promise<void>
       )?.trim();
       if (!goal) return;
       onBeforeStart?.();
-      // 正停在某个 CLI 标签上（CLI 模式）：先回到 Nomi 主对话，新对话才会显示出来
+      const projectId = tabs.activeTabId !== MAIN_TAB_ID ? tabs.activeTab?.projectId : undefined;
+      // 正停在某个 CLI 标签上（CLI 模式）：先回到 Nomi 主对话，新对话才会显示出来；并继承该标签所属项目
       if (tabs.available && tabs.activeTabId !== MAIN_TAB_ID)
         await tabs.activate(MAIN_TAB_ID).catch(() => undefined);
-      await actions.newConversation();
+      await actions.newConversation(projectId ? { projectId } : undefined);
       await actions.sendAsBackgroundTask(goal);
     },
     [actions, tabs],
