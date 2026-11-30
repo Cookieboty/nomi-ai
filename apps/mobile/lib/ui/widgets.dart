@@ -151,6 +151,16 @@ String initialOf(String name) {
   return n.isEmpty ? 'N' : String.fromCharCode(n.runes.first).toUpperCase();
 }
 
+/// Long form: "Direct · local network" / "Via relay · end-to-end encrypted".
+String routeText(S s, NomiClient c, {bool short = false}) {
+  if (c.route == 'relay') return short ? s.routeRelay : s.viaRelay;
+  return switch (c.reachability) {
+    'tunnel' => short ? s.routeTunnel : s.directTunnel,
+    'loopback' => short ? s.routeLoopback : s.directLoopback,
+    _ => short ? s.routeLan : s.directLan,
+  };
+}
+
 /// "Direct · local network" / "Via relay · end-to-end encrypted" / "Offline · retry in 4s".
 String statusText(S s, NomiClient c, {DateTime? now}) {
   switch (c.phase) {
@@ -159,12 +169,7 @@ String statusText(S s, NomiClient c, {DateTime? now}) {
     case Phase.unpaired:
       return s.connecting;
     case Phase.online:
-      if (c.route == 'relay') return s.viaRelay;
-      return switch (c.reachability) {
-        'tunnel' => s.directTunnel,
-        'loopback' => s.directLoopback,
-        _ => s.directLan,
-      };
+      return routeText(s, c);
     case Phase.offline:
       final next = c.nextRetry;
       final left = next == null ? 0 : next.difference(now ?? DateTime.now()).inSeconds + 1;

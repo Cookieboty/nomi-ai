@@ -1,14 +1,15 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../core/client.dart';
+import '../core/models.dart';
 import 'scope.dart';
 import 'strings.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
 /// Hostname of the computer this phone is paired with, or a generic fallback.
-String hostLabel(NomiClient client, S s) {
-  final h = client.conn?.hostname ?? '';
+String hostLabel(NomiClient client, S s, [ConnInfo? host]) {
+  final h = (host ?? client.conn)?.hostname ?? '';
   return h.isNotEmpty ? h : s.computer;
 }
 
@@ -220,12 +221,29 @@ class DeviceCapsule extends StatelessWidget {
                 Icon(Icons.laptop_mac_rounded, size: 14, color: c.accentText),
                 const SizedBox(width: 6),
                 ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 148),
-                  child: Text(
-                    hostLabel(client, s),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: t.caption.copyWith(color: c.text, fontWeight: FontWeight.w700),
+                  constraints: const BoxConstraints(maxWidth: 200),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          hostLabel(client, s),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: t.caption.copyWith(color: c.text, fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                      if (client.phase == Phase.online) ...[
+                        Text(' · ', style: t.caption.copyWith(color: c.textTertiary)),
+                        Text(
+                          routeText(s, client, short: true),
+                          key: const Key('device-capsule-route'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: t.caption.copyWith(color: c.textSecondary, fontWeight: FontWeight.w600),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
                 const SizedBox(width: 2),

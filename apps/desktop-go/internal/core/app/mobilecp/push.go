@@ -3,8 +3,9 @@ package mobilecp
 // push.go：可选的推送提醒（默认关），只发到用户自己的 ntfy 服务器。
 //
 // 只说「有事需要你」，不带任何会话内容：推送正文是固定的几句提示（有操作在等你批准 / 一个会话这一轮完成了 /
-// 推送测试），没有会话标题、消息、工具参数、会话 id、电脑名或地址。点开提醒之后，手机照样要经局域网 / 自建
-// 通道 / 用户自己的中继连回电脑，用设备凭据认证才能看到内容——推送不是控制通道，也不是真相源。
+// 推送测试），没有会话标题、消息、工具参数、会话 id、电脑名或地址。Click 只是不带会话 id 的通用深链接
+//（nomi-phone://needs-you 或 nomi-phone://open），点开后手机自己连回电脑再找待处理的会话。点开提醒之后，手机
+// 照样要经局域网 / 自建通道 / 用户自己的中继连回电脑，用设备凭据认证才能看到内容——推送不是控制通道，也不是真相源。
 //
 // 设置：settings.json 的 mobileCp.push = {"enabled": bool, "url": "https://ntfy.example.com/<topic>"}；
 // ntfy 的访问令牌（可选）只进系统钥匙串（条目 mobile-control-push-token）。
@@ -191,6 +192,14 @@ func pushText(kind string) (title, body, priority, tags string) {
 	}
 }
 
+// pushClick：点开提醒时打开 App 的通用地址，不含会话 id 或其它内容。
+func pushClick(kind string) string {
+	if kind == PushApproval {
+		return "nomi-phone://needs-you"
+	}
+	return "nomi-phone://open"
+}
+
 // SetPush：设置页的「推送提醒」。token：nil = 不改；"" = 删掉；其他 = 校验后写钥匙串。
 func (s *Service) SetPush(enabled bool, rawURL string, token *string) error {
 	clean, err := CleanPushURL(rawURL)
@@ -346,6 +355,8 @@ func (s *Service) sendPush(ctx context.Context, cfg PushSettings, kind string) e
 	req.Header.Set("Title", title)
 	req.Header.Set("Priority", priority)
 	req.Header.Set("Tags", tags)
+	// Generic deep link only — never a session id, title, or host.
+	req.Header.Set("Click", pushClick(kind))
 	if tok := pushToken(); tok != "" {
 		req.Header.Set("Authorization", "Bearer "+tok)
 	}

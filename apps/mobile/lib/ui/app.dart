@@ -9,6 +9,7 @@ import 'prefs.dart';
 import 'scan_screen.dart';
 import 'scope.dart';
 import 'home_screen.dart';
+import 'session_screen.dart';
 import 'strings.dart';
 import 'theme.dart';
 import 'widgets.dart';
@@ -30,6 +31,7 @@ class _NomiAppState extends State<NomiApp> {
   StreamSubscription<Uri>? _links;
   AppLifecycleListener? _life;
   String? _pendingLink;
+  String? _pendingAction;
 
   @override
   void initState() {
@@ -37,8 +39,8 @@ class _NomiAppState extends State<NomiApp> {
     widget.prefs.changed.listen(_rebuild);
     widget.client.changed.listen(_onClient);
     _links = widget.links?.listen((u) => _onLink(u.toString()));
-    // Coming back to the foreground reconnects right away instead of waiting out the backoff.
-    _life = AppLifecycleListener(onResume: widget.client.resume);
+    // Background drops the link; coming back reconnects right away (direct first, then relay).
+    _life = AppLifecycleListener(onPause: () { widget.client.pause(); }, onResume: widget.client.resume);
   }
 
   @override
@@ -72,9 +74,40 @@ class _NomiAppState extends State<NomiApp> {
       _pendingLink = null;
       WidgetsBinding.instance.addPostFrameCallback((_) => _pair.currentState?.pairWith(l));
     }
+    if (widget.client.phase == Phase.online && _pendingAction != null) {
+      final a = _pendingAction!;
+      _pendingAction = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _runAction(a));
+    }
+  }
+
+  Future<void> _runAction(String action) async {
+    final nav = _nav.currentState;
+    if (nav == null) return;
+    nav.popUntil((r) => r.isFirst);
+    if (action != 'needs-you' || !widget.prefs.taskReminders) return;
+    final needs = widget.client.sessions.where((s) => s.needsYou).toList();
+    if (needs.isEmpty) return;
+    final ctx = _nav.currentContext;
+    if (ctx == null) return;
+    await nav.push(MaterialPageRoute<void>(builder: (_) => SessionScreen(summary: needs.first)));
+  }
+
+  Future<void> _onReminder(String action) async {
+    widget.client.resume();
+    if (widget.client.phase == Phase.online) {
+      await _runAction(action);
+    } else {
+      _pendingAction = action;
+    }
   }
 
   Future<void> _onLink(String raw) async {
+    final uri = Uri.tryParse(raw);
+    if (uri != null && uri.scheme == 'nomi-phone' && (uri.host == 'needs-you' || uri.host == 'open')) {
+      await _onReminder(uri.host);
+      return;
+    }
     if (tryPairLink(raw) == null) return;
     final c = widget.client;
     if (c.phase == Phase.loading) {
@@ -110,9 +143,9 @@ class _NomiAppState extends State<NomiApp> {
       ),
     );
     if (ok != true) return;
-    _pendingLink = raw;
     _nav.currentState?.popUntil((r) => r.isFirst);
-    await c.forget();
+    final link = tryPairLink(raw);
+    if (link != null) await c.pair(link);
   }
 
   @override

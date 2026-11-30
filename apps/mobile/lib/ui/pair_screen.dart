@@ -303,3 +303,110 @@ class PairSteps extends StatelessWidget {
     );
   }
 }
+
+
+/// Pair an additional computer without leaving the current pairings.
+class AddComputerScreen extends StatefulWidget {
+  const AddComputerScreen({super.key});
+  @override
+  State<AddComputerScreen> createState() => _AddComputerScreenState();
+}
+
+class _AddComputerScreenState extends State<AddComputerScreen> {
+  final _paste = TextEditingController();
+  bool _showPaste = false;
+  bool _busy = false;
+  String _error = '';
+
+  @override
+  void dispose() {
+    _paste.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pairWith(String raw) async {
+    final s = S.of(context);
+    final link = tryPairLink(raw);
+    if (link == null) {
+      setState(() => _error = s.badLink);
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = '';
+    });
+    try {
+      await AppScope.of(context).client.pair(link);
+      if (mounted) Navigator.of(context).pop();
+    } on RpcError catch (e) {
+      if (mounted) setState(() => _error = s.error(e.code));
+    } on Object {
+      if (mounted) setState(() => _error = s.error('UNREACHABLE'));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _scan() async {
+    final scope = AppScope.of(context);
+    final raw = await Navigator.of(context)
+        .push<String>(MaterialPageRoute(fullscreenDialog: true, builder: scope.scanner));
+    if (raw != null && mounted) await _pairWith(raw);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = S.of(context);
+    final t = context.type;
+    return WarmScaffold(
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: Space.page),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              PageHeader(title: s.addComputer, back: true),
+              const SizedBox(height: Space.x3),
+              Text(s.addDeviceBody, style: t.body),
+              const SizedBox(height: Space.x5),
+              if (_error.isNotEmpty) ...[
+                Notice(key: const Key('pair-error'), text: _error, danger: true),
+                const SizedBox(height: Space.x4),
+              ],
+              if (_showPaste)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: Space.x3),
+                  child: TextField(
+                    key: const Key('pair-field'),
+                    controller: _paste,
+                    autofocus: true,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    keyboardType: TextInputType.url,
+                    style: t.callout,
+                    decoration: InputDecoration(hintText: s.pasteHint),
+                    onSubmitted: _busy ? null : _pairWith,
+                  ),
+                ),
+              if (_showPaste)
+                PrimaryButton(key: const Key('pair-submit'), label: s.pair, busy: _busy, onPressed: () => _pairWith(_paste.text))
+              else
+                PrimaryButton(
+                  key: const Key('pair-scan'),
+                  label: s.scan,
+                  icon: Icons.qr_code_scanner_rounded,
+                  busy: _busy,
+                  onPressed: _scan,
+                ),
+              TextButton(
+                key: Key(_showPaste ? 'pair-use-scan' : 'pair-paste'),
+                onPressed: _busy ? null : () => setState(() => _showPaste = !_showPaste),
+                child: Text(_showPaste ? s.scanInstead : s.paste),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

@@ -21,6 +21,7 @@ String pairLink({
   int port = 47800,
   String secret = 'sec',
   String hostname = 'studio-mac',
+  String? tlsPin,
 }) {
   final payload = jsonEncode({
     'v': 1,
@@ -28,7 +29,7 @@ String pairLink({
     'port': port,
     'secret': secret,
     'hostname': hostname,
-    'tls': {'spkiSha256': pin},
+    'tls': {'spkiSha256': tlsPin ?? pin},
   });
   return 'nomi-phone://pair#${base64Url.encode(utf8.encode(payload)).replaceAll('=', '')}';
 }

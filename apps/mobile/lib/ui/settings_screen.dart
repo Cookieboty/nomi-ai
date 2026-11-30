@@ -81,7 +81,7 @@ class SettingsTab extends StatelessWidget {
                     icon: Icons.laptop_mac_rounded,
                     title: s.connectedComputers,
                     value: host,
-                    subtitle: s.managePairing,
+                    subtitle: online ? '${routeText(s, client, short: true)} · ${s.managePairing}' : s.managePairing,
                     onTap: () => push(context, const MyDevicesScreen()),
                   ),
                 ],

@@ -22,7 +22,7 @@ type fakeNtfy struct {
 }
 
 type ntfyReq struct {
-	Method, Path, Body, Title, Priority, Tags, Auth string
+	Method, Path, Body, Title, Priority, Tags, Auth, Click string
 }
 
 func startNtfy(t *testing.T) (*fakeNtfy, *httptest.Server) {
@@ -31,7 +31,7 @@ func startNtfy(t *testing.T) (*fakeNtfy, *httptest.Server) {
 	hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
 		f.mu.Lock()
-		f.got = append(f.got, ntfyReq{r.Method, r.URL.Path, string(b), r.Header.Get("Title"), r.Header.Get("Priority"), r.Header.Get("Tags"), r.Header.Get("Authorization")})
+		f.got = append(f.got, ntfyReq{r.Method, r.URL.Path, string(b), r.Header.Get("Title"), r.Header.Get("Priority"), r.Header.Get("Tags"), r.Header.Get("Authorization"), r.Header.Get("Click")})
 		st := f.status
 		f.mu.Unlock()
 		w.WriteHeader(st)
@@ -142,6 +142,9 @@ func TestPushOnApprovalAndTurnDoneWithoutContent(t *testing.T) {
 		t.Fatalf("pushes after one approval = %+v", got)
 	}
 	r := got[0]
+	if r.Click != "nomi-phone://needs-you" {
+		t.Fatalf("approval click = %q", r.Click)
+	}
 	if r.Method != http.MethodPost || r.Path != "/nomi-topic" || r.Priority != "4" || r.Title != "Nomi" || r.Auth != "Bearer tk_1" {
 		t.Fatalf("approval push = %+v", r)
 	}
@@ -160,7 +163,7 @@ func TestPushOnApprovalAndTurnDoneWithoutContent(t *testing.T) {
 	s.SourceEvent("c:chat1", SourceEvent{Type: EventUpdate, Summary: SessionSummary{ID: "c:chat1", Title: "Secret project", Status: StatusIdle}})
 	s.waitPushes()
 	got = f.reqs()
-	if len(got) != 2 || !strings.Contains(got[1].Body, "完成") || got[1].Priority != "3" {
+	if len(got) != 2 || !strings.Contains(got[1].Body, "完成") || got[1].Priority != "3" || got[1].Click != "nomi-phone://open" {
 		t.Fatalf("turn-done push = %+v", got)
 	}
 	// 60 秒内同一会话再完成一轮：不推；过了 60 秒再推
@@ -180,7 +183,7 @@ func TestPushOnApprovalAndTurnDoneWithoutContent(t *testing.T) {
 	}
 	// 推送里没有任何会话内容（标题 / 消息 / 工具 / 会话 id）
 	for _, r := range f.reqs() {
-		all := r.Body + r.Title + r.Tags + r.Path
+		all := r.Body + r.Title + r.Tags + r.Path + r.Click
 		for _, leak := range []string{secretText, "secret-project", "Secret project", "bash", "c:chat1", "chat1", "ap1"} {
 			if strings.Contains(all, leak) {
 				t.Fatalf("push leaks %q: %+v", leak, r)

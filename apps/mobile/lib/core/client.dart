@@ -1,15 +1,18 @@
 // NomiClient: the phone side of mobilecp.v1 (pure Dart; the UI only reads state and calls methods).
 //
-// One link at a time. Direct and relay look the same above the transport: the desktop keeps one
-// subscription per connection, so the open session is subscribed on the same link that serves the
-// list (over the relay there is only one connection per mailbox anyway).
+// One link at a time (one computer at a time). Direct and relay look the same above the transport:
+// the desktop keeps one subscription per connection, so the open session is subscribed on the same
+// link that serves the list (over the relay there is only one connection per mailbox anyway).
 //
 // connect(): saved address (TLS-pinned) → mDNS candidates with the same pin → the user's own relay.
 // After a drop it retries with backoff (1 s doubling to 30 s, with jitter); resume() retries now.
-// UNAUTHORIZED on connect means this phone was revoked on the computer: credentials are wiped.
+// pause() drops the link and stops retries (app went to the background); resume() reconnects,
+// still preferring direct over relay. Mid-session upgrade from an already-open relay back to LAN
+// is not done automatically — a new connect (foreground resume or a drop) tries direct first.
+// UNAUTHORIZED on connect means this phone was revoked on that computer: only that computer's
+// credential is wiped; other pairings stay.
 
 import 'dart:async';
-import 'dart:convert';
 import 'dart:math';
 
 import 'discovery.dart';
@@ -64,12 +67,21 @@ class NomiClient {
   bool sessionsFromCache = false;
   SessionStream? open;
 
+  /// Saved computers (current one is [conn]).
+  List<ConnInfo> get pairedHosts => List.unmodifiable(_book.hosts);
+
+  /// Direct-probe result for a [hostId]: 'online' | 'relay' | 'offline' | ''.
+  /// The current computer uses [phase] / [route] instead when connected.
+  final Map<String, String> hostReach = {};
+
   Rpc? _rpc;
   StreamSubscription<RpcEvent>? _events;
   Timer? _retry;
   int _attempt = 0;
   Future<void>? _connecting;
   bool _disposed = false;
+  bool _suspended = false;
+  HostBook _book = HostBook();
 
   Duration backoff(int attempt) {
     final base = min(30, 1 << min(attempt, 5));
@@ -80,44 +92,60 @@ class NomiClient {
   // ---- lifecycle ----
 
   Future<void> start() async {
-    final raw = await secrets.read(storageKey);
-    ConnInfo? c;
-    if (raw != null) {
-      try {
-        final j = jsonDecode(raw);
-        c = ConnInfo.fromJson(j is Map ? j['conn'] : null);
-      } on FormatException {
-        c = null;
-      }
-    }
-    conn = c;
+    _book = HostBook.decode(await secrets.read(storageKey));
+    conn = _book.current;
     sessions = await cache.loadSessions();
     sessionsFromCache = sessions.isNotEmpty;
-    phase = c == null ? Phase.unpaired : Phase.connecting;
+    phase = conn == null ? Phase.unpaired : Phase.connecting;
     changed.notify();
-    if (c != null) await connect();
+    if (conn != null) await connect();
+  }
+
+  /// App went to the background: drop the link and do not keep retrying.
+  Future<void> pause() async {
+    if (conn == null || _disposed || _suspended) return;
+    _suspended = true;
+    _retry?.cancel();
+    nextRetry = null;
+    await _drop();
+    if (_disposed) return;
+    if (!_suspended) {
+      await connect();
+      return;
+    }
+    route = '';
+    reachability = '';
+    phase = Phase.offline;
+    lastError = '';
+    changed.notify();
   }
 
   /// App came back to the foreground / network changed: try again right away.
+  /// A new connect still prefers direct (LAN / tunnel) over the user's own relay.
   void resume() {
-    if (conn == null || phase == Phase.online || _connecting != null) return;
+    if (conn == null || _disposed) return;
+    _suspended = false;
+    if (phase == Phase.online || _connecting != null) return;
     _retry?.cancel();
+    nextRetry = null;
     connect();
   }
 
   Future<void> dispose() async {
     _disposed = true;
+    _suspended = false;
     _retry?.cancel();
     await _drop();
   }
 
   Future<void> _save() async {
-    final c = conn;
-    if (c == null) {
+    if (_book.hosts.isEmpty) {
+      conn = null;
       await secrets.delete(storageKey);
-    } else {
-      await secrets.write(storageKey, jsonEncode({'v': 1, 'conn': c.toJson()}));
+      return;
     }
+    if (conn != null) _book.upsert(conn!);
+    await secrets.write(storageKey, _book.encode());
   }
 
   // ---- pairing ----
@@ -145,10 +173,16 @@ class NomiClient {
       });
       if (c == null) throw RpcError('INTERNAL', 'the computer did not return a device credential');
       await _drop();
+      final switching = conn != null && hostId(conn!) != hostId(c);
       conn = c;
+      _book.upsert(c);
       unpairedReason = '';
-      await cache.clear();
-      sessions = [];
+      if (switching || sessions.isNotEmpty) {
+        await cache.clear();
+        sessions = [];
+        devices = [];
+        open = null;
+      }
       await _save();
     } finally {
       await rpc.close();
@@ -158,19 +192,122 @@ class NomiClient {
     await connect();
   }
 
-  /// Wipe this phone's credentials and cache (the pairing record on the computer stays).
-  Future<void> forget([String reason = 'forgotten']) async {
+  /// Forget one computer on this phone (the pairing record on that computer stays).
+  /// Defaults to the current computer. Other saved computers are kept.
+  Future<void> forget([String reason = 'forgotten', String? id]) async {
+    final target = id ?? (conn != null ? hostId(conn!) : '');
+    if (target.isEmpty) return;
+    final droppingCurrent = conn != null && hostId(conn!) == target;
+    if (droppingCurrent) {
+      _retry?.cancel();
+      await _drop();
+      await cache.clear();
+      sessions = [];
+      devices = [];
+      open = null;
+      route = '';
+      reachability = '';
+    }
+    _book.remove(target);
+    hostReach.remove(target);
+    conn = _book.current;
+    await _save();
+    if (conn == null) {
+      phase = Phase.unpaired;
+      unpairedReason = reason;
+      changed.notify();
+      return;
+    }
+    unpairedReason = '';
+    if (droppingCurrent) {
+      phase = Phase.connecting;
+      changed.notify();
+      await connect();
+    } else {
+      changed.notify();
+    }
+  }
+
+  /// Switch the workspace to another already-paired computer. One link at a time:
+  /// the current link is dropped first. If the new computer cannot be reached, this
+  /// reconnects to the previous one when possible.
+  Future<void> switchTo(String id) async {
+    if (conn != null && hostId(conn!) == id) return;
+    ConnInfo? next;
+    for (final h in _book.hosts) {
+      if (hostId(h) == id) next = h;
+    }
+    if (next == null) return;
+    final prevId = conn != null ? hostId(conn!) : '';
     _retry?.cancel();
     await _drop();
-    conn = null;
-    await _save();
     await cache.clear();
     sessions = [];
     devices = [];
     open = null;
-    phase = Phase.unpaired;
-    unpairedReason = reason;
     route = '';
+    reachability = '';
+    _book.select(id);
+    conn = next;
+    await _save();
+    phase = Phase.connecting;
+    changed.notify();
+    await connect();
+    if (phase == Phase.online || prevId.isEmpty || prevId == id) return;
+    ConnInfo? prev;
+    for (final h in _book.hosts) {
+      if (hostId(h) == prevId) prev = h;
+    }
+    if (prev == null) return;
+    _retry?.cancel();
+    await _drop();
+    _book.select(prevId);
+    conn = prev;
+    await _save();
+    phase = Phase.connecting;
+    changed.notify();
+    await connect();
+  }
+
+  /// Probe non-current computers (direct only; never over the relay, so a mailbox is not stolen).
+  /// Reachability of the current computer follows [phase] / [route].
+  Future<void> refreshHostReach() async {
+    for (final h in List<ConnInfo>.from(_book.hosts)) {
+      final id = hostId(h);
+      if (conn != null && hostId(conn!) == id) {
+        hostReach[id] = phase == Phase.online ? (route == 'relay' ? 'relay' : 'online') : (phase == Phase.connecting ? '' : 'offline');
+        continue;
+      }
+      var reached = false;
+      Object? err;
+      try {
+        final link = await dialer.direct(host: h.host, port: h.port, pin: h.tlsPin, token: h.token);
+        await link.close();
+        reached = true;
+      } on Object catch (e) {
+        err = e;
+      }
+      if (!reached && !_isAuth(err)) {
+        for (final cand in matchCandidates(await discover(), h)) {
+          try {
+            final link = await dialer.direct(host: cand.host, port: cand.port, pin: h.tlsPin, token: h.token);
+            await link.close();
+            _book.put(h.copyWith(host: cand.host, port: cand.port));
+            await _save();
+            reached = true;
+            break;
+          } on Object {
+            // try the next candidate
+          }
+        }
+      }
+      if (reached) {
+        hostReach[id] = 'online';
+      } else {
+        final r = h.relay;
+        hostReach[id] = (r != null && r.url.isNotEmpty) ? 'relay' : 'offline';
+      }
+    }
     changed.notify();
   }
 
@@ -191,7 +328,7 @@ class NomiClient {
 
   Future<void> _connect() async {
     final c = conn;
-    if (c == null || _disposed) return;
+    if (c == null || _disposed || _suspended) return;
     _retry?.cancel();
     nextRetry = null;
     phase = Phase.connecting;
@@ -282,13 +419,29 @@ class NomiClient {
     _events = null;
     open?.endLive();
     if (conn == null || _disposed) return;
+    if (_suspended) {
+      route = '';
+      reachability = '';
+      phase = Phase.offline;
+      lastError = '';
+      nextRetry = null;
+      changed.notify();
+      return;
+    }
     _offline(RpcError('DISCONNECTED'));
   }
 
   void _offline(Object? err) {
     route = '';
+    reachability = '';
     phase = Phase.offline;
     lastError = err is RpcError ? err.code : 'UNREACHABLE';
+    if (_suspended) {
+      nextRetry = null;
+      _retry?.cancel();
+      changed.notify();
+      return;
+    }
     final wait = backoff(_attempt++);
     nextRetry = DateTime.now().add(wait);
     _retry?.cancel();

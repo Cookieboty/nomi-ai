@@ -75,10 +75,13 @@ void main() {
     expect(dialer.dials.first, 'direct 192.168.1.20:47800 pair');
     expect(c.phase, Phase.online);
     expect(c.route, 'direct');
-    final saved = jsonDecode(secrets.values[storageKey]!)['conn'] as Map;
+    final book = HostBook.decode(secrets.values[storageKey]!);
+    expect(book.hosts, hasLength(1));
+    final saved = book.current!.toJson();
     expect(saved['token'], 'tok');
-    expect(saved['relay']['key'], _relayKey);
-    expect(saved['relay']['url'], 'wss://relay.example', reason: 'relay.info recorded the endpoint');
+    final relay = saved['relay'] as Map;
+    expect(relay['key'], _relayKey);
+    expect(relay['url'], 'wss://relay.example', reason: 'relay.info recorded the endpoint');
     expect(cache.data.values.join(), isNot(contains('tok')));
     expect(cache.data.values.join(), isNot(contains(_relayKey)));
     // list order: needs you → running → idle (newest first)
@@ -252,5 +255,85 @@ void main() {
     expect(revoked, 'dev1');
     expect(c.phase, Phase.unpaired);
     expect(secrets.values, isEmpty);
+  });
+
+  test('v1 secret blob is read and rewritten as a v2 host book', () async {
+    final server = _server();
+    final dialer = FakeDialer(server)..directResults['10.0.0.2:47800'] = 'ok';
+    final c = await _paired(server, dialer);
+    final raw = await c.secrets.read(storageKey);
+    final book = HostBook.decode(raw);
+    expect(book.hosts, hasLength(1));
+    expect(book.currentId, _pin);
+    expect(jsonDecode(raw!)['v'], 2);
+    await c.dispose();
+  });
+
+  test('pause drops the link without scheduling a retry; resume prefers direct', () async {
+    final server = _server();
+    final dialer = FakeDialer(server)..directResults['10.0.0.2:47800'] = 'ok';
+    final c = await _paired(server, dialer);
+    expect(c.phase, Phase.online);
+    await c.pause();
+    expect(c.phase, Phase.offline);
+    expect(c.nextRetry, isNull);
+    expect(server.current, isNull);
+    await _settle();
+    expect(c.phase, Phase.offline, reason: 'no background retry while paused');
+    c.resume();
+    await _settle();
+    expect(c.phase, Phase.online);
+    expect(c.route, 'direct');
+    await c.dispose();
+  });
+
+  test('a second computer can be paired and switched; revoke only forgets the current one', () async {
+    final pinB = 'cd' * 32;
+    final serverA = _server();
+    final serverB = FakeServer();
+    serverB.handlers['hello'] = (_) => {'protocol': 1, 'reachability': 'tunnel', 'tls': {'spkiSha256': pinB}};
+    serverB.handlers['sessions.list'] = (_) => {
+          'sessions': [
+            {'id': 'b:1', 'title': 'On B', 'status': 'waitingApproval', 'updatedAt': 1},
+          ]
+        };
+    serverB.handlers['devices.list'] = (_) => {'devices': []};
+    serverB.handlers['relay.info'] = (_) => {'enabled': false};
+    serverB.handlers['pair.complete'] = (p) => {
+          'token': 'tok-b',
+          'device': {'id': 'devB', 'name': 'Phone'},
+        };
+    serverB.handlers['devices.revoke'] = (p) => {'revoked': true};
+    final dialer = FakeDialer(serverA)
+      ..directResults['10.0.0.2:47800'] = 'ok'
+      ..directResults['10.0.0.8:47800'] = 'ok';
+    dialer.servers['10.0.0.8:47800'] = serverB;
+    final secrets = MemorySecretStore();
+    final c = await _paired(serverA, dialer, secrets: secrets);
+    expect(c.phase, Phase.online);
+    await c.pair(PairLink(host: '10.0.0.8', port: 47800, secret: 's', hostname: 'office-pc', tlsPin: pinB));
+    await _settle();
+    expect(c.phase, Phase.online);
+    expect(c.conn!.hostname, 'office-pc');
+    expect(c.reachability, 'tunnel');
+    expect(c.pairedHosts, hasLength(2));
+    expect(c.sessions.single.id, 'b:1');
+    final book = HostBook.decode(secrets.values[storageKey]!);
+    expect(book.hosts, hasLength(2));
+
+    await c.switchTo(_pin);
+    await _settle();
+    expect(c.conn!.host, '10.0.0.2');
+    expect(c.sessions.map((s) => s.id), ['c:b', 't:c', 'c:a']);
+
+    await c.switchTo(pinB);
+    await _settle();
+    await c.revokeSelf();
+    expect(c.phase, Phase.online, reason: 'the first computer is still paired');
+    expect(c.pairedHosts, hasLength(1));
+    expect(hostId(c.conn!), _pin);
+    expect(secrets.values[storageKey], isNot(contains('tok-b')));
+    expect(secrets.values[storageKey], contains('tok'));
+    await c.dispose();
   });
 }

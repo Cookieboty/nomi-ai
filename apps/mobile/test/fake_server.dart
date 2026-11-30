@@ -12,7 +12,12 @@ class FakeServer {
   final handlers = <String, Handler>{};
   final links = <FakeLink>[];
   final calls = <String>[];
-  FakeLink? get current => links.isEmpty ? null : links.last;
+  FakeLink? get current {
+    for (final l in links.reversed) {
+      if (!l.isClosed) return l;
+    }
+    return null;
+  }
 
   FakeLink connect(String route) {
     final l = FakeLink(route, this);
@@ -79,14 +84,17 @@ class FakeDialer implements Dialer {
   final FakeServer server;
   final dials = <String>[];
   final directResults = <String, String>{}; // "host:port" → 'ok' | code
+  final servers = <String, FakeServer>{}; // optional per-host server
   String relayResult = 'ok';
+
+  FakeServer _server(String host, int port) => servers['$host:$port'] ?? server;
 
   @override
   Future<Link> direct({required String host, required int port, required String pin, String? token}) async {
     dials.add('direct $host:$port${token == null ? ' pair' : ''}');
     final r = directResults['$host:$port'] ?? 'UNREACHABLE';
     if (r != 'ok') throw RpcError(r);
-    return server.connect('direct');
+    return _server(host, port).connect('direct');
   }
 
   @override

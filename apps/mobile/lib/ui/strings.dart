@@ -18,9 +18,13 @@ class S {
   // ---- connection status line ----
   String get connecting => _t('正在连接…', 'Connecting…');
   String get directLan => _t('直连 · 局域网', 'Direct · local network');
-  String get directTunnel => _t('直连 · 你的通道', 'Direct · your tunnel');
+  String get directTunnel => _t('直连 · 自建通道', 'Direct · your tunnel');
   String get directLoopback => _t('直连 · 本机', 'Direct · this computer');
   String get viaRelay => _t('经中继 · 端到端加密', 'Via relay · end-to-end encrypted');
+  String get routeLan => _t('局域网', 'Local network');
+  String get routeTunnel => _t('自建通道', 'Your tunnel');
+  String get routeLoopback => _t('本机', 'This computer');
+  String get routeRelay => _t('中继', 'Relay');
   String get offline => _t('离线 · 电脑要开着', 'Offline · computer must be on');
   String retryIn(int s) => _t('$s 秒后重试', 'retry in ${s}s');
   String get retryNow => _t('重试', 'Retry');
@@ -114,8 +118,8 @@ class S {
   String get cameraUnavailable => _t('打不开相机，可以改用粘贴链接', 'Camera unavailable; paste the link instead');
   String get badLink => _t('这不是配对链接', 'That is not a pairing link');
   String get revokedNotice => _t('这台手机已被撤销，需要重新配对', 'This phone was revoked; pair again');
-  String get replaceTitle => _t('换成另一台电脑？', 'Switch to another computer?');
-  String get replaceBody => _t('会忘掉当前电脑的配对和缓存。', 'This forgets the current computer and its cache.');
+  String get replaceTitle => _t('添加这台电脑？', 'Add this computer?');
+  String get replaceBody => _t('配对后会切换到这台电脑。已配对的其他电脑仍会保留。', 'After pairing, this phone switches to that computer. Other pairings on this phone are kept.');
   String get cancel => _t('取消', 'Cancel');
   String get confirm => _t('确定', 'OK');
 
@@ -214,8 +218,8 @@ class S {
   String offlineLastSeen(String when) => _t('离线 · 上次连接 $when', 'Offline · last seen $when');
   String get deviceOfflineLocked => _t('离线设备不能切换为当前工作空间', 'An offline computer cannot be selected as the current workspace');
   String get onlyThisComputer => _t(
-    '目前只列出已配对的这一台电脑。多台主机切换会在后续接上，不会把示例设备写进列表。',
-    'Only the computer this phone is paired with is listed. Switching among several hosts comes later; sample names are never treated as real pairings.',
+    '已配对的电脑会列在这里。离线的只能查看，不能切换。',
+    'Paired computers are listed here. Offline ones can be viewed but not selected.',
   );
   String get managePairing => _t('管理设备与配对权限', 'Manage pairing and permissions');
 
@@ -228,6 +232,7 @@ class S {
   String devicesOnline(int n) => _t('$n 台设备在线', '$n online');
   String get onlineWorking => _t('在线 · 工作中', 'Online · working');
   String get onlineIdle => _t('在线 · 空闲', 'Online · idle');
+  String get onlineShort => _t('在线', 'Online');
   String get offlineShort => _t('离线', 'Offline');
   String get connectingShort => _t('正在连接', 'Connecting');
   String get quickTransfer => _t('文件传输', 'File transfer');
@@ -267,11 +272,11 @@ class S {
   String get pickPhoto => _t('选取照片', 'Choose photos');
   String get orDrop => _t('文件或照片 · 即将支持', 'Files or photos · coming soon');
   String get receiveHint => _t('从电脑接收文件 · 即将支持', 'Receive files from the computer · coming soon');
-  String get manyTypes => _t('支持文件或照片，协议接通后可在这里传', 'Files or photos, once the transfer protocol is connected');
+  String get manyTypes => _t('选取文件或照片。文件传输即将支持。', 'Pick a file or photo. File transfer is coming soon.');
   String get recentTransfers => _t('最近传输', 'Recent transfers');
   String get transferTarget => _t('目标设备', 'Destination');
   String transferCount(int n) => _t('$n 个文件', n == 1 ? '1 file' : '$n files');
-  String get transferDemo => _t('传输协议尚未接通，进度条只作动效演示。', 'The transfer protocol is not connected yet; the progress bar is only a motion demo.');
+  String get transferDemo => _t('文件传输即将支持，现在只会演示进度。', 'File transfer is coming soon; this only previews the progress.');
   String get transferNone => _t('还没有传输记录', 'No transfers yet');
   String get transferSoon =>
       _t('文件传输即将支持，上线后传过的文件会列在这里。', 'File transfer is coming soon; files you send will be listed here.');
@@ -283,11 +288,13 @@ class S {
   String get guideTitle => _t('设备连接指南', 'Connecting a device');
   String get guideBody => _t('三步把电脑连到手机', 'Three steps to link your computer');
   String get viewGuide => _t('查看教程', 'View guide');
-  String get addDeviceTitle => _t('换一台电脑？', 'Use another computer?');
+  String get addDeviceTitle => _t('添加另一台电脑？', 'Add another computer?');
   String get addDeviceBody => _t(
-    '每台手机目前只连一台电脑。要添加新电脑，会先忘记现在这台（电脑上的配对记录还在）。',
-    'A phone links to one computer for now. Adding a new one forgets the current computer on this phone (its record stays on the computer).',
+    '扫描或粘贴新电脑上的配对链接。已配对的电脑都会保留，之后可以切换。',
+    'Scan or paste the pairing link from the new computer. Existing pairings are kept, and you can switch later.',
   );
+  String get addComputer => _t('添加电脑', 'Add a computer');
+  String get viaRelayShort => _t('可经中继连接', 'Reachable via relay');
   String get continueAction => _t('继续', 'Continue');
   String get viewDetails => _t('查看详情', 'Details');
   String get metricsSoon => _t('指标即将支持', 'Metrics coming soon');
@@ -319,7 +326,7 @@ class S {
   String lastSyncAt(String when) => _t('上次同步于$when', 'Last synced $when');
   String get channelOk => _t('通道正常', 'Link is up');
   String get channelOff => _t('当前离线', 'Offline right now');
-  String get syncDemo => _t('同步协议尚未接通，按钮动效只作演示，不会改电脑上的数据。', 'The sync protocol is not connected yet. The button animation is only a demo and does not change data on the computer.');
+  String get syncDemo => _t('任务同步即将支持，现在点开始只会演示进度。', 'Task sync is coming soon; starting it now only previews the progress.');
   String synced(int n) => _t('已同步 $n 个任务', n == 1 ? 'Synced 1 task' : 'Synced $n tasks');
   String get syncNeedsOnline => _t('连上电脑后才能同步', 'Connect to the computer to sync');
   String get syncFailed => _t('同步失败，请重试', 'Sync failed, try again');
@@ -340,8 +347,8 @@ class S {
   String get taskReminders => _t('任务提醒', 'Task alerts');
   String get taskRemindersSub => _t('请求确认与运行完成提醒', 'Approvals and when a run finishes');
   String get taskRemindersFooter => _t(
-    '默认关闭。打开后走你可选的 ntfy，通知正文只有固定提示，不含会话内容。本页先记住开关，推送接线在后续切片。',
-    'Off by default. When on, alerts go through your optional ntfy; the body is a fixed prompt and never includes the conversation. This page only stores the switch; delivery is wired in a later slice.',
+    '默认关闭。打开后，点开电脑发来的提醒会进入需要你处理的会话。提醒只有一句固定提示，不含对话内容。',
+    'Off by default. When on, tapping a reminder from your computer opens the session that needs you. The alert is a fixed prompt and never includes the conversation.',
   );
   String pairedWith(String host) => _t('已配对 $host', 'Paired with $host');
   String get notifications => _t('通知设置', 'Notifications');

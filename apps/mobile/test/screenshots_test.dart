@@ -661,4 +661,24 @@ void main() {
     await v2s1Set(t, 'dark');
   }, skip: _skip);
 
+  Future<void> v2s2Set(WidgetTester t, String theme, {String language = 'zh'}) async {
+    final h = await boot(t, server: _moreSessions(), language: language, boundary: _shot);
+    await _snap(t, '01-sessions-route-$language-$theme', 'v2s2');
+    await _tap(t, 'device-capsule');
+    await _snap(t, '02-device-sheet-$language-$theme', 'v2s2');
+    await _tap(t, 'device-sheet-close');
+    await _tap(t, 'tab-settings');
+    await _snap(t, '03-settings-route-$language-$theme', 'v2s2');
+    await h.close(t);
+  }
+
+  testWidgets('v2s2: route visibility light (zh)', (t) async {
+    await v2s2Set(t, 'light');
+  }, skip: _skip);
+
+  testWidgets('v2s2: route visibility dark (zh)', (t) async {
+    _dark(t);
+    await v2s2Set(t, 'dark');
+  }, skip: _skip);
+
 }

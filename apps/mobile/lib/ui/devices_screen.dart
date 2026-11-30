@@ -4,8 +4,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/client.dart';
 import '../core/models.dart';
+import '../core/store.dart';
 import 'chrome.dart';
 import 'features_screen.dart';
+import 'pair_screen.dart';
 import 'format.dart';
 import 'scope.dart';
 import 'session_screen.dart';
@@ -152,8 +154,6 @@ class MyDevicesScreen extends StatelessWidget {
 
   Future<void> _add(BuildContext context) async {
     final s = S.of(context);
-    final c = AppScope.of(context).client;
-    final nav = Navigator.of(context);
     if (!await confirmAction(
       context,
       title: s.addDeviceTitle,
@@ -163,8 +163,8 @@ class MyDevicesScreen extends StatelessWidget {
     )) {
       return;
     }
-    await c.forget();
-    nav.popUntil((r) => r.isFirst);
+    if (!context.mounted) return;
+    await push(context, const AddComputerScreen());
   }
 
   @override
@@ -198,6 +198,58 @@ class MyDevicesScreen extends StatelessWidget {
                 padding: const EdgeInsets.fromLTRB(Space.page, Space.x2, Space.page, Space.x8),
                 children: [
                   const ComputerCard(showLastActive: true),
+                  SignalBuilder(
+                    signal: AppScope.of(context).client.changed,
+                    builder: (context) {
+                      final client = AppScope.of(context).client;
+                      final others = client.pairedHosts.where((h) => client.conn == null || hostId(h) != hostId(client.conn!)).toList();
+                      if (others.isEmpty) return const SizedBox.shrink();
+                      final s = S.of(context);
+                      final c = context.colors;
+                      final t = context.type;
+                      return Padding(
+                        padding: const EdgeInsets.only(top: Space.x3),
+                        child: Column(
+                          children: [
+                            for (final h in others)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: Space.x3),
+                                child: AppCard(
+                                  key: Key('paired-host-${hostId(h)}'),
+                                  padding: const EdgeInsets.fromLTRB(Space.x4, Space.x4, Space.x2, Space.x4),
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Text(hostLabel(client, s, h), style: t.bodyStrong),
+                                            const SizedBox(height: 2),
+                                            Text(
+                                              switch (client.hostReach[hostId(h)]) {
+                                                'online' => s.onlineShort,
+                                                'relay' => s.viaRelayShort,
+                                                'offline' => s.offlineShort,
+                                                _ => s.connectingShort,
+                                              },
+                                              style: t.footnote,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      TextButton(
+                                        onPressed: () => client.forget('forgotten', hostId(h)),
+                                        child: Text(s.forget, style: TextStyle(color: c.danger)),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
                   const SizedBox(height: Space.x6),
                   Container(
                     key: const Key('guide-card'),
@@ -611,8 +663,43 @@ Future<void> showDeviceSheet(BuildContext context) {
   );
 }
 
-class DeviceSheet extends StatelessWidget {
+class DeviceSheet extends StatefulWidget {
   const DeviceSheet({super.key});
+
+  @override
+  State<DeviceSheet> createState() => _DeviceSheetState();
+}
+
+class _DeviceSheetState extends State<DeviceSheet> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) AppScope.of(context).client.refreshHostReach();
+    });
+  }
+
+  String _subtitle(S s, NomiClient client, ConnInfo host, bool current) {
+    final id = hostId(host);
+    if (current) {
+      if (client.phase == Phase.online) {
+        return '${s.onlineCurrent} · ${routeText(s, client, short: true)}';
+      }
+      return s.offlineLastSeen(lastActiveText(s, client));
+    }
+    return switch (client.hostReach[id]) {
+      'online' => s.onlineShort,
+      'relay' => s.viaRelayShort,
+      'offline' => s.deviceOfflineLocked,
+      _ => s.connectingShort,
+    };
+  }
+
+  bool _enabled(NomiClient client, ConnInfo host, bool current) {
+    if (current) return client.phase == Phase.online;
+    final reach = client.hostReach[hostId(host)];
+    return reach == 'online' || reach == 'relay';
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -623,9 +710,9 @@ class DeviceSheet extends StatelessWidget {
     return SignalBuilder(
       signal: client.changed,
       builder: (context) {
-        final online = client.phase == Phase.online;
-        final name = hostLabel(client, s);
-        final last = lastActiveText(s, client);
+        final hosts = client.pairedHosts;
+        final currentId = client.conn != null ? hostId(client.conn!) : '';
+        final selectable = hosts.where((h) => _enabled(client, h, hostId(h) == currentId)).length;
         return SafeArea(
           top: false,
           child: Container(
@@ -661,20 +748,28 @@ class DeviceSheet extends StatelessWidget {
                       ),
                     ),
                     Text(
-                      s.devicesOnlineCount(online ? 1 : 0),
-                      style: t.caption.copyWith(color: online ? c.success : c.textSecondary, fontWeight: FontWeight.w700),
+                      s.devicesOnlineCount(selectable),
+                      style: t.caption.copyWith(color: selectable > 0 ? c.success : c.textSecondary, fontWeight: FontWeight.w700),
                     ),
                   ],
                 ),
                 const SizedBox(height: Space.x4),
-                _DeviceOption(
-                  name: name,
-                  subtitle: online ? s.onlineCurrent : s.offlineLastSeen(last),
-                  selected: true,
-                  enabled: online,
-                  onTap: online ? () => Navigator.of(context).maybePop() : null,
-                ),
-                const SizedBox(height: Space.x3),
+                for (final h in hosts) ...[
+                  _DeviceOption(
+                    optionKey: Key('device-option-${hostId(h)}'),
+                    name: hostLabel(client, s, h),
+                    subtitle: _subtitle(s, client, h, hostId(h) == currentId),
+                    selected: hostId(h) == currentId,
+                    enabled: _enabled(client, h, hostId(h) == currentId),
+                    onTap: !_enabled(client, h, hostId(h) == currentId)
+                        ? null
+                        : () async {
+                            if (hostId(h) != currentId) await client.switchTo(hostId(h));
+                            if (context.mounted) Navigator.of(context).maybePop();
+                          },
+                  ),
+                  const SizedBox(height: Space.x3),
+                ],
                 Text(s.onlyThisComputer, style: t.caption),
                 const SizedBox(height: Space.x3),
                 Pressable(
@@ -705,12 +800,14 @@ class DeviceSheet extends StatelessWidget {
 
 class _DeviceOption extends StatelessWidget {
   const _DeviceOption({
+    this.optionKey,
     required this.name,
     required this.subtitle,
     required this.selected,
     required this.enabled,
     this.onTap,
   });
+  final Key? optionKey;
   final String name;
   final String subtitle;
   final bool selected;
@@ -729,7 +826,7 @@ class _DeviceOption extends StatelessWidget {
         onTap: onTap,
         borderRadius: BorderRadius.circular(Radii.md),
         child: Container(
-          key: const Key('device-option-current'),
+          key: optionKey ?? (selected ? const Key('device-option-current') : null),
           padding: const EdgeInsets.all(Space.x3 + 2),
           decoration: BoxDecoration(
             color: selected ? c.accentSoft : c.bg,

@@ -2,6 +2,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:nomi_mobile/core/client.dart';
+import 'package:nomi_mobile/core/models.dart';
 import 'package:nomi_mobile/core/store.dart';
 import 'package:nomi_mobile/ui/markdown.dart';
 import 'package:nomi_mobile/ui/session_screen.dart';
@@ -64,7 +65,7 @@ void main() {
       final h = await boot(t);
       h.links.add(Uri.parse(pairLink(host: '192.168.1.20', hostname: 'other-pc')));
       await settle(t);
-      expect(find.text('换成另一台电脑？'), findsOneWidget);
+      expect(find.text('添加这台电脑？'), findsOneWidget);
       await t.tap(find.byKey(const Key('confirm-replace')));
       await settle(t, 16);
       expect(h.dialer.dials, contains('direct 192.168.1.20:47800 pair'));
@@ -591,7 +592,7 @@ void main() {
       await t.tap(find.byKey(const Key('transfer-drop')));
       await settle(t, 20);
       expect(find.byKey(const Key('transfer-demo-progress')), findsOneWidget);
-      expect(find.textContaining('传输协议尚未接通'), findsOneWidget);
+      expect(find.textContaining('文件传输即将支持'), findsWidgets);
       expect(find.text('设计稿.zip'), findsNothing);
       await t.tap(find.byKey(const Key('page-back')));
       await settle(t, 16);
@@ -615,12 +616,12 @@ void main() {
       await settle(t, 16);
       expect(h.server.calls.where((c) => c == 'sessions.list').length, before);
       expect(find.textContaining('已同步 3 个任务'), findsNothing);
-      expect(find.textContaining('同步协议尚未接通'), findsOneWidget);
+      expect(find.textContaining('任务同步即将支持'), findsOneWidget);
       expect(find.descendant(of: find.byKey(const Key('sync-files')), matching: find.text('即将支持')), findsOneWidget);
       await h.close(t);
     });
 
-    testWidgets('add device asks, then forgets and goes to pairing', (t) async {
+    testWidgets('add device opens pairing without forgetting the current computer', (t) async {
       final h = await boot(t);
       await openSettings(t);
       await t.tap(find.byKey(const Key('open-devices')));
@@ -628,11 +629,12 @@ void main() {
       expect(find.text('上次活跃：刚刚'), findsOneWidget);
       await t.tap(find.byKey(const Key('add-device')));
       await settle(t);
-      expect(find.text('换一台电脑？'), findsOneWidget);
+      expect(find.text('添加另一台电脑？'), findsOneWidget);
       await t.tap(find.byKey(const Key('confirm-action')));
       await settle(t, 12);
-      expect(h.client.phase, Phase.unpaired);
-      expect(find.text('连接你的电脑'), findsOneWidget);
+      expect(h.client.phase, Phase.online);
+      expect(h.client.pairedHosts, hasLength(1));
+      expect(find.text('添加电脑'), findsOneWidget);
       await h.close(t);
     });
 
@@ -645,7 +647,7 @@ void main() {
       await settle(t);
       await t.tap(find.byKey(const Key('fake-scan')));
       await settle(t);
-      expect(find.text('换成另一台电脑？'), findsOneWidget);
+      expect(find.text('添加这台电脑？'), findsOneWidget);
       await h.close(t);
     });
 
@@ -690,6 +692,65 @@ void main() {
       await settle(t);
       expect(h.prefs.themeMode, '');
       expect(t.widget<Switch>(find.byKey(const Key('reminders-switch'))).value, isFalse);
+      expect(find.byKey(const Key('device-capsule-route')), findsOneWidget);
+      expect(find.text('局域网'), findsWidgets);
+      await h.close(t);
+    });
+
+    testWidgets('capsule and settings show tunnel or relay, not a hardcoded LAN label', (t) async {
+      final srv = fakeComputer();
+      srv.handlers['hello'] = (_) => {
+            'protocol': 1,
+            'reachability': 'tunnel',
+            'tls': {'spkiSha256': pin},
+          };
+      final h = await boot(t, server: srv);
+      expect(find.text('自建通道'), findsWidgets);
+      expect(h.client.reachability, 'tunnel');
+      await openSettings(t);
+      expect(find.textContaining('自建通道'), findsWidgets);
+      await h.close(t);
+    });
+
+    testWidgets('device sheet lists every real pairing and can switch; sample names stay out', (t) async {
+      final pinB = 'cd' * 32;
+      final h = await boot(t);
+      final serverB = fakeComputer();
+      serverB.handlers['hello'] = (_) => {
+            'protocol': 1,
+            'reachability': 'lan',
+            'tls': {'spkiSha256': pinB},
+          };
+      h.dialer.directResults['10.0.0.8:47800'] = 'ok';
+      h.dialer.servers['10.0.0.8:47800'] = serverB;
+      await h.client.pair(PairLink(host: '10.0.0.8', port: 47800, secret: 's', hostname: 'office-pc', tlsPin: pinB));
+      await settle(t);
+      expect(h.client.pairedHosts, hasLength(2));
+      expect(find.text('office-pc'), findsWidgets);
+      await t.tap(find.byKey(const Key('device-capsule')));
+      await settle(t);
+      expect(find.text('studio-mac'), findsWidgets);
+      expect(find.text('office-pc'), findsWidgets);
+      expect(find.text('MacBook Pro'), findsNothing);
+      expect(find.text('Windows PC'), findsNothing);
+      expect(find.text('Mac mini'), findsNothing);
+      expect(find.textContaining('示例设备'), findsNothing);
+      await t.tap(find.byKey(Key('device-option-$pin')));
+      await settle(t, 16);
+      expect(h.client.conn?.hostname, 'studio-mac');
+      await h.close(t);
+    });
+
+    testWidgets('needs-you link opens the approval session only when reminders are on', (t) async {
+      final h = await boot(t);
+      h.links.add(Uri.parse('nomi-phone://needs-you'));
+      await settle(t, 16);
+      expect(find.text('继续这段会话···'), findsNothing);
+      h.prefs.setTaskReminders(true);
+      h.links.add(Uri.parse('nomi-phone://needs-you'));
+      await settle(t, 20);
+      expect(find.text('继续这段会话···'), findsOneWidget);
+      expect(find.text('需要你批准'), findsWidgets);
       await h.close(t);
     });
   });

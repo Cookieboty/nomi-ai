@@ -36,12 +36,14 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
-            <!-- nomi-phone://pair?... from the desktop's pairing QR / link -->
+            <!-- nomi-phone://pair from the desktop QR / link; needs-you / open from ntfy Click -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW"/>
                 <category android:name="android.intent.category.DEFAULT"/>
                 <category android:name="android.intent.category.BROWSABLE"/>
                 <data android:scheme="nomi-phone" android:host="pair"/>
+                <data android:scheme="nomi-phone" android:host="needs-you"/>
+                <data android:scheme="nomi-phone" android:host="open"/>
             </intent-filter>
         </activity>
         <!-- Don't delete the meta-data below.

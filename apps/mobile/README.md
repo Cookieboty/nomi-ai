@@ -99,7 +99,7 @@ flutter build apk --debug               # build/app/outputs/flutter-apk/app-debu
 # 包小约 1.2MB，正好抵掉代码高亮的语法表。
 flutter build apk --release --target-platform android-arm64 \
   --split-debug-info=/workspace/nomi-mobile-artifacts/symbols-release-arm64
-# 主要界面截图（真字体渲染，输出 v3- / v3b- / v3c- / v3d- / v3e- / v2s1-*.png；字体目录里要有 NotoSansSC-Regular.otf / -Bold.otf、RobotoMono.ttf）：
+# 主要界面截图（真字体渲染，输出 v3- / v3b- / v3c- / v3d- / v3e- / v2s1- / v2s2-*.png；字体目录里要有 NotoSansSC-Regular.otf / -Bold.otf、RobotoMono.ttf）：
 NOMI_SHOT_FONTS=/workspace/toolchains/shot-fonts NOMI_SHOTS=/workspace/nomi-mobile-artifacts \
   flutter test test/screenshots_test.dart --name v2s1 --update-goldens
 # 历史 v3 套图仍可输出到 screenshots/ 子目录。

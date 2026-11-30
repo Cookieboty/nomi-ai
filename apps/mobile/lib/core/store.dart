@@ -1,12 +1,96 @@
-// Storage seams. Credentials (the one ConnInfo blob) go to a SecretStore that the app backs with the
-// OS keychain (flutter_secure_storage); the UI cache (session list, transcripts) is plain app data —
-// the computer is the source of truth and the cache is only "what it looked like last time".
+// Storage seams. Credentials (one ConnInfo per paired computer) go to a SecretStore that the app
+// backs with the OS keychain (flutter_secure_storage). v1 was a single `conn`; v2 is `hosts` plus
+// `current`. The UI cache (session list, transcripts) is plain app data — the computer is the
+// source of truth and the cache is only "what it looked like last time".
 
 import 'dart:convert';
 
 import 'models.dart';
 
 const storageKey = 'nomi.mobilecp.v1';
+
+/// Stable id for a paired computer: the TLS pin, or host:port if the pin is missing.
+String hostId(ConnInfo c) => c.tlsPin.isNotEmpty ? c.tlsPin : '${c.host}:${c.port}';
+
+/// The phone's book of paired computers (keychain JSON).
+class HostBook {
+  HostBook({List<ConnInfo>? hosts, String? currentId})
+      : hosts = List<ConnInfo>.from(hosts ?? const []),
+        currentId = currentId ?? '';
+
+  final List<ConnInfo> hosts;
+  String currentId;
+
+  ConnInfo? get current {
+    if (hosts.isEmpty) return null;
+    final i = hosts.indexWhere((h) => hostId(h) == currentId);
+    return i >= 0 ? hosts[i] : hosts.first;
+  }
+
+  static HostBook decode(String? raw) {
+    if (raw == null || raw.isEmpty) return HostBook();
+    Object? j;
+    try {
+      j = jsonDecode(raw);
+    } on FormatException {
+      return HostBook();
+    }
+    if (j is! Map) return HostBook();
+    final v = j['v'];
+    if (v is int && v >= 2) {
+      final list = <ConnInfo>[];
+      for (final item in (j['hosts'] as List? ?? const [])) {
+        final c = ConnInfo.fromJson(item);
+        if (c != null) list.add(c);
+      }
+      var id = '${j['current'] ?? ''}';
+      if (id.isEmpty && list.isNotEmpty) id = hostId(list.first);
+      return HostBook(hosts: list, currentId: id);
+    }
+    final c = ConnInfo.fromJson(j['conn']);
+    if (c == null) return HostBook();
+    return HostBook(hosts: [c], currentId: hostId(c));
+  }
+
+  String encode() => jsonEncode({
+        'v': 2,
+        'current': currentId,
+        'hosts': hosts.map((h) => h.toJson()).toList(),
+      });
+
+  void put(ConnInfo c, {bool select = false}) {
+    final id = hostId(c);
+    final i = hosts.indexWhere((h) => hostId(h) == id);
+    if (i >= 0) {
+      hosts[i] = c;
+    } else {
+      hosts.add(c);
+    }
+    if (select) currentId = id;
+  }
+
+  void upsert(ConnInfo c) => put(c, select: true);
+
+  /// Returns the next current computer after removal, or null if the book is empty.
+  ConnInfo? remove(String id) {
+    hosts.removeWhere((h) => hostId(h) == id);
+    if (hosts.isEmpty) {
+      currentId = '';
+      return null;
+    }
+    if (currentId == id || hosts.every((h) => hostId(h) != currentId)) {
+      currentId = hostId(hosts.last);
+    }
+    return current;
+  }
+
+  bool select(String id) {
+    if (hosts.every((h) => hostId(h) != id)) return false;
+    currentId = id;
+    return true;
+  }
+}
+
 
 abstract class SecretStore {
   Future<String?> read(String key);
