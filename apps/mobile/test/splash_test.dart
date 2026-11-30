@@ -205,6 +205,46 @@ void main() {
     expect(find.text('继续这段会话···'), findsOneWidget);
     await h.close(t);
   });
+
+  testWidgets('skip button is visible and dismisses the splash immediately', (
+    t,
+  ) async {
+    final h = await boot(t, paired: false, splash: true);
+    await t.pump();
+    expect(find.byKey(const Key('launch-splash')), findsOneWidget);
+    expect(find.byKey(const Key('launch-skip')), findsOneWidget);
+    expect(find.text('跳过'), findsOneWidget);
+    await t.tap(find.byKey(const Key('launch-skip')));
+    await t.pump();
+    expect(find.byKey(const Key('launch-splash')), findsNothing);
+    expect(find.byKey(const Key('welcome-title')), findsOneWidget);
+    await h.close(t);
+  });
+
+  testWidgets('skip button uses English copy and works during reduce motion', (
+    t,
+  ) async {
+    final h = await boot(
+      t,
+      paired: false,
+      splash: true,
+      language: 'en',
+      reduceMotion: true,
+    );
+    await t.pump();
+    expect(find.byKey(const Key('launch-splash')), findsOneWidget);
+    expect(find.text('Skip'), findsOneWidget);
+    await t.tap(find.byKey(const Key('launch-skip')));
+    await t.pump();
+    expect(find.byKey(const Key('launch-splash')), findsNothing);
+    expect(find.byKey(const Key('welcome-title')), findsOneWidget);
+    await h.close(t);
+  });
+
+  testWidgets('skip is absent when LaunchSplashView has no onSkip', (t) async {
+    await t.pumpWidget(_wrap(const LaunchSplashView(reveal: 1)));
+    expect(find.byKey(const Key('launch-skip')), findsNothing);
+  });
 }
 
 Widget _wrap(Widget child, {bool dark = false}) {

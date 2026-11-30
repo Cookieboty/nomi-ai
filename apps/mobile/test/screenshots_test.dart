@@ -799,4 +799,39 @@ void main() {
     await frame('mark-zh-dark', reveal: 0, dark: true);
   }, skip: _skip);
 
+  testWidgets('launch splash skip button', (t) async {
+    t.view.physicalSize = const Size(1170, 2532);
+    t.view.devicePixelRatio = 3;
+    t.view.padding = const FakeViewPadding(top: 141, bottom: 102);
+    addTearDown(t.view.reset);
+
+    Future<void> frame(String name, {required String label, bool dark = false}) async {
+      final brightness = dark ? Brightness.dark : Brightness.light;
+      t.platformDispatcher.platformBrightnessTestValue = brightness;
+      addTearDown(t.platformDispatcher.clearPlatformBrightnessTestValue);
+      await t.pumpWidget(const SizedBox());
+      await t.pumpWidget(
+        RepaintBoundary(
+          key: _shot,
+          child: MaterialApp(
+            debugShowCheckedModeBanner: false,
+            theme: buildTheme(brightness),
+            home: LaunchSplashView(
+              reveal: 1,
+              brightness: brightness,
+              onSkip: () {},
+              skipLabel: label,
+            ),
+          ),
+        ),
+      );
+      await _snap(t, name, 'splash-skip');
+    }
+
+    await frame('zh-light', label: '跳过');
+    await frame('zh-dark', label: '跳过', dark: true);
+    await frame('en-light', label: 'Skip');
+    await frame('en-dark', label: 'Skip', dark: true);
+  }, skip: _skip);
+
 }

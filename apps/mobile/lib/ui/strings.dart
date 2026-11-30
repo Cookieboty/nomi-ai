@@ -198,6 +198,7 @@ class S {
   String get welcomeTitle => _t('让每一种 AI 能力，\n都为你所用。', 'Every AI capability,\nworking for you.');
   String get welcomeSub => 'One place. Every AI capability.';
   String get getStarted => _t('开始使用', 'Get started');
+  String get skip => _t('跳过', 'Skip');
   String get back => _t('返回', 'Back');
 
   // ---- tabs (v2 four-tab IA) ----

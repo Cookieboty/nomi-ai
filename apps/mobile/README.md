@@ -86,7 +86,7 @@
   iOS `LaunchImage`（浅 / 深两套）+ `LaunchBackground` 颜色。与 Flutter 冷启动动画的首帧对齐。
 - Flutter 冷启动动画（`lib/ui/splash.dart`）：约 1.5 秒，官方半身立绘（`assets/brand/nomi-halfbody.webp`，由
   `scripts/brand/build-mobile-splash.py` 从 `docs/brand/reference/nomi-clean-halfbody.jpg` 抠透明底并加底部柔边，不重绘）
-  与官方英文字标 **Nomi** 入场；关闭动画时只显示静态锁紧构图。配对 / 提醒深链接会立刻结束动画，不会卡在启动屏。
+  与官方英文字标 **Nomi** 入场；关闭动画时只显示静态锁紧构图。右上角有「跳过」按钮，可立刻进入欢迎页或首页；配对 / 提醒深链接也会立刻结束动画，不会卡在启动屏。
   这属于首页初始化，启动动画里可以使用官方角色，不受用户的吉祥物开关影响；动画结束后仍维持「默认关闭吉祥物（欢迎页除外）」。
 - 不改 N 的颜色、不旋转、不拉伸、不加描边阴影、不拆星光。
 
