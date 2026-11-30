@@ -461,6 +461,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* 当前会话标题左侧的 agent 底座图标：跟随接管 / 切回底座换图形 */
+.threadLeadIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
 .threadTime {
   font-size: var(--cd-font-size-xs);
   color: var(--cd-color-text-subtle);

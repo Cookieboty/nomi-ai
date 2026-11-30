@@ -1627,6 +1627,7 @@ export type TranslationKey =
   | 'ui.cli-monitor.cold-sweat'
   | 'ui.cli-monitor.collapse-local-history'
   | 'ui.cli-monitor.confirm-update'
+  | 'ui.cli-monitor.active-backend'
   | 'ui.cli-monitor.conversation-actions'
   | 'ui.cli-monitor.conversation-not-found'
   | 'ui.cli-monitor.copy'

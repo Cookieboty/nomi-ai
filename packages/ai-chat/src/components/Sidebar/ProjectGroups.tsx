@@ -60,6 +60,7 @@ const Rows: React.FC<{ items: readonly Meta[]; activeId?: string; rows: VirtualP
         onPeek={rows.onPeek}
         onDragPointerDown={rows.onDragPointerDown}
         showIcon={rows.showIcon}
+        activeBackend={rows.activeBackend}
       />
     ))}
   </>

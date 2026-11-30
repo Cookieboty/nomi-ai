@@ -139,6 +139,7 @@ export const SidebarThreads: React.FC<SidebarThreadsProps> = ({
             onPeek={rows.onPeek}
             onDragPointerDown={rows.onDragPointerDown}
             showIcon={showIcon}
+            activeBackend={rows.activeBackend}
           />
         ))}
       {!grouped && listOpen && ordered.length > 100 && (

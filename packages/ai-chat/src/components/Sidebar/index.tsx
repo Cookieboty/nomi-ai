@@ -46,6 +46,7 @@ import { SidebarOverlays } from './SidebarOverlays';
 import { SidebarRail } from './SidebarRail';
 import { SidebarThreads } from './SidebarThreads';
 import type { Meta } from './types';
+import { useActiveBackend } from './useActiveBackend';
 import { useFloatingPanel } from './useFloatingPanel';
 import { useSessionActions } from './useSessionActions';
 import { useModeRedirect } from './useSidebarEndpoints';
@@ -256,6 +257,10 @@ const SidebarImpl: React.FC<SidebarProps> = ({
       ? list.find((x) => x.tabId === activeTabId)?.id
       : current;
   const rowActiveId = pageOpen ? undefined : highlightId;
+  // 当前会话实际使用的 agent 底座（Nomi 对话可能被托管成 Claude Code / Codex…）：标题左边的图标
+  const store = ipc?.conversationStore?.();
+  const activeMeta = highlightId ? list.find((x) => x.id === highlightId) : undefined;
+  const activeBackend = useActiveBackend(activeMeta?.id, activeMeta?.backend, store);
   const float = useFloatingPanel(collapsed);
   const resize = useSidebarResize(!collapsed);
   // 会话面板收起时先放完收回动画再卸载，同时记住收起前是停靠还是浮层
@@ -532,6 +537,7 @@ const SidebarImpl: React.FC<SidebarProps> = ({
       onPeek: handleSessionPeek,
       onDragPointerDown,
       showIcon: isDev,
+      activeBackend,
     }),
     [
       ordered,
@@ -549,6 +555,7 @@ const SidebarImpl: React.FC<SidebarProps> = ({
       handleSessionPeek,
       onDragPointerDown,
       isDev,
+      activeBackend,
     ],
   );
   // 收起退场动画（panelP.closing）期间，停靠面板保持宽位放推拉退场；浮层始终保持 rail 52px 宽度

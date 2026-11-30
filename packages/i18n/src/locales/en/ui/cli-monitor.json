@@ -24,6 +24,7 @@
   "ui.cli-monitor.cold-sweat": "Cold sweat",
   "ui.cli-monitor.collapse-local-history": "Collapse local history",
   "ui.cli-monitor.confirm-update": "Confirm update",
+  "ui.cli-monitor.active-backend": "Current backend: {0}",
   "ui.cli-monitor.conversation-actions": "Conversation actions",
   "ui.cli-monitor.conversation-not-found": "Conversation not found",
   "ui.cli-monitor.copy": "{0} (copy)",
