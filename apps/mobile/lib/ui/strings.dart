@@ -117,6 +117,19 @@ class S {
   String get scanHint => _t('对准电脑上的配对二维码', 'Point at the pairing QR code on the computer');
   String get cameraUnavailable => _t('打不开相机，可以改用粘贴链接', 'Camera unavailable; paste the link instead');
   String get badLink => _t('这不是配对链接', 'That is not a pairing link');
+  String get enterCode => _t('输入短码', 'Enter a short code');
+  String get codeHint => _t('例如 7K3M-9Q2P', 'e.g. 7K3M-9Q2P');
+  String get codeSubmit => _t('发送到电脑', 'Send to the computer');
+  String get codeWaiting => _t('已发给电脑。请到电脑上确认这台设备。', 'Sent to the computer. Confirm this device there.');
+  String codeWaitingFor(String name) => _t('已发给「$name」。请到电脑上确认这台设备。', 'Sent to “$name”. Confirm this device on the computer.');
+  String get codeNotFound => _t(
+    '没有找到电脑。请确认手机和电脑在同一局域网，并且电脑打开了「允许手机连接」和「在局域网里被发现」。也可以改用配对链接。',
+    'No computer was found. Make sure the phone and computer are on the same local network, and that the computer has “Allow phone connections” and “Let paired phones find this computer on the LAN” turned on. You can also use a pairing link.',
+  );
+  String get codePick => _t('找到多台电脑，请选择要配对的那一台。', 'Several computers were found. Choose the one you want to pair with.');
+  String get badCode => _t('请输入电脑上显示的 8 位短码', 'Enter the 8-character short code shown on the computer');
+  String get codeRejected => _t('电脑拒绝了这次配对', 'The computer declined this pairing');
+  String get codeExpired => _t('短码已过期或已作废，请在电脑上重新生成', 'The short code expired or was voided; generate a new one on the computer');
   String get revokedNotice => _t('这台手机已被撤销，需要重新配对', 'This phone was revoked; pair again');
   String get replaceTitle => _t('添加这台电脑？', 'Add this computer?');
   String get replaceBody => _t('配对后会切换到这台电脑。已配对的其他电脑仍会保留。', 'After pairing, this phone switches to that computer. Other pairings on this phone are kept.');

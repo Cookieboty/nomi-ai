@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:nomi_mobile/core/client.dart';
+import 'package:nomi_mobile/core/discovery.dart';
 import 'package:nomi_mobile/core/store.dart';
 import 'package:nomi_mobile/ui/app.dart';
 import 'package:nomi_mobile/ui/prefs.dart';
@@ -131,6 +132,7 @@ Future<Harness> boot(
   FakeServer? server,
   Key? boundary,
   bool mascot = false,
+  DiscoverFn? discover,
 }) async {
   // A phone-sized surface (390×844 pt at 3×) instead of the 800×600 default.
   t.view.physicalSize = const Size(1170, 2532);
@@ -163,7 +165,7 @@ Future<Harness> boot(
     secrets: secrets,
     cache: MemoryCache(),
     dialer: dialer,
-    discover: () async => [],
+    discover: discover ?? () async => [],
     random: Random(1),
     deviceName: 'Pixel 9',
   );

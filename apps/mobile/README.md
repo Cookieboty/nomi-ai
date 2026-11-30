@@ -18,7 +18,7 @@
 - `lib/ui/`：界面（按 `docs/design/mobile-control-plane.md` 的 9 条界面原则与视觉规范）：
   - `app.dart`：一条导航栈；没凭据时是配对页，有就是会话列表；`nomi-phone://pair` 深链接（app_links，
     冷启动的那条也收得到）；回到前台立刻重连。已配对时再打开配对链接会先问要不要换电脑。
-  - `pair_screen.dart` / `scan_screen.dart`：扫码（mobile_scanner）、粘贴链接、深链接三种配对方式，错误用人话说。
+  - `pair_screen.dart` / `scan_screen.dart`：扫码（mobile_scanner）、粘贴链接、深链接，以及输入短码（同一局域网，经 mDNS 找到电脑；电脑确认这台手机后才下发凭据）。错误用人话说。
   - `sessions_screen.dart`：四栏里的「会话」页。顶栏是设备胶囊（打开选择设备抽屉）、「当前设备的对话记录」和
     「新建会话」入口（协议尚未支持，标即将支持）；「置顶重点」列出进行中 / 待确认的会话，「最近时间流」是其余会话。
     状态行仍在标题下方（直连 · 局域网 / 你的通道 / 本机，经中继 · 端到端加密，离线 · 倒计时与「重试」）。

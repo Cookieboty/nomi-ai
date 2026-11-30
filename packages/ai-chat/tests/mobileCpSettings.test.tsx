@@ -57,6 +57,10 @@ interface Handlers {
   allow?: (allow: boolean) => unknown;
   pair?: () => unknown;
   cancel?: () => unknown;
+  short?: () => unknown;
+  cancelShort?: () => unknown;
+  confirm?: (id: string) => unknown;
+  reject?: (id: string) => unknown;
   revoke?: (id: string) => unknown;
   advertised?: (host: string) => unknown;
   discoverable?: (on: boolean) => unknown;
@@ -76,6 +80,16 @@ function mount(h: Handlers) {
       h.pair ? h.pair() : { url: LINK, expiresIn: 300, qrDataUrl: QR },
     ),
     cancelPairing: vi.fn(async () => (h.cancel ? h.cancel() : off)),
+    shortCode: vi.fn(async () => (h.short ? h.short() : { code: '7K3M-9Q2P', expiresIn: 300 })),
+    cancelShortCode: vi.fn(async () => (h.cancelShort ? h.cancelShort() : on)),
+    confirmPair: vi.fn(async ({ id }: { id: string }) =>
+      h.confirm
+        ? h.confirm(id)
+        : { ...on, shortCodeOpen: false, pendingPair: null, devices: [phone] },
+    ),
+    rejectPair: vi.fn(async ({ id }: { id: string }) =>
+      h.reject ? h.reject(id) : { ...on, shortCodeOpen: false, pendingPair: null },
+    ),
     revokeDevice: vi.fn(async ({ id }: { id: string }) =>
       h.revoke ? h.revoke(id) : { ...off, devices: [] },
     ),
@@ -133,6 +147,10 @@ function mount(h: Handlers) {
     'mobileCp.setDiscoverable': api.setDiscoverable,
     'mobileCp.pairingLink': api.pairingLink,
     'mobileCp.cancelPairing': api.cancelPairing,
+    'mobileCp.shortCode': api.shortCode,
+    'mobileCp.cancelShortCode': api.cancelShortCode,
+    'mobileCp.confirmPair': api.confirmPair,
+    'mobileCp.rejectPair': api.rejectPair,
     'mobileCp.revokeDevice': api.revokeDevice,
   });
   const r = render(<MobileCpSettings />);
@@ -283,6 +301,43 @@ describe('MobileCpSettings：配对', () => {
     await waitFor(() => expect(r.queryByTestId('mobile-pairing')).toBeNull());
     expect(switchOf(r).getAttribute('aria-checked')).toBe('false');
     expect(r.getByTestId('mobile-pair-button').hasAttribute('disabled')).toBe(true);
+  });
+});
+
+describe('MobileCpSettings：短码配对', () => {
+  it('显示短码：调 shortCode，短码只出现在展示区', async () => {
+    const { api, r } = mount({ state: on });
+    fireEvent.click(await r.findByTestId('mobile-short-code-button'));
+    await waitFor(() => expect(api.shortCode).toHaveBeenCalledTimes(1));
+    expect(r.getByTestId('mobile-short-code-value').textContent).toBe('7K3M-9Q2P');
+    expect(r.queryByText('7K3M-9Q2P', { selector: '[data-testid="mobile-message"]' })).toBeNull();
+  });
+
+  it('收起短码：调 cancelShortCode 并收起短码', async () => {
+    const { api, r } = mount({
+      state: on,
+      cancelShort: () => ({ ...on, shortCodeOpen: false }),
+    });
+    fireEvent.click(await r.findByTestId('mobile-short-code-button'));
+    await r.findByTestId('mobile-short-code');
+    fireEvent.click(r.getByTestId('mobile-cancel-short-code'));
+    await waitFor(() => expect(api.cancelShortCode).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(r.queryByTestId('mobile-short-code')).toBeNull());
+  });
+
+  it('待确认设备：确认后才调 confirmPair', async () => {
+    const pendingOn = { ...on, shortCodeOpen: true, pendingPair: { id: 'p1', name: 'Pixel 9' } };
+    const { api, r } = mount({ state: pendingOn });
+    expect((await r.findByTestId('mobile-pending-name')).textContent).toBe('Pixel 9');
+    fireEvent.click(r.getByTestId('mobile-pending-confirm'));
+    await waitFor(() => expect(api.confirmPair).toHaveBeenCalledWith({ id: 'p1' }));
+  });
+
+  it('待确认设备：拒绝调 rejectPair', async () => {
+    const pendingOn = { ...on, shortCodeOpen: true, pendingPair: { id: 'p1', name: 'Pixel 9' } };
+    const { api, r } = mount({ state: pendingOn });
+    fireEvent.click(await r.findByTestId('mobile-pending-reject'));
+    await waitFor(() => expect(api.rejectPair).toHaveBeenCalledWith({ id: 'p1' }));
   });
 });
 

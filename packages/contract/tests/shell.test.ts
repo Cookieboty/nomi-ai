@@ -172,6 +172,10 @@ describe('shell · 过程表', () => {
       'mobileCp.testPush': 'mutation surfaces=chat|settings',
       'mobileCp.pairingLink': 'mutation surfaces=chat|settings',
       'mobileCp.cancelPairing': 'mutation surfaces=chat|settings',
+      'mobileCp.shortCode': 'mutation surfaces=chat|settings',
+      'mobileCp.cancelShortCode': 'mutation surfaces=chat|settings',
+      'mobileCp.confirmPair': 'mutation surfaces=chat|settings',
+      'mobileCp.rejectPair': 'mutation surfaces=chat|settings',
       'mobileCp.revokeDevice': 'mutation surfaces=chat|settings',
     });
   });

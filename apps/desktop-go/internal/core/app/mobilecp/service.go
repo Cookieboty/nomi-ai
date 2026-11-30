@@ -59,6 +59,8 @@ type Service struct {
 	publish  func(event string, data any)
 
 	pairing *pairingStore
+	// short：短码配对（与配对链接并行；令牌只在电脑确认后签发，见 shortcode.go）
+	short   *shortCodeStore
 	devices *deviceStore
 	// certs：控制端口的长期密钥与自签证书（userData/mobile-control/tls/；见 tls.go）
 	certs *certStore
@@ -106,6 +108,7 @@ func New(o Options) *Service {
 		now:       now,
 		lan:       lan,
 		pairing:   &pairingStore{},
+		short:     &shortCodeStore{},
 		devices:   newDeviceStore(filepath.Join(dir, deviceStoreFile), now),
 		certs:     newCertStore(filepath.Join(dir, TLSDir), Hostname(), now),
 		conns:     map[*conn]struct{}{},
@@ -213,10 +216,13 @@ func (s *Service) SetAllowPhone(allow bool) error {
 			s.closeConns()
 			s.stopRelay()
 		}
-		// 开关变了，进行中的配对链接作废（只有真的有一份时才推事件：重新打开开关时
+		// 开关变了，进行中的配对链接 / 短码作废（只有真的有一份时才推事件：重新打开开关时
 		// 让 UI 先看到监听地址，而不是先收到一次「配对关了」）
-		if s.pairing.active(s.now()) > 0 {
+		if s.pairing.active(s.now()) > 0 || s.short.active(s.now()) > 0 || s.short.pendingView() != nil {
 			s.pairing.cancel()
+			if p := s.short.cancel(); p != nil {
+				p.finish(nil, errShortCodeCancelled)
+			}
 			s.changed()
 		}
 		if err := s.bind(allow); err != nil {
@@ -669,9 +675,88 @@ func (s *Service) PairingLink() (url, payload string, expiresIn time.Duration, e
 	return u, payload, exp.Sub(s.now()), nil
 }
 
-// CancelPairing：作废进行中的配对链接（设置页「取消配对」），并推一次 changed()
+// CancelPairing：作废进行中的配对链接（设置页「取消配对」），并推一次 changed()。
+// 不影响并行的短码配对（短码用 CancelShortCode）。
 func (s *Service) CancelPairing() {
 	s.pairing.cancel()
+	s.changed()
+}
+
+// ShortCode：生成一组短码（5 分钟、最多 5 次猜错）。明文只在这一次返回里出现，
+// 不写日志、不进状态、不进事件。短码本身不能授权：手机 pair.offer 之后，必须由
+// 电脑用户调用 ConfirmPair 才会签发令牌。重新生成会作废上一组及其中待确认的请求。
+// 开关关着 / 没在监听 / TLS 没就绪时回 FORBIDDEN / UNAVAILABLE。
+func (s *Service) ShortCode() (code string, expiresIn time.Duration, err error) {
+	if !s.Enabled() {
+		return "", 0, errCode(CodeForbidden, "phone access is off")
+	}
+	if s.Port() == 0 || s.Addr() == "" {
+		return "", 0, errCode(CodeUnavailable, "mobile control service is not running")
+	}
+	if s.TLSPin() == "" {
+		return "", 0, errCode(CodeUnavailable, "mobile control TLS is not ready")
+	}
+	code, exp, displaced := s.short.start(s.now)
+	if displaced != nil {
+		displaced.finish(nil, errShortCodeCancelled)
+	}
+	s.changed()
+	return code, exp.Sub(s.now()), nil
+}
+
+// CancelShortCode：作废进行中的短码与待确认请求（设置页「收起短码」）
+func (s *Service) CancelShortCode() {
+	if p := s.short.cancel(); p != nil {
+		p.finish(nil, errShortCodeCancelled)
+	}
+	s.changed()
+}
+
+// ConfirmPair：电脑用户确认这台正在等待的手机后，才签发设备令牌，并只写回那条
+// pair.offer 连接。id 是状态里 pendingPair.id。短码随后作废。
+func (s *Service) ConfirmPair(id string) error {
+	if id == "" {
+		return errShortPendingGone
+	}
+	p := s.short.takePendingAndVoid(id)
+	if p == nil {
+		return errShortPendingGone
+	}
+	dev, token, relay, err := s.devices.issue(p.name, p.digest)
+	if err != nil {
+		// 短码已作废：把请求结束掉，避免手机一直等
+		p.finish(nil, errCode(CodeInternal, "could not store the device credential"))
+		s.changed()
+		return errCode(CodeInternal, "could not store the device credential")
+	}
+	s.changed()
+	s.refreshRelay()
+	p.finish(PairResult{Device: dev, Token: token, Protocol: ProtocolVersion, Relay: relay}, nil)
+	return nil
+}
+
+// RejectPair：电脑拒绝这台手机。不签发令牌；短码作废（需重新生成）。
+func (s *Service) RejectPair(id string) error {
+	if id == "" {
+		return errShortPendingGone
+	}
+	p := s.short.takePendingAndVoid(id)
+	if p == nil {
+		return errShortPendingGone
+	}
+	p.finish(nil, errCode(CodeForbidden, "pairing was declined"))
+	s.changed()
+	return nil
+}
+
+// abortShortOffer：pair.offer 的连接在确认前结束（手机断开 / 循环退出）。
+// 作废短码，不签发令牌。已经 take 走的请求不受影响。
+func (s *Service) abortShortOffer(c *conn) {
+	p := s.short.takePendingOfAndVoid(c)
+	if p == nil {
+		return
+	}
+	p.finish(nil, errShortCodeCancelled)
 	s.changed()
 }
 
@@ -696,7 +781,7 @@ func (s *Service) RevokeDevice(id string) error {
 	return nil
 }
 
-// State：给设置页 / 事件的状态。没有配对密钥、没有 token。
+// State：给设置页 / 事件的状态。没有配对密钥、没有短码、没有 token。
 type State struct {
 	Enabled      bool     `json:"enabled"`
 	Listening    bool     `json:"listening"`
@@ -712,10 +797,15 @@ type State struct {
 	PairingHost string `json:"pairingHost"`
 	// PairingReachability：PairingHost 对应的可达路径："lan"（局域网）/ "tunnel"（用户自己搭的通道）/
 	// "loopback"（只在本机，手机连不上）
-	PairingReachability string   `json:"pairingReachability"`
-	PairingOpen         bool     `json:"pairingOpen"` // 有进行中的配对链接
-	PairingSecs         int64    `json:"pairingSecs"` // 还剩几秒
-	Devices             []Device `json:"devices"`
+	PairingReachability string `json:"pairingReachability"`
+	PairingOpen         bool   `json:"pairingOpen"` // 有进行中的配对链接
+	PairingSecs         int64  `json:"pairingSecs"` // 还剩几秒
+	// ShortCodeOpen / ShortCodeSecs：有进行中的短码（状态里没有短码本身）
+	ShortCodeOpen bool  `json:"shortCodeOpen"`
+	ShortCodeSecs int64 `json:"shortCodeSecs"`
+	// PendingPair：正在等电脑确认的手机（只有 id 与显示名；没有短码、没有令牌）
+	PendingPair *PendingPair `json:"pendingPair,omitempty"`
+	Devices     []Device     `json:"devices"`
 	// TLSPin：控制服务证书公钥的固定值（SPKI 的 SHA-256 hex）。公共信息，配对链接里也是它；
 	// 设置页显示指纹给用户核对，手机 App 按它固定证书。
 	TLSPin string `json:"tlsPin"`
@@ -739,16 +829,20 @@ func (s *Service) State() State {
 	}
 	s.mu.Unlock()
 	left := s.pairing.active(s.now())
+	shortLeft := s.short.active(s.now())
 	host := s.PreferredHost()
 	st := State{
 		Enabled: enabled, Listening: addr != "", Address: addr,
 		AdvertisedHost: s.AdvertisedHost(),
 		Discoverable:   s.Discoverable(),
 		PairingHost:    host, PairingReachability: s.reachabilityOf(host),
-		PairingOpen: left > 0, PairingSecs: int64(left.Seconds()), Devices: s.devices.list(),
-		TLSPin: s.certs.pin(),
-		Relay:  RelayState{RelayConfig: s.RelayConfig(), RelayStatus: s.RelayStatus()},
-		Push:   s.PushState(),
+		PairingOpen: left > 0, PairingSecs: int64(left.Seconds()),
+		ShortCodeOpen: shortLeft > 0, ShortCodeSecs: int64(shortLeft.Seconds()),
+		PendingPair: s.short.pendingView(),
+		Devices:     s.devices.list(),
+		TLSPin:      s.certs.pin(),
+		Relay:       RelayState{RelayConfig: s.RelayConfig(), RelayStatus: s.RelayStatus()},
+		Push:        s.PushState(),
 	}
 	if enabled {
 		st.LANAddresses = s.lan()

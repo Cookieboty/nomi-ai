@@ -129,7 +129,8 @@ func newMobileCpFixture(t *testing.T, allow bool) *mobileCpFixture {
 		f.r.Declare(name, "query", false)
 	}
 	for _, name := range []string{"mobileCp.setAllowPhone", "mobileCp.setAdvertisedHost", "mobileCp.setDiscoverable", "mobileCp.setRelay", "mobileCp.setPush", "mobileCp.testPush",
-		"mobileCp.pairingLink", "mobileCp.cancelPairing", "mobileCp.revokeDevice"} {
+		"mobileCp.pairingLink", "mobileCp.cancelPairing", "mobileCp.shortCode", "mobileCp.cancelShortCode",
+		"mobileCp.confirmPair", "mobileCp.rejectPair", "mobileCp.revokeDevice"} {
 		f.r.Declare(name, "mutation", false)
 	}
 	// 契约里声明给 chat / settings；这里按契约的同一份清单限定（不必加载整份契约与生成代码）。
@@ -357,6 +358,48 @@ func authConn(t *testing.T, svc *mobilecp.Service, token string) *websocket.Conn
 	return c
 }
 
+type shortOfferReply struct {
+	raw  json.RawMessage
+	code string
+	err  error
+}
+
+func startShortOffer(t *testing.T, c *websocket.Conn, id, code, name string) <-chan shortOfferReply {
+	t.Helper()
+	ch := make(chan shortOfferReply, 1)
+	req, _ := json.Marshal(map[string]any{"v": 1, "id": id, "method": "pair.offer",
+		"params": map[string]any{"code": code, "name": name}})
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	go func() {
+		defer cancel()
+		if err := c.Write(ctx, websocket.MessageText, req); err != nil {
+			ch <- shortOfferReply{err: err}
+			return
+		}
+		_, data, err := c.Read(ctx)
+		if err != nil {
+			ch <- shortOfferReply{err: err}
+			return
+		}
+		var frame struct {
+			Result json.RawMessage `json:"result"`
+			Error  *struct {
+				Code string `json:"code"`
+			} `json:"error"`
+		}
+		if err := json.Unmarshal(data, &frame); err != nil {
+			ch <- shortOfferReply{err: err}
+			return
+		}
+		if frame.Error != nil {
+			ch <- shortOfferReply{code: frame.Error.Code}
+			return
+		}
+		ch <- shortOfferReply{raw: frame.Result}
+	}()
+	return ch
+}
+
 func TestMobileCpDefaultOff(t *testing.T) {
 	f := newMobileCpFixture(t, false)
 	st := f.ok(f.chat(), "mobileCp.state", nil)
@@ -521,6 +564,99 @@ func TestMobileCpCancelPairing(t *testing.T) {
 	}
 }
 
+func TestMobileCpShortCodeConfirm(t *testing.T) {
+	f := newMobileCpFixture(t, true)
+	events := f.wire("chat")
+	out := f.ok(f.chat(), "mobileCp.shortCode", nil)
+	code, _ := out["code"].(string)
+	if _, ok := mobilecp.NormalizeShortCode(code); !ok {
+		t.Fatalf("shortCode.code = %q", code)
+	}
+	if !strings.Contains(code, "-") {
+		t.Fatalf("short code should be formatted for the settings page: %q", code)
+	}
+	if ttl, _ := out["expiresIn"].(float64); ttl <= 0 || ttl > 600 {
+		t.Fatalf("expiresIn = %v", out["expiresIn"])
+	}
+	open := events(1)
+	if len(open) != 1 || open[0]["shortCodeOpen"] != true {
+		t.Fatalf("mobileCp.changed after shortCode = %#v, want shortCodeOpen:true", open)
+	}
+	for _, ev := range append(open, f.ok(f.chat(), "mobileCp.state", nil)) {
+		b, _ := json.Marshal(ev)
+		canon, _ := mobilecp.NormalizeShortCode(code)
+		if strings.Contains(string(b), code) || strings.Contains(string(b), canon) {
+			t.Fatalf("state/event leaks the short code: %s", b)
+		}
+	}
+
+	// 手机提交短码后，令牌还不能发；电脑 confirmPair 之后才发
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	c, _, err := phoneDial(ctx, f.svc, mobilecp.Protocol)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.CloseNow() })
+	replies := startShortOffer(t, c, "o", code, "Pixel 9")
+	var pending map[string]any
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		st := f.ok(f.chat(), "mobileCp.state", nil)
+		if p, ok := st["pendingPair"].(map[string]any); ok && p["id"] != nil {
+			pending = p
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if pending == nil {
+		t.Fatal("pendingPair missing after pair.offer")
+	}
+	if pending["name"] != "Pixel 9" {
+		t.Fatalf("pending name = %#v", pending["name"])
+	}
+	select {
+	case r := <-replies:
+		t.Fatalf("pair.offer returned before confirm: %+v", r)
+	case <-time.After(150 * time.Millisecond):
+	}
+	devs, _ := f.ok(f.chat(), "mobileCp.state", nil)["devices"].([]any)
+	if len(devs) != 0 {
+		t.Fatalf("token issued before confirm: %#v", devs)
+	}
+	st := f.ok(f.chat(), "mobileCp.confirmPair", map[string]any{"id": pending["id"]})
+	if st["shortCodeOpen"] != false || st["pendingPair"] != nil {
+		t.Fatalf("after confirm: shortCodeOpen=%v pending=%v", st["shortCodeOpen"], st["pendingPair"])
+	}
+	devs, _ = st["devices"].([]any)
+	if len(devs) != 1 {
+		t.Fatalf("devices after confirm = %#v", devs)
+	}
+	r := <-replies
+	if r.err != nil || r.code != "" {
+		t.Fatalf("pair.offer after confirm: code=%s err=%v", r.code, r.err)
+	}
+	var result struct {
+		Token  string `json:"token"`
+		Device struct {
+			Name string `json:"name"`
+		} `json:"device"`
+	}
+	if err := json.Unmarshal(r.raw, &result); err != nil || result.Token == "" || result.Device.Name != "Pixel 9" {
+		t.Fatalf("pair.offer result %s err=%v", r.raw, err)
+	}
+	if b, _ := json.Marshal(st); strings.Contains(string(b), result.Token) {
+		t.Fatalf("state leaks the device token: %s", b)
+	}
+}
+
+func TestMobileCpShortCodeWhenOff(t *testing.T) {
+	f := newMobileCpFixture(t, false)
+	if _, code := f.call(f.chat(), "mobileCp.shortCode", nil); code != "FORBIDDEN" {
+		t.Fatalf("shortCode while off: %q, want FORBIDDEN", code)
+	}
+}
+
 func TestMobileCpRevokeDevice(t *testing.T) {
 	f := newMobileCpFixture(t, true)
 	events := f.wire("chat")
@@ -673,7 +809,8 @@ func TestMobileCpUnavailable(t *testing.T) {
 		r.Restrict(name, []string{"chat", "settings"})
 	}
 	for _, name := range []string{"mobileCp.state", "mobileCp.setAllowPhone", "mobileCp.setAdvertisedHost",
-		"mobileCp.setDiscoverable", "mobileCp.setRelay", "mobileCp.setPush", "mobileCp.testPush", "mobileCp.pairingLink", "mobileCp.cancelPairing", "mobileCp.revokeDevice"} {
+		"mobileCp.setDiscoverable", "mobileCp.setRelay", "mobileCp.setPush", "mobileCp.testPush", "mobileCp.pairingLink", "mobileCp.cancelPairing",
+		"mobileCp.shortCode", "mobileCp.cancelShortCode", "mobileCp.confirmPair", "mobileCp.rejectPair", "mobileCp.revokeDevice"} {
 		if _, code := f.call(c, name, map[string]any{"allow": true, "id": "x", "host": "x.example", "on": true, "enabled": false, "url": ""}); code != "UNAVAILABLE" {
 			t.Fatalf("%s with nil service: %q, want UNAVAILABLE", name, code)
 		}

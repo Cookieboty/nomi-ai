@@ -626,7 +626,7 @@ export const shellProcedures = {
   /**
    * 「在局域网里被发现」（mDNS，docs/design/mobile-control-plane.md）：只决定「允许手机连接」开着时
    * 要不要组播 `_nomimobilecp._tcp`（给已配对的手机刷新电脑的 host:port），关掉立刻撤回。
-   * 广告里没有配对密钥、设备 token、私钥：它不是凭据，新手机仍然要配对链接，认证与 TLS 固定都不变。
+   * 广告里没有配对密钥、设备 token、私钥：它不是凭据，新手机仍然要配对链接，或输入短码并在电脑上确认；认证与 TLS 固定都不变。
    */
   'mobileCp.setDiscoverable': {
     kind: 'mutation',
@@ -677,6 +677,41 @@ export const shellProcedures = {
   'mobileCp.cancelPairing': {
     kind: 'mutation',
     input: v,
+    output: S.MobileCpState,
+    surfaces: CHAT_AND_SETTINGS,
+  },
+  /**
+   * 生成短码（几分钟有效，输错几次即作废；重新生成会作废上一组）。
+   * 短码按口令对待，只在这一次结果里返回；状态与事件里只有 shortCodeOpen / shortCodeSecs。
+   * 短码本身不能授权：手机提交 pair.offer 之后，必须由电脑用户调用 confirmPair 才会签发令牌。
+   */
+  'mobileCp.shortCode': {
+    kind: 'mutation',
+    input: v,
+    output: S.MobileCpShortCode,
+    surfaces: CHAT_AND_SETTINGS,
+  },
+  /** 作废进行中的短码与待确认请求 */
+  'mobileCp.cancelShortCode': {
+    kind: 'mutation',
+    input: v,
+    output: S.MobileCpState,
+    surfaces: CHAT_AND_SETTINGS,
+  },
+  /**
+   * 确认正在等待的这台手机：此时才签发设备令牌，并只写回那条 pair.offer 连接。
+   * id 是状态里 pendingPair.id；没有这个请求时 NOT_FOUND。
+   */
+  'mobileCp.confirmPair': {
+    kind: 'mutation',
+    input: S.MobileCpDeviceIdInput,
+    output: S.MobileCpState,
+    surfaces: CHAT_AND_SETTINGS,
+  },
+  /** 拒绝正在等待的这台手机：不签发令牌，短码作废 */
+  'mobileCp.rejectPair': {
+    kind: 'mutation',
+    input: S.MobileCpDeviceIdInput,
     output: S.MobileCpState,
     surfaces: CHAT_AND_SETTINGS,
   },

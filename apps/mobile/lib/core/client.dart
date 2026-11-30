@@ -16,6 +16,7 @@ import 'dart:async';
 import 'dart:math';
 
 import 'discovery.dart';
+import 'short_code.dart';
 import 'errors.dart';
 import 'models.dart';
 import 'rpc.dart';
@@ -159,37 +160,94 @@ class NomiClient {
     final rpc = Rpc(l, timeout: timeout);
     try {
       final res = await rpc.call('pair.complete', {'secret': link.secret, 'name': deviceName});
-      final dev = res['device'];
-      final c = ConnInfo.fromJson({
-        'host': link.host,
-        'port': link.port,
-        'token': res['token'],
-        'tlsPin': link.tlsPin,
-        'deviceId': dev is Map ? dev['id'] : '',
-        'deviceName': dev is Map ? dev['name'] : '',
-        'hostname': link.hostname,
-        'pairedAt': DateTime.now().millisecondsSinceEpoch,
-        'relay': res['relay'],
-      });
-      if (c == null) throw RpcError('INTERNAL', 'the computer did not return a device credential');
-      await _drop();
-      final switching = conn != null && hostId(conn!) != hostId(c);
-      conn = c;
-      _book.upsert(c);
-      unpairedReason = '';
-      if (switching || sessions.isNotEmpty) {
-        await cache.clear();
-        sessions = [];
-        devices = [];
-        open = null;
-      }
-      await _save();
+      await _acceptPair(res, host: link.host, port: link.port, pin: link.tlsPin, hostname: link.hostname);
     } finally {
       await rpc.close();
     }
     phase = Phase.connecting;
     changed.notify();
     await connect();
+  }
+
+  /// Short-code pairing: find the computer on the LAN (or use [host]), send `pair.offer`,
+  /// and wait until the computer confirms this phone. The short code itself does not
+  /// authorize a token. Discovery uses the public TLS pin advertised over mDNS.
+  Future<void> pairWithShortCode(String raw, {DiscoveryCandidate? host}) async {
+    final code = normalizeShortCode(raw);
+    if (code == null) throw RpcError('BAD_INPUT', 'pairing code is required');
+    final candidates = host != null ? [host] : _dedupeCandidates(await discover());
+    if (candidates.isEmpty) {
+      throw RpcError('NOT_FOUND', 'no computer found on the local network');
+    }
+    RpcError? last;
+    for (final cand in candidates) {
+      if (cand.pin.isEmpty || cand.port < 1) continue;
+      try {
+        await _offerOn(cand, code);
+        return;
+      } on RpcError catch (e) {
+        last = e;
+        if (e.code == 'FORBIDDEN' || e.code == 'BAD_INPUT') rethrow;
+      } on Object {
+        last = RpcError('UNREACHABLE', 'could not reach the computer');
+      }
+    }
+    throw last ?? RpcError('NOT_FOUND', 'no computer found on the local network');
+  }
+
+  List<DiscoveryCandidate> _dedupeCandidates(List<DiscoveryCandidate> all) {
+    final seen = <String>{};
+    final out = <DiscoveryCandidate>[];
+    for (final c in all) {
+      if (c.pin.isEmpty || c.host.isEmpty || c.port < 1 || c.port > 65535) continue;
+      if (!seen.add('${c.pin}:${c.host}:${c.port}')) continue;
+      out.add(c);
+    }
+    return out;
+  }
+
+  Future<void> _offerOn(DiscoveryCandidate cand, String code) async {
+    final l = await dialer.direct(host: cand.host, port: cand.port, pin: cand.pin);
+    // The computer user has to confirm; wait a little longer than the 5-minute code TTL.
+    final rpc = Rpc(l, timeout: const Duration(minutes: 6));
+    try {
+      final res = await rpc.call('pair.offer', {'code': code, 'name': deviceName});
+      await _acceptPair(res, host: cand.host, port: cand.port, pin: cand.pin, hostname: cand.label);
+    } finally {
+      await rpc.close();
+    }
+    phase = Phase.connecting;
+    changed.notify();
+    await connect();
+  }
+
+  Future<void> _acceptPair(Map<String, dynamic> res,
+      {required String host, required int port, required String pin, required String hostname}) async {
+    final dev = res['device'];
+    final c = ConnInfo.fromJson({
+      'host': host,
+      'port': port,
+      'token': res['token'],
+      'tlsPin': pin,
+      'deviceId': dev is Map ? dev['id'] : '',
+      'deviceName': dev is Map ? dev['name'] : '',
+      'hostname': hostname,
+      'pairedAt': DateTime.now().millisecondsSinceEpoch,
+      'relay': res['relay'],
+    });
+    if (c == null) throw RpcError('INTERNAL', 'the computer did not return a device credential');
+    await _drop();
+    final switching = conn != null && hostId(conn!) != hostId(c);
+    conn = c;
+    _book.upsert(c);
+    unpairedReason = '';
+    if (switching || sessions.isNotEmpty) {
+      await cache.clear();
+      sessions = [];
+      devices = [];
+      open = null;
+    }
+    await _save();
   }
 
   /// Forget one computer on this phone (the pairing record on that computer stays).

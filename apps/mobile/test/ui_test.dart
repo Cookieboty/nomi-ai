@@ -73,6 +73,24 @@ void main() {
       await h.close(t);
     });
 
+    testWidgets('short code: invalid input and a quiet LAN show plain reasons', (t) async {
+      final h = await boot(t, paired: false);
+      await startPairing(t);
+      await t.tap(find.byKey(const Key('pair-code')));
+      await settle(t);
+      expect(find.byKey(const Key('pair-code-field')), findsOneWidget);
+      await t.enterText(find.byKey(const Key('pair-code-field')), 'abc');
+      await t.tap(find.byKey(const Key('pair-code-submit')));
+      await settle(t);
+      expect(find.text('请输入电脑上显示的 8 位短码'), findsOneWidget);
+      await t.enterText(find.byKey(const Key('pair-code-field')), '7K3M-9Q2P');
+      await t.tap(find.byKey(const Key('pair-code-submit')));
+      await settle(t);
+      expect(find.textContaining('没有找到电脑'), findsOneWidget);
+      expect(h.client.phase, Phase.unpaired);
+      await h.close(t);
+    });
+
     testWidgets('an unreachable computer shows a plain reason, not a code', (t) async {
       final h = await boot(t, paired: false, reachable: false);
       await startPairing(t);

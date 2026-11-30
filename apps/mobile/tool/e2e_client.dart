@@ -63,9 +63,11 @@ Future<void> main() async {
     await c.dispose();
 
     // leave the LAN and restart the app: only the relay can reach the computer now
-    final saved = jsonDecode((await secrets.read(storageKey))!) as Map<String, dynamic>;
-    (saved['conn'] as Map<String, dynamic>)['port'] = dead;
-    await secrets.write(storageKey, jsonEncode(saved));
+    final book = HostBook.decode(await secrets.read(storageKey) ?? '');
+    final cur = book.current;
+    if (cur == null) throw StateError('missing saved computer after pairing');
+    book.upsert(cur.copyWith(port: dead));
+    await secrets.write(storageKey, book.encode());
     c = NomiClient(secrets: secrets, cache: MemoryCache(), discover: () async => [], deviceName: 'Dart e2e');
     await c.start();
     await waitFor(() => c.phase == Phase.online, 'relay online');

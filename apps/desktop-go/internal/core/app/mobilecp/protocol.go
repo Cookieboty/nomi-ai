@@ -21,6 +21,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"time"
 )
 
 // Protocol：WebSocket 子协议名（握手时必须带上，用来挡掉浏览器里简单的跨站连接）
@@ -115,6 +116,7 @@ var methods = []struct {
 }{
 	{"hello", StatusReady, ""},
 	{"pair.complete", StatusReady, "配对链接（一次性、5 分钟）换设备凭据"},
+	{"pair.offer", StatusReady, "短码请求配对；电脑确认后才签发凭据"},
 	{"devices.list", StatusReady, ""},
 	{"devices.revoke", StatusReady, "只能撤销自己；其他设备在电脑上撤销"},
 	{"sessions.list", StatusReady, "convstore 索引 + 运行时状态 / harness 标签"},
@@ -141,6 +143,11 @@ func (s *Service) unknownMethod(name string) (any, error) {
 }
 
 // ---- 各方法的入参与结果 ----
+
+type pairOfferParams struct {
+	Code string `json:"code"`
+	Name string `json:"name"`
+}
 
 type pairCompleteParams struct {
 	Secret string `json:"secret"`
@@ -174,8 +181,13 @@ var errNotAuthed = errCode(CodeUnauthorized, "device token required")
 // relayAuthMethod：中继上的逻辑连接先用它换设备 token（见 conn.go / relay.go）。每条连接只能用一次。
 const relayAuthMethod = "relay.auth"
 
-// errNoPairOverRelay：中继上不做配对（新手机要先经局域网配对链接）
+// errNoPairOverRelay：中继上不做配对（新手机要先经局域网配对链接或短码）
 var errNoPairOverRelay = errCode(CodeForbidden, "pairing is not available over the relay")
+
+// isPairingMethod：未认证连接上允许的方法（成功后仍不自动授权短码，短码要等电脑确认）。
+func isPairingMethod(m string) bool {
+	return m == "pair.complete" || m == "pair.offer"
+}
 
 type relayAuthParams struct {
 	Token string `json:"token"`
@@ -291,6 +303,64 @@ func (s *Service) handlePair(ctx context.Context, params json.RawMessage) (any, 
 	s.changed()
 	s.refreshRelay() // 中继开着时，新配对的设备也要有自己的 worker
 	return PairResult{Device: dev, Token: token, Protocol: ProtocolVersion, Relay: relay}, nil
+}
+
+// beginPairOffer：短码配对入口。校验短码后立刻在设置页展示待确认设备，
+// 本方法在一条 goroutine 里等到电脑确认 / 拒绝 / 取消 / 过期才写回结果。
+// 匹配成功也不会在此时签发令牌。调用方（conn.loop）不可阻塞读循环：本函数只做登记并启动等待。
+func (s *Service) beginPairOffer(ctx context.Context, c *conn, reqID string, params json.RawMessage) error {
+	if !s.Enabled() {
+		return errCode(CodeForbidden, "phone access is off")
+	}
+	var in pairOfferParams
+	if len(params) == 0 || json.Unmarshal(params, &in) != nil {
+		return errCode(CodeBadInput, "pairing code is required")
+	}
+	code, ok := NormalizeShortCode(in.Code)
+	if !ok {
+		return errCode(CodeBadInput, "pairing code is required")
+	}
+	p, err := s.short.offer(code, cleanName(in.Name), c, reqID, s.now())
+	if err != nil {
+		return err
+	}
+	s.changed()
+	go s.waitShortDecision(ctx, c, p)
+	return nil
+}
+
+// waitShortDecision：等到电脑决定，或短码按注入时钟过期，或连接断开。
+// 用轮询对账 s.now()，这样测试里的假时钟 Advance 也能让短码过期。
+func (s *Service) waitShortDecision(ctx context.Context, c *conn, p *shortPending) {
+	ticker := time.NewTicker(200 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			s.abortShortOffer(c)
+			return
+		case d := <-p.done:
+			if d.err != nil {
+				c.sendErr(p.reqID, d.err)
+				return
+			}
+			c.send(serverFrame{ID: p.reqID, Result: d.result})
+			c.cancel() // 一次性：签发后断开，手机用 token 重连
+			return
+		case <-ticker.C:
+			if exp := s.short.expire(s.now()); exp != nil {
+				if exp == p {
+					exp.finish(nil, errShortCodeBad)
+					s.changed()
+				} else {
+					// 过期的是别人的请求（不应发生）；把当前这条也结束掉
+					exp.finish(nil, errShortCodeBad)
+					s.changed()
+				}
+				// finish 会走上面的 done 分支；若已经 finish 过则下轮会收到
+			}
+		}
+	}
 }
 
 // cleanName：手机自报的名字只当显示用：去掉控制字符、压掉空白、限长。

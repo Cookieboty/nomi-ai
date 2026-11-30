@@ -114,3 +114,31 @@
     flex-direction: column;
   }
 }
+
+/* 短码：等宽、大号、可点选复制；不要把短码写进日志 */
+.code {
+  display: block;
+  padding: var(--cd-space-3) var(--cd-space-4);
+  border-radius: var(--cd-radius-sm);
+  background: var(--cd-color-surface-sunken);
+  border: 1px solid var(--cd-color-border-subtle);
+  color: var(--cd-color-text);
+  font-family: var(--cd-font-mono);
+  font-size: var(--cd-font-size-lg);
+  letter-spacing: 0.14em;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  user-select: all;
+}
+
+.pending {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cd-space-2);
+  padding: var(--cd-space-3) var(--cd-space-4);
+}
+
+.pendingName {
+  margin: 0;
+  font-weight: 600;
+}

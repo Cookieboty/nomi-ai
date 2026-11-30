@@ -10,11 +10,13 @@ import 'package:multicast_dns/multicast_dns.dart';
 import 'models.dart';
 
 class DiscoveryCandidate {
-  const DiscoveryCandidate({required this.host, required this.port, required this.pin, this.instance = ''});
+  const DiscoveryCandidate({required this.host, required this.port, required this.pin, this.instance = '', this.hostname = ''});
   final String host;
   final int port;
   final String pin;
   final String instance;
+  final String hostname;
+  String get label => hostname.isNotEmpty ? hostname : (instance.isNotEmpty ? instance : host);
 }
 
 typedef DiscoverFn = Future<List<DiscoveryCandidate>> Function();
@@ -63,7 +65,7 @@ Future<List<DiscoveryCandidate>> mdnsDiscover({Duration window = const Duration(
         }
         if (txt['host'] != null && txt['host']!.isNotEmpty) hosts.add(txt['host']!);
         for (final h in hosts) {
-          out.add(DiscoveryCandidate(host: h, port: srv.port, pin: txt['pin'] ?? '', instance: txt['instance'] ?? ''));
+          out.add(DiscoveryCandidate(host: h, port: srv.port, pin: txt['pin'] ?? '', instance: txt['instance'] ?? '', hostname: txt['hostname'] ?? ''));
         }
       }
     }

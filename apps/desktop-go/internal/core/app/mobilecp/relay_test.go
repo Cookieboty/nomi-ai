@@ -296,7 +296,7 @@ func TestRelayAuthRejectsWrongAndForeignTokens(t *testing.T) {
 	}
 }
 
-// 中继上不做配对：pair.complete 一律 FORBIDDEN（认证前后都是）。
+// 中继上不做配对：pair.complete / pair.offer 一律 FORBIDDEN（认证前后都是）。
 func TestPairCompleteForbiddenOverRelay(t *testing.T) {
 	shortRelayBackoff(t)
 	hs, rs := startTestRelay(t)
@@ -307,6 +307,9 @@ func TestPairCompleteForbiddenOverRelay(t *testing.T) {
 	ph := dialPhone(t, relayWSURL(hs), dev.Relay)
 	if _, code := ph.call("pair", "pair.complete", map[string]any{"secret": secret}); code != CodeForbidden {
 		t.Fatalf("pair.complete over relay = %q, want FORBIDDEN", code)
+	}
+	if _, code := ph.call("offer", "pair.offer", map[string]any{"code": "22222222", "name": "x"}); code != CodeForbidden {
+		t.Fatalf("pair.offer over relay = %q, want FORBIDDEN", code)
 	}
 	if _, code := ph.call("auth", relayAuthMethod, map[string]any{"token": dev.Token}); code != "" {
 		t.Fatalf("relay.auth: %s", code)

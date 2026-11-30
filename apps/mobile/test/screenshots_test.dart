@@ -304,6 +304,28 @@ void main() {
     await h2.close(t);
   }, skip: _skip);
 
+  testWidgets('short-code pairing', (t) async {
+    final h = await boot(t, paired: false, boundary: _shot, mascot: true);
+    await _tap(t, 'welcome-start');
+    await _tap(t, 'pair-code');
+    await settle(t);
+    await t.enterText(find.byKey(const Key('pair-code-field')), '7K3M-9Q2P');
+    FocusManager.instance.primaryFocus?.unfocus();
+    await settle(t);
+    await _snap(t, 'pairing-code-zh-light', 'v2s3');
+    await h.close(t);
+    _dark(t);
+    final h2 = await boot(t, paired: false, language: 'en', boundary: _shot, mascot: true);
+    await _tap(t, 'welcome-start');
+    await _tap(t, 'pair-code');
+    await settle(t);
+    await t.enterText(find.byKey(const Key('pair-code-field')), '7K3M-9Q2P');
+    FocusManager.instance.primaryFocus?.unfocus();
+    await settle(t);
+    await _snap(t, 'pairing-code-en-dark', 'v2s3');
+    await h2.close(t);
+  }, skip: _skip);
+
   testWidgets('home', (t) async {
     final h = await boot(t, server: _moreSessions(), boundary: _shot, mascot: true);
     await _tap(t, 'tab-workbench');

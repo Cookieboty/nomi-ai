@@ -1,7 +1,9 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/discovery.dart';
 import '../core/errors.dart';
+import '../core/short_code.dart';
 import 'format.dart';
 import 'scope.dart';
 import 'strings.dart';
@@ -19,14 +21,20 @@ class PairScreen extends StatefulWidget {
 
 class PairScreenState extends State<PairScreen> {
   final _paste = TextEditingController();
+  final _code = TextEditingController();
   bool _showPaste = false;
+  bool _showCode = false;
   bool? _welcome;
   bool _busy = false;
+  bool _waiting = false;
   String _error = '';
+  List<DiscoveryCandidate> _found = [];
+  DiscoveryCandidate? _picked;
 
   @override
   void dispose() {
     _paste.dispose();
+    _code.dispose();
     super.dispose();
   }
 
@@ -67,6 +75,84 @@ class PairScreenState extends State<PairScreen> {
     final d = await Clipboard.getData(Clipboard.kTextPlain);
     final v = d?.text?.trim() ?? '';
     if (v.isNotEmpty) setState(() => _paste.text = v);
+  }
+
+  void _togglePaste() => setState(() {
+        _showPaste = !_showPaste;
+        _showCode = false;
+        _error = '';
+        _waiting = false;
+        _found = [];
+        _picked = null;
+      });
+
+  void _toggleCode() => setState(() {
+        _showCode = !_showCode;
+        _showPaste = false;
+        _error = '';
+        _waiting = false;
+        _found = [];
+        _picked = null;
+      });
+
+  String _codeError(S s, RpcError e) => switch (e.code) {
+        'NOT_FOUND' => s.codeNotFound,
+        'FORBIDDEN' => s.codeRejected,
+        'UNAUTHORIZED' => s.codeExpired,
+        'BAD_INPUT' => s.badCode,
+        _ => s.error(e.code),
+      };
+
+  Future<void> _submitCode() async {
+    final s = S.of(context);
+    final code = normalizeShortCode(_code.text);
+    if (code == null) {
+      setState(() => _error = s.badCode);
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = '';
+    });
+    final client = AppScope.of(context).client;
+    try {
+      var found = _found;
+      if (_picked == null) {
+        found = await client.discover();
+        final seen = <String>{};
+        found = [
+          for (final c in found)
+            if (c.pin.isNotEmpty && c.host.isNotEmpty && c.port > 0 && seen.add('${c.pin}:${c.host}:${c.port}')) c
+        ];
+      }
+      if (found.isEmpty) {
+        if (mounted) setState(() => _error = s.codeNotFound);
+        return;
+      }
+      if (found.length > 1 && _picked == null) {
+        if (mounted) {
+          setState(() {
+            _found = found;
+            _error = s.codePick;
+          });
+        }
+        return;
+      }
+      final host = _picked ?? found.first;
+      if (mounted) setState(() => _waiting = true);
+      await client.pairWithShortCode(_code.text, host: host);
+    } on RpcError catch (e) {
+      if (mounted) setState(() => _error = _codeError(s, e));
+    } on Object {
+      if (mounted) setState(() => _error = s.error('UNREACHABLE'));
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _waiting = false;
+        });
+      }
+    }
   }
 
   @override
@@ -174,7 +260,26 @@ class PairScreenState extends State<PairScreen> {
         alignment: Alignment.topCenter,
         child: _showPaste ? _pasteField(s, c, t) : const SizedBox(width: double.infinity),
       ),
-      if (_showPaste)
+      if (_showCode) ...[
+        ShortCodeField(controller: _code, enabled: !_busy, onSubmitted: _busy ? null : (_) => _submitCode()),
+        if (_found.length > 1) ...[
+          const SizedBox(height: Space.x3),
+          for (final c in _found)
+            ListTile(
+              key: Key('pair-host-${c.host}-${c.port}'),
+              title: Text(c.label),
+              subtitle: Text('${c.host}:${c.port}'),
+              selected: _picked == c,
+              onTap: _busy ? null : () => setState(() => _picked = c),
+            ),
+        ],
+        if (_waiting) ...[
+          const SizedBox(height: Space.x3),
+          Notice(key: const Key('pair-code-wait'), text: _picked != null ? s.codeWaitingFor(_picked!.label) : s.codeWaiting),
+        ],
+        const SizedBox(height: Space.x3),
+        PrimaryButton(key: const Key('pair-code-submit'), label: s.codeSubmit, busy: _busy, onPressed: _submitCode),
+      ] else if (_showPaste)
         PrimaryButton(key: const Key('pair-submit'), label: s.pair, busy: _busy, onPressed: () => pairWith(_paste.text))
       else
         PrimaryButton(
@@ -185,15 +290,16 @@ class PairScreenState extends State<PairScreen> {
           onPressed: _scan,
         ),
       const SizedBox(height: Space.x2),
+      if (!_showCode)
+        TextButton(
+          key: Key(_showPaste ? 'pair-use-scan' : 'pair-paste'),
+          onPressed: _busy ? null : _togglePaste,
+          child: Text(_showPaste ? s.scanInstead : s.paste),
+        ),
       TextButton(
-        key: Key(_showPaste ? 'pair-use-scan' : 'pair-paste'),
-        onPressed: _busy
-            ? null
-            : () => setState(() {
-                _showPaste = !_showPaste;
-                _error = '';
-              }),
-        child: Text(_showPaste ? s.scanInstead : s.paste),
+        key: Key(_showCode ? 'pair-use-scan' : 'pair-code'),
+        onPressed: _busy ? null : (_showCode ? () => setState(() { _showCode = false; _error = ''; _waiting = false; }) : _toggleCode),
+        child: Text(_showCode ? s.scanInstead : s.enterCode),
       ),
       const SizedBox(height: Space.x2),
       Text(s.pairFootnote, textAlign: TextAlign.center, style: t.caption),
@@ -314,13 +420,19 @@ class AddComputerScreen extends StatefulWidget {
 
 class _AddComputerScreenState extends State<AddComputerScreen> {
   final _paste = TextEditingController();
+  final _code = TextEditingController();
   bool _showPaste = false;
+  bool _showCode = false;
   bool _busy = false;
+  bool _waiting = false;
   String _error = '';
+  List<DiscoveryCandidate> _found = [];
+  DiscoveryCandidate? _picked;
 
   @override
   void dispose() {
     _paste.dispose();
+    _code.dispose();
     super.dispose();
   }
 
@@ -352,6 +464,57 @@ class _AddComputerScreenState extends State<AddComputerScreen> {
     final raw = await Navigator.of(context)
         .push<String>(MaterialPageRoute(fullscreenDialog: true, builder: scope.scanner));
     if (raw != null && mounted) await _pairWith(raw);
+  }
+
+  String _codeError(S s, RpcError e) => switch (e.code) {
+        'NOT_FOUND' => s.codeNotFound,
+        'FORBIDDEN' => s.codeRejected,
+        'UNAUTHORIZED' => s.codeExpired,
+        'BAD_INPUT' => s.badCode,
+        _ => s.error(e.code),
+      };
+
+  Future<void> _submitCode() async {
+    final s = S.of(context);
+    final code = normalizeShortCode(_code.text);
+    if (code == null) {
+      setState(() => _error = s.badCode);
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = '';
+    });
+    final client = AppScope.of(context).client;
+    try {
+      var found = _found;
+      if (_picked == null) {
+        found = await client.discover();
+        final seen = <String>{};
+        found = [
+          for (final c in found)
+            if (c.pin.isNotEmpty && c.host.isNotEmpty && c.port > 0 && seen.add('${c.pin}:${c.host}:${c.port}')) c
+        ];
+      }
+      if (found.isEmpty) {
+        if (mounted) setState(() => _error = s.codeNotFound);
+        return;
+      }
+      if (found.length > 1 && _picked == null) {
+        if (mounted) setState(() { _found = found; _error = s.codePick; });
+        return;
+      }
+      final host = _picked ?? found.first;
+      if (mounted) setState(() => _waiting = true);
+      await client.pairWithShortCode(_code.text, host: host);
+      if (mounted) Navigator.of(context).pop();
+    } on RpcError catch (e) {
+      if (mounted) setState(() => _error = _codeError(s, e));
+    } on Object {
+      if (mounted) setState(() => _error = s.error('UNREACHABLE'));
+    } finally {
+      if (mounted) setState(() { _busy = false; _waiting = false; });
+    }
   }
 
   @override
@@ -388,7 +551,26 @@ class _AddComputerScreenState extends State<AddComputerScreen> {
                     onSubmitted: _busy ? null : _pairWith,
                   ),
                 ),
-              if (_showPaste)
+              if (_showCode) ...[
+                ShortCodeField(controller: _code, enabled: !_busy, onSubmitted: _busy ? null : (_) => _submitCode()),
+                if (_found.length > 1) ...[
+                  const SizedBox(height: Space.x3),
+                  for (final c in _found)
+                    ListTile(
+                      key: Key('pair-host-${c.host}-${c.port}'),
+                      title: Text(c.label),
+                      subtitle: Text('${c.host}:${c.port}'),
+                      selected: _picked == c,
+                      onTap: _busy ? null : () => setState(() => _picked = c),
+                    ),
+                ],
+                if (_waiting) ...[
+                  const SizedBox(height: Space.x3),
+                  Notice(key: const Key('pair-code-wait'), text: _picked != null ? s.codeWaitingFor(_picked!.label) : s.codeWaiting),
+                ],
+                const SizedBox(height: Space.x3),
+                PrimaryButton(key: const Key('pair-code-submit'), label: s.codeSubmit, busy: _busy, onPressed: _submitCode),
+              ] else if (_showPaste)
                 PrimaryButton(key: const Key('pair-submit'), label: s.pair, busy: _busy, onPressed: () => _pairWith(_paste.text))
               else
                 PrimaryButton(
@@ -398,14 +580,56 @@ class _AddComputerScreenState extends State<AddComputerScreen> {
                   busy: _busy,
                   onPressed: _scan,
                 ),
+              if (!_showCode)
+                TextButton(
+                  key: Key(_showPaste ? 'pair-use-scan' : 'pair-paste'),
+                  onPressed: _busy ? null : () => setState(() { _showPaste = !_showPaste; _showCode = false; }),
+                  child: Text(_showPaste ? s.scanInstead : s.paste),
+                ),
               TextButton(
-                key: Key(_showPaste ? 'pair-use-scan' : 'pair-paste'),
-                onPressed: _busy ? null : () => setState(() => _showPaste = !_showPaste),
-                child: Text(_showPaste ? s.scanInstead : s.paste),
+                key: Key(_showCode ? 'pair-use-scan' : 'pair-code'),
+                onPressed: _busy ? null : () => setState(() { _showCode = !_showCode; _showPaste = false; _waiting = false; _error = ''; }),
+                child: Text(_showCode ? s.scanInstead : s.enterCode),
               ),
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+
+class ShortCodeField extends StatelessWidget {
+  const ShortCodeField({super.key, required this.controller, required this.enabled, this.onSubmitted});
+  final TextEditingController controller;
+  final bool enabled;
+  final ValueChanged<String>? onSubmitted;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = S.of(context);
+    final c = context.colors;
+    final t = context.type;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: Space.x4, vertical: Space.x1),
+      decoration: BoxDecoration(
+        color: c.surface,
+        borderRadius: BorderRadius.circular(Radii.pill),
+        boxShadow: c.cardShadow,
+      ),
+      child: TextField(
+        key: const Key('pair-code-field'),
+        controller: controller,
+        enabled: enabled,
+        autofocus: true,
+        autocorrect: false,
+        enableSuggestions: false,
+        textAlign: TextAlign.center,
+        textCapitalization: TextCapitalization.characters,
+        style: t.mono.copyWith(fontSize: 22, letterSpacing: 4, color: t.title.color, fontWeight: FontWeight.w600),
+        decoration: InputDecoration(hintText: s.codeHint, contentPadding: const EdgeInsets.symmetric(vertical: Space.x3)),
+        onSubmitted: onSubmitted,
       ),
     );
   }

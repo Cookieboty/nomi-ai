@@ -34611,6 +34611,58 @@ const (
 	MobileCpCancelPairingOutputPairingReachabilityLoopback MobileCpCancelPairingOutputPairingReachability = "loopback"
 )
 
+type MobileCpCancelPairingOutputPendingPair struct {
+	Id    string                     `json:"id"`
+	Name  string                     `json:"name"`
+	Extra map[string]json.RawMessage `json:"-"`
+}
+
+func (x *MobileCpCancelPairingOutputPendingPair) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return nil
+	}
+	type plain MobileCpCancelPairingOutputPendingPair
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err == nil {
+		for k := range raw {
+			switch k {
+			case "id", "name":
+				delete(raw, k)
+			}
+		}
+		if len(raw) > 0 {
+			p.Extra = raw
+		}
+	}
+	*x = MobileCpCancelPairingOutputPendingPair(p)
+	return nil
+}
+
+func (x MobileCpCancelPairingOutputPendingPair) MarshalJSON() ([]byte, error) {
+	type plain MobileCpCancelPairingOutputPendingPair
+	b, err := json.Marshal(plain(x))
+	if err != nil || len(x.Extra) == 0 {
+		return b, err
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, err
+	}
+	if m == nil {
+		m = make(map[string]json.RawMessage, len(x.Extra))
+	}
+	for k, v := range x.Extra {
+		if _, exists := m[k]; !exists {
+			m[k] = v
+		}
+	}
+	return json.Marshal(m)
+}
+
 type MobileCpCancelPairingOutputDevicesItem struct {
 	Id           string                     `json:"id"`
 	Name         string                     `json:"name"`
@@ -34788,6 +34840,9 @@ type MobileCpCancelPairingOutput struct {
 	PairingReachability MobileCpCancelPairingOutputPairingReachability `json:"pairingReachability"`
 	PairingOpen         bool                                           `json:"pairingOpen"`
 	PairingSecs         float64                                        `json:"pairingSecs"`
+	ShortCodeOpen       bool                                           `json:"shortCodeOpen"`
+	ShortCodeSecs       float64                                        `json:"shortCodeSecs"`
+	PendingPair         *MobileCpCancelPairingOutputPendingPair        `json:"pendingPair,omitempty"`
 	Devices             []MobileCpCancelPairingOutputDevicesItem       `json:"devices"`
 	Relay               MobileCpCancelPairingOutputRelay               `json:"relay"`
 	Push                MobileCpCancelPairingOutputPush                `json:"push"`
@@ -34807,7 +34862,7 @@ func (x *MobileCpCancelPairingOutput) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &raw); err == nil {
 		for k := range raw {
 			switch k {
-			case "enabled", "listening", "address", "lanAddresses", "advertisedHost", "discoverable", "pairingHost", "pairingReachability", "pairingOpen", "pairingSecs", "devices", "relay", "push":
+			case "enabled", "listening", "address", "lanAddresses", "advertisedHost", "discoverable", "pairingHost", "pairingReachability", "pairingOpen", "pairingSecs", "shortCodeOpen", "shortCodeSecs", "pendingPair", "devices", "relay", "push":
 				delete(raw, k)
 			}
 		}
@@ -34821,6 +34876,596 @@ func (x *MobileCpCancelPairingOutput) UnmarshalJSON(data []byte) error {
 
 func (x MobileCpCancelPairingOutput) MarshalJSON() ([]byte, error) {
 	type plain MobileCpCancelPairingOutput
+	b, err := json.Marshal(plain(x))
+	if err != nil || len(x.Extra) == 0 {
+		return b, err
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, err
+	}
+	if m == nil {
+		m = make(map[string]json.RawMessage, len(x.Extra))
+	}
+	for k, v := range x.Extra {
+		if _, exists := m[k]; !exists {
+			m[k] = v
+		}
+	}
+	return json.Marshal(m)
+}
+
+// MobileCpCancelShortCodeOutputPairingReachability 枚举：lan | tunnel | loopback
+type MobileCpCancelShortCodeOutputPairingReachability = string
+
+const (
+	MobileCpCancelShortCodeOutputPairingReachabilityLan      MobileCpCancelShortCodeOutputPairingReachability = "lan"
+	MobileCpCancelShortCodeOutputPairingReachabilityTunnel   MobileCpCancelShortCodeOutputPairingReachability = "tunnel"
+	MobileCpCancelShortCodeOutputPairingReachabilityLoopback MobileCpCancelShortCodeOutputPairingReachability = "loopback"
+)
+
+type MobileCpCancelShortCodeOutputPendingPair struct {
+	Id    string                     `json:"id"`
+	Name  string                     `json:"name"`
+	Extra map[string]json.RawMessage `json:"-"`
+}
+
+func (x *MobileCpCancelShortCodeOutputPendingPair) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return nil
+	}
+	type plain MobileCpCancelShortCodeOutputPendingPair
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err == nil {
+		for k := range raw {
+			switch k {
+			case "id", "name":
+				delete(raw, k)
+			}
+		}
+		if len(raw) > 0 {
+			p.Extra = raw
+		}
+	}
+	*x = MobileCpCancelShortCodeOutputPendingPair(p)
+	return nil
+}
+
+func (x MobileCpCancelShortCodeOutputPendingPair) MarshalJSON() ([]byte, error) {
+	type plain MobileCpCancelShortCodeOutputPendingPair
+	b, err := json.Marshal(plain(x))
+	if err != nil || len(x.Extra) == 0 {
+		return b, err
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, err
+	}
+	if m == nil {
+		m = make(map[string]json.RawMessage, len(x.Extra))
+	}
+	for k, v := range x.Extra {
+		if _, exists := m[k]; !exists {
+			m[k] = v
+		}
+	}
+	return json.Marshal(m)
+}
+
+type MobileCpCancelShortCodeOutputDevicesItem struct {
+	Id           string                     `json:"id"`
+	Name         string                     `json:"name"`
+	CreatedAt    float64                    `json:"createdAt"`
+	LastSeenAt   float64                    `json:"lastSeenAt"`
+	RelayMailbox *string                    `json:"relayMailbox,omitempty"`
+	Extra        map[string]json.RawMessage `json:"-"`
+}
+
+func (x *MobileCpCancelShortCodeOutputDevicesItem) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return nil
+	}
+	type plain MobileCpCancelShortCodeOutputDevicesItem
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err == nil {
+		for k := range raw {
+			switch k {
+			case "id", "name", "createdAt", "lastSeenAt", "relayMailbox":
+				delete(raw, k)
+			}
+		}
+		if len(raw) > 0 {
+			p.Extra = raw
+		}
+	}
+	*x = MobileCpCancelShortCodeOutputDevicesItem(p)
+	return nil
+}
+
+func (x MobileCpCancelShortCodeOutputDevicesItem) MarshalJSON() ([]byte, error) {
+	type plain MobileCpCancelShortCodeOutputDevicesItem
+	b, err := json.Marshal(plain(x))
+	if err != nil || len(x.Extra) == 0 {
+		return b, err
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, err
+	}
+	if m == nil {
+		m = make(map[string]json.RawMessage, len(x.Extra))
+	}
+	for k, v := range x.Extra {
+		if _, exists := m[k]; !exists {
+			m[k] = v
+		}
+	}
+	return json.Marshal(m)
+}
+
+type MobileCpCancelShortCodeOutputRelay struct {
+	Enabled         bool                       `json:"enabled"`
+	Url             string                     `json:"url"`
+	HasAccessSecret bool                       `json:"hasAccessSecret"`
+	Workers         float64                    `json:"workers"`
+	Online          float64                    `json:"online"`
+	LastError       string                     `json:"lastError"`
+	Extra           map[string]json.RawMessage `json:"-"`
+}
+
+func (x *MobileCpCancelShortCodeOutputRelay) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return nil
+	}
+	type plain MobileCpCancelShortCodeOutputRelay
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err == nil {
+		for k := range raw {
+			switch k {
+			case "enabled", "url", "hasAccessSecret", "workers", "online", "lastError":
+				delete(raw, k)
+			}
+		}
+		if len(raw) > 0 {
+			p.Extra = raw
+		}
+	}
+	*x = MobileCpCancelShortCodeOutputRelay(p)
+	return nil
+}
+
+func (x MobileCpCancelShortCodeOutputRelay) MarshalJSON() ([]byte, error) {
+	type plain MobileCpCancelShortCodeOutputRelay
+	b, err := json.Marshal(plain(x))
+	if err != nil || len(x.Extra) == 0 {
+		return b, err
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, err
+	}
+	if m == nil {
+		m = make(map[string]json.RawMessage, len(x.Extra))
+	}
+	for k, v := range x.Extra {
+		if _, exists := m[k]; !exists {
+			m[k] = v
+		}
+	}
+	return json.Marshal(m)
+}
+
+type MobileCpCancelShortCodeOutputPush struct {
+	Enabled    bool                       `json:"enabled"`
+	Url        string                     `json:"url"`
+	HasToken   bool                       `json:"hasToken"`
+	LastSentAt float64                    `json:"lastSentAt"`
+	LastError  string                     `json:"lastError"`
+	Extra      map[string]json.RawMessage `json:"-"`
+}
+
+func (x *MobileCpCancelShortCodeOutputPush) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return nil
+	}
+	type plain MobileCpCancelShortCodeOutputPush
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err == nil {
+		for k := range raw {
+			switch k {
+			case "enabled", "url", "hasToken", "lastSentAt", "lastError":
+				delete(raw, k)
+			}
+		}
+		if len(raw) > 0 {
+			p.Extra = raw
+		}
+	}
+	*x = MobileCpCancelShortCodeOutputPush(p)
+	return nil
+}
+
+func (x MobileCpCancelShortCodeOutputPush) MarshalJSON() ([]byte, error) {
+	type plain MobileCpCancelShortCodeOutputPush
+	b, err := json.Marshal(plain(x))
+	if err != nil || len(x.Extra) == 0 {
+		return b, err
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, err
+	}
+	if m == nil {
+		m = make(map[string]json.RawMessage, len(x.Extra))
+	}
+	for k, v := range x.Extra {
+		if _, exists := m[k]; !exists {
+			m[k] = v
+		}
+	}
+	return json.Marshal(m)
+}
+
+type MobileCpCancelShortCodeOutput struct {
+	Enabled             bool                                             `json:"enabled"`
+	Listening           bool                                             `json:"listening"`
+	Address             string                                           `json:"address"`
+	LanAddresses        []string                                         `json:"lanAddresses"`
+	AdvertisedHost      string                                           `json:"advertisedHost"`
+	Discoverable        bool                                             `json:"discoverable"`
+	PairingHost         string                                           `json:"pairingHost"`
+	PairingReachability MobileCpCancelShortCodeOutputPairingReachability `json:"pairingReachability"`
+	PairingOpen         bool                                             `json:"pairingOpen"`
+	PairingSecs         float64                                          `json:"pairingSecs"`
+	ShortCodeOpen       bool                                             `json:"shortCodeOpen"`
+	ShortCodeSecs       float64                                          `json:"shortCodeSecs"`
+	PendingPair         *MobileCpCancelShortCodeOutputPendingPair        `json:"pendingPair,omitempty"`
+	Devices             []MobileCpCancelShortCodeOutputDevicesItem       `json:"devices"`
+	Relay               MobileCpCancelShortCodeOutputRelay               `json:"relay"`
+	Push                MobileCpCancelShortCodeOutputPush                `json:"push"`
+	Extra               map[string]json.RawMessage                       `json:"-"`
+}
+
+func (x *MobileCpCancelShortCodeOutput) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return nil
+	}
+	type plain MobileCpCancelShortCodeOutput
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err == nil {
+		for k := range raw {
+			switch k {
+			case "enabled", "listening", "address", "lanAddresses", "advertisedHost", "discoverable", "pairingHost", "pairingReachability", "pairingOpen", "pairingSecs", "shortCodeOpen", "shortCodeSecs", "pendingPair", "devices", "relay", "push":
+				delete(raw, k)
+			}
+		}
+		if len(raw) > 0 {
+			p.Extra = raw
+		}
+	}
+	*x = MobileCpCancelShortCodeOutput(p)
+	return nil
+}
+
+func (x MobileCpCancelShortCodeOutput) MarshalJSON() ([]byte, error) {
+	type plain MobileCpCancelShortCodeOutput
+	b, err := json.Marshal(plain(x))
+	if err != nil || len(x.Extra) == 0 {
+		return b, err
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, err
+	}
+	if m == nil {
+		m = make(map[string]json.RawMessage, len(x.Extra))
+	}
+	for k, v := range x.Extra {
+		if _, exists := m[k]; !exists {
+			m[k] = v
+		}
+	}
+	return json.Marshal(m)
+}
+
+type MobileCpConfirmPairInput struct {
+	Id string `json:"id"`
+}
+
+// MobileCpConfirmPairOutputPairingReachability 枚举：lan | tunnel | loopback
+type MobileCpConfirmPairOutputPairingReachability = string
+
+const (
+	MobileCpConfirmPairOutputPairingReachabilityLan      MobileCpConfirmPairOutputPairingReachability = "lan"
+	MobileCpConfirmPairOutputPairingReachabilityTunnel   MobileCpConfirmPairOutputPairingReachability = "tunnel"
+	MobileCpConfirmPairOutputPairingReachabilityLoopback MobileCpConfirmPairOutputPairingReachability = "loopback"
+)
+
+type MobileCpConfirmPairOutputPendingPair struct {
+	Id    string                     `json:"id"`
+	Name  string                     `json:"name"`
+	Extra map[string]json.RawMessage `json:"-"`
+}
+
+func (x *MobileCpConfirmPairOutputPendingPair) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return nil
+	}
+	type plain MobileCpConfirmPairOutputPendingPair
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err == nil {
+		for k := range raw {
+			switch k {
+			case "id", "name":
+				delete(raw, k)
+			}
+		}
+		if len(raw) > 0 {
+			p.Extra = raw
+		}
+	}
+	*x = MobileCpConfirmPairOutputPendingPair(p)
+	return nil
+}
+
+func (x MobileCpConfirmPairOutputPendingPair) MarshalJSON() ([]byte, error) {
+	type plain MobileCpConfirmPairOutputPendingPair
+	b, err := json.Marshal(plain(x))
+	if err != nil || len(x.Extra) == 0 {
+		return b, err
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, err
+	}
+	if m == nil {
+		m = make(map[string]json.RawMessage, len(x.Extra))
+	}
+	for k, v := range x.Extra {
+		if _, exists := m[k]; !exists {
+			m[k] = v
+		}
+	}
+	return json.Marshal(m)
+}
+
+type MobileCpConfirmPairOutputDevicesItem struct {
+	Id           string                     `json:"id"`
+	Name         string                     `json:"name"`
+	CreatedAt    float64                    `json:"createdAt"`
+	LastSeenAt   float64                    `json:"lastSeenAt"`
+	RelayMailbox *string                    `json:"relayMailbox,omitempty"`
+	Extra        map[string]json.RawMessage `json:"-"`
+}
+
+func (x *MobileCpConfirmPairOutputDevicesItem) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return nil
+	}
+	type plain MobileCpConfirmPairOutputDevicesItem
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err == nil {
+		for k := range raw {
+			switch k {
+			case "id", "name", "createdAt", "lastSeenAt", "relayMailbox":
+				delete(raw, k)
+			}
+		}
+		if len(raw) > 0 {
+			p.Extra = raw
+		}
+	}
+	*x = MobileCpConfirmPairOutputDevicesItem(p)
+	return nil
+}
+
+func (x MobileCpConfirmPairOutputDevicesItem) MarshalJSON() ([]byte, error) {
+	type plain MobileCpConfirmPairOutputDevicesItem
+	b, err := json.Marshal(plain(x))
+	if err != nil || len(x.Extra) == 0 {
+		return b, err
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, err
+	}
+	if m == nil {
+		m = make(map[string]json.RawMessage, len(x.Extra))
+	}
+	for k, v := range x.Extra {
+		if _, exists := m[k]; !exists {
+			m[k] = v
+		}
+	}
+	return json.Marshal(m)
+}
+
+type MobileCpConfirmPairOutputRelay struct {
+	Enabled         bool                       `json:"enabled"`
+	Url             string                     `json:"url"`
+	HasAccessSecret bool                       `json:"hasAccessSecret"`
+	Workers         float64                    `json:"workers"`
+	Online          float64                    `json:"online"`
+	LastError       string                     `json:"lastError"`
+	Extra           map[string]json.RawMessage `json:"-"`
+}
+
+func (x *MobileCpConfirmPairOutputRelay) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return nil
+	}
+	type plain MobileCpConfirmPairOutputRelay
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err == nil {
+		for k := range raw {
+			switch k {
+			case "enabled", "url", "hasAccessSecret", "workers", "online", "lastError":
+				delete(raw, k)
+			}
+		}
+		if len(raw) > 0 {
+			p.Extra = raw
+		}
+	}
+	*x = MobileCpConfirmPairOutputRelay(p)
+	return nil
+}
+
+func (x MobileCpConfirmPairOutputRelay) MarshalJSON() ([]byte, error) {
+	type plain MobileCpConfirmPairOutputRelay
+	b, err := json.Marshal(plain(x))
+	if err != nil || len(x.Extra) == 0 {
+		return b, err
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, err
+	}
+	if m == nil {
+		m = make(map[string]json.RawMessage, len(x.Extra))
+	}
+	for k, v := range x.Extra {
+		if _, exists := m[k]; !exists {
+			m[k] = v
+		}
+	}
+	return json.Marshal(m)
+}
+
+type MobileCpConfirmPairOutputPush struct {
+	Enabled    bool                       `json:"enabled"`
+	Url        string                     `json:"url"`
+	HasToken   bool                       `json:"hasToken"`
+	LastSentAt float64                    `json:"lastSentAt"`
+	LastError  string                     `json:"lastError"`
+	Extra      map[string]json.RawMessage `json:"-"`
+}
+
+func (x *MobileCpConfirmPairOutputPush) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return nil
+	}
+	type plain MobileCpConfirmPairOutputPush
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err == nil {
+		for k := range raw {
+			switch k {
+			case "enabled", "url", "hasToken", "lastSentAt", "lastError":
+				delete(raw, k)
+			}
+		}
+		if len(raw) > 0 {
+			p.Extra = raw
+		}
+	}
+	*x = MobileCpConfirmPairOutputPush(p)
+	return nil
+}
+
+func (x MobileCpConfirmPairOutputPush) MarshalJSON() ([]byte, error) {
+	type plain MobileCpConfirmPairOutputPush
+	b, err := json.Marshal(plain(x))
+	if err != nil || len(x.Extra) == 0 {
+		return b, err
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, err
+	}
+	if m == nil {
+		m = make(map[string]json.RawMessage, len(x.Extra))
+	}
+	for k, v := range x.Extra {
+		if _, exists := m[k]; !exists {
+			m[k] = v
+		}
+	}
+	return json.Marshal(m)
+}
+
+type MobileCpConfirmPairOutput struct {
+	Enabled             bool                                         `json:"enabled"`
+	Listening           bool                                         `json:"listening"`
+	Address             string                                       `json:"address"`
+	LanAddresses        []string                                     `json:"lanAddresses"`
+	AdvertisedHost      string                                       `json:"advertisedHost"`
+	Discoverable        bool                                         `json:"discoverable"`
+	PairingHost         string                                       `json:"pairingHost"`
+	PairingReachability MobileCpConfirmPairOutputPairingReachability `json:"pairingReachability"`
+	PairingOpen         bool                                         `json:"pairingOpen"`
+	PairingSecs         float64                                      `json:"pairingSecs"`
+	ShortCodeOpen       bool                                         `json:"shortCodeOpen"`
+	ShortCodeSecs       float64                                      `json:"shortCodeSecs"`
+	PendingPair         *MobileCpConfirmPairOutputPendingPair        `json:"pendingPair,omitempty"`
+	Devices             []MobileCpConfirmPairOutputDevicesItem       `json:"devices"`
+	Relay               MobileCpConfirmPairOutputRelay               `json:"relay"`
+	Push                MobileCpConfirmPairOutputPush                `json:"push"`
+	Extra               map[string]json.RawMessage                   `json:"-"`
+}
+
+func (x *MobileCpConfirmPairOutput) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return nil
+	}
+	type plain MobileCpConfirmPairOutput
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err == nil {
+		for k := range raw {
+			switch k {
+			case "enabled", "listening", "address", "lanAddresses", "advertisedHost", "discoverable", "pairingHost", "pairingReachability", "pairingOpen", "pairingSecs", "shortCodeOpen", "shortCodeSecs", "pendingPair", "devices", "relay", "push":
+				delete(raw, k)
+			}
+		}
+		if len(raw) > 0 {
+			p.Extra = raw
+		}
+	}
+	*x = MobileCpConfirmPairOutput(p)
+	return nil
+}
+
+func (x MobileCpConfirmPairOutput) MarshalJSON() ([]byte, error) {
+	type plain MobileCpConfirmPairOutput
 	b, err := json.Marshal(plain(x))
 	if err != nil || len(x.Extra) == 0 {
 		return b, err
@@ -34893,6 +35538,303 @@ func (x MobileCpPairingLinkOutput) MarshalJSON() ([]byte, error) {
 	return json.Marshal(m)
 }
 
+type MobileCpRejectPairInput struct {
+	Id string `json:"id"`
+}
+
+// MobileCpRejectPairOutputPairingReachability 枚举：lan | tunnel | loopback
+type MobileCpRejectPairOutputPairingReachability = string
+
+const (
+	MobileCpRejectPairOutputPairingReachabilityLan      MobileCpRejectPairOutputPairingReachability = "lan"
+	MobileCpRejectPairOutputPairingReachabilityTunnel   MobileCpRejectPairOutputPairingReachability = "tunnel"
+	MobileCpRejectPairOutputPairingReachabilityLoopback MobileCpRejectPairOutputPairingReachability = "loopback"
+)
+
+type MobileCpRejectPairOutputPendingPair struct {
+	Id    string                     `json:"id"`
+	Name  string                     `json:"name"`
+	Extra map[string]json.RawMessage `json:"-"`
+}
+
+func (x *MobileCpRejectPairOutputPendingPair) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return nil
+	}
+	type plain MobileCpRejectPairOutputPendingPair
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err == nil {
+		for k := range raw {
+			switch k {
+			case "id", "name":
+				delete(raw, k)
+			}
+		}
+		if len(raw) > 0 {
+			p.Extra = raw
+		}
+	}
+	*x = MobileCpRejectPairOutputPendingPair(p)
+	return nil
+}
+
+func (x MobileCpRejectPairOutputPendingPair) MarshalJSON() ([]byte, error) {
+	type plain MobileCpRejectPairOutputPendingPair
+	b, err := json.Marshal(plain(x))
+	if err != nil || len(x.Extra) == 0 {
+		return b, err
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, err
+	}
+	if m == nil {
+		m = make(map[string]json.RawMessage, len(x.Extra))
+	}
+	for k, v := range x.Extra {
+		if _, exists := m[k]; !exists {
+			m[k] = v
+		}
+	}
+	return json.Marshal(m)
+}
+
+type MobileCpRejectPairOutputDevicesItem struct {
+	Id           string                     `json:"id"`
+	Name         string                     `json:"name"`
+	CreatedAt    float64                    `json:"createdAt"`
+	LastSeenAt   float64                    `json:"lastSeenAt"`
+	RelayMailbox *string                    `json:"relayMailbox,omitempty"`
+	Extra        map[string]json.RawMessage `json:"-"`
+}
+
+func (x *MobileCpRejectPairOutputDevicesItem) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return nil
+	}
+	type plain MobileCpRejectPairOutputDevicesItem
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err == nil {
+		for k := range raw {
+			switch k {
+			case "id", "name", "createdAt", "lastSeenAt", "relayMailbox":
+				delete(raw, k)
+			}
+		}
+		if len(raw) > 0 {
+			p.Extra = raw
+		}
+	}
+	*x = MobileCpRejectPairOutputDevicesItem(p)
+	return nil
+}
+
+func (x MobileCpRejectPairOutputDevicesItem) MarshalJSON() ([]byte, error) {
+	type plain MobileCpRejectPairOutputDevicesItem
+	b, err := json.Marshal(plain(x))
+	if err != nil || len(x.Extra) == 0 {
+		return b, err
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, err
+	}
+	if m == nil {
+		m = make(map[string]json.RawMessage, len(x.Extra))
+	}
+	for k, v := range x.Extra {
+		if _, exists := m[k]; !exists {
+			m[k] = v
+		}
+	}
+	return json.Marshal(m)
+}
+
+type MobileCpRejectPairOutputRelay struct {
+	Enabled         bool                       `json:"enabled"`
+	Url             string                     `json:"url"`
+	HasAccessSecret bool                       `json:"hasAccessSecret"`
+	Workers         float64                    `json:"workers"`
+	Online          float64                    `json:"online"`
+	LastError       string                     `json:"lastError"`
+	Extra           map[string]json.RawMessage `json:"-"`
+}
+
+func (x *MobileCpRejectPairOutputRelay) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return nil
+	}
+	type plain MobileCpRejectPairOutputRelay
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err == nil {
+		for k := range raw {
+			switch k {
+			case "enabled", "url", "hasAccessSecret", "workers", "online", "lastError":
+				delete(raw, k)
+			}
+		}
+		if len(raw) > 0 {
+			p.Extra = raw
+		}
+	}
+	*x = MobileCpRejectPairOutputRelay(p)
+	return nil
+}
+
+func (x MobileCpRejectPairOutputRelay) MarshalJSON() ([]byte, error) {
+	type plain MobileCpRejectPairOutputRelay
+	b, err := json.Marshal(plain(x))
+	if err != nil || len(x.Extra) == 0 {
+		return b, err
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, err
+	}
+	if m == nil {
+		m = make(map[string]json.RawMessage, len(x.Extra))
+	}
+	for k, v := range x.Extra {
+		if _, exists := m[k]; !exists {
+			m[k] = v
+		}
+	}
+	return json.Marshal(m)
+}
+
+type MobileCpRejectPairOutputPush struct {
+	Enabled    bool                       `json:"enabled"`
+	Url        string                     `json:"url"`
+	HasToken   bool                       `json:"hasToken"`
+	LastSentAt float64                    `json:"lastSentAt"`
+	LastError  string                     `json:"lastError"`
+	Extra      map[string]json.RawMessage `json:"-"`
+}
+
+func (x *MobileCpRejectPairOutputPush) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return nil
+	}
+	type plain MobileCpRejectPairOutputPush
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err == nil {
+		for k := range raw {
+			switch k {
+			case "enabled", "url", "hasToken", "lastSentAt", "lastError":
+				delete(raw, k)
+			}
+		}
+		if len(raw) > 0 {
+			p.Extra = raw
+		}
+	}
+	*x = MobileCpRejectPairOutputPush(p)
+	return nil
+}
+
+func (x MobileCpRejectPairOutputPush) MarshalJSON() ([]byte, error) {
+	type plain MobileCpRejectPairOutputPush
+	b, err := json.Marshal(plain(x))
+	if err != nil || len(x.Extra) == 0 {
+		return b, err
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, err
+	}
+	if m == nil {
+		m = make(map[string]json.RawMessage, len(x.Extra))
+	}
+	for k, v := range x.Extra {
+		if _, exists := m[k]; !exists {
+			m[k] = v
+		}
+	}
+	return json.Marshal(m)
+}
+
+type MobileCpRejectPairOutput struct {
+	Enabled             bool                                        `json:"enabled"`
+	Listening           bool                                        `json:"listening"`
+	Address             string                                      `json:"address"`
+	LanAddresses        []string                                    `json:"lanAddresses"`
+	AdvertisedHost      string                                      `json:"advertisedHost"`
+	Discoverable        bool                                        `json:"discoverable"`
+	PairingHost         string                                      `json:"pairingHost"`
+	PairingReachability MobileCpRejectPairOutputPairingReachability `json:"pairingReachability"`
+	PairingOpen         bool                                        `json:"pairingOpen"`
+	PairingSecs         float64                                     `json:"pairingSecs"`
+	ShortCodeOpen       bool                                        `json:"shortCodeOpen"`
+	ShortCodeSecs       float64                                     `json:"shortCodeSecs"`
+	PendingPair         *MobileCpRejectPairOutputPendingPair        `json:"pendingPair,omitempty"`
+	Devices             []MobileCpRejectPairOutputDevicesItem       `json:"devices"`
+	Relay               MobileCpRejectPairOutputRelay               `json:"relay"`
+	Push                MobileCpRejectPairOutputPush                `json:"push"`
+	Extra               map[string]json.RawMessage                  `json:"-"`
+}
+
+func (x *MobileCpRejectPairOutput) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return nil
+	}
+	type plain MobileCpRejectPairOutput
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err == nil {
+		for k := range raw {
+			switch k {
+			case "enabled", "listening", "address", "lanAddresses", "advertisedHost", "discoverable", "pairingHost", "pairingReachability", "pairingOpen", "pairingSecs", "shortCodeOpen", "shortCodeSecs", "pendingPair", "devices", "relay", "push":
+				delete(raw, k)
+			}
+		}
+		if len(raw) > 0 {
+			p.Extra = raw
+		}
+	}
+	*x = MobileCpRejectPairOutput(p)
+	return nil
+}
+
+func (x MobileCpRejectPairOutput) MarshalJSON() ([]byte, error) {
+	type plain MobileCpRejectPairOutput
+	b, err := json.Marshal(plain(x))
+	if err != nil || len(x.Extra) == 0 {
+		return b, err
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, err
+	}
+	if m == nil {
+		m = make(map[string]json.RawMessage, len(x.Extra))
+	}
+	for k, v := range x.Extra {
+		if _, exists := m[k]; !exists {
+			m[k] = v
+		}
+	}
+	return json.Marshal(m)
+}
+
 type MobileCpRevokeDeviceInput struct {
 	Id string `json:"id"`
 }
@@ -34905,6 +35847,58 @@ const (
 	MobileCpRevokeDeviceOutputPairingReachabilityTunnel   MobileCpRevokeDeviceOutputPairingReachability = "tunnel"
 	MobileCpRevokeDeviceOutputPairingReachabilityLoopback MobileCpRevokeDeviceOutputPairingReachability = "loopback"
 )
+
+type MobileCpRevokeDeviceOutputPendingPair struct {
+	Id    string                     `json:"id"`
+	Name  string                     `json:"name"`
+	Extra map[string]json.RawMessage `json:"-"`
+}
+
+func (x *MobileCpRevokeDeviceOutputPendingPair) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return nil
+	}
+	type plain MobileCpRevokeDeviceOutputPendingPair
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err == nil {
+		for k := range raw {
+			switch k {
+			case "id", "name":
+				delete(raw, k)
+			}
+		}
+		if len(raw) > 0 {
+			p.Extra = raw
+		}
+	}
+	*x = MobileCpRevokeDeviceOutputPendingPair(p)
+	return nil
+}
+
+func (x MobileCpRevokeDeviceOutputPendingPair) MarshalJSON() ([]byte, error) {
+	type plain MobileCpRevokeDeviceOutputPendingPair
+	b, err := json.Marshal(plain(x))
+	if err != nil || len(x.Extra) == 0 {
+		return b, err
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, err
+	}
+	if m == nil {
+		m = make(map[string]json.RawMessage, len(x.Extra))
+	}
+	for k, v := range x.Extra {
+		if _, exists := m[k]; !exists {
+			m[k] = v
+		}
+	}
+	return json.Marshal(m)
+}
 
 type MobileCpRevokeDeviceOutputDevicesItem struct {
 	Id           string                     `json:"id"`
@@ -35083,6 +36077,9 @@ type MobileCpRevokeDeviceOutput struct {
 	PairingReachability MobileCpRevokeDeviceOutputPairingReachability `json:"pairingReachability"`
 	PairingOpen         bool                                          `json:"pairingOpen"`
 	PairingSecs         float64                                       `json:"pairingSecs"`
+	ShortCodeOpen       bool                                          `json:"shortCodeOpen"`
+	ShortCodeSecs       float64                                       `json:"shortCodeSecs"`
+	PendingPair         *MobileCpRevokeDeviceOutputPendingPair        `json:"pendingPair,omitempty"`
 	Devices             []MobileCpRevokeDeviceOutputDevicesItem       `json:"devices"`
 	Relay               MobileCpRevokeDeviceOutputRelay               `json:"relay"`
 	Push                MobileCpRevokeDeviceOutputPush                `json:"push"`
@@ -35102,7 +36099,7 @@ func (x *MobileCpRevokeDeviceOutput) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &raw); err == nil {
 		for k := range raw {
 			switch k {
-			case "enabled", "listening", "address", "lanAddresses", "advertisedHost", "discoverable", "pairingHost", "pairingReachability", "pairingOpen", "pairingSecs", "devices", "relay", "push":
+			case "enabled", "listening", "address", "lanAddresses", "advertisedHost", "discoverable", "pairingHost", "pairingReachability", "pairingOpen", "pairingSecs", "shortCodeOpen", "shortCodeSecs", "pendingPair", "devices", "relay", "push":
 				delete(raw, k)
 			}
 		}
@@ -35147,6 +36144,58 @@ const (
 	MobileCpSetAdvertisedHostOutputPairingReachabilityTunnel   MobileCpSetAdvertisedHostOutputPairingReachability = "tunnel"
 	MobileCpSetAdvertisedHostOutputPairingReachabilityLoopback MobileCpSetAdvertisedHostOutputPairingReachability = "loopback"
 )
+
+type MobileCpSetAdvertisedHostOutputPendingPair struct {
+	Id    string                     `json:"id"`
+	Name  string                     `json:"name"`
+	Extra map[string]json.RawMessage `json:"-"`
+}
+
+func (x *MobileCpSetAdvertisedHostOutputPendingPair) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return nil
+	}
+	type plain MobileCpSetAdvertisedHostOutputPendingPair
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err == nil {
+		for k := range raw {
+			switch k {
+			case "id", "name":
+				delete(raw, k)
+			}
+		}
+		if len(raw) > 0 {
+			p.Extra = raw
+		}
+	}
+	*x = MobileCpSetAdvertisedHostOutputPendingPair(p)
+	return nil
+}
+
+func (x MobileCpSetAdvertisedHostOutputPendingPair) MarshalJSON() ([]byte, error) {
+	type plain MobileCpSetAdvertisedHostOutputPendingPair
+	b, err := json.Marshal(plain(x))
+	if err != nil || len(x.Extra) == 0 {
+		return b, err
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, err
+	}
+	if m == nil {
+		m = make(map[string]json.RawMessage, len(x.Extra))
+	}
+	for k, v := range x.Extra {
+		if _, exists := m[k]; !exists {
+			m[k] = v
+		}
+	}
+	return json.Marshal(m)
+}
 
 type MobileCpSetAdvertisedHostOutputDevicesItem struct {
 	Id           string                     `json:"id"`
@@ -35325,6 +36374,9 @@ type MobileCpSetAdvertisedHostOutput struct {
 	PairingReachability MobileCpSetAdvertisedHostOutputPairingReachability `json:"pairingReachability"`
 	PairingOpen         bool                                               `json:"pairingOpen"`
 	PairingSecs         float64                                            `json:"pairingSecs"`
+	ShortCodeOpen       bool                                               `json:"shortCodeOpen"`
+	ShortCodeSecs       float64                                            `json:"shortCodeSecs"`
+	PendingPair         *MobileCpSetAdvertisedHostOutputPendingPair        `json:"pendingPair,omitempty"`
 	Devices             []MobileCpSetAdvertisedHostOutputDevicesItem       `json:"devices"`
 	Relay               MobileCpSetAdvertisedHostOutputRelay               `json:"relay"`
 	Push                MobileCpSetAdvertisedHostOutputPush                `json:"push"`
@@ -35344,7 +36396,7 @@ func (x *MobileCpSetAdvertisedHostOutput) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &raw); err == nil {
 		for k := range raw {
 			switch k {
-			case "enabled", "listening", "address", "lanAddresses", "advertisedHost", "discoverable", "pairingHost", "pairingReachability", "pairingOpen", "pairingSecs", "devices", "relay", "push":
+			case "enabled", "listening", "address", "lanAddresses", "advertisedHost", "discoverable", "pairingHost", "pairingReachability", "pairingOpen", "pairingSecs", "shortCodeOpen", "shortCodeSecs", "pendingPair", "devices", "relay", "push":
 				delete(raw, k)
 			}
 		}
@@ -35389,6 +36441,58 @@ const (
 	MobileCpSetAllowPhoneOutputPairingReachabilityTunnel   MobileCpSetAllowPhoneOutputPairingReachability = "tunnel"
 	MobileCpSetAllowPhoneOutputPairingReachabilityLoopback MobileCpSetAllowPhoneOutputPairingReachability = "loopback"
 )
+
+type MobileCpSetAllowPhoneOutputPendingPair struct {
+	Id    string                     `json:"id"`
+	Name  string                     `json:"name"`
+	Extra map[string]json.RawMessage `json:"-"`
+}
+
+func (x *MobileCpSetAllowPhoneOutputPendingPair) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return nil
+	}
+	type plain MobileCpSetAllowPhoneOutputPendingPair
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err == nil {
+		for k := range raw {
+			switch k {
+			case "id", "name":
+				delete(raw, k)
+			}
+		}
+		if len(raw) > 0 {
+			p.Extra = raw
+		}
+	}
+	*x = MobileCpSetAllowPhoneOutputPendingPair(p)
+	return nil
+}
+
+func (x MobileCpSetAllowPhoneOutputPendingPair) MarshalJSON() ([]byte, error) {
+	type plain MobileCpSetAllowPhoneOutputPendingPair
+	b, err := json.Marshal(plain(x))
+	if err != nil || len(x.Extra) == 0 {
+		return b, err
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, err
+	}
+	if m == nil {
+		m = make(map[string]json.RawMessage, len(x.Extra))
+	}
+	for k, v := range x.Extra {
+		if _, exists := m[k]; !exists {
+			m[k] = v
+		}
+	}
+	return json.Marshal(m)
+}
 
 type MobileCpSetAllowPhoneOutputDevicesItem struct {
 	Id           string                     `json:"id"`
@@ -35567,6 +36671,9 @@ type MobileCpSetAllowPhoneOutput struct {
 	PairingReachability MobileCpSetAllowPhoneOutputPairingReachability `json:"pairingReachability"`
 	PairingOpen         bool                                           `json:"pairingOpen"`
 	PairingSecs         float64                                        `json:"pairingSecs"`
+	ShortCodeOpen       bool                                           `json:"shortCodeOpen"`
+	ShortCodeSecs       float64                                        `json:"shortCodeSecs"`
+	PendingPair         *MobileCpSetAllowPhoneOutputPendingPair        `json:"pendingPair,omitempty"`
 	Devices             []MobileCpSetAllowPhoneOutputDevicesItem       `json:"devices"`
 	Relay               MobileCpSetAllowPhoneOutputRelay               `json:"relay"`
 	Push                MobileCpSetAllowPhoneOutputPush                `json:"push"`
@@ -35586,7 +36693,7 @@ func (x *MobileCpSetAllowPhoneOutput) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &raw); err == nil {
 		for k := range raw {
 			switch k {
-			case "enabled", "listening", "address", "lanAddresses", "advertisedHost", "discoverable", "pairingHost", "pairingReachability", "pairingOpen", "pairingSecs", "devices", "relay", "push":
+			case "enabled", "listening", "address", "lanAddresses", "advertisedHost", "discoverable", "pairingHost", "pairingReachability", "pairingOpen", "pairingSecs", "shortCodeOpen", "shortCodeSecs", "pendingPair", "devices", "relay", "push":
 				delete(raw, k)
 			}
 		}
@@ -35631,6 +36738,58 @@ const (
 	MobileCpSetDiscoverableOutputPairingReachabilityTunnel   MobileCpSetDiscoverableOutputPairingReachability = "tunnel"
 	MobileCpSetDiscoverableOutputPairingReachabilityLoopback MobileCpSetDiscoverableOutputPairingReachability = "loopback"
 )
+
+type MobileCpSetDiscoverableOutputPendingPair struct {
+	Id    string                     `json:"id"`
+	Name  string                     `json:"name"`
+	Extra map[string]json.RawMessage `json:"-"`
+}
+
+func (x *MobileCpSetDiscoverableOutputPendingPair) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return nil
+	}
+	type plain MobileCpSetDiscoverableOutputPendingPair
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err == nil {
+		for k := range raw {
+			switch k {
+			case "id", "name":
+				delete(raw, k)
+			}
+		}
+		if len(raw) > 0 {
+			p.Extra = raw
+		}
+	}
+	*x = MobileCpSetDiscoverableOutputPendingPair(p)
+	return nil
+}
+
+func (x MobileCpSetDiscoverableOutputPendingPair) MarshalJSON() ([]byte, error) {
+	type plain MobileCpSetDiscoverableOutputPendingPair
+	b, err := json.Marshal(plain(x))
+	if err != nil || len(x.Extra) == 0 {
+		return b, err
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, err
+	}
+	if m == nil {
+		m = make(map[string]json.RawMessage, len(x.Extra))
+	}
+	for k, v := range x.Extra {
+		if _, exists := m[k]; !exists {
+			m[k] = v
+		}
+	}
+	return json.Marshal(m)
+}
 
 type MobileCpSetDiscoverableOutputDevicesItem struct {
 	Id           string                     `json:"id"`
@@ -35809,6 +36968,9 @@ type MobileCpSetDiscoverableOutput struct {
 	PairingReachability MobileCpSetDiscoverableOutputPairingReachability `json:"pairingReachability"`
 	PairingOpen         bool                                             `json:"pairingOpen"`
 	PairingSecs         float64                                          `json:"pairingSecs"`
+	ShortCodeOpen       bool                                             `json:"shortCodeOpen"`
+	ShortCodeSecs       float64                                          `json:"shortCodeSecs"`
+	PendingPair         *MobileCpSetDiscoverableOutputPendingPair        `json:"pendingPair,omitempty"`
 	Devices             []MobileCpSetDiscoverableOutputDevicesItem       `json:"devices"`
 	Relay               MobileCpSetDiscoverableOutputRelay               `json:"relay"`
 	Push                MobileCpSetDiscoverableOutputPush                `json:"push"`
@@ -35828,7 +36990,7 @@ func (x *MobileCpSetDiscoverableOutput) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &raw); err == nil {
 		for k := range raw {
 			switch k {
-			case "enabled", "listening", "address", "lanAddresses", "advertisedHost", "discoverable", "pairingHost", "pairingReachability", "pairingOpen", "pairingSecs", "devices", "relay", "push":
+			case "enabled", "listening", "address", "lanAddresses", "advertisedHost", "discoverable", "pairingHost", "pairingReachability", "pairingOpen", "pairingSecs", "shortCodeOpen", "shortCodeSecs", "pendingPair", "devices", "relay", "push":
 				delete(raw, k)
 			}
 		}
@@ -35875,6 +37037,58 @@ const (
 	MobileCpSetPushOutputPairingReachabilityTunnel   MobileCpSetPushOutputPairingReachability = "tunnel"
 	MobileCpSetPushOutputPairingReachabilityLoopback MobileCpSetPushOutputPairingReachability = "loopback"
 )
+
+type MobileCpSetPushOutputPendingPair struct {
+	Id    string                     `json:"id"`
+	Name  string                     `json:"name"`
+	Extra map[string]json.RawMessage `json:"-"`
+}
+
+func (x *MobileCpSetPushOutputPendingPair) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return nil
+	}
+	type plain MobileCpSetPushOutputPendingPair
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err == nil {
+		for k := range raw {
+			switch k {
+			case "id", "name":
+				delete(raw, k)
+			}
+		}
+		if len(raw) > 0 {
+			p.Extra = raw
+		}
+	}
+	*x = MobileCpSetPushOutputPendingPair(p)
+	return nil
+}
+
+func (x MobileCpSetPushOutputPendingPair) MarshalJSON() ([]byte, error) {
+	type plain MobileCpSetPushOutputPendingPair
+	b, err := json.Marshal(plain(x))
+	if err != nil || len(x.Extra) == 0 {
+		return b, err
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, err
+	}
+	if m == nil {
+		m = make(map[string]json.RawMessage, len(x.Extra))
+	}
+	for k, v := range x.Extra {
+		if _, exists := m[k]; !exists {
+			m[k] = v
+		}
+	}
+	return json.Marshal(m)
+}
 
 type MobileCpSetPushOutputDevicesItem struct {
 	Id           string                     `json:"id"`
@@ -36053,6 +37267,9 @@ type MobileCpSetPushOutput struct {
 	PairingReachability MobileCpSetPushOutputPairingReachability `json:"pairingReachability"`
 	PairingOpen         bool                                     `json:"pairingOpen"`
 	PairingSecs         float64                                  `json:"pairingSecs"`
+	ShortCodeOpen       bool                                     `json:"shortCodeOpen"`
+	ShortCodeSecs       float64                                  `json:"shortCodeSecs"`
+	PendingPair         *MobileCpSetPushOutputPendingPair        `json:"pendingPair,omitempty"`
 	Devices             []MobileCpSetPushOutputDevicesItem       `json:"devices"`
 	Relay               MobileCpSetPushOutputRelay               `json:"relay"`
 	Push                MobileCpSetPushOutputPush                `json:"push"`
@@ -36072,7 +37289,7 @@ func (x *MobileCpSetPushOutput) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &raw); err == nil {
 		for k := range raw {
 			switch k {
-			case "enabled", "listening", "address", "lanAddresses", "advertisedHost", "discoverable", "pairingHost", "pairingReachability", "pairingOpen", "pairingSecs", "devices", "relay", "push":
+			case "enabled", "listening", "address", "lanAddresses", "advertisedHost", "discoverable", "pairingHost", "pairingReachability", "pairingOpen", "pairingSecs", "shortCodeOpen", "shortCodeSecs", "pendingPair", "devices", "relay", "push":
 				delete(raw, k)
 			}
 		}
@@ -36119,6 +37336,58 @@ const (
 	MobileCpSetRelayOutputPairingReachabilityTunnel   MobileCpSetRelayOutputPairingReachability = "tunnel"
 	MobileCpSetRelayOutputPairingReachabilityLoopback MobileCpSetRelayOutputPairingReachability = "loopback"
 )
+
+type MobileCpSetRelayOutputPendingPair struct {
+	Id    string                     `json:"id"`
+	Name  string                     `json:"name"`
+	Extra map[string]json.RawMessage `json:"-"`
+}
+
+func (x *MobileCpSetRelayOutputPendingPair) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return nil
+	}
+	type plain MobileCpSetRelayOutputPendingPair
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err == nil {
+		for k := range raw {
+			switch k {
+			case "id", "name":
+				delete(raw, k)
+			}
+		}
+		if len(raw) > 0 {
+			p.Extra = raw
+		}
+	}
+	*x = MobileCpSetRelayOutputPendingPair(p)
+	return nil
+}
+
+func (x MobileCpSetRelayOutputPendingPair) MarshalJSON() ([]byte, error) {
+	type plain MobileCpSetRelayOutputPendingPair
+	b, err := json.Marshal(plain(x))
+	if err != nil || len(x.Extra) == 0 {
+		return b, err
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, err
+	}
+	if m == nil {
+		m = make(map[string]json.RawMessage, len(x.Extra))
+	}
+	for k, v := range x.Extra {
+		if _, exists := m[k]; !exists {
+			m[k] = v
+		}
+	}
+	return json.Marshal(m)
+}
 
 type MobileCpSetRelayOutputDevicesItem struct {
 	Id           string                     `json:"id"`
@@ -36297,6 +37566,9 @@ type MobileCpSetRelayOutput struct {
 	PairingReachability MobileCpSetRelayOutputPairingReachability `json:"pairingReachability"`
 	PairingOpen         bool                                      `json:"pairingOpen"`
 	PairingSecs         float64                                   `json:"pairingSecs"`
+	ShortCodeOpen       bool                                      `json:"shortCodeOpen"`
+	ShortCodeSecs       float64                                   `json:"shortCodeSecs"`
+	PendingPair         *MobileCpSetRelayOutputPendingPair        `json:"pendingPair,omitempty"`
 	Devices             []MobileCpSetRelayOutputDevicesItem       `json:"devices"`
 	Relay               MobileCpSetRelayOutputRelay               `json:"relay"`
 	Push                MobileCpSetRelayOutputPush                `json:"push"`
@@ -36316,7 +37588,7 @@ func (x *MobileCpSetRelayOutput) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &raw); err == nil {
 		for k := range raw {
 			switch k {
-			case "enabled", "listening", "address", "lanAddresses", "advertisedHost", "discoverable", "pairingHost", "pairingReachability", "pairingOpen", "pairingSecs", "devices", "relay", "push":
+			case "enabled", "listening", "address", "lanAddresses", "advertisedHost", "discoverable", "pairingHost", "pairingReachability", "pairingOpen", "pairingSecs", "shortCodeOpen", "shortCodeSecs", "pendingPair", "devices", "relay", "push":
 				delete(raw, k)
 			}
 		}
@@ -36349,6 +37621,58 @@ func (x MobileCpSetRelayOutput) MarshalJSON() ([]byte, error) {
 	return json.Marshal(m)
 }
 
+type MobileCpShortCodeOutput struct {
+	Code      string                     `json:"code"`
+	ExpiresIn float64                    `json:"expiresIn"`
+	Extra     map[string]json.RawMessage `json:"-"`
+}
+
+func (x *MobileCpShortCodeOutput) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return nil
+	}
+	type plain MobileCpShortCodeOutput
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err == nil {
+		for k := range raw {
+			switch k {
+			case "code", "expiresIn":
+				delete(raw, k)
+			}
+		}
+		if len(raw) > 0 {
+			p.Extra = raw
+		}
+	}
+	*x = MobileCpShortCodeOutput(p)
+	return nil
+}
+
+func (x MobileCpShortCodeOutput) MarshalJSON() ([]byte, error) {
+	type plain MobileCpShortCodeOutput
+	b, err := json.Marshal(plain(x))
+	if err != nil || len(x.Extra) == 0 {
+		return b, err
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, err
+	}
+	if m == nil {
+		m = make(map[string]json.RawMessage, len(x.Extra))
+	}
+	for k, v := range x.Extra {
+		if _, exists := m[k]; !exists {
+			m[k] = v
+		}
+	}
+	return json.Marshal(m)
+}
+
 // MobileCpStateOutputPairingReachability 枚举：lan | tunnel | loopback
 type MobileCpStateOutputPairingReachability = string
 
@@ -36357,6 +37681,58 @@ const (
 	MobileCpStateOutputPairingReachabilityTunnel   MobileCpStateOutputPairingReachability = "tunnel"
 	MobileCpStateOutputPairingReachabilityLoopback MobileCpStateOutputPairingReachability = "loopback"
 )
+
+type MobileCpStateOutputPendingPair struct {
+	Id    string                     `json:"id"`
+	Name  string                     `json:"name"`
+	Extra map[string]json.RawMessage `json:"-"`
+}
+
+func (x *MobileCpStateOutputPendingPair) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return nil
+	}
+	type plain MobileCpStateOutputPendingPair
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err == nil {
+		for k := range raw {
+			switch k {
+			case "id", "name":
+				delete(raw, k)
+			}
+		}
+		if len(raw) > 0 {
+			p.Extra = raw
+		}
+	}
+	*x = MobileCpStateOutputPendingPair(p)
+	return nil
+}
+
+func (x MobileCpStateOutputPendingPair) MarshalJSON() ([]byte, error) {
+	type plain MobileCpStateOutputPendingPair
+	b, err := json.Marshal(plain(x))
+	if err != nil || len(x.Extra) == 0 {
+		return b, err
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, err
+	}
+	if m == nil {
+		m = make(map[string]json.RawMessage, len(x.Extra))
+	}
+	for k, v := range x.Extra {
+		if _, exists := m[k]; !exists {
+			m[k] = v
+		}
+	}
+	return json.Marshal(m)
+}
 
 type MobileCpStateOutputDevicesItem struct {
 	Id           string                     `json:"id"`
@@ -36535,6 +37911,9 @@ type MobileCpStateOutput struct {
 	PairingReachability MobileCpStateOutputPairingReachability `json:"pairingReachability"`
 	PairingOpen         bool                                   `json:"pairingOpen"`
 	PairingSecs         float64                                `json:"pairingSecs"`
+	ShortCodeOpen       bool                                   `json:"shortCodeOpen"`
+	ShortCodeSecs       float64                                `json:"shortCodeSecs"`
+	PendingPair         *MobileCpStateOutputPendingPair        `json:"pendingPair,omitempty"`
 	Devices             []MobileCpStateOutputDevicesItem       `json:"devices"`
 	Relay               MobileCpStateOutputRelay               `json:"relay"`
 	Push                MobileCpStateOutputPush                `json:"push"`
@@ -36554,7 +37933,7 @@ func (x *MobileCpStateOutput) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &raw); err == nil {
 		for k := range raw {
 			switch k {
-			case "enabled", "listening", "address", "lanAddresses", "advertisedHost", "discoverable", "pairingHost", "pairingReachability", "pairingOpen", "pairingSecs", "devices", "relay", "push":
+			case "enabled", "listening", "address", "lanAddresses", "advertisedHost", "discoverable", "pairingHost", "pairingReachability", "pairingOpen", "pairingSecs", "shortCodeOpen", "shortCodeSecs", "pendingPair", "devices", "relay", "push":
 				delete(raw, k)
 			}
 		}
@@ -36595,6 +37974,58 @@ const (
 	MobileCpTestPushOutputPairingReachabilityTunnel   MobileCpTestPushOutputPairingReachability = "tunnel"
 	MobileCpTestPushOutputPairingReachabilityLoopback MobileCpTestPushOutputPairingReachability = "loopback"
 )
+
+type MobileCpTestPushOutputPendingPair struct {
+	Id    string                     `json:"id"`
+	Name  string                     `json:"name"`
+	Extra map[string]json.RawMessage `json:"-"`
+}
+
+func (x *MobileCpTestPushOutputPendingPair) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return nil
+	}
+	type plain MobileCpTestPushOutputPendingPair
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err == nil {
+		for k := range raw {
+			switch k {
+			case "id", "name":
+				delete(raw, k)
+			}
+		}
+		if len(raw) > 0 {
+			p.Extra = raw
+		}
+	}
+	*x = MobileCpTestPushOutputPendingPair(p)
+	return nil
+}
+
+func (x MobileCpTestPushOutputPendingPair) MarshalJSON() ([]byte, error) {
+	type plain MobileCpTestPushOutputPendingPair
+	b, err := json.Marshal(plain(x))
+	if err != nil || len(x.Extra) == 0 {
+		return b, err
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, err
+	}
+	if m == nil {
+		m = make(map[string]json.RawMessage, len(x.Extra))
+	}
+	for k, v := range x.Extra {
+		if _, exists := m[k]; !exists {
+			m[k] = v
+		}
+	}
+	return json.Marshal(m)
+}
 
 type MobileCpTestPushOutputDevicesItem struct {
 	Id           string                     `json:"id"`
@@ -36773,6 +38204,9 @@ type MobileCpTestPushOutput struct {
 	PairingReachability MobileCpTestPushOutputPairingReachability `json:"pairingReachability"`
 	PairingOpen         bool                                      `json:"pairingOpen"`
 	PairingSecs         float64                                   `json:"pairingSecs"`
+	ShortCodeOpen       bool                                      `json:"shortCodeOpen"`
+	ShortCodeSecs       float64                                   `json:"shortCodeSecs"`
+	PendingPair         *MobileCpTestPushOutputPendingPair        `json:"pendingPair,omitempty"`
 	Devices             []MobileCpTestPushOutputDevicesItem       `json:"devices"`
 	Relay               MobileCpTestPushOutputRelay               `json:"relay"`
 	Push                MobileCpTestPushOutputPush                `json:"push"`
@@ -36792,7 +38226,7 @@ func (x *MobileCpTestPushOutput) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &raw); err == nil {
 		for k := range raw {
 			switch k {
-			case "enabled", "listening", "address", "lanAddresses", "advertisedHost", "discoverable", "pairingHost", "pairingReachability", "pairingOpen", "pairingSecs", "devices", "relay", "push":
+			case "enabled", "listening", "address", "lanAddresses", "advertisedHost", "discoverable", "pairingHost", "pairingReachability", "pairingOpen", "pairingSecs", "shortCodeOpen", "shortCodeSecs", "pendingPair", "devices", "relay", "push":
 				delete(raw, k)
 			}
 		}
@@ -53195,6 +54629,58 @@ const (
 	EventMobileCpChangedPairingReachabilityLoopback EventMobileCpChangedPairingReachability = "loopback"
 )
 
+type EventMobileCpChangedPendingPair struct {
+	Id    string                     `json:"id"`
+	Name  string                     `json:"name"`
+	Extra map[string]json.RawMessage `json:"-"`
+}
+
+func (x *EventMobileCpChangedPendingPair) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return nil
+	}
+	type plain EventMobileCpChangedPendingPair
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err == nil {
+		for k := range raw {
+			switch k {
+			case "id", "name":
+				delete(raw, k)
+			}
+		}
+		if len(raw) > 0 {
+			p.Extra = raw
+		}
+	}
+	*x = EventMobileCpChangedPendingPair(p)
+	return nil
+}
+
+func (x EventMobileCpChangedPendingPair) MarshalJSON() ([]byte, error) {
+	type plain EventMobileCpChangedPendingPair
+	b, err := json.Marshal(plain(x))
+	if err != nil || len(x.Extra) == 0 {
+		return b, err
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, err
+	}
+	if m == nil {
+		m = make(map[string]json.RawMessage, len(x.Extra))
+	}
+	for k, v := range x.Extra {
+		if _, exists := m[k]; !exists {
+			m[k] = v
+		}
+	}
+	return json.Marshal(m)
+}
+
 type EventMobileCpChangedDevicesItem struct {
 	Id           string                     `json:"id"`
 	Name         string                     `json:"name"`
@@ -53372,6 +54858,9 @@ type EventMobileCpChanged struct {
 	PairingReachability EventMobileCpChangedPairingReachability `json:"pairingReachability"`
 	PairingOpen         bool                                    `json:"pairingOpen"`
 	PairingSecs         float64                                 `json:"pairingSecs"`
+	ShortCodeOpen       bool                                    `json:"shortCodeOpen"`
+	ShortCodeSecs       float64                                 `json:"shortCodeSecs"`
+	PendingPair         *EventMobileCpChangedPendingPair        `json:"pendingPair,omitempty"`
 	Devices             []EventMobileCpChangedDevicesItem       `json:"devices"`
 	Relay               EventMobileCpChangedRelay               `json:"relay"`
 	Push                EventMobileCpChangedPush                `json:"push"`
@@ -53391,7 +54880,7 @@ func (x *EventMobileCpChanged) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &raw); err == nil {
 		for k := range raw {
 			switch k {
-			case "enabled", "listening", "address", "lanAddresses", "advertisedHost", "discoverable", "pairingHost", "pairingReachability", "pairingOpen", "pairingSecs", "devices", "relay", "push":
+			case "enabled", "listening", "address", "lanAddresses", "advertisedHost", "discoverable", "pairingHost", "pairingReachability", "pairingOpen", "pairingSecs", "shortCodeOpen", "shortCodeSecs", "pendingPair", "devices", "relay", "push":
 				delete(raw, k)
 			}
 		}
@@ -56355,9 +57844,21 @@ type MigrationChatHistoryOutputT = MigrationChatHistoryOutput
 type MobileCpCancelPairingInputT = any
 type MobileCpCancelPairingOutputT = MobileCpCancelPairingOutput
 
+// MobileCpCancelShortCodeInputT 是 mobileCp.cancelShortCode 的入参
+type MobileCpCancelShortCodeInputT = any
+type MobileCpCancelShortCodeOutputT = MobileCpCancelShortCodeOutput
+
+// MobileCpConfirmPairInputT 是 mobileCp.confirmPair 的入参
+type MobileCpConfirmPairInputT = MobileCpConfirmPairInput
+type MobileCpConfirmPairOutputT = MobileCpConfirmPairOutput
+
 // MobileCpPairingLinkInputT 是 mobileCp.pairingLink 的入参
 type MobileCpPairingLinkInputT = any
 type MobileCpPairingLinkOutputT = MobileCpPairingLinkOutput
+
+// MobileCpRejectPairInputT 是 mobileCp.rejectPair 的入参
+type MobileCpRejectPairInputT = MobileCpRejectPairInput
+type MobileCpRejectPairOutputT = MobileCpRejectPairOutput
 
 // MobileCpRevokeDeviceInputT 是 mobileCp.revokeDevice 的入参
 type MobileCpRevokeDeviceInputT = MobileCpRevokeDeviceInput
@@ -56382,6 +57883,10 @@ type MobileCpSetPushOutputT = MobileCpSetPushOutput
 // MobileCpSetRelayInputT 是 mobileCp.setRelay 的入参
 type MobileCpSetRelayInputT = MobileCpSetRelayInput
 type MobileCpSetRelayOutputT = MobileCpSetRelayOutput
+
+// MobileCpShortCodeInputT 是 mobileCp.shortCode 的入参
+type MobileCpShortCodeInputT = any
+type MobileCpShortCodeOutputT = MobileCpShortCodeOutput
 
 // MobileCpStateInputT 是 mobileCp.state 的入参
 type MobileCpStateInputT = any

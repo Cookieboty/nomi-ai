@@ -13,7 +13,7 @@ type Procedure struct {
 	Surfaces  []string
 }
 
-// 合计 533：mutation 382 / query 146 / stream 5
+// 合计 537：mutation 386 / query 146 / stream 5
 var Procedures = []Procedure{
 	{Name: "agents.scan", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat", "settings"}},
 	{Name: "agents.setSettings", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat", "settings"}},
@@ -385,13 +385,17 @@ var Procedures = []Procedure{
 	{Name: "mem.upsertFact", Kind: "mutation", Dangerous: false, Surfaces: nil},
 	{Name: "migration.chatHistory", Kind: "query", Dangerous: false, Surfaces: []string{"chat"}},
 	{Name: "mobileCp.cancelPairing", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat", "settings"}},
+	{Name: "mobileCp.cancelShortCode", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat", "settings"}},
+	{Name: "mobileCp.confirmPair", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat", "settings"}},
 	{Name: "mobileCp.pairingLink", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat", "settings"}},
+	{Name: "mobileCp.rejectPair", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat", "settings"}},
 	{Name: "mobileCp.revokeDevice", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat", "settings"}},
 	{Name: "mobileCp.setAdvertisedHost", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat", "settings"}},
 	{Name: "mobileCp.setAllowPhone", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat", "settings"}},
 	{Name: "mobileCp.setDiscoverable", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat", "settings"}},
 	{Name: "mobileCp.setPush", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat", "settings"}},
 	{Name: "mobileCp.setRelay", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat", "settings"}},
+	{Name: "mobileCp.shortCode", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat", "settings"}},
 	{Name: "mobileCp.state", Kind: "query", Dangerous: false, Surfaces: []string{"chat", "settings"}},
 	{Name: "mobileCp.testPush", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat", "settings"}},
 	{Name: "nav.openVoiceSettings", Kind: "mutation", Dangerous: false, Surfaces: []string{"mascot"}},
@@ -1029,13 +1033,17 @@ var ProcMemUpdateEpisode = CallSpec[MemUpdateEpisodeInputT, MemUpdateEpisodeOutp
 var ProcMemUpsertFact = CallSpec[MemUpsertFactInputT, MemUpsertFactOutputT]{Name: "mem.upsertFact"}
 var ProcMigrationChatHistory = CallSpec[MigrationChatHistoryInputT, MigrationChatHistoryOutputT]{Name: "migration.chatHistory"}
 var ProcMobileCpCancelPairing = CallSpec[MobileCpCancelPairingInputT, MobileCpCancelPairingOutputT]{Name: "mobileCp.cancelPairing"}
+var ProcMobileCpCancelShortCode = CallSpec[MobileCpCancelShortCodeInputT, MobileCpCancelShortCodeOutputT]{Name: "mobileCp.cancelShortCode"}
+var ProcMobileCpConfirmPair = CallSpec[MobileCpConfirmPairInputT, MobileCpConfirmPairOutputT]{Name: "mobileCp.confirmPair"}
 var ProcMobileCpPairingLink = CallSpec[MobileCpPairingLinkInputT, MobileCpPairingLinkOutputT]{Name: "mobileCp.pairingLink"}
+var ProcMobileCpRejectPair = CallSpec[MobileCpRejectPairInputT, MobileCpRejectPairOutputT]{Name: "mobileCp.rejectPair"}
 var ProcMobileCpRevokeDevice = CallSpec[MobileCpRevokeDeviceInputT, MobileCpRevokeDeviceOutputT]{Name: "mobileCp.revokeDevice"}
 var ProcMobileCpSetAdvertisedHost = CallSpec[MobileCpSetAdvertisedHostInputT, MobileCpSetAdvertisedHostOutputT]{Name: "mobileCp.setAdvertisedHost"}
 var ProcMobileCpSetAllowPhone = CallSpec[MobileCpSetAllowPhoneInputT, MobileCpSetAllowPhoneOutputT]{Name: "mobileCp.setAllowPhone"}
 var ProcMobileCpSetDiscoverable = CallSpec[MobileCpSetDiscoverableInputT, MobileCpSetDiscoverableOutputT]{Name: "mobileCp.setDiscoverable"}
 var ProcMobileCpSetPush = CallSpec[MobileCpSetPushInputT, MobileCpSetPushOutputT]{Name: "mobileCp.setPush"}
 var ProcMobileCpSetRelay = CallSpec[MobileCpSetRelayInputT, MobileCpSetRelayOutputT]{Name: "mobileCp.setRelay"}
+var ProcMobileCpShortCode = CallSpec[MobileCpShortCodeInputT, MobileCpShortCodeOutputT]{Name: "mobileCp.shortCode"}
 var ProcMobileCpState = CallSpec[MobileCpStateInputT, MobileCpStateOutputT]{Name: "mobileCp.state"}
 var ProcMobileCpTestPush = CallSpec[MobileCpTestPushInputT, MobileCpTestPushOutputT]{Name: "mobileCp.testPush"}
 var ProcNavOpenVoiceSettings = CallSpec[NavOpenVoiceSettingsInputT, NavOpenVoiceSettingsOutputT]{Name: "nav.openVoiceSettings"}
@@ -1565,13 +1573,17 @@ var SpecNames = map[string]string{
 	"ProcMemUpsertFact":                    "mem.upsertFact",
 	"ProcMigrationChatHistory":             "migration.chatHistory",
 	"ProcMobileCpCancelPairing":            "mobileCp.cancelPairing",
+	"ProcMobileCpCancelShortCode":          "mobileCp.cancelShortCode",
+	"ProcMobileCpConfirmPair":              "mobileCp.confirmPair",
 	"ProcMobileCpPairingLink":              "mobileCp.pairingLink",
+	"ProcMobileCpRejectPair":               "mobileCp.rejectPair",
 	"ProcMobileCpRevokeDevice":             "mobileCp.revokeDevice",
 	"ProcMobileCpSetAdvertisedHost":        "mobileCp.setAdvertisedHost",
 	"ProcMobileCpSetAllowPhone":            "mobileCp.setAllowPhone",
 	"ProcMobileCpSetDiscoverable":          "mobileCp.setDiscoverable",
 	"ProcMobileCpSetPush":                  "mobileCp.setPush",
 	"ProcMobileCpSetRelay":                 "mobileCp.setRelay",
+	"ProcMobileCpShortCode":                "mobileCp.shortCode",
 	"ProcMobileCpState":                    "mobileCp.state",
 	"ProcMobileCpTestPush":                 "mobileCp.testPush",
 	"ProcNavOpenVoiceSettings":             "nav.openVoiceSettings",

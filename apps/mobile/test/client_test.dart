@@ -4,6 +4,7 @@ import 'dart:math';
 
 import 'package:nomi_mobile/core/client.dart';
 import 'package:nomi_mobile/core/discovery.dart';
+import 'package:nomi_mobile/core/errors.dart';
 import 'package:nomi_mobile/core/models.dart';
 import 'package:nomi_mobile/core/store.dart';
 import 'package:test/test.dart';
@@ -334,6 +335,59 @@ void main() {
     expect(hostId(c.conn!), _pin);
     expect(secrets.values[storageKey], isNot(contains('tok-b')));
     expect(secrets.values[storageKey], contains('tok'));
+    await c.dispose();
+  });
+
+  test('short-code pairing waits for the computer to confirm before storing a token', () async {
+    final server = _server();
+    final pending = Completer<Map<String, dynamic>>();
+    var issued = false;
+    server.handlers['pair.offer'] = (p) {
+      expect(p['code'], '7K3M9Q2P');
+      expect(p['name'], 'Pixel 9');
+      return pending.future;
+    };
+    final dialer = FakeDialer(server)..directResults['10.0.0.9:47800'] = 'ok';
+    final secrets = MemorySecretStore();
+    final c = NomiClient(
+        secrets: secrets,
+        cache: MemoryCache(),
+        dialer: dialer,
+        deviceName: 'Pixel 9',
+        discover: () async => [DiscoveryCandidate(host: '10.0.0.9', port: 47800, pin: _pin, hostname: 'studio-mac')]);
+    await c.start();
+    final done = c.pairWithShortCode('7k3m-9q2p');
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    expect(issued, isFalse);
+    expect(secrets.values[storageKey], isNull);
+    expect(c.phase, Phase.unpaired);
+    issued = true;
+    pending.complete({
+      'token': 'tok-short',
+      'device': {'id': 'dev1', 'name': 'Pixel 9'},
+      'relay': {'key': _relayKey, 'mailbox': _mailbox},
+    });
+    await done;
+    await _settle();
+    expect(c.phase, Phase.online);
+    expect(c.conn!.host, '10.0.0.9');
+    expect(c.conn!.hostname, 'studio-mac');
+    expect(secrets.values[storageKey], contains('tok-short'));
+    await c.dispose();
+  });
+
+  test('a short-code typo does not store a credential', () async {
+    final server = _server();
+    server.handlers['pair.offer'] = (_) => throw RpcError('UNAUTHORIZED', 'pairing code is expired or invalid');
+    final dialer = FakeDialer(server)..directResults['10.0.0.9:47800'] = 'ok';
+    final c = NomiClient(
+        secrets: MemorySecretStore(),
+        cache: MemoryCache(),
+        dialer: dialer,
+        discover: () async => [DiscoveryCandidate(host: '10.0.0.9', port: 47800, pin: _pin)]);
+    await c.start();
+    await expectLater(c.pairWithShortCode('2222-2222'), throwsA(isA<RpcError>().having((e) => e.code, 'code', 'UNAUTHORIZED')));
+    expect(c.phase, Phase.unpaired);
     await c.dispose();
   });
 }

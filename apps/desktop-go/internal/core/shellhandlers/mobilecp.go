@@ -197,6 +197,52 @@ func InstallMobileCp(r *contract.Router, svc func() *mobilecp.Service) {
 		s.CancelPairing()
 		return mobileCpState[gen.MobileCpCancelPairingOutputT](s)
 	})
+	// 短码：明文只在这一次结果里返回（已格式化），不写日志。短码本身不能授权。
+	contract.CallTyped(r, gen.ProcMobileCpShortCode, func(context.Context, contract.Caller, gen.MobileCpShortCodeInputT) (gen.MobileCpShortCodeOutputT, error) {
+		s, err := need()
+		if err != nil {
+			return gen.MobileCpShortCodeOutputT{}, err
+		}
+		code, ttl, err := s.ShortCode()
+		if err != nil {
+			return gen.MobileCpShortCodeOutputT{}, mobileCpError(err)
+		}
+		return gen.MobileCpShortCodeOutputT{Code: mobilecp.FormatShortCode(code), ExpiresIn: float64(ttl / time.Second)}, nil
+	})
+	contract.CallTyped(r, gen.ProcMobileCpCancelShortCode, func(context.Context, contract.Caller, gen.MobileCpCancelShortCodeInputT) (gen.MobileCpCancelShortCodeOutputT, error) {
+		s, err := need()
+		if err != nil {
+			return gen.MobileCpCancelShortCodeOutputT{}, err
+		}
+		s.CancelShortCode()
+		return mobileCpState[gen.MobileCpCancelShortCodeOutputT](s)
+	})
+	contract.CallTyped(r, gen.ProcMobileCpConfirmPair, func(_ context.Context, _ contract.Caller, in gen.MobileCpConfirmPairInputT) (gen.MobileCpConfirmPairOutputT, error) {
+		if in.Id == "" || len(in.Id) > 64 {
+			return gen.MobileCpConfirmPairOutputT{}, &contract.Error{Code: "BAD_INPUT", Message: "id is required"}
+		}
+		s, err := need()
+		if err != nil {
+			return gen.MobileCpConfirmPairOutputT{}, err
+		}
+		if err := s.ConfirmPair(in.Id); err != nil {
+			return gen.MobileCpConfirmPairOutputT{}, mobileCpError(err)
+		}
+		return mobileCpState[gen.MobileCpConfirmPairOutputT](s)
+	})
+	contract.CallTyped(r, gen.ProcMobileCpRejectPair, func(_ context.Context, _ contract.Caller, in gen.MobileCpRejectPairInputT) (gen.MobileCpRejectPairOutputT, error) {
+		if in.Id == "" || len(in.Id) > 64 {
+			return gen.MobileCpRejectPairOutputT{}, &contract.Error{Code: "BAD_INPUT", Message: "id is required"}
+		}
+		s, err := need()
+		if err != nil {
+			return gen.MobileCpRejectPairOutputT{}, err
+		}
+		if err := s.RejectPair(in.Id); err != nil {
+			return gen.MobileCpRejectPairOutputT{}, mobileCpError(err)
+		}
+		return mobileCpState[gen.MobileCpRejectPairOutputT](s)
+	})
 	contract.CallTyped(r, gen.ProcMobileCpRevokeDevice, func(_ context.Context, _ contract.Caller, in gen.MobileCpRevokeDeviceInputT) (gen.MobileCpRevokeDeviceOutputT, error) {
 		if in.Id == "" || len(in.Id) > 64 {
 			return gen.MobileCpRevokeDeviceOutputT{}, &contract.Error{Code: "BAD_INPUT", Message: "id is required"}

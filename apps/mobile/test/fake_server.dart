@@ -5,7 +5,7 @@ import 'package:nomi_mobile/core/errors.dart';
 import 'package:nomi_mobile/core/models.dart';
 import 'package:nomi_mobile/core/transport.dart';
 
-typedef Handler = Object? Function(Map<String, dynamic> params);
+typedef Handler = FutureOr<Object?> Function(Map<String, dynamic> params);
 
 /// An in-memory mobilecp.v1 server: handlers per method, push() for events.
 class FakeServer {
@@ -34,14 +34,18 @@ class FakeServer {
     final method = f['method'] as String;
     calls.add(method);
     final h = handlers[method];
-    Object? out;
-    try {
-      if (h == null) throw RpcError('NOT_FOUND', method);
-      out = {'v': 1, 'id': f['id'], 'result': h((f['params'] as Map?)?.cast<String, dynamic>() ?? {})};
-    } on RpcError catch (e) {
-      out = {'v': 1, 'id': f['id'], 'error': {'code': e.code, 'message': e.message}};
+    Future<void> reply() async {
+      Object? out;
+      try {
+        if (h == null) throw RpcError('NOT_FOUND', method);
+        final result = await h((f['params'] as Map?)?.cast<String, dynamic>() ?? {});
+        out = {'v': 1, 'id': f['id'], 'result': result};
+      } on RpcError catch (e) {
+        out = {'v': 1, 'id': f['id'], 'error': {'code': e.code, 'message': e.message}};
+      }
+      l._deliver(jsonEncode(out));
     }
-    scheduleMicrotask(() => l._deliver(jsonEncode(out)));
+    scheduleMicrotask(reply);
   }
 }
 

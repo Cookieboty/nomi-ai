@@ -9,7 +9,7 @@ import (
 )
 
 // conn：一条手机连接。认证在握手前完成：dev != nil 表示已带设备 token；
-// 否则只允许 pair.complete（成功了这条连接就结束，手机用拿到的 token 重新连）。
+// 否则只允许 pair.complete / pair.offer（短码要等电脑确认才签发令牌；成功后这条连接结束，手机用拿到的 token 重新连）。
 type conn struct {
 	s *Service
 	// t：底下的消息管道（直连 WebSocket 或可选中继，见 transport.go）
@@ -69,6 +69,7 @@ func (c *conn) loop(ctx context.Context) {
 	// 下层的帧读完 = 连接结束：通知传输（直连 = 关掉 socket，让中继 / 手机上立刻知道；中继上
 	// 只结束这条逻辑连接，见 relayTransport.Close）
 	defer c.t.Close()
+	defer c.s.abortShortOffer(c)
 	for {
 		b, err := c.t.Read(ctx)
 		if err != nil {
@@ -86,8 +87,8 @@ func (c *conn) loop(ctx context.Context) {
 			c.sendErr(f.ID, errCode(CodeBadInput, "unsupported protocol version"))
 			continue
 		}
-		if c.relay && f.Method == "pair.complete" {
-			// 中继上没有配对：新手机必须先经局域网配对链接拿到 token + relayKey，再用 relay.auth 认证
+		if c.relay && isPairingMethod(f.Method) {
+			// 中继上没有配对：新手机必须先经局域网配对链接或短码拿到 token + relayKey，再用 relay.auth 认证
 			c.sendErr(f.ID, errNoPairOverRelay)
 			continue
 		}
@@ -102,7 +103,7 @@ func (c *conn) loop(ctx context.Context) {
 			c.send(serverFrame{ID: f.ID, Result: map[string]any{"ok": true}})
 			continue
 		}
-		if c.dev == nil && f.Method != "pair.complete" {
+		if c.dev == nil && !isPairingMethod(f.Method) {
 			c.sendErr(f.ID, errNotAuthed)
 			continue
 		}
@@ -115,6 +116,13 @@ func (c *conn) loop(ctx context.Context) {
 				return
 			}
 			c.sendErr(f.ID, err)
+			continue
+		}
+		if f.Method == "pair.offer" && c.dev == nil {
+			// 登记后立刻返回读循环：结果在电脑确认（或拒绝 / 过期 / 断开）后由 waiter 写回
+			if err := c.s.beginPairOffer(ctx, c, f.ID, f.Params); err != nil {
+				c.sendErr(f.ID, err)
+			}
 			continue
 		}
 		out, err = c.s.dispatch(ctx, c, f.Method, f.Params)

@@ -1,9 +1,9 @@
 /**
  * 手机控制面（docs/design/mobile-control-plane.md）设置页的客户端：`mobileCp.*` 过程 + `mobileCp.changed` 事件。
  *
- * - 状态里没有口令：`MobileCpState` 只有开关、监听地址、进行中配对剩几秒、已配对的手机（名字与日期）；
- * - 配对链接是口令：`pairingLink()` 的结果只在这一次返回里出现（连同内核编码好的二维码 data URL），
- *   这里原样交给调用方，不缓存、不写日志、不进错误消息；
+ * - 状态里没有口令：`MobileCpState` 只有开关、监听地址、进行中配对剩几秒、短码是否有效、待确认的手机名字、已配对的手机（名字与日期）；
+ * - 配对链接 / 短码是口令：只在 `pairingLink()` / `shortCode()` 的这一次结果里出现，
+ *   这里原样交给调用方，不缓存、不写日志、不进错误消息；短码本身不能授权，必须由电脑确认后才签发令牌；
  * - 过期按本地 `expiresIn` 倒数（`pairingClock` / `pairingLeft`）：到点后界面丢掉二维码与链接，
  *   不会继续显示一条可能已经失效的口令。
  */
@@ -83,6 +83,12 @@ export interface MobileCpState {
   pairingOpen: boolean;
   /** 进行中的配对还剩几秒 */
   pairingSecs: number;
+  /** 有进行中的短码（状态里没有短码本身；旧内核可能没有这个字段） */
+  shortCodeOpen?: boolean;
+  /** 进行中的短码还剩几秒 */
+  shortCodeSecs?: number;
+  /** 正在等电脑确认的手机（只有 id 与显示名） */
+  pendingPair?: { id: string; name: string } | null;
   /** 「在局域网里被发现」（mDNS 广告，缺省 = 开）：只给已配对的手机找回电脑的新地址 */
   discoverable: boolean;
   devices: MobileCpDevice[];
@@ -97,6 +103,12 @@ export interface MobileCpPairingLink {
   url: string;
   expiresIn: number;
   qrDataUrl?: string;
+}
+
+/** 短码（口令）：只在 `shortCode()` 的这一次结果里出现，已格式化成 XXXX-XXXX */
+export interface MobileCpShortCode {
+  code: string;
+  expiresIn: number;
 }
 
 /** 本地的到点时刻与剩余秒数（`deadline` 是 `Date.now()` 毫秒）；只按到点时刻读秒时可以不带 `left` */
@@ -130,6 +142,14 @@ export const mobileCpClient = {
     api.mobileCp.pairingLink() as Promise<MobileCpPairingLink>,
   cancelPairing: (): Promise<MobileCpState> =>
     api.mobileCp.cancelPairing() as Promise<MobileCpState>,
+  shortCode: (): Promise<MobileCpShortCode> =>
+    api.mobileCp.shortCode() as Promise<MobileCpShortCode>,
+  cancelShortCode: (): Promise<MobileCpState> =>
+    api.mobileCp.cancelShortCode() as Promise<MobileCpState>,
+  confirmPair: (id: string): Promise<MobileCpState> =>
+    api.mobileCp.confirmPair({ id }) as Promise<MobileCpState>,
+  rejectPair: (id: string): Promise<MobileCpState> =>
+    api.mobileCp.rejectPair({ id }) as Promise<MobileCpState>,
   revokeDevice: (id: string): Promise<MobileCpState> =>
     api.mobileCp.revokeDevice({ id }) as Promise<MobileCpState>,
   onChanged: (fn: (s: MobileCpState) => void): (() => void) =>

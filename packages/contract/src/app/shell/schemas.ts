@@ -619,9 +619,16 @@ export const MobileCpPushState = loose({
   lastError: z.string(),
 });
 
+/** 设置页展示的待确认手机：只有显示名与请求 id，没有短码、没有令牌。 */
+export const MobileCpPendingPair = loose({
+  id: z.string().min(1).max(64),
+  name: z.string(),
+});
+
 /**
  * 手机控制面的状态（= Go 内核 `mobilecp.State`，camelCase JSON）。
- * 没有配对密钥、没有配对链接、没有设备 token、没有指纹：配对链接只在 `pairingLink` 的结果里出现一次。
+ * 没有配对密钥、没有配对链接、没有短码、没有设备 token、没有指纹：
+ * 配对链接只在 `pairingLink` 的结果里出现一次，短码只在 `shortCode` 的结果里出现一次。
  */
 export const MobileCpState = loose({
   /** 「允许手机连接」；关 = 只听 127.0.0.1，也没有任何可用方法 */
@@ -646,6 +653,12 @@ export const MobileCpState = loose({
   pairingOpen: z.boolean(),
   /** 进行中的配对还剩几秒 */
   pairingSecs: z.number(),
+  /** 有进行中的短码（状态里没有短码本身） */
+  shortCodeOpen: z.boolean().optional().default(false),
+  /** 进行中的短码还剩几秒 */
+  shortCodeSecs: z.number().optional().default(0),
+  /** 正在等电脑确认的手机（只有 id 与显示名；没有短码、没有令牌） */
+  pendingPair: MobileCpPendingPair.nullable().optional(),
   devices: z.array(MobileCpDevice),
   /** 可选的自托管中继：设置与连接状态（默认关） */
   relay: MobileCpRelayState,
@@ -743,6 +756,16 @@ export const MobileCpPairingLink = loose({
   /** 有效期（秒） */
   expiresIn: z.number(),
   qrDataUrl: z.string().optional(),
+});
+/**
+ * 短码（口令）：只在 `mobileCp.shortCode` 的这一次结果里出现，不进 State、不进事件、不进日志。
+ * 短码本身不能授权：手机提交后，必须由电脑用户确认这台设备才会签发令牌。
+ */
+export const MobileCpShortCode = loose({
+  /** 8 位短码，已格式化成 XXXX-XXXX */
+  code: z.string(),
+  /** 有效期（秒） */
+  expiresIn: z.number(),
 });
 
 export const IconVariant = z.enum(['ink', 'cream', 'sunset']);

@@ -1,7 +1,8 @@
 /**
  * 设置 → 隐私与权限 → 手机（docs/design/mobile-control-plane.md）：
  * 「允许手机连接」开关（默认关、打开前确认：会在局域网上监听，每次连接都必须认证）、
- * 配对新手机（内核返回的二维码 + `nomi-phone://pair#…` 链接、本地倒数，过期即收起）、
+ * 配对新手机（内核返回的二维码 + `nomi-phone://pair#…` 链接、本地倒数，过期即收起；
+ * 也可显示短码，手机输入后必须在这台电脑上确认才会下发凭据）、
  * 已配对的手机与逐台撤销。
  *
  * - 状态只来自 `mobileCp.state` / `mobileCp.changed`：里面没有口令。开关在读到状态之前显示为关、不可点；
@@ -325,6 +326,9 @@ export const MobileCpSettings: React.FC = () => {
   const [state, setState] = useState<MobileCpState | null>(null);
   const [pairing, setPairing] = useState<Pending | null>(null);
   const [expired, setExpired] = useState(false);
+  const [short, setShort] = useState<(PairingClock & { code: string }) | null>(null);
+  const [shortExpired, setShortExpired] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
   const [msg, setMsg] = useState<{ tone: 'danger' | 'success'; text: string } | null>(null);
@@ -333,10 +337,15 @@ export const MobileCpSettings: React.FC = () => {
   /** 保存对外公布地址失败的原因（显示在输入框下面，和上面那条消息分开） */
   const [hostError, setHostError] = useState<string | null>(null);
   const left = usePairingLeft(pairing?.deadline ?? null);
+  const shortLeft = usePairingLeft(short?.deadline ?? null);
 
   const dropLink = useCallback(() => {
     setPairing(null);
     setCopied(false);
+  }, []);
+  const dropShort = useCallback(() => {
+    setShort(null);
+    setCopiedCode(false);
   }, []);
 
   useEffect(() => {
@@ -347,6 +356,7 @@ export const MobileCpSettings: React.FC = () => {
       if (!alive) return;
       setState(s);
       setPairing((p) => (p && (!s.enabled || !s.pairingOpen) ? null : p));
+      setShort((c) => (c && (!s.enabled || !s.shortCodeOpen) ? null : c));
     };
     const off = mobileCpClient.onChanged(adopt);
     void mobileCpClient
@@ -367,6 +377,12 @@ export const MobileCpSettings: React.FC = () => {
     dropLink();
     setExpired(true);
   }, [pairing, left, dropLink]);
+
+  useEffect(() => {
+    if (!short || shortLeft > 0) return;
+    dropShort();
+    setShortExpired(true);
+  }, [short, shortLeft, dropShort]);
 
   const enabled = state?.enabled ?? false;
   const listening = state?.listening ?? false;
@@ -393,7 +409,9 @@ export const MobileCpSettings: React.FC = () => {
       } else {
         // 关掉 = 只听回环、断开所有手机：进行中的配对也作废
         dropLink();
+        dropShort();
         setExpired(false);
+        setShortExpired(false);
       }
       setState(await mobileCpClient.setAllowPhone(on));
     });
@@ -417,6 +435,41 @@ export const MobileCpSettings: React.FC = () => {
       dropLink();
       setExpired(false);
       setState(await mobileCpClient.cancelPairing());
+    });
+
+  const showShort = () =>
+    run(async () => {
+      const next = await mobileCpClient.shortCode();
+      setShortExpired(false);
+      setCopiedCode(false);
+      setShort({ ...pairingClock(next.expiresIn), code: next.code });
+    });
+
+  const cancelShort = () =>
+    run(async () => {
+      dropShort();
+      setShortExpired(false);
+      setState(await mobileCpClient.cancelShortCode());
+    });
+
+  const copyCode = () => {
+    if (!short) return;
+    void navigator.clipboard
+      ?.writeText(short.code)
+      .then(() => setCopiedCode(true))
+      .catch(() => {
+        setMsg({ tone: 'danger', text: t('ui.chat-settings.mobile-copy-failed') });
+      });
+  };
+
+  const confirmPending = (id: string) =>
+    run(async () => {
+      setState(await mobileCpClient.confirmPair(id));
+    });
+
+  const rejectPending = (id: string) =>
+    run(async () => {
+      setState(await mobileCpClient.rejectPair(id));
     });
 
   const copy = () => {
@@ -676,6 +729,109 @@ export const MobileCpSettings: React.FC = () => {
             <strong>{t('ui.chat-settings.mobile-link-expired')}</strong>{' '}
             {t('ui.chat-settings.mobile-link-expired-desc')}
           </Notice>
+        )}
+        <SettingRow
+          title={t('ui.chat-settings.mobile-short-code-button')}
+          description={t('ui.chat-settings.mobile-short-code-desc')}
+        >
+          <Button
+            size="sm"
+            variant={enabled && !short ? 'secondary' : 'secondary'}
+            disabled={busy || !enabled || !listening || !!short}
+            data-testid="mobile-short-code-button"
+            onClick={() => void showShort()}
+          >
+            {t('ui.chat-settings.mobile-short-code-button')}
+          </Button>
+        </SettingRow>
+        {short && (
+          <div className={styles.pair} data-testid="mobile-short-code">
+            <div className={styles.pairText}>
+              <code
+                className={styles.code}
+                data-testid="mobile-short-code-value"
+                aria-label={t('ui.chat-settings.mobile-short-code-alt')}
+              >
+                {short.code}
+              </code>
+              <p className={styles.hint}>{t('ui.chat-settings.mobile-short-code-hint')}</p>
+              {enabled && state && !state.discoverable && (
+                <Notice tone="warning" data-testid="mobile-short-code-discoverable">
+                  {t('ui.chat-settings.mobile-short-code-discoverable-hint')}
+                </Notice>
+              )}
+              <p className={styles.left} data-testid="mobile-short-code-left" aria-live="polite">
+                {t('ui.chat-settings.mobile-short-code-left', shortLeft)}
+              </p>
+              <div className={styles.pairActions}>
+                <Button size="sm" data-testid="mobile-copy-short-code" onClick={copyCode}>
+                  <Icon icon={IconCopy} size={13} />
+                  {copiedCode
+                    ? t('ui.usage-tools.copied')
+                    : t('ui.chat-settings.mobile-copy-short-code')}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy}
+                  data-testid="mobile-regen-short-code"
+                  onClick={() => void showShort()}
+                >
+                  {t('ui.chat-settings.mobile-regen-short-code')}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy}
+                  data-testid="mobile-cancel-short-code"
+                  onClick={() => void cancelShort()}
+                >
+                  {t('ui.chat-settings.mobile-cancel-short-code')}
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
+        {shortExpired && !short && (
+          <Notice tone="warning" data-testid="mobile-short-code-expired">
+            <strong>{t('ui.chat-settings.mobile-short-code-expired')}</strong>{' '}
+            {t('ui.chat-settings.mobile-short-code-expired-desc')}
+          </Notice>
+        )}
+        {state?.pendingPair && (
+          <div className={styles.pending} data-testid="mobile-pending-pair">
+            <p className={styles.pendingName} data-testid="mobile-pending-name">
+              {state.pendingPair.name}
+            </p>
+            <SettingRow
+              title={t('ui.chat-settings.mobile-pending-title')}
+              description={t(
+                'ui.chat-settings.mobile-pending-desc',
+                state.pendingPair.name || t('ui.chat-settings.mobile-pending-title'),
+              )}
+            >
+              <div className={styles.pairActions}>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={busy}
+                  data-testid="mobile-pending-confirm"
+                  onClick={() => void confirmPending(state.pendingPair!.id)}
+                >
+                  {t('ui.chat-settings.mobile-pending-confirm')}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy}
+                  data-testid="mobile-pending-reject"
+                  onClick={() => void rejectPending(state.pendingPair!.id)}
+                >
+                  {t('ui.chat-settings.mobile-pending-reject')}
+                </Button>
+              </div>
+            </SettingRow>
+          </div>
         )}
       </SettingsGroup>
 
