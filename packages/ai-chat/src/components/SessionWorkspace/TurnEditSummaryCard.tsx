@@ -3,17 +3,22 @@ import { t } from '@nomi-ai/ui';
 import {
   IconChevronDown as ChevronDown,
   IconChevronRight as ChevronRight,
+  IconLayoutSidebarRightExpand as OpenSide,
   IconMaximize as Expand,
   IconExternalLink as ExternalLink,
   IconFileDiff as FileDiff,
   IconArrowBackUp as Undo2,
 } from '@tabler/icons-react';
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 
+import { useResourceContext } from '../../contexts/ResourceContext';
+import { useSubagentPane } from '../../contexts/SubagentPaneContext';
 import { harnessClient } from '../../services/harnessClient';
+import { workspaceFileHref } from '../../utils/resourceLinks';
 import { splitPathDisplay, summarizeChanges, type ChangeEntry } from '../../utils/sessionChanges';
+import { OPEN_FILE_SIDE_TAB } from '../../utils/sideTabs';
 import { undoErrorText, undoTurnChanges } from '../../utils/undoTurnChanges';
-import { workspaceRelPath } from '../../utils/workspacePath';
+import { rootOf, workspaceRelPath } from '../../utils/workspacePath';
 import { DiffView } from '../Conversation/DiffView';
 
 import { useChangesUi } from './ChangesUiContext';
@@ -36,9 +41,15 @@ export const TurnEditSummaryCard: React.FC<{
   messageId: string;
   entries: ChangeEntry[];
   cwd?: string | null;
+  /** 项目的全部文件夹：Diff 按文件所在的那个文件夹显示相对路径、打开文件 */
+  roots?: readonly string[] | null;
   sourceLabel?: string;
-}> = ({ messageId, entries, cwd, sourceLabel }) => {
+}> = ({ messageId, entries, cwd, roots, sourceLabel }) => {
   const { openWorkbench, openDetail } = useChangesUi();
+  const resource = useResourceContext();
+  const pane = useSubagentPane();
+  const openFileBrowser = pane?.openFileBrowser;
+  const activatePage = pane?.activate;
   const [expanded, setExpanded] = useState(false);
   const [undone, setUndone] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -48,6 +59,18 @@ export const TurnEditSummaryCard: React.FC<{
   /** 少文件模式下各文件 Diff 折叠态；默认收起（只列文件，点开再看行级 Diff，避免长 Diff 撑满对话） */
   const [diffOpen, setDiffOpen] = useState<Record<string, boolean>>({});
   const summary = useMemo(() => summarizeChanges(entries), [entries]);
+  // 在侧边打开这个文件：开着「打开文件」页，把文件作为预览标签打开并切到那一栏。
+  // 没有资源预览（独立渲染的卡片 / 测试）时什么也不做，行内只留变更记录。
+  const openInSide = useCallback(
+    (file: string) => {
+      if (!resource) return;
+      const root = (roots?.length ? rootOf(roots, file) : undefined) ?? cwd ?? null;
+      openFileBrowser?.();
+      resource.open(workspaceFileHref(root ?? '', file), { ...resource.scope, cwd: root });
+      activatePage?.(OPEN_FILE_SIDE_TAB);
+    },
+    [resource, roots, cwd, openFileBrowser, activatePage],
+  );
   const inline = entries.length > 0 && entries.length <= INLINE_DIFF_MAX_FILES;
   const shown = expanded ? entries : entries.slice(0, PREVIEW);
   const more = Math.max(0, entries.length - PREVIEW);
@@ -221,25 +244,38 @@ export const TurnEditSummaryCard: React.FC<{
                 data-file={e.file}
                 data-open={openFile || undefined}
               >
-                <button
-                  type="button"
-                  className={styles.turnInlineToggle}
-                  onClick={() => toggleDiff(e.file)}
-                  aria-expanded={openFile}
-                  data-testid="turn-inline-toggle"
-                >
-                  {openFile ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                  <span className={styles.turnPath} title={e.file}>
-                    {dir ? <span className={styles.turnDir}>{dir}</span> : null}
-                    <span className={styles.turnName}>{name}</span>
-                  </span>
-                  {e.statsKnown !== false ? (
-                    <span className={styles.stat}>
-                      <span className={styles.add}>+{e.added}</span>
-                      <span className={styles.del}>−{e.removed}</span>
+                <div className={styles.turnInlineHead}>
+                  <button
+                    type="button"
+                    className={styles.turnInlineToggle}
+                    onClick={() => toggleDiff(e.file)}
+                    aria-expanded={openFile}
+                    data-testid="turn-inline-toggle"
+                  >
+                    {openFile ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                    <span className={styles.turnPath} title={e.file}>
+                      {dir ? <span className={styles.turnDir}>{dir}</span> : null}
+                      <span className={styles.turnName}>{name}</span>
                     </span>
+                    {e.statsKnown !== false ? (
+                      <span className={styles.stat}>
+                        <span className={styles.add}>+{e.added}</span>
+                        <span className={styles.del}>−{e.removed}</span>
+                      </span>
+                    ) : null}
+                  </button>
+                  {resource ? (
+                    <button
+                      type="button"
+                      className={styles.iconBtn}
+                      onClick={() => openInSide(e.file)}
+                      aria-label={t('ui.session-workspace.open-file-to-the-side')}
+                      data-testid="turn-open-in-side"
+                    >
+                      <OpenSide size={14} />
+                    </button>
                   ) : null}
-                </button>
+                </div>
                 {openFile && e.diff ? (
                   <div className={styles.turnInlineBody}>
                     <DiffView diff={e.diff} cwd={cwd} />
@@ -284,6 +320,17 @@ export const TurnEditSummaryCard: React.FC<{
                       </span>
                     ) : null}
                   </button>
+                  {resource ? (
+                    <button
+                      type="button"
+                      className={styles.iconBtn}
+                      onClick={() => openInSide(e.file)}
+                      aria-label={t('ui.session-workspace.open-file-to-the-side')}
+                      data-testid="turn-open-in-side"
+                    >
+                      <OpenSide size={14} />
+                    </button>
+                  ) : null}
                 </li>
               );
             })}

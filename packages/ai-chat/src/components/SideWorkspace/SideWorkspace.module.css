@@ -9,6 +9,13 @@
   background: var(--cd-workspace-bg);
   border-left: 1px solid var(--cd-color-border);
 }
+/* 图片主题：整栏透明，底图透出来；标签栏只压一层很浅的底色 */
+:global(html[data-chat-bg]) .workspace {
+  background: transparent;
+}
+:global(html[data-chat-bg]) .strip {
+  background: var(--cd-chat-files-bg);
+}
 
 .body {
   position: relative;

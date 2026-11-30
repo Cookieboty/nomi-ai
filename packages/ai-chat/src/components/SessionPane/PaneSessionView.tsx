@@ -316,6 +316,7 @@ export const PaneChatColumnBody: React.FC<{
                 messages={view.cliMessages}
                 slash={PANE_READONLY_SLASH}
                 transcriptView={transcriptView}
+                roots={paneRoots}
               />
             ) : (
               <NomiWelcome />

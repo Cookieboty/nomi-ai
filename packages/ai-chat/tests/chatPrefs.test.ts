@@ -2,12 +2,9 @@
 import { describe, expect, it, beforeEach } from 'vitest';
 
 import {
+  dropRetiredPrefs,
   getChatMode,
   setChatMode,
-  getConversationListView,
-  setConversationListView,
-  getEndpointFilter,
-  setEndpointFilter,
   getSmartTitle,
   setSmartTitle,
   subscribeSmartTitle,
@@ -18,19 +15,25 @@ describe('chatPrefs', () => {
     localStorage.clear();
   });
 
-  it('defaults to normal mode and all list view', () => {
+  it('defaults to normal mode', () => {
     expect(getChatMode()).toBe('normal');
-    expect(getConversationListView()).toBe('all');
-    expect(getEndpointFilter()).toBe('nomi');
   });
 
-  it('persists mode and list view', () => {
+  it('persists the mode', () => {
     setChatMode('dev');
-    setConversationListView('by-endpoint');
-    setEndpointFilter('codex');
     expect(getChatMode()).toBe('dev');
-    expect(getConversationListView()).toBe('by-endpoint');
-    expect(getEndpointFilter()).toBe('codex');
+  });
+
+  it('drops the retired sidebar endpoint prefs (the project tree is global now)', () => {
+    localStorage.setItem('ai-chat:conversationListView', 'by-endpoint');
+    localStorage.setItem('ai-chat:endpointFilter', 'codex');
+    localStorage.setItem('ai-chat:sidebarEndpoints', '{"codex":"show"}');
+    localStorage.setItem('ai-chat:sidebarEndpointOrder', '["codex"]');
+    dropRetiredPrefs();
+    expect(localStorage.getItem('ai-chat:conversationListView')).toBeNull();
+    expect(localStorage.getItem('ai-chat:endpointFilter')).toBeNull();
+    expect(localStorage.getItem('ai-chat:sidebarEndpoints')).toBeNull();
+    expect(localStorage.getItem('ai-chat:sidebarEndpointOrder')).toBeNull();
   });
 });
 

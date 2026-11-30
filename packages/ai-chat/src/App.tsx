@@ -31,6 +31,7 @@ import { prefetchPanels, SettingsView } from './components/lazyPanels';
 import { onboardingClient } from './components/Onboarding/client';
 import { OnboardingHost } from './components/Onboarding/host';
 import { PREVIEW_CHAT_OPEN } from './components/PreviewChat/dismiss';
+import { usePreviewChatWindow } from './components/PreviewChat/usePreviewChatWindow';
 import { ProviderLinkHost } from './components/ProviderLink';
 import { ReleaseNotesHost } from './components/ReleaseNotesModal';
 import { RestartUpdateButton } from './components/RestartUpdateButton';
@@ -100,7 +101,7 @@ import { useWindowEvent } from './hooks/useWindowEvent';
 import { watchCliPresence } from './services/cliPresence';
 import { notifyConversationsChanged, type ConversationStore } from './services/conversationStore';
 import { watchNomiModel } from './services/nomiModel';
-import { CHAT_COL_RATIO_MAX, CHAT_COL_RATIO_MIN } from './utils/chatColumnWidth';
+import { CHAT_COL_RATIO_COVERED, CHAT_COL_RATIO_MAX } from './utils/chatColumnWidth';
 import { fromHarnessMessage, nomiConvMessages, settledNomiMessages } from './utils/convAdapters';
 import { aggregateSessionChanges } from './utils/sessionChanges';
 import { PANE_RATIO_MAX, PANE_RATIO_MIN } from './utils/sessionPanes';
@@ -459,6 +460,18 @@ const AiChatContent: React.FC = () => {
   const centerP = usePresence(centerOpen, 205);
   const centerRendered = !!centerP.value;
   const sideMax = centerOpen && side.maximized;
+  // 文件区拖到最左（比例 0）：对话列脱离文档流、变成可移动的浮窗，文件区铺满整个主区
+  const centerCovered = centerRendered && !sideMax && split.chatColumn.ratio <= 0;
+  // 浮窗里带了预览区、用户在它的下拉里换了会话：切到那个会话（与预览区「回到原会话」同一条路）
+  const floatChatSelected = useCallback(
+    (scope: { id: string }) => {
+      const conversationId = scope.id.startsWith('nomi:') ? scope.id.slice('nomi:'.length) : '';
+      if (conversationId) void ipcClient?.switchConversation?.(conversationId);
+    },
+    [ipcClient],
+  );
+  // 浮窗收成右下角按钮（文档全屏时默认如此），点按钮 / 选区菜单「问助手」展开；Esc 逐级收起
+  const floatChat = usePreviewChatWindow(centerCovered && !!rail.cwd, floatChatSelected, rail.cwd);
   // 铺满时向右拆分：左主会话、右当前标签，中间分割线
   const sideSplit = sideMax && side.split;
   const mainShown = !sideMax || sideSplit || side.active === MAIN_SIDE_TAB;
@@ -590,6 +603,7 @@ const AiChatContent: React.FC = () => {
                 ref={mainContentRef}
                 className={`main-content${centerRendered ? ' main-content--with-changes' : ''}${sideMax ? ' main-content--side-max' : ''}${sideSplit ? ' main-content--side-split' : ''}`}
                 data-with-changes={centerOpen ? 'true' : undefined}
+                data-chat-covered={centerCovered ? 'true' : undefined}
                 data-side-max={sideMax ? 'true' : undefined}
                 data-side-main={sideMax && !sideSplit && mainShown ? 'true' : undefined}
                 style={
@@ -597,8 +611,8 @@ const AiChatContent: React.FC = () => {
                     ? ({ '--side-split': `${side.splitRatio * 100}%` } as React.CSSProperties)
                     : centerRendered && !sideMax
                       ? ({
-                          '--chat-col-grow': split.chatColumn.ratio,
-                          '--side-pane-grow': 1 - split.chatColumn.ratio,
+                          '--chat-col-grow': centerCovered ? 0 : split.chatColumn.ratio,
+                          '--side-pane-grow': centerCovered ? 1 : 1 - split.chatColumn.ratio,
                         } as React.CSSProperties)
                       : undefined
                 }
@@ -620,12 +634,19 @@ const AiChatContent: React.FC = () => {
                   data-testid="session-panes"
                   data-split={paneLayout.split ? 'true' : undefined}
                   data-with-changes={paneLayout.withSidePane ? 'true' : undefined}
+                  data-preview-chat-min={centerCovered && floatChat.minimized ? 'true' : undefined}
+                  data-preview-chat-open={centerCovered && floatChat.expanded ? 'true' : undefined}
                   hidden={!mainShown}
+                  ref={centerCovered ? floatChat.ref : undefined}
                   style={{
                     ...paneLayout.style,
+                    ...(centerCovered ? floatChat.style : {}),
                     ...(paneLayout.withSidePane ? { minWidth: 'var(--cd-chat-col-min)' } : {}),
                   }}
+                  {...(centerCovered ? floatChat.events : {})}
                 >
+                  {/* 文件区覆盖对话区时：浮窗顶栏（会话切换 / 收起 / 拖动） */}
+                  {centerCovered ? floatChat.header : null}
                   {paneLayout.columns.map((column, index) => {
                     const focused = column.focus;
                     const isEmptySplitPane = paneLayout.split && column.key === null;
@@ -676,6 +697,9 @@ const AiChatContent: React.FC = () => {
                         cliReadiness={cliReadiness}
                         inputModeProps={inputModeProps}
                         setToast={setToast}
+                        covered={centerCovered}
+                        floatMinimized={floatChat.minimized}
+                        floatExpanded={floatChat.expanded}
                       />
                     ) : (
                       <PaneSessionView sessionKey={column.key}>
@@ -720,8 +744,10 @@ const AiChatContent: React.FC = () => {
                       data-testid="center-changes-splitter"
                       role="separator"
                       aria-orientation="vertical"
-                      aria-valuenow={Math.round(split.chatColumn.ratio * 100)}
-                      aria-valuemin={Math.round(CHAT_COL_RATIO_MIN * 100)}
+                      aria-valuenow={Math.round(
+                        (centerCovered ? CHAT_COL_RATIO_COVERED : split.chatColumn.ratio) * 100,
+                      )}
+                      aria-valuemin={Math.round(CHAT_COL_RATIO_COVERED * 100)}
                       aria-valuemax={Math.round(CHAT_COL_RATIO_MAX * 100)}
                       onPointerDown={split.chatColumn.onPointerDown}
                       onDoubleClick={split.chatColumn.onDoubleClick}

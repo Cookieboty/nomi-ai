@@ -2,19 +2,12 @@ import { useCallback, useMemo } from 'react';
 
 import type { useHarnessTabs } from '../../contexts/HarnessTabsContext';
 import { useCliHistory } from '../../hooks/useCliHistory';
-import {
-  orderEndpoints,
-  visibleEndpoints,
-  type ConversationListView,
-  type EndpointVisibilityMap,
-} from '../../services/chatPrefs';
 import { MAIN_TAB_ID } from '../../services/harnessClient';
 import {
   HISTORY_BACKENDS,
   type HistoryBackend,
   type HistorySession,
 } from '../../services/historyClient';
-import { CONVERSATION_BACKENDS, type ConversationBackend } from '../../types/chat';
 
 import type { Meta } from './types';
 
@@ -25,27 +18,13 @@ interface SidebarHistoryOptions {
   list: Meta[];
   bins: Record<string, string | null>;
   tabs: Tabs;
-  view: ConversationListView;
-  endpointFilter: ConversationBackend;
-  endpointVisibility: EndpointVisibilityMap;
-  endpointOrder: readonly ConversationBackend[] | null;
-  counts: Record<ConversationBackend, number>;
 }
 
 /**
- * 侧栏的本机历史与端点活动：磁盘历史、已打开会话键、历史过滤与端点机关顺序的派生都在这里。
+ * 侧栏的本机历史：磁盘历史、已打开会话键与历史过滤。
+ * 项目树全项目唯一，不再按端点分页筛选，历史与最近会话合并展示。
  */
-export function useSidebarHistory({
-  isDev,
-  list,
-  bins,
-  tabs,
-  view,
-  endpointFilter,
-  endpointVisibility,
-  endpointOrder,
-  counts,
-}: SidebarHistoryOptions) {
+export function useSidebarHistory({ isDev, list, bins, tabs }: SidebarHistoryOptions) {
   // 开发模式：磁盘上的 CLI 历史会话（每端 50 条一页）
   const histBackends = useMemo(() => HISTORY_BACKENDS.filter((b) => Boolean(bins[b])), [bins]);
   const tabsKey = (tabs.state?.tabs ?? []).map((x) => `${x.id}:${x.cliSessionId ?? ''}`).join('|');
@@ -71,51 +50,13 @@ export function useSidebarHistory({
     [history, openSessionKeys],
   );
 
-  const histScope: HistoryBackend | undefined =
-    view === 'by-endpoint' && endpointFilter !== 'nomi'
-      ? (endpointFilter as HistoryBackend)
-      : undefined;
+  const histScope: HistoryBackend | undefined = undefined;
   // 磁盘历史扫描由主进程按各 CLI 的本地格式完成，包含 Grok 的 updates.jsonl。
-  const histScopeSupported =
-    histScope === undefined || (HISTORY_BACKENDS as readonly string[]).includes(histScope);
-  const histItems: HistorySession[] =
-    !histScopeSupported || (view === 'by-endpoint' && endpointFilter === 'nomi')
-      ? []
-      : historyItems(histScope);
+  const histScopeSupported = true;
+  const histItems: HistorySession[] = historyItems(undefined);
 
-  // 侧栏「按端」：对话数（CLI 标签已镜像进对话列表）+ 磁盘历史；都为 0 且没有显式设置的端点不显示
-  const endpointActivity = useMemo(() => {
-    const a: Partial<Record<ConversationBackend, number>> = { ...counts };
-    for (const b of histBackends) a[b] = (a[b] ?? 0) + historyItems(b).length;
-    return a;
-  }, [counts, histBackends, historyItems]);
-
-  const shownEndpoints = useMemo(() => {
-    const shown = visibleEndpoints(
-      CONVERSATION_BACKENDS,
-      endpointVisibility,
-      endpointActivity,
-      (b) => Boolean(bins[b]),
-    );
-    // 正在看的端点（没被显式隐藏）始终保留，避免数据还没加载完时按钮跳动
-    if (!shown.includes(endpointFilter) && endpointVisibility[endpointFilter] !== 'hide')
-      return CONVERSATION_BACKENDS.filter((b) => b === endpointFilter || shown.includes(b));
-    return shown;
-  }, [endpointVisibility, endpointActivity, endpointFilter, bins]);
-
-  // 导航栏够高：全部端点按顺序竖排（Nomi 最前，其余按自定义顺序或对话数）
-  const railEndpoints = useMemo(
-    () => orderEndpoints(shownEndpoints, endpointActivity, endpointOrder),
-    [shownEndpoints, endpointActivity, endpointOrder],
-  );
-
-  // 本机历史随当前筛选合在同一个列表里：Nomi 没有磁盘历史，不显示
-  const histVisible =
-    isDev &&
-    history.available &&
-    histBackends.length > 0 &&
-    histScopeSupported &&
-    !(view === 'by-endpoint' && endpointFilter === 'nomi');
+  // 本机历史随最近的会话合在同一个列表里：Nomi 没有磁盘历史，不显示
+  const histVisible = isDev && history.available && histBackends.length > 0;
   const histScanning = histVisible && histItems.length === 0 && history.loading && !history.loaded;
 
   return {
@@ -127,9 +68,6 @@ export function useSidebarHistory({
     histScope,
     histScopeSupported,
     histItems,
-    endpointActivity,
-    shownEndpoints,
-    railEndpoints,
     histVisible,
     histScanning,
   };

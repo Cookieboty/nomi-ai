@@ -11,9 +11,6 @@ import {
   getCollapsedWorkspaces,
   getPinnedProjects,
   setChatMode,
-  setConversationListView,
-  setEndpointFilter,
-  setEndpointVisibility,
   setGroupByWorkspace,
   setWorkspaceCollapsed,
 } from '../src/services/chatPrefs';
@@ -321,7 +318,6 @@ describe('sidebar project groups', () => {
   });
 
   it('新建失败时提示原因，不再静默', async () => {
-    setConversationListView('all');
     failCreate = true;
     mockIpc();
     const onNotice = vi.fn();
@@ -346,9 +342,7 @@ describe('sidebar project groups', () => {
     );
   });
 
-  it('按端筛选时仍展示全部共享项目；折叠的项目只写当前端的数，0 不写', async () => {
-    setConversationListView('by-endpoint');
-    setEndpointFilter('nomi');
+  it('项目树全项目唯一：折叠的项目写上全部会话数，没有会话时不写数字', async () => {
     setWorkspaceCollapsed('p_app', true);
     const r = mount();
     await waitFor(() =>
@@ -359,28 +353,13 @@ describe('sidebar project groups', () => {
       ]),
     );
     const app = r.getAllByTestId('workspace-group')[0]!;
+    // 折叠的项目写全部会话数（跨 Nomi 与 CLI，不按端点拆）
     expect(within(app).getByTestId('workspace-toggle').textContent).toBe('app7');
     const api = r.getAllByTestId('workspace-group')[1]!;
-    // Nomi 端下 p_api 只有 Claude 会话（Nomi 数为 0），仍展示项目头但不显示数字 0
+    // 没有会话的项目只写名字
     expect(within(api).getByTestId('workspace-toggle').textContent).toBe('api');
 
     cleanup();
-    // 切到 Codex 端（全部项目在 Codex 端都还没有会话）：项目依然跨端可用，直接点击即可在该项目创建 Codex 会话
-    setEndpointVisibility('codex', 'show');
-    setEndpointFilter('codex');
-    const c = mount();
-    const codexGroups = await c.findAllByTestId('workspace-group');
-    expect(codexGroups.map((g) => g.dataset.project)).toEqual(['p_app', 'p_api', 'p_empty']);
-    fireEvent.click(within(codexGroups[0]!).getByTestId('workspace-new-chat'));
-    await waitFor(() =>
-      expect(calls).toContainEqual([
-        'harness.tabCreate',
-        expect.objectContaining({ backend: 'codex', projectId: 'p_app' }),
-      ]),
-    );
-
-    cleanup();
-    setConversationListView('all');
     setWorkspaceCollapsed('p_empty', true);
     const all = mount();
     const empty = (await all.findAllByTestId('workspace-group')).find(
@@ -390,7 +369,6 @@ describe('sidebar project groups', () => {
   });
 
   it('开发模式「全部」下同一项目可跨多 CLI 创建会话，并汇总同一分组', async () => {
-    setConversationListView('all');
     convs = [
       conv('n1', 'app nomi', 'nomi', 1, { projectId: 'p_app' }),
       conv('c2', 'app claude', 'claude', 2, { projectId: 'p_app', tabId: 't2' }),
@@ -428,13 +406,17 @@ describe('sidebar project groups', () => {
     );
   });
 
-  it('切换到尚无会话的新 CLI 端自动建标签时，会衔接当前高亮会话所属项目', async () => {
-    setEndpointVisibility('grok', 'show');
+  it('导航栏没有端点图标：项目里新建会话直接建在该项目下', async () => {
     convs = [conv('n1', 'active nomi', 'nomi', 1, { projectId: 'p_app' })];
     mockIpc();
     const r = mount();
-    const grokChip = await r.findByTestId('endpoint-filter-grok');
-    fireEvent.click(grokChip);
+    expect(r.queryByTestId('endpoint-rail')).toBeNull();
+    const app = (await r.findAllByTestId('workspace-group')).find(
+      (g) => g.dataset.project === 'p_app',
+    )!;
+    fireEvent.click(within(app).getByTestId('workspace-new-chat'));
+    const menu = await r.findByTestId('workspace-new-chat-menu');
+    fireEvent.click(within(menu).getByTestId('new-chat-grok'));
     await waitFor(() =>
       expect(calls).toContainEqual([
         'harness.tabCreate',
@@ -533,9 +515,7 @@ describe('project hover peek card & pinning', () => {
       PROJECTS[1]!,
       PROJECTS[2]!,
     ]);
-    // 切到 claude 单端视图：p_app 下虽然当前视图是 0 条 claude 会话，悬停卡片仍显示全部 7 次聊天
-    setConversationListView('by-endpoint');
-    setEndpointFilter('claude');
+    // 悬停卡片显示项目的全部聊天数
     const r = mount();
     const groups = await r.findAllByTestId('workspace-group');
     const app = groups.find((g) => g.dataset.project === 'p_app')!;

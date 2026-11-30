@@ -6,7 +6,6 @@
  */
 import { useMemo } from 'react';
 
-import type { ConversationListView } from '../../services/chatPrefs';
 import type { HarnessTabMeta } from '../../services/harnessClient';
 import { projectTitle, type Project } from '../../services/projects';
 import type { ConversationBackend } from '../../types/chat';
@@ -119,16 +118,7 @@ export function useProjectGrouping(
   return { ...r, grouped: enabled };
 }
 
-/** 项目上的「新建」用哪个端：普通模式只有 Nomi；「按端」跟随筛选；「全部」沿用该项目最近一个会话的端 */
-export function projectBackend(
-  g: ProjectGroup,
-  isNormal: boolean,
-  view: ConversationListView,
-  endpointFilter: ConversationBackend,
-): ConversationBackend {
-  return isNormal
-    ? 'nomi'
-    : view === 'by-endpoint'
-      ? endpointFilter
-      : (g.items[0]?.backend ?? 'nomi');
+/** 项目上的「新建」用哪个端：普通模式只有 Nomi；开发模式沿用该项目最近一个会话的端 */
+export function projectBackend(g: ProjectGroup, isNormal: boolean): ConversationBackend {
+  return isNormal ? 'nomi' : (g.items[0]?.backend ?? 'nomi');
 }

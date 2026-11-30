@@ -786,26 +786,12 @@ html[data-chat-bg] .main-content--with-changes [data-testid='center-preview-pane
   margin-bottom: var(--cd-space-1);
 }
 
-/* Side preview reserves space; only expansion covers the body. Chat/stream stay mounted. */
-.main-content--resource-preview {
-  flex-direction: row;
-  min-width: 0;
-}
-.main-content--resource-preview > .session-panes,
-.main-content--resource-preview > .chat-column {
-  width: calc(100% - var(--resource-preview-width)) !important;
-  flex: none !important;
-  max-width: none !important;
-  min-width: 0 !important;
-}
-.main-content--resource-preview > .center-changes-splitter,
-.main-content--resource-preview > [data-testid='center-changes-pane'],
-.main-content--resource-preview > [data-testid='center-preview-pane'] {
-  display: none;
-}
-/* The same conversation and composer become a movable window above the document. */
-.main-content--resource-expanded > .session-panes,
-.main-content--resource-expanded > .chat-column {
+/*
+ * 文件区拖到最左（比例 0，见 chatColumnWidth 的 CHAT_COL_RATIO_COVERED）：
+ * 旁栏铺满整个主区，对话列绝对值定位、变成可移动的浮窗（与原来文件预览全屏的浮窗一致）。
+ * 主对话在 `.session-panes` 里，所以浮窗外壳是它；收成按钮 / 展开的标记也在它上面。
+ */
+.main-content--with-changes[data-chat-covered] > .session-panes {
   position: absolute;
   inset-block-end: var(--cd-space-4);
   inset-inline-start: 50%;
@@ -824,14 +810,12 @@ html[data-chat-bg] .main-content--with-changes [data-testid='center-preview-pane
   box-shadow: var(--cd-shadow-lg);
   overflow: hidden;
 }
-/* 收成右下角的圆形按钮：对话与输入框照样挂着（不丢草稿、不断流），只露出按钮。
-   对话列是 inline-size 容器（container），宽度不能靠内容撑开，所以按钮尺寸写死、并关掉容器 */
-.main-content--resource-expanded > .chat-column[data-preview-chat-min] {
+/* 收起成右下角的圆形按钮：浮窗外壳缩成圆，只剩里面那个 Nomi 按钮 */
+.main-content--with-changes[data-chat-covered] > .session-panes[data-preview-chat-min] {
   inset-inline-start: auto;
   inset-inline-end: var(--cd-space-5);
   inset-block-end: var(--cd-space-5);
   transform: none;
-  container-type: normal;
   width: 3.25rem !important;
   height: 3.25rem;
   border-color: var(--cd-color-border);
@@ -840,37 +824,34 @@ html[data-chat-bg] .main-content--with-changes [data-testid='center-preview-pane
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
-.main-content--resource-expanded
-  > .chat-column[data-preview-chat-min]
-  > :not([data-preview-chat-pill]) {
+.main-content--with-changes[data-chat-covered]
+  > .session-panes[data-preview-chat-min]
+  > [data-testid='session-pane'] {
   display: none;
 }
-.main-content--resource-expanded > .chat-column[data-preview-chat-open] {
+/* 浮窗顶栏贴在外壳顶上（标签 / 收起按钮都在这里） */
+.main-content--with-changes[data-chat-covered] > .session-panes > [data-preview-chat-header] {
+  flex: none;
+  padding-inline: var(--cd-space-2);
+}
+/* 展开：浮窗高度上限；会话头与待带入前文条不再占位，只留会话内容与输入框 */
+.main-content--with-changes[data-chat-covered] > .session-panes[data-preview-chat-open] {
   height: min(70%, 48rem);
 }
-.main-content--resource-expanded .chat-column > [data-testid='chat-header'],
-.main-content--resource-expanded .chat-session-bar,
-.main-content--resource-expanded .chat-column:not([data-preview-chat-open]) > .chat-container {
+.main-content--with-changes[data-chat-covered]
+  > .session-panes
+  > .chat-column
+  > [data-testid='chat-header'],
+.main-content--with-changes[data-chat-covered] > .session-panes > .chat-column > .chat-session-bar {
   display: none;
 }
-.main-content--resource-expanded .input-container {
+.main-content--with-changes[data-chat-covered] > .session-panes > .chat-column .input-container {
   flex: none;
   width: 100%;
   padding: 0;
   border: 0;
   background: transparent;
   box-shadow: none;
-}
-.main-content--resource-expanded .input-container > [data-testid='new-chat-context'] {
-  display: none;
-}
-.main-content--resource-expanded .chat-container {
-  border-block-end: 1px solid var(--cd-panel-border);
-}
-.main-content--resource-expanded > [data-testid='resource-preview-splitter'] {
-  /* Keep the entire grab area inside the clipped main-content when snapped to 100%. */
-  inset-inline-start: 0;
-  transform: none;
 }
 
 /* 对话旁的标签区（子任务 + 文件）：隐藏的标签只隐藏不卸载 */

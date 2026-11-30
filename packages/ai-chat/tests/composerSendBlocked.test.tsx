@@ -102,11 +102,10 @@ describe('new conversation from the sidebar', () => {
   it('keeps the composer typable after the CLI picker autofocused Nomi', async () => {
     const { default: App } = await import('../src/App');
     const { onboardingClient } = await import('../src/components/Onboarding/client');
-    const { setChatMode, setConversationListView } = await import('../src/services/chatPrefs');
+    const { setChatMode } = await import('../src/services/chatPrefs');
     const { installFakeApi } = await import('./helpers/fakeApi');
     onboardingClient.setPreparedDone(true);
     setChatMode('dev');
-    setConversationListView('all');
     const fake = installFakeApi({
       'harness.state': () => ({
         backend: 'nomi',

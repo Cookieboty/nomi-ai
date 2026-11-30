@@ -131,44 +131,6 @@
     clip-path: inset(0 0 0 0);
   }
 }
-/* 工作台：竖排的端点；再次点击选中项恢复全部，「更多」向右展开。 */
-.epRail {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  width: 100%;
-  padding-top: 0;
-  margin-top: var(--cd-space-2);
-}
-.epRail::before {
-  content: '';
-  width: var(--cd-space-5);
-  height: 1px;
-  flex: none;
-  background: var(--cd-panel-border);
-  margin-bottom: var(--cd-space-1);
-}
-.epRail .epChip {
-  width: var(--cd-control-h-ms);
-  height: var(--cd-control-h-ms);
-  border: none;
-}
-.epRail .epChip:hover:not(:disabled) {
-  background: var(--cd-color-nav-bg);
-}
-.epRail .epChip[aria-pressed='true'],
-.epRail .epChip[aria-expanded='true'] {
-  background: var(--cd-color-nav-bg);
-}
-.epRail .epChip:active:not(:disabled) {
-  background: var(--cd-color-nav-pressed);
-}
-/* 悬停提示包装层：跟 .epChip 同尺寸，不撑开竖排间距 */
-.epChipTip {
-  flex: none;
-}
 .top {
   display: flex;
   align-items: center;
@@ -301,8 +263,7 @@
   text-overflow: ellipsis;
 }
 .iconBtn,
-.thread,
-.epChip {
+.thread {
   border: none;
   background: transparent;
   color: var(--cd-color-text-muted);
@@ -322,15 +283,13 @@
   flex-shrink: 0;
 }
 .iconBtn:hover,
-.thread:hover,
-.epChip:hover {
+.thread:hover {
   background: var(--cd-color-nav-bg);
   color: var(--cd-color-text);
 }
 @media (prefers-reduced-motion: reduce) {
   .iconBtn,
-  .thread,
-  .epChip {
+  .thread {
     transition: none;
   }
 }
@@ -339,35 +298,6 @@
   flex-direction: column;
   gap: var(--cd-space-1-5);
   padding: var(--cd-space-0-5) var(--cd-space-0-5) 0;
-}
-.epRow {
-  /* 端点显示设置的弹出层以整行为锚：侧栏 overflow: hidden，锚在按钮上会被裁掉右侧 */
-  position: relative;
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--cd-space-1);
-}
-.epChip {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  height: var(--cd-control-h-sm);
-  border: 1px solid transparent;
-}
-/* 端点只放图标：名称与数量在悬停提示里。 */
-.epChip {
-  width: var(--cd-control-h-sm);
-  padding: 0;
-}
-.epChip[aria-pressed='true'] {
-  border-color: var(--cd-color-border);
-  background: var(--cd-color-nav-bg);
-  color: var(--cd-color-text);
-}
-.epChip:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
 }
 .headActions {
   display: inline-flex;
@@ -777,10 +707,6 @@
   white-space: nowrap;
 }
 
-.epRail .epChip {
-  width: var(--cd-control-h-ms);
-  height: var(--cd-control-h-ms);
-}
 /* 导航栏里会触发浮层的区域（对话 / 端点）：悬停与聚焦事件挂在这一层 */
 .railHover {
   display: flex;

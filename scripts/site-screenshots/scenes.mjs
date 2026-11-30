@@ -88,22 +88,13 @@ export function createHelpers(page, { chatPageUrl, llmBaseUrl, project, images =
       await h.wait(settleMs);
     },
     async newChat(endpoint) {
-      // 工坊：先在左侧端点栏选中这个 agent，「新对话」就建在它下面（端点栏没有它时照旧点「新对话」）
+      // 项目树全项目唯一（侧栏不再按端点筛选）：有项目时用项目行上的「新对话」，
+      // 否则点顶部的「新对话」；再从弹出的端点菜单里选这个 agent。
       const id = { 'Claude Code': 'claude', Codex: 'codex', Gemini: 'gemini' }[endpoint];
-      const rail = id && page.getByTestId(`endpoint-filter-${id}`);
-      if (rail && (await rail.isVisible().catch(() => false))) {
-        // 这个端还没有对话时，点端点图标本身就会新建一个空对话（放进当前选中的项目）：直接用它，不再多建一个
-        const hadChats = /个对话/.test((await rail.getAttribute('aria-label')) ?? '');
-        await rail.click();
-        await h.wait(900);
-        if (!hadChats) return;
-      }
-      // 有项目时用项目行上的「新对话」：会话归进项目（只按项目 id 归组，不看目录）
       const inProject = page.getByTestId('workspace-new-chat').first();
       if (id && (await inProject.isVisible().catch(() => false))) await inProject.click();
-      // 否则点页面上第一个「新对话」按钮
       else await page.getByRole('button', { name: '新对话' }).first().click();
-      // 工坊「全部」里会弹出端点菜单（挂在 body 上，量好位置才显示）：等它出来再点；对话里直接新建、没有菜单
+      // 开发模式「全部」里会弹出端点菜单（挂在 body 上，量好位置才显示）：等它出来再点；对话里直接新建、没有菜单
       const item = page.getByRole('menuitem', { name: endpoint });
       await item
         .waitFor({ state: 'visible', timeout: 2500 })

@@ -155,18 +155,20 @@ describe('左下角端信息卡', () => {
     await waitFor(() => expect(cardEndpoint(r)).toBe('nomi'));
   });
 
-  it('点顶部端点图标先看那个端，切换会话后回到当前会话的端', async () => {
+  it('端点图标不再排在导航栏里：信息卡只跟随当前会话所在的端', async () => {
     tabsState.activeTabId = 't3';
     const r = render(
       <Sidebar collapsed={false} onToggle={() => undefined} onNewChat={() => undefined} />,
     );
     await waitFor(() => expect(cardEndpoint(r)).toBe('claude'));
-    fireEvent.click(r.getByTestId('endpoint-filter-nomi'));
-    expect(cardEndpoint(r)).toBe('nomi');
+    // 项目树全项目唯一：导航栏里没有端点筛选图标
+    expect(r.queryByTestId('endpoint-rail')).toBeNull();
+    expect(r.queryByTestId('endpoint-filter-nomi')).toBeNull();
     tabsState.activeTabId = 't2';
     r.rerender(
       <Sidebar collapsed={false} onToggle={() => undefined} onNewChat={() => undefined} />,
     );
+    expect(cardEndpoint(r)).toBe('codex');
     tabsState.activeTabId = 't3';
     r.rerender(
       <Sidebar collapsed={false} onToggle={() => undefined} onNewChat={() => undefined} />,

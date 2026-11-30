@@ -12,6 +12,8 @@ import {
   readFilesRailWidth,
 } from '../services/filesRailPrefs';
 import {
+  CHAT_COL_RATIO_COVER_SNAP,
+  CHAT_COL_RATIO_COVERED,
   CHAT_COL_RATIO_DEFAULT,
   CHAT_COL_RATIO_MAX,
   CHAT_COL_RATIO_MIN,
@@ -108,9 +110,15 @@ function useChatColumnSplit(): SplitRatio {
     const maxR = Math.min(CHAT_COL_RATIO_MAX, Math.max(0.5, 1 - sideMin / avail));
     const savedRatio = ratio;
     const actualChatW = chatEl?.getBoundingClientRect().width ?? 0;
-    const startRatio = actualChatW > 0 ? clampChatColumnRatio(actualChatW / avail) : savedRatio;
+    // 「覆盖」状态下对话列是浮窗（宽度与分割线无关）：起点按 0 算，分割线就在最左，向右拖才展开
+    const covered = savedRatio <= 0;
+    const startRatio = covered
+      ? 0
+      : actualChatW > 0
+        ? clampChatColumnRatio(actualChatW / avail)
+        : savedRatio;
     const startX = e.clientX;
-    let current = startRatio;
+    let current = covered ? CHAT_COL_RATIO_COVERED : startRatio;
     let moved = false;
     startSplitDrag({
       el: e.currentTarget,
@@ -119,8 +127,15 @@ function useChatColumnSplit(): SplitRatio {
         const dx = ev.clientX - startX;
         if (!moved && Math.abs(dx) < 1) return;
         moved = true;
-        const next = Math.min(maxR, Math.max(minR, startRatio + dx / avail));
-        current = Math.round(next * 10000) / 10000;
+        const next = startRatio + dx / avail;
+        // 拖到最左边（或在覆盖状态下没拖远）：吸附成「覆盖」，旁栏铺满整个主区
+        if (next <= CHAT_COL_RATIO_COVER_SNAP) {
+          current = CHAT_COL_RATIO_COVERED;
+          setRatio(CHAT_COL_RATIO_COVERED);
+          return;
+        }
+        const clamped = Math.min(maxR, Math.max(minR, next));
+        current = Math.round(clamped * 10000) / 10000;
         setRatio(current);
       },
       onEnd: (cancelled) => {

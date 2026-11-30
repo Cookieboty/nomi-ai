@@ -9,6 +9,10 @@
   overflow: hidden;
   background: var(--cd-color-surface);
 }
+/* 图片主题（自定义背景图）：页面底色透明，底图透出来；卡片 / 浮层仍各自压一层半透明表面 */
+:global(html[data-chat-bg]) .page {
+  background: transparent;
+}
 
 .page[hidden],
 .side[hidden],
@@ -227,6 +231,9 @@
   display: flex;
   flex-direction: column;
   background: var(--cd-color-surface);
+}
+:global(html[data-chat-bg]) .side {
+  background: transparent;
 }
 
 .side[data-opening] {

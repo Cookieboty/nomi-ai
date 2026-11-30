@@ -113,10 +113,11 @@ export class E2E {
     return (scope ?? this.page).getByRole('textbox', { name: '消息输入框' }).first();
   }
 
-  /** 侧栏端点栏点 Grok：新建（或回到）一个 Grok 会话 */
+  /** 从「新建会话」菜单新建一个 Grok 会话（侧栏不再有端点图标列：项目树全项目唯一） */
   async openGrok(): Promise<void> {
     await this.waitSplash();
-    await this.page.getByTestId('endpoint-filter-grok').click();
+    await this.page.getByRole('button', { name: '新建会话' }).click();
+    await this.page.getByTestId('new-chat-grok').click();
     await expect(this.page.getByRole('button', { name: /^权限模式/ }).first()).toBeVisible();
   }
 

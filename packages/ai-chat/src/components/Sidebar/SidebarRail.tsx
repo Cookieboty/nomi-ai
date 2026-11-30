@@ -1,14 +1,6 @@
 import { t } from '@nomi-ai/ui';
 import React from 'react';
 
-import type {
-  ConversationListView,
-  EndpointVisibility,
-  EndpointVisibilityMap,
-} from '../../services/chatPrefs';
-import type { ConversationBackend } from '../../types/chat';
-
-import { EndpointRail } from './EndpointRail';
 import { SIDEBAR_ICONS } from './icons';
 import styles from './index.module.css';
 import { SideNavItem } from './SideNavItem';
@@ -19,47 +11,22 @@ interface SidebarRailProps {
   pageOpen?: boolean;
   topNav?: React.ReactNode;
   footer?: React.ReactNode;
-  showEndpoints: boolean;
-  view: ConversationListView;
-  endpointFilter: ConversationBackend;
-  railEndpoints: ConversationBackend[];
-  allEndpoints: readonly ConversationBackend[];
-  endpointActivity: Partial<Record<ConversationBackend, number>>;
-  endpointVisibility: EndpointVisibilityMap;
-  endpointOrder: ConversationBackend[] | null;
-  cliMissing: (b: ConversationBackend) => boolean;
-  tipOf: (b: ConversationBackend) => string;
   onShowFloat: () => void;
   onLeavePage: () => void;
-  onAll: () => void;
-  onPick: (b: ConversationBackend) => void;
-  onReorder: (order: readonly ConversationBackend[] | null) => void;
-  onVisibility: (b: ConversationBackend, v: EndpointVisibility) => void;
 }
 
-/** 左侧固定导航：对话 · 任务 · 素材库；工作台模式下端点竖排挂在下面；底部是应用级入口 */
+/**
+ * 左侧固定导航：对话 · 任务 · 素材库，底部是应用级入口。
+ * 端点（agent）不再是导航栏里的一列图标：项目树全项目唯一，不跟随某个端切换。
+ */
 export const SidebarRail: React.FC<SidebarRailProps> = ({
   panelHidden,
   collapsed,
   pageOpen,
   topNav,
   footer,
-  showEndpoints,
-  view,
-  endpointFilter,
-  railEndpoints,
-  allEndpoints,
-  endpointActivity,
-  endpointVisibility,
-  endpointOrder,
-  cliMissing,
-  tipOf,
   onShowFloat,
   onLeavePage,
-  onAll,
-  onPick,
-  onReorder,
-  onVisibility,
 }) => {
   const hoverProps =
     !panelHidden && collapsed ? { onMouseEnter: onShowFloat, onFocus: onShowFloat } : {};
@@ -82,27 +49,6 @@ export const SidebarRail: React.FC<SidebarRailProps> = ({
         </span>
         {topNav}
       </nav>
-      {showEndpoints && (
-        <span className={styles.railHover} {...hoverProps}>
-          <EndpointRail
-            active={!panelHidden && view === 'by-endpoint' ? endpointFilter : null}
-            shown={railEndpoints}
-            ordered={allEndpoints}
-            activity={endpointActivity}
-            visibility={endpointVisibility}
-            customOrder={endpointOrder !== null}
-            isDisabled={cliMissing}
-            tipOf={tipOf}
-            onAll={() => {
-              onLeavePage();
-              onAll();
-            }}
-            onPick={onPick}
-            onReorder={onReorder}
-            onVisibility={onVisibility}
-          />
-        </span>
-      )}
       <span className={styles.railSpacer} />
       {footer}
     </div>

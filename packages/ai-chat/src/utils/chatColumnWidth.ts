@@ -72,6 +72,15 @@ export const CHAT_COL_RATIO_DEFAULT = 0.5;
 export const CHAT_COL_RATIO_MIN = 0.2;
 export const CHAT_COL_RATIO_MAX = 0.8;
 
+/**
+ * 拖到最左边时旁栏铺满主区（对话列让位）：存成 0，对话列收起、变成可移动的浮窗。
+ * 不参与的端点：普通最小比例仍是 CHAT_COL_RATIO_MIN，只有明确覆盖（0）才特殊处理。
+ */
+export const CHAT_COL_RATIO_COVERED = 0;
+
+/** 拖动时落到这个比例以内就吸附成「覆盖」 */
+export const CHAT_COL_RATIO_COVER_SNAP = 0.06;
+
 export function clampChatColumnRatio(n: number): number {
   const clamped = Math.min(CHAT_COL_RATIO_MAX, Math.max(CHAT_COL_RATIO_MIN, n));
   return Math.round(clamped * 10000) / 10000;
@@ -81,7 +90,10 @@ export function readChatColumnRatio(): number {
   try {
     const raw = localStorage.getItem(CHAT_COL_RATIO_KEY);
     const n = raw === null || raw.trim() === '' ? NaN : Number(raw);
-    if (Number.isFinite(n)) return clampChatColumnRatio(n);
+    if (Number.isFinite(n)) {
+      if (n <= 0) return CHAT_COL_RATIO_COVERED;
+      return clampChatColumnRatio(n);
+    }
   } catch {
     /* ignore */
   }
@@ -90,7 +102,10 @@ export function readChatColumnRatio(): number {
 
 export function persistChatColumnRatio(r: number): void {
   try {
-    localStorage.setItem(CHAT_COL_RATIO_KEY, String(clampChatColumnRatio(r)));
+    localStorage.setItem(
+      CHAT_COL_RATIO_KEY,
+      String(r <= 0 ? CHAT_COL_RATIO_COVERED : clampChatColumnRatio(r)),
+    );
   } catch {
     /* ignore */
   }

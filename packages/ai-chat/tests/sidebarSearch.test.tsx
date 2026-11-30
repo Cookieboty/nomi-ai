@@ -313,16 +313,15 @@ describe('sidebar search', () => {
     expect(r.getByTestId('sidebar-search-empty').textContent).toBe('没有匹配的会话');
   });
 
-  it('by-endpoint view: search is scoped to the selected endpoint', async () => {
-    localStorage.setItem('ai-chat:conversationListView', 'by-endpoint');
-    localStorage.setItem('ai-chat:endpointFilter', 'claude');
+  it('search covers every endpoint (the project tree is global)', async () => {
     const r = mount();
     await waitFor(() => r.getAllByTestId('history-item'));
     await type(r, 'task');
     await waitFor(() => r.getAllByTestId('search-result'));
-    expect(
-      r.getAllByTestId('search-result').every((x) => x.getAttribute('data-backend') === 'claude'),
-    ).toBe(true);
+    const backends = new Set(
+      r.getAllByTestId('search-result').map((x) => x.getAttribute('data-backend')),
+    );
+    expect(backends.size).toBeGreaterThan(1);
   });
 
   it('search state does not break the context menu', async () => {
@@ -435,16 +434,19 @@ describe('normal mode: Nomi only', () => {
     expect(calls.some(([c]) => c === 'history.index')).toBe(false);
   });
 
-  it('switching back to dev mode restores the saved view (by-endpoint) and the switch', async () => {
+  it('switching back to dev mode brings the CLI sessions and history group back', async () => {
     localStorage.setItem('ai-chat:conversationListView', 'by-endpoint');
     localStorage.setItem('ai-chat:endpointFilter', 'claude');
     const r = mount();
     await waitFor(() => r.getAllByTestId('history-item'));
     expect(r.queryByTestId('list-view-all')).toBeNull();
     act(() => setChatMode('dev'));
-    await waitFor(() => r.getByTestId('endpoint-rail'));
+    // 端点图标列已删除：切回开发模式只是恢复 CLI 会话与本机历史，不恢复端点筛选
+    await waitFor(() =>
+      expect(r.getAllByTestId('cli-history') ?? r.queryByTestId('cli-history')).toBeTruthy(),
+    );
+    expect(r.queryByTestId('endpoint-rail')).toBeNull();
     expect(r.queryByTestId('list-view-all')).toBeNull();
-    expect(r.getByTestId('endpoint-filter-claude').getAttribute('aria-pressed')).toBe('true');
   });
 });
 

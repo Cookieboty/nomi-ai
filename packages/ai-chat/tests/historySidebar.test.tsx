@@ -167,9 +167,6 @@ describe('CLI history in the sidebar', () => {
       'codex-2',
       'claude-3',
     ]);
-    expect(r.getByTestId('endpoint-filter-claude').getAttribute('aria-label')).toContain(
-      '1 条本机历史',
-    );
   });
 
   it('marks non-official routes on the row and lists client / route / account in the tooltip', async () => {
@@ -218,19 +215,15 @@ describe('CLI history in the sidebar', () => {
     expect(calls.some(([c]) => c === 'history.list')).toBe(false);
   });
 
-  it('by-endpoint view scopes to one endpoint and loads the next page for it', async () => {
-    localStorage.setItem('ai-chat:conversationListView', 'by-endpoint');
-    localStorage.setItem('ai-chat:endpointFilter', 'claude');
+  it('merges local history across installed endpoints and pages each one independently', async () => {
     const calls = mockIpc();
     const r = await mount();
     await untilIdle();
-    expect(r.getAllByTestId('history-session-item')).toHaveLength(2);
-    expect(
-      r.getAllByTestId('history-session-item').every((x) => x.dataset.backend === 'claude'),
-    ).toBe(true);
+    // 全项目唯一：Claude 与 Codex 的本机历史合在一起
+    expect(r.getAllByTestId('history-session-item')).toHaveLength(3);
     fireEvent.click(r.getByTestId('cli-history-more'));
     await untilIdle();
-    expect(r.getAllByTestId('history-session-item')).toHaveLength(3);
+    expect(r.getAllByTestId('history-session-item')).toHaveLength(4);
     expect(
       calls.filter(
         ([c, a]) =>
@@ -240,29 +233,18 @@ describe('CLI history in the sidebar', () => {
     expect(r.queryByTestId('cli-history-more')).toBeNull();
   });
 
-  it('端信息卡：跟随当前会话所在的端，点端点图标先看那个端；历史区仍可滚动', async () => {
-    localStorage.setItem('ai-chat:conversationListView', 'by-endpoint');
-    localStorage.setItem('ai-chat:endpointFilter', 'claude');
-    // Codex 在这里没有对话：没有显式设置时侧栏不显示它，这里显式设为「显示」
-    localStorage.setItem('ai-chat:sidebarEndpoints', JSON.stringify({ codex: 'show' }));
+  it('端信息卡：跟随当前会话所在的端，固定在可滚动的会话列表之外', async () => {
     mockIpc();
     const r = await mount();
-    // 当前会话是 Nomi 对话 n1：筛选停在 Claude Code 也显示 Nomi 的卡
+    // 当前会话是 Nomi 对话 n1：显示 Nomi 的卡
     const card = r.getByTestId('endpoint-info-card');
     await untilIdle();
     expect(card.getAttribute('data-endpoint')).toBe('nomi');
-    // 卡片在可滚动的会话列表（含「本机历史」）之外，固定在侧栏底部
     expect(r.getByTestId('conversation-list').contains(card)).toBe(false);
     expect(r.getByTestId('cli-history')).toBeTruthy();
-    fireEvent.click(r.getByTestId('endpoint-filter-codex'));
-    await untilIdle();
-    expect(r.getByTestId('endpoint-info-card').getAttribute('data-endpoint')).toBe('codex');
-    // 「全部」视图下也保留
-    fireEvent.click(r.getByTestId('endpoint-filter-codex'));
-    expect(r.getByTestId('endpoint-info-card')).toBeTruthy();
   });
 
-  it('一行筛选：从「全部」直接点端点图标即切到该端；无障碍名带对话数与本机历史数', async () => {
+  it('导航栏里不再有端点筛选图标，新建按钮照常', async () => {
     // 新建按钮在合并列表的标题上（按项目分组时侧栏标题上没有新建，项目行上有）
     setGroupByWorkspace(false);
     mockIpc();
@@ -270,47 +252,33 @@ describe('CLI history in the sidebar', () => {
     await untilIdle();
     expect(r.getAllByTestId('history-session-item')).toHaveLength(3);
     expect(r.queryByTestId('list-view-all')).toBeNull();
-    expect(r.getByTestId('new-chat').textContent).toBe('新建会话');
-    expect(r.getByTestId('endpoint-filter-claude').getAttribute('aria-pressed')).toBe('false');
-    expect(r.getByTestId('endpoint-filter-claude').getAttribute('aria-label')).toBe(
-      'Claude Code · 2 条本机历史',
-    );
-
-    fireEvent.click(r.getByTestId('endpoint-filter-claude'));
-    expect(r.queryByTestId('list-view-all')).toBeNull();
-    expect(r.getByTestId('endpoint-filter-claude').getAttribute('aria-pressed')).toBe('true');
+    expect(r.queryByTestId('endpoint-rail')).toBeNull();
+    expect(r.queryByTestId('endpoint-filter-claude')).toBeNull();
     expect(r.getByTestId('new-chat').textContent).toBe('新建会话');
     expect(r.getByTestId('new-chat').getAttribute('aria-label')).toBe('新建会话');
-    await untilIdle();
-    expect(
-      r.getAllByTestId('history-session-item').every((x) => x.dataset.backend === 'claude'),
-    ).toBe(true);
     // 刷新按钮在「本机历史」标题右侧
     expect(r.getByTestId('cli-history-refresh')).toBeTruthy();
   });
 
-  it('选中的端没有本机历史时不显示空的历史分组；Nomi 不显示刷新', async () => {
-    localStorage.setItem('ai-chat:conversationListView', 'by-endpoint');
-    localStorage.setItem('ai-chat:endpointFilter', 'codex');
+  it('没有本机历史时不显示空的历史分组', async () => {
     mockIpc({ codexItems: [] });
     const r = await mount();
     await untilIdle();
     await untilIdle();
-    r.getByTestId('conversation-list-empty');
-    // 没有历史分组，也就没有它标题右侧的刷新
-    expect(r.queryByTestId('cli-history')).toBeNull();
-    expect(r.queryByTestId('cli-history-refresh')).toBeNull();
-    expect(r.queryByText('没有找到本机的历史会话')).toBeNull();
-
-    fireEvent.click(r.getByTestId('endpoint-filter-nomi'));
-    expect(r.queryByTestId('cli-history-refresh')).toBeNull();
+    // Claude 还有历史，所以分组仍在
+    expect(r.getByTestId('cli-history')).toBeTruthy();
+    cleanup();
+    localStorage.clear();
+    mockIpc({ codexItems: [] });
+    // 没有安装任何 CLI 时：不扫描，也不显示历史分组
+    const r2 = mountRaw();
     await untilIdle();
-    expect(r.getAllByTestId('history-item')).toHaveLength(1);
+    expect(r2.queryByTestId('cli-history')).toBeNull();
+    expect(r2.queryByTestId('cli-history-refresh')).toBeNull();
   });
 
   it('普通模式不显示按端信息卡', async () => {
     setChatMode('normal');
-    localStorage.setItem('ai-chat:conversationListView', 'by-endpoint');
     mockIpc();
     const r = await mount();
     await untilIdle();
@@ -374,8 +342,6 @@ describe('CLI history in the sidebar', () => {
   });
 
   it('底部哨兵进入可视区时自动加载下一页本机历史（无需点击加载更多）', async () => {
-    localStorage.setItem('ai-chat:conversationListView', 'by-endpoint');
-    localStorage.setItem('ai-chat:endpointFilter', 'claude');
     const calls = mockIpc();
     const origIo = globalThis.IntersectionObserver;
     const origCh = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight');
@@ -406,7 +372,7 @@ describe('CLI history in the sidebar', () => {
     try {
       const r = await mountIdle();
       const moreBtn = r.getByTestId('cli-history-more');
-      expect(r.getAllByTestId('history-session-item')).toHaveLength(2);
+      expect(r.getAllByTestId('history-session-item')).toHaveLength(3);
       const entry = observed.find((x) => x.el === moreBtn);
       expect(entry).toBeTruthy();
 
@@ -418,7 +384,7 @@ describe('CLI history in the sidebar', () => {
       });
       await untilIdle();
 
-      expect(r.getAllByTestId('history-session-item')).toHaveLength(3);
+      expect(r.getAllByTestId('history-session-item')).toHaveLength(4);
       expect(
         calls.filter(
           ([c, a]) =>

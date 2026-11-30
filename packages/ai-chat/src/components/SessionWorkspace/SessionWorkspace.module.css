@@ -710,13 +710,29 @@
   gap: 2px;
 }
 .turnFileRow {
+  display: flex;
+  align-items: center;
+  gap: 2px;
   margin: 0;
+}
+/* 行尾「在侧边打开」复用 .iconBtn：变更记录只读，原文要看时从这里开 */
+/* 少文件模式：折叠按钮与「在侧边打开」同一行 */
+.turnInlineHead {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.turnInlineHead .turnInlineToggle {
+  flex: 1;
+  min-width: 0;
 }
 .turnFileBtn {
   display: flex;
   align-items: center;
   gap: 8px;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
+  width: auto;
   background: none;
   border: 0;
   color: inherit;

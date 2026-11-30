@@ -1,4 +1,3 @@
-import { byCli } from '@nomi-ai/cli-catalog';
 import { t, useLocale, usePresence } from '@nomi-ai/ui';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
@@ -18,7 +17,6 @@ import { useChatMode } from '../../hooks/useChatMode';
 import { useCliTabSync } from '../../hooks/useCliTabSync';
 import { useConversationListView } from '../../hooks/useConversationListView';
 import { useNewProject } from '../../hooks/useNewProject';
-import { orderEndpoints } from '../../services/chatPrefs';
 import { cliUpdateClient } from '../../services/cliUpdateClient';
 import {
   CONVERSATIONS_CHANGED_EVENT,
@@ -28,7 +26,7 @@ import { MAIN_TAB_ID, harnessClient, type HarnessTabMeta } from '../../services/
 import type { HistorySession } from '../../services/historyClient';
 import { useProjects, type Project } from '../../services/projects';
 import { formatCombo, useShortcutBindings } from '../../services/shortcuts';
-import { CONVERSATION_BACKENDS, type ConversationBackend } from '../../types/chat';
+import type { ConversationBackend } from '../../types/chat';
 import { isSessionPaneDragging } from '../../utils/sessionPaneDrag';
 import type { SessionPaneSide } from '../../utils/sessionPanes';
 import { startupBrandIntro } from '../BrandIntro/state';
@@ -50,7 +48,7 @@ import { SidebarThreads } from './SidebarThreads';
 import type { Meta } from './types';
 import { useFloatingPanel } from './useFloatingPanel';
 import { useSessionActions } from './useSessionActions';
-import { useSidebarEndpoints, useModeRedirect } from './useSidebarEndpoints';
+import { useModeRedirect } from './useSidebarEndpoints';
 import { useSidebarHistory } from './useSidebarHistory';
 import { useSidebarRename } from './useSidebarRename';
 import { useSidebarResize } from './useSidebarResize';
@@ -151,14 +149,6 @@ const SidebarImpl: React.FC<SidebarProps> = ({
   const tabs = useHarnessTabs();
   const { isDev, isNormal } = useChatMode();
   const {
-    view: storedView,
-    setView,
-    endpointFilter,
-    setEndpointFilter,
-    endpointVisibility,
-    setEndpointVisibility,
-    endpointOrder,
-    setEndpointOrder,
     groupByWorkspace,
     setGroupByWorkspace,
     collapsedWorkspaces,
@@ -166,8 +156,7 @@ const SidebarImpl: React.FC<SidebarProps> = ({
     pinnedProjects,
     toggleProjectPin,
   } = useConversationListView();
-  // 普通模式只有 Nomi：视图固定为「全部」，但不改动已保存的选择，切回开发模式即恢复
-  const view = isNormal ? 'all' : storedView;
+  // 项目树全项目唯一：不按端点筛选，也不跟随导航栏里的 agent 图标切换
   const bindings = useShortcutBindings();
   const [list, setList] = useState<Meta[]>([]);
   const [current, setCurrent] = useState<string | undefined>();
@@ -296,18 +285,10 @@ const SidebarImpl: React.FC<SidebarProps> = ({
     });
   }, [list, isNormal, tabById]);
 
-  const counts = useMemo(() => {
-    const c: Record<ConversationBackend, number> = { nomi: 0, ...byCli(() => 0) };
-    for (const x of navList) c[x.backend] = (c[x.backend] ?? 0) + 1;
-    return c;
-  }, [navList]);
-
   const startRename = useSidebarRename(collapsed, onToggle, highlightId, setRenamingId);
 
-  const visible = useMemo(() => {
-    if (view === 'by-endpoint') return navList.filter((x) => x.backend === endpointFilter);
-    return navList;
-  }, [navList, view, endpointFilter]);
+  // 全项目唯一：会话列表不再按端点筛选
+  const visible = navList;
 
   // 置顶不单独成组：置顶的会话排在所在项目（或「其他对话」、平铺列表）的最前面
   const ordered = useMemo(() => pinnedFirst(visible), [visible]);
@@ -326,11 +307,7 @@ const SidebarImpl: React.FC<SidebarProps> = ({
     history,
     openSessionKeys,
     historyItems,
-    histScope,
-    histScopeSupported,
     histItems,
-    endpointActivity,
-    railEndpoints,
     histVisible,
     histScanning,
   } = useSidebarHistory({
@@ -338,11 +315,6 @@ const SidebarImpl: React.FC<SidebarProps> = ({
     list,
     bins,
     tabs,
-    view,
-    endpointFilter,
-    endpointVisibility,
-    endpointOrder,
-    counts,
   });
 
   const {
@@ -447,10 +419,6 @@ const SidebarImpl: React.FC<SidebarProps> = ({
       void createFor('nomi');
       return;
     }
-    if (view === 'by-endpoint') {
-      void createFor(endpointFilter);
-      return;
-    }
     setNewMenu((v) => !v);
   };
 
@@ -464,23 +432,15 @@ const SidebarImpl: React.FC<SidebarProps> = ({
     [openHistoryRaw, leaveRef],
   );
 
-  const { cardBackend, endpointRunning, endpointLastTab, pickEndpoint, endpointTip } =
-    useSidebarEndpoints({
-      tabs,
-      navList,
-      highlightId,
-      endpointFilter,
-      setEndpointFilter,
-      setView,
-      counts,
-      tabById,
-      histBackends,
-      historyItems,
-      cliMissing,
-      open,
-      createFor,
-      onLeavePage,
-    });
+  // 左下角信息卡跟随当前会话所在的端；不再有「按端筛选」的端点图标
+  const cardBackend = navList.find((x) => x.id === highlightId)?.backend ?? 'nomi';
+  const endpointRunning = (tabs.state?.tabs ?? []).filter(
+    (x) => x.backend === cardBackend && x.status === 'running',
+  ).length;
+  const endpointLastTab = (tabs.state?.tabs ?? []).reduce<number | null>((last, x) => {
+    if (x.backend !== cardBackend) return last;
+    return last == null || x.updatedAt > last ? x.updatedAt : last;
+  }, null);
 
   useModeRedirect({ isDev, list, current, open, createFor });
 
@@ -502,8 +462,6 @@ const SidebarImpl: React.FC<SidebarProps> = ({
     canSearchMore,
   } = useSidebarSearch({
     isDev,
-    view,
-    endpointFilter,
     visible,
     tabById,
     ipc,
@@ -511,8 +469,6 @@ const SidebarImpl: React.FC<SidebarProps> = ({
     tabsKey,
     historyItems,
     openSessionKeys,
-    histScope,
-    histScopeSupported,
     open,
     openHistory,
   });
@@ -523,7 +479,7 @@ const SidebarImpl: React.FC<SidebarProps> = ({
     <NewChatButton
       label={newLabel}
       onClick={handleNewClick}
-      hasMenu={isDev && view === 'all'}
+      hasMenu={isDev}
       menuOpen={newMenu}
       menuP={newMenuP}
       menuRef={menuRef}
@@ -575,7 +531,7 @@ const SidebarImpl: React.FC<SidebarProps> = ({
       onMore: openMore,
       onPeek: handleSessionPeek,
       onDragPointerDown,
-      showIcon: isDev && view === 'all',
+      showIcon: isDev,
     }),
     [
       ordered,
@@ -593,7 +549,6 @@ const SidebarImpl: React.FC<SidebarProps> = ({
       handleSessionPeek,
       onDragPointerDown,
       isDev,
-      view,
     ],
   );
   // 收起退场动画（panelP.closing）期间，停靠面板保持宽位放推拉退场；浮层始终保持 rail 52px 宽度
@@ -613,26 +568,8 @@ const SidebarImpl: React.FC<SidebarProps> = ({
         pageOpen={pageOpen}
         topNav={topNav}
         footer={footer}
-        showEndpoints={isDev}
-        view={view}
-        endpointFilter={endpointFilter}
-        railEndpoints={railEndpoints}
-        allEndpoints={orderEndpoints(CONVERSATION_BACKENDS, endpointActivity, endpointOrder)}
-        endpointActivity={endpointActivity}
-        endpointVisibility={endpointVisibility}
-        endpointOrder={endpointOrder}
-        cliMissing={cliMissing}
-        tipOf={endpointTip}
         onShowFloat={float.show}
         onLeavePage={() => leaveRef.current?.()}
-        onAll={() => setView('all')}
-        onPick={pickEndpoint}
-        onReorder={setEndpointOrder}
-        onVisibility={(b, v) => {
-          setEndpointVisibility(b, v);
-          // 隐藏了正在看的端点：回到「全部」，免得筛选停在看不见的端点上
-          if (v === 'hide' && b === endpointFilter && view === 'by-endpoint') setView('all');
-        }}
       />
       {panelP.value && (
         <div
@@ -685,11 +622,7 @@ const SidebarImpl: React.FC<SidebarProps> = ({
               collapsedWorkspaces={collapsedWorkspaces}
               onToggleCollapsed={setWorkspaceCollapsed}
               onNewIn={(g, b, p) =>
-                void createFor(
-                  b ?? projectBackend(g, isNormal, view, endpointFilter),
-                  g.project.id,
-                  p,
-                )
+                void createFor(b ?? projectBackend(g, isNormal), g.project.id, p)
               }
               onEdit={(g) => {
                 hideProjectPeek();
@@ -699,7 +632,6 @@ const SidebarImpl: React.FC<SidebarProps> = ({
               rows={rowProps}
               headerActions={listActions}
               isDev={isDev}
-              view={view}
               bins={bins}
               onProjectPeek={handleProjectPeek}
               onHideProjectPeek={hideProjectPeek}
@@ -712,7 +644,7 @@ const SidebarImpl: React.FC<SidebarProps> = ({
               doneIds={doneIds}
               outcomes={outcomes}
               renamingId={renamingId}
-              showIcon={isDev && view === 'all'}
+              showIcon={isDev}
               histVisible={histVisible}
               histItems={histItems}
               histScanning={histScanning}
@@ -726,11 +658,9 @@ const SidebarImpl: React.FC<SidebarProps> = ({
                   anchor && cur?.anchor === anchor ? null : { h, x, y, anchor },
                 );
               }}
-              histScope={histScope}
-              histScopeSupported={histScopeSupported}
-              hasMore={histScopeSupported && history.hasMore(histScope)}
+              hasMore={history.hasMore(undefined)}
               historyLoading={history.loading}
-              onLoadMore={() => history.loadMore(histScope)}
+              onLoadMore={() => history.loadMore(undefined)}
               onRefreshHistory={history.refresh}
             />
           </nav>
@@ -783,16 +713,7 @@ const SidebarImpl: React.FC<SidebarProps> = ({
         projectDialog={projectDialog}
         setProjectDialog={setProjectDialog}
         onProjectSaved={(p) =>
-          void createFor(
-            isNormal
-              ? 'nomi'
-              : view === 'by-endpoint'
-                ? endpointFilter
-                : cliMissing(cardBackend)
-                  ? 'nomi'
-                  : cardBackend,
-            p.id,
-          )
+          void createFor(isNormal || cliMissing(cardBackend) ? 'nomi' : cardBackend, p.id)
         }
         searchOpen={searchOpen}
         query={query}

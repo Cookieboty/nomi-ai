@@ -166,6 +166,7 @@
   "ui.session-workspace.now": "当前：{0}",
   "ui.session-workspace.open-browser": "浏览器",
   "ui.session-workspace.open-file-empty": "从工作区目录中选择文件",
+  "ui.session-workspace.open-file-to-the-side": "在侧边打开文件",
   "ui.session-workspace.open-side-chat": "侧边会话",
   "ui.session-workspace.partly-staged": "（部分已暂存）",
   "ui.session-workspace.path-outside-workspace-read-denied": "路径不在工作区内，已拒绝读取",

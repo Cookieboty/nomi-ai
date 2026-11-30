@@ -2,9 +2,8 @@ import React from 'react';
 import { List } from 'react-window';
 
 import type { ConvoOutcome } from '../../contexts/aiChatState';
-import type { ConversationListView } from '../../services/chatPrefs';
 import type { HarnessTabMeta } from '../../services/harnessClient';
-import type { HistoryBackend, HistorySession } from '../../services/historyClient';
+import type { HistorySession } from '../../services/historyClient';
 
 import styles from './index.module.css';
 import { LocalHistorySection, SECTION_LOCAL_HISTORY } from './LocalHistorySection';
@@ -26,7 +25,6 @@ interface SidebarThreadsProps {
   rows: VirtualProps;
   headerActions: React.ReactNode;
   isDev: boolean;
-  view: ConversationListView;
   bins: Record<string, string | null>;
   onProjectPeek?: Groups['onProjectPeek'];
   onHideProjectPeek?: Groups['onHideProjectPeek'];
@@ -48,8 +46,6 @@ interface SidebarThreadsProps {
   openingKey: string | null;
   onOpenHistory: (h: HistorySession) => void;
   onHistMenu: (h: HistorySession, x: number, y: number, anchor?: HTMLElement) => void;
-  histScope: HistoryBackend | undefined;
-  histScopeSupported: boolean;
   hasMore: boolean;
   historyLoading: boolean;
   onLoadMore: () => void;
@@ -68,7 +64,6 @@ export const SidebarThreads: React.FC<SidebarThreadsProps> = ({
   rows,
   headerActions,
   isDev,
-  view,
   bins,
   onProjectPeek,
   onHideProjectPeek,
@@ -88,7 +83,6 @@ export const SidebarThreads: React.FC<SidebarThreadsProps> = ({
   openingKey,
   onOpenHistory,
   onHistMenu,
-  histScopeSupported,
   hasMore,
   historyLoading,
   onLoadMore,
@@ -108,7 +102,7 @@ export const SidebarThreads: React.FC<SidebarThreadsProps> = ({
           activeId={activeId}
           rows={rows}
           headerActions={headerActions}
-          canPickBackend={isDev && view === 'all'}
+          canPickBackend={isDev}
           bins={bins}
           onProjectPeek={onProjectPeek}
           onHideProjectPeek={onHideProjectPeek}
@@ -172,7 +166,7 @@ export const SidebarThreads: React.FC<SidebarThreadsProps> = ({
           openingKey={openingKey}
           onOpen={onOpenHistory}
           onMenu={onHistMenu}
-          hasMore={histScopeSupported && hasMore}
+          hasMore={hasMore}
           loading={historyLoading}
           onLoadMore={onLoadMore}
           onRefresh={onRefreshHistory}
