@@ -1,5 +1,12 @@
 # @nomi-ai/i18n
 
+## 0.3.6
+
+### Patch Changes
+
+- 9125f96: feat(ui): 新增 Agents 模式与 CLI 模式，右上角一键切换。默认 Agents 模式只保留 Nomi 的功能、可以自由切换底座，看板只能派出 Nomi（后台任务，由 Nomi 自己调度）；CLI 模式即原来的工作台（CLI 的图形界面），看板还能直接开 Claude Code、Codex。Nomi 派出的 agent 只在 Nomi 里打开，从看板、通知打开独立 CLI 会话时自动切到 CLI 模式
+- 4d69529: fix(tasks): 修复托管会话（CLI 底座）无法发送 Nomi 后台任务的问题，改由内核单写者在空闲会话中写入任务记录（`tasks.handoffFromChat` 新增可选幂等键 `messageId`）
+
 ## 0.3.5
 
 ### Patch Changes

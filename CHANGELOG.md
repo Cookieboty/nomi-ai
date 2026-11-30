@@ -5,10 +5,16 @@ All notable changes to Nomi. Generated from [changesets](.changeset/) by
 
 ## Unreleased
 
+### Maintenance
+
+- **release:** empty changeset after archiving 2.5.6
+
+## 2.5.6 — 2026-11-30
+
 ### Features
 
 - **sidebar:** 侧栏会话列表、悬停预览卡、搜索结果与已归档会话支持展示 Nomi 会话当前使用的执行底座图标（默认 API 底座显示 Nomi 图标，托管至 Claude Code / Codex / Antigravity / Gemini 等底座时显示对应图标并在切换后实时刷新） (`@nomi-ai/ai-chat` patch)
-- **ui:** 新增 Agents 模式与 CLI 模式，右上角一键切换。默认 Agents 模式只保留 Nomi 的功能、可以自由切换底座，看板只能派出 Nomi（后台任务，由 Nomi 自己调度）；CLI 模式即原来的工作台（CLI 的图形界面），看板还能直接开 Claude Code、Codex。Nomi 派出的 agent 只在 Nomi 里打开，从看板、通知打开独立 CLI 会话时自动切到 CLI 模式 (`@nomi-ai/i18n` minor)
+- **ui:** 新增 Agents 模式与 CLI 模式，右上角一键切换。默认 Agents 模式只保留 Nomi 的功能、可以自由切换底座，看板只能派出 Nomi（后台任务，由 Nomi 自己调度）；CLI 模式即原来的工作台（CLI 的图形界面），看板还能直接开 Claude Code、Codex。Nomi 派出的 agent 只在 Nomi 里打开，从看板、通知打开独立 CLI 会话时自动切到 CLI 模式 (`@nomi-ai/i18n` patch)
 
 ### Fixes
 
