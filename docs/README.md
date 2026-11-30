@@ -34,15 +34,15 @@ Nomi·诺米：让每一种 AI 能力，都为你所用。把 Claude Code、Code
 
 ### Nomi
 
-| 模块                                          | 说明                                                           |
-| --------------------------------------------- | -------------------------------------------------------------- |
-| [AI 对话](features/chat.md)                   | 对话与工坊、图片与文件、生成图片与素材库、命令面板、交给 agent |
-| [知识库](features/knowledge-base.md)          | 基于你的文件夹回答，并给出引用                                 |
-| [长期记忆](features/memory.md)                | Nomi 记得什么、怎么想起、怎么管理                              |
-| [日程与任务](features/scheduling-calendar.md) | 提醒、定时任务、主动聊天、免打扰、持续任务、应用与账号         |
-| [桌面角色诺米](features/mascot.md)            | 可选，可随时关掉：动作、显示方式、工具栏、大小与互动设置       |
-| [语音](features/voice.md)                     | 语音输入、唤醒词、诺米的声音                                   |
-| [灵动岛通知](features/dynamic-island.md)      | macOS 刘海处的通知                                             |
+| 模块                                          | 说明                                                                       |
+| --------------------------------------------- | -------------------------------------------------------------------------- |
+| [AI 对话](features/chat.md)                   | Agents 模式与 CLI 模式、图片与文件、生成图片与素材库、命令面板、交给 agent |
+| [知识库](features/knowledge-base.md)          | 基于你的文件夹回答，并给出引用                                             |
+| [长期记忆](features/memory.md)                | Nomi 记得什么、怎么想起、怎么管理                                          |
+| [日程与任务](features/scheduling-calendar.md) | 提醒、定时任务、主动聊天、免打扰、持续任务、应用与账号                     |
+| [桌面角色诺米](features/mascot.md)            | 可选，可随时关掉：动作、显示方式、工具栏、大小与互动设置                   |
+| [语音](features/voice.md)                     | 语音输入、唤醒词、诺米的声音                                               |
+| [灵动岛通知](features/dynamic-island.md)      | macOS 刘海处的通知                                                         |
 
 ### 应用
 

@@ -335,5 +335,12 @@
   "ui.foundation.palette-dispatch": "派出 agent",
   "ui.foundation.welcome-start-hint": "一个问题、一个想法，或一件想完成的事。",
   "ui.foundation.welcome-connect-model": "连接模型，开始对话",
-  "ui.foundation.welcome-select-model": "选一个模型，开始对话"
+  "ui.foundation.welcome-select-model": "选一个模型，开始对话",
+  "ui.foundation.mode-switch-to-cli": "CLI 模式",
+  "ui.foundation.mode-switch-to-agents": "Agents 模式",
+  "ui.foundation.mode-switch-to-cli-aria": "切换到 CLI 模式：直接使用 Claude Code、Codex 等 CLI 的图形界面",
+  "ui.foundation.mode-switch-to-cli-busy": "切换到 CLI 模式（{0} 个 CLI 会话正在后台运行或等你处理）",
+  "ui.foundation.mode-switch-to-agents-aria": "切换到 Agents 模式：只用 {0}，底座可以自由切换",
+  "ui.foundation.mode-switch-hint": "你的 CLI 会话在「CLI 模式」里",
+  "ui.foundation.mode-switch-hint-dismiss": "关闭 CLI 模式提示"
 }

@@ -28,6 +28,7 @@ import { StartupReady } from './components/BrandIntro/StartupReady';
 import { ChatBackgroundLayer } from './components/ChatBackground/ChatBackgroundLayer';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { prefetchPanels, SettingsView } from './components/lazyPanels';
+import { ModeSwitch } from './components/ModeSwitch';
 import { onboardingClient } from './components/Onboarding/client';
 import { OnboardingHost } from './components/Onboarding/host';
 import { PREVIEW_CHAT_OPEN } from './components/PreviewChat/dismiss';
@@ -126,7 +127,7 @@ const AiChatContent: React.FC = () => {
   const settledNomi = useAiChatSelector(selectSettledNomi, shallowArrayEqual);
   // 不订阅完整标签列表：后台标签的状态 / 未读广播不让整个 App 重渲染
   const tabs = useHarnessTabsCore();
-  const { isDev } = useChatMode();
+  const { isDev, hasAgents, uiMode } = useChatMode();
   const harness = useHarnessState();
   // ───── 主区的会话面板：焦点会话信息与标签反查由外层 ScopedWorkspacePanes 统一下传 ─────
   const sessionPanes = useSessionPanes();
@@ -522,9 +523,9 @@ const AiChatContent: React.FC = () => {
           <StartupReady />
           <AppTitleBar
             sidebarCollapsed={panels.sidebarCollapsed}
-            filesOpen={!panels.settings && !mainHidden && rail.open}
+            filesOpen={false}
             centerOpen={!panels.settings && !mainHidden && centerOpen && !sideMax}
-            layoutKey={`${panels.settings}:${openPage}:${sideMax}:${sideSplit}:${details?.visible}:${paneLayout.split}`}
+            layoutKey={`${panels.settings}:${openPage}:${sideMax}:${sideSplit}:${details?.visible}:${paneLayout.split}:${hasAgents}:${uiMode}`}
             onToggleSidebar={panels.toggleSidebar}
             title={
               panels.settings ? null : (
@@ -561,6 +562,7 @@ const AiChatContent: React.FC = () => {
               ) : undefined
             }
             lead={titleBar && !panels.settings ? mainPages.fleetIndicator : undefined}
+            modeSwitch={titleBar ? <ModeSwitch /> : undefined}
           />
           <Sidebar
             collapsed={panels.sidebarCollapsed}

@@ -1,0 +1,101 @@
+/* 右上角模式切换：比常规标题栏工具更紧凑（xs），胶囊形，强调色；右侧留白直接进 padding 以便被标题栏测宽包含 */
+.wrap {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  padding-inline: var(--cd-space-1) var(--cd-space-2);
+}
+
+.pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--cd-space-1);
+  height: var(--cd-control-h-xs);
+  padding: 0 var(--cd-space-2);
+  border: 1px solid transparent;
+  border-radius: var(--cd-radius-full);
+  background: var(--cd-color-accent);
+  color: var(--cd-color-text-on-accent);
+  font-size: var(--cd-font-size-xs);
+  font-weight: var(--cd-font-weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+  --wails-draggable: no-drag;
+}
+.pill:hover {
+  background: var(--cd-color-accent-hover);
+}
+.pill:active {
+  background: var(--cd-color-accent-pressed);
+}
+.pill:focus-visible {
+  outline: 2px solid var(--cd-color-accent-strong);
+  outline-offset: 2px;
+}
+
+.label {
+  line-height: 1;
+}
+
+/* 后台还在跑的独立 CLI 会话数；等授权时换成提醒色 */
+.badge {
+  position: absolute;
+  top: calc(var(--cd-space-1) * -1);
+  right: calc(var(--cd-space-1) * -1);
+  min-width: var(--cd-space-3);
+  height: var(--cd-space-3);
+  padding: 0 var(--cd-space-0-5);
+  border-radius: var(--cd-radius-full);
+  background: var(--cd-color-surface);
+  color: var(--cd-color-accent-strong);
+  box-shadow: var(--cd-shadow-sm);
+  font-size: var(--cd-font-size-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--cd-space-3);
+  text-align: center;
+}
+.badge[data-attention] {
+  background: var(--cd-color-warning);
+  color: var(--cd-color-text-on-accent);
+}
+
+/* 第一次进 Agents 模式时的提示：挂在按钮下方，右边缘与胶囊对齐 */
+.hint {
+  position: absolute;
+  top: calc(100% + var(--cd-space-2));
+  right: var(--cd-space-2);
+  z-index: var(--cd-z-tooltip);
+  display: flex;
+  align-items: center;
+  gap: var(--cd-space-2);
+  padding: var(--cd-space-2) var(--cd-space-1) var(--cd-space-2) var(--cd-space-3);
+  border: 1px solid var(--cd-color-border);
+  border-radius: var(--cd-radius-md);
+  background: var(--cd-color-surface-raised);
+  box-shadow: var(--cd-shadow-popover);
+  color: var(--cd-color-text);
+  font-size: var(--cd-font-size-sm);
+  white-space: nowrap;
+  -webkit-app-region: no-drag;
+  --wails-draggable: no-drag;
+}
+
+.hintClose {
+  flex: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hint {
+    animation: hint-in 160ms ease-out;
+  }
+}
+
+@keyframes hint-in {
+  from {
+    opacity: 0;
+    transform: translateY(calc(var(--cd-space-1) * -1));
+  }
+}
