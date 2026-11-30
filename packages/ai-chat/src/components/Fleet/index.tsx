@@ -16,6 +16,9 @@ import {
   useAiChatSelector,
 } from '../../contexts/aiChatStore';
 import { useHarnessTabs } from '../../contexts/HarnessTabsContext';
+import { useSubagentPane } from '../../contexts/SubagentPaneContext';
+import { useChatMode } from '../../hooks/useChatMode';
+import { useDispatchNomi } from '../../hooks/useDispatchNomi';
 import { requestOpenConversation, type ConversationStore } from '../../services/conversationStore';
 import {
   fleetApi,
@@ -26,8 +29,9 @@ import {
   type FleetPolicyMode,
   type LoadLevel,
 } from '../../services/fleetClient';
-import { harnessClient } from '../../services/harnessClient';
+import { MAIN_TAB_ID, harnessClient, isNomiDelegated } from '../../services/harnessClient';
 import { requestOpenTask } from '../../services/tasksClient';
+import { enterCliModeFor } from '../../services/uiModeRouting';
 import { OPEN_FLEET_EVENT } from '../../services/workbenchNav';
 import type { IPCClient } from '../../types/ipc';
 import { ENDPOINT_NAME } from '../../utils/endpointBadge';
@@ -115,12 +119,58 @@ export function useFleetHost(collapsed: boolean) {
     last.current = { first, tabId };
   }, [first, tabId]);
 
-  const openTab = useCallback((id: string) => {
-    void harnessClient
-      .activateTab(id)
-      .then(() => setOpen(false))
-      .catch(() => undefined);
-  }, []);
+  const pane = useSubagentPane();
+  const { isDev } = useChatMode();
+  /** 打开 Nomi 派出的 agent：先切到来源对话，等标签区换到那个会话再打开（见下方 effect） */
+  const pendingSubagent = useRef<{ scope: string; tabId: string } | null>(null);
+  const paneScope = pane?.scope;
+  const openSubagentIn = pane?.openSubagent;
+  useEffect(() => {
+    const p = pendingSubagent.current;
+    if (!p || !openSubagentIn || paneScope !== p.scope) return;
+    pendingSubagent.current = null;
+    openSubagentIn(p.tabId);
+  }, [paneScope, openSubagentIn]);
+
+  /**
+   * 「打开」一个 CLI 标签：
+   * - Nomi 派出的 agent 只在 Nomi 里看：回到来源对话，在对话旁的标签区打开（不在独立 CLI 界面里打开）；
+   *   没有来源对话的（任务派出的）打开任务；
+   * - 独立 CLI 会话：先切到 CLI 模式，再切过去。
+   */
+  const openTab = useCallback(
+    (id: string) => {
+      const tab = tabs.state?.tabs.find((x) => x.id === id);
+      const agent = state?.agents.find((a) => a.tabId === id);
+      const delegated = tab ? isNomiDelegated(tab) : !!agent && agent.origin !== 'workbench';
+      if (delegated) {
+        setOpen(false);
+        const convId = agent?.conversationId;
+        if (convId) {
+          const scope = `nomi:${convId}`;
+          if (tabs.available && tabs.state?.activeTabId !== MAIN_TAB_ID)
+            void tabs.activate(MAIN_TAB_ID).catch(() => undefined);
+          if (pane?.scope === scope) {
+            pane.openSubagent(id);
+            return;
+          }
+          pendingSubagent.current = { scope, tabId: id };
+          requestOpenConversation(convId);
+        } else if (agent?.taskId) {
+          requestOpenTask(agent.taskId);
+        } else {
+          pane?.openSubagent(id);
+        }
+        return;
+      }
+      enterCliModeFor(tab?.backend ?? agent?.backend);
+      void harnessClient
+        .activateTab(id)
+        .then(() => setOpen(false))
+        .catch(() => undefined);
+    },
+    [tabs, state, pane],
+  );
   const openTask = useCallback((id: string) => {
     setOpen(false);
     requestOpenTask(id);
@@ -162,14 +212,19 @@ export function useFleetHost(collapsed: boolean) {
         .catch(() => reload()),
     [apply, reload],
   );
+  /** CLI 模式里直接开一个独立 CLI 会话（Agents 模式没有这个入口） */
   const dispatchCli = useCallback(
     (backend: BuiltinCliId) => {
       setOpen(false);
       if (!tabs.available) return;
+      enterCliModeFor(backend);
       void tabs.create(backend).catch(() => undefined);
     },
     [tabs],
   );
+  /** 派出 Nomi（两种模式都有）：后台任务，由 Nomi 自己调度 */
+  const dispatchNomiRaw = useDispatchNomi();
+  const dispatchNomi = useCallback(() => dispatchNomiRaw(() => setOpen(false)), [dispatchNomiRaw]);
   const setPolicy = useCallback(
     (mode: FleetPolicyMode) =>
       void fleetApi
@@ -280,7 +335,8 @@ export function useFleetHost(collapsed: boolean) {
         onResume={resume}
         onSetAutoPause={setAutoPause}
         onSetPolicy={setPolicy}
-        onDispatch={dispatchCli}
+        onDispatchNomi={() => void dispatchNomi()}
+        onDispatch={isDev ? dispatchCli : undefined}
       />
     </div>
   ) : null;

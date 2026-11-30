@@ -413,6 +413,8 @@ func (a *bootstrapApp) initDomains() {
 	registerTaskSources(a.b8)
 	a.b8.ApplyWorktree = taskApplyWorktree(a.desktopSvc)
 	a.b8.AbortChatReq = a.chatHandlers.Abort
+	// 托管会话（内核单写者）里直接发后台任务：两条会话记录由内核写
+	a.b8.ManagedHandoff = shellhandlers.ManagedHandoffRecorder(a.bundle.ConversationRuntime)
 	a.b8.ResolveWorkspace = func(projectID any) (string, []string) {
 		ws := a.desktopSvc.Broker.WorkspaceOf(projectID)
 		return ws.Primary, ws.Roots()

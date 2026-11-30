@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { useHarnessTabs } from '../../contexts/HarnessTabsContext';
 import { isNomiDelegated } from '../../services/harnessClient';
 import type { HistoryBackend, HistorySession } from '../../services/historyClient';
+import { consumeExplicitCliEntry } from '../../services/uiModeRouting';
 import type { ConversationBackend } from '../../types/chat';
 import { ENDPOINT_FULL } from '../../utils/endpointBadge';
 
@@ -119,8 +120,9 @@ interface ModeRedirectOptions {
 }
 
 /**
- * 模式切换：普通模式下当前会话若是 CLI 会话，自动换到最近的 Nomi 会话（没有则新建）；
- * 切回开发模式时回到离开前选中的会话。CLI 标签一直在后台运行。
+ * 模式切换：Agents 模式（或没装 agent）下当前会话若是 CLI 会话，自动换到最近的 Nomi 会话（没有则新建）；
+ * 切回 CLI 模式时回到离开前选中的会话——除非这次切换本来就是为了打开某个 CLI 会话
+ * （看板、通知、灵动岛里点开的，见 services/uiModeRouting）。CLI 标签一直在后台运行。
  */
 export function useModeRedirect({ isDev, list, current, open, createFor }: ModeRedirectOptions) {
   const leftDevOn = useRef<string | null>(null);
@@ -130,6 +132,7 @@ export function useModeRedirect({ isDev, list, current, open, createFor }: ModeR
     if (isDev) {
       const back = leftDevOn.current;
       leftDevOn.current = null;
+      if (consumeExplicitCliEntry()) return;
       if (back && back !== current && list.some((x) => x.id === back)) void open(back);
       return;
     }

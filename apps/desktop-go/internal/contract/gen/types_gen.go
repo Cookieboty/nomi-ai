@@ -38929,6 +38929,7 @@ type TasksHandoffFromChatInputImagesItem struct {
 type TasksHandoffFromChatInput struct {
 	ReqId           *string                               `json:"reqId,omitempty"`
 	ConversationId  string                                `json:"conversationId"`
+	MessageId       *string                               `json:"messageId,omitempty"`
 	ProjectId       *string                               `json:"projectId,omitempty"`
 	Title           *string                               `json:"title,omitempty"`
 	UserGoal        string                                `json:"userGoal"`

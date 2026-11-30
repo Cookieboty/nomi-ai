@@ -1,5 +1,11 @@
 # @nomi-ai/contract
 
+## 0.3.1
+
+### Patch Changes
+
+- 4d69529: fix(tasks): 修复托管会话（CLI 底座）无法发送 Nomi 后台任务的问题，改由内核单写者在空闲会话中写入任务记录（`tasks.handoffFromChat` 新增可选幂等键 `messageId`）
+
 ## 0.3.0
 
 ### Minor Changes

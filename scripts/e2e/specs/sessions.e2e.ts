@@ -61,7 +61,9 @@ describe('session list & resume', () => {
     expect(sessionId).not.toBe('');
     await e.stop();
     await e.start();
-    await e.waitSplash();
+    // 重启后视图回到默认 Agents 模式（重启即新端口、新的 localStorage，见 lib/ui.ts 的 enterCliMode），
+    // 进 CLI 模式才有端点栏与 Grok 会话；下面的断言照旧
+    await e.openGrok();
     await e.page
       .getByRole('navigation', { name: '历史对话' })
       .getByText('续接测试的第一轮')

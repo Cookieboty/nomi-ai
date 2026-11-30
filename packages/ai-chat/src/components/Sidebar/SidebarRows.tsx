@@ -10,6 +10,7 @@ import { type RowComponentProps } from 'react-window';
 import type { ConvoOutcome } from '../../contexts/aiChatState';
 import type { HarnessTabMeta } from '../../services/harnessClient';
 import type { HistorySession } from '../../services/historyClient';
+import { sessionEndpointKey } from '../../utils/endpointBadge';
 import { isImeComposing } from '../../utils/keyboard';
 import { useIsSessionDragging } from '../../utils/sessionPaneDrag';
 import { EndpointIcon } from '../EndpointIcon';
@@ -130,8 +131,8 @@ const ThreadItemImpl: React.FC<{
   /** 按下拖出分屏 */
   onDragPointerDown?: (id: string, e: React.PointerEvent) => void;
   /**
-   * 行尾的端点品牌图标：只在工坊「全部」里给 agent 的会话标出端点；Nomi 是默认，不标。
-   * 行首不画图标，所有标题左对齐（Codex 式）。
+   * 行尾的端点品牌图标：在「全部」视图、Agents 模式或按端筛选 Nomi 时在行尾标出实际执行底座；
+   * 筛选单一独立 CLI 端时全列同端不重复标出。行首不画图标，所有标题左对齐（Codex 式）。
    */
   showIcon?: boolean;
   style?: React.CSSProperties;
@@ -159,7 +160,8 @@ const ThreadItemImpl: React.FC<{
   const cls = `${styles.thread} ${active ? styles.threadActive : ''}`;
   const live = rowLive(tab, running, done, outcome);
   const layout = 'plain';
-  const endpointMark = showIcon && c.backend !== 'nomi';
+  const displayBackend = sessionEndpointKey(c);
+  const endpointMark = showIcon;
   // 状态点不占列：压在行首内边距里，只有运行 / 新结果 / 出错时才看得见
   const lead = <span className={styles.dot} data-live={live || undefined} aria-hidden />;
   if (renaming) {
@@ -255,7 +257,7 @@ const ThreadItemImpl: React.FC<{
             ) : null}
             {endpointMark ? (
               <span className={styles.threadEp} data-testid="thread-endpoint" aria-hidden>
-                <EndpointIcon backend={c.backend} size={12} variant="color" decorative />
+                <EndpointIcon backend={displayBackend} size={12} variant="color" decorative />
               </span>
             ) : null}
           </span>

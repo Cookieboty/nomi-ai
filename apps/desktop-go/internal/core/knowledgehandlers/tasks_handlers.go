@@ -235,7 +235,7 @@ func registerTasks(r *contract.Router, sv Services) {
 		for i, im := range in.Images {
 			imgs[i] = tasks.FollowUpImage{Mime: string(im.Mime), Data: im.Data}
 		}
-		task, err := s.CreateHandoff(tasks.HandoffInput{
+		hin := tasks.HandoffInput{
 			SourceID:        reqID,
 			ConversationID:  in.ConversationId,
 			ProjectID:       projectID,
@@ -247,7 +247,18 @@ func registerTasks(r *contract.Router, sv Services) {
 			Cwd:             cwd,
 			Paths:           paths,
 			Images:          imgs,
-		})
+		}
+		// 直接发后台任务（没有进行中的一轮）且来源会话由内核托管：记录由内核写（视图写会被拒）。
+		// 进行中的一轮转后台（有 reqId）不走这里：托管会话的那一轮属于底座，搬不走
+		if reqID == "" && sv.ManagedHandoff != nil {
+			if task, handled, err := managedHandoff(s, sv.ManagedHandoff, derefStr(in.MessageId), hin); handled {
+				if err != nil {
+					return gen.TasksHandoffFromChatOutput{}, err
+				}
+				return contract.Transcode[gen.TasksHandoffFromChatOutputT](task)
+			}
+		}
+		task, err := s.CreateHandoff(hin)
 		if err != nil {
 			return gen.TasksHandoffFromChatOutput{}, handoffErr(err)
 		}

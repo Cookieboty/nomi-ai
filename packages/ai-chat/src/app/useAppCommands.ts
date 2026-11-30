@@ -11,6 +11,8 @@ import type { ForkPick } from '../components/ForkMenu';
 import { SETTINGS_SECTIONS } from '../components/SettingsView/sections';
 import type { AiChatActions } from '../contexts/AiChatContext';
 import type { HarnessTabsCore } from '../contexts/HarnessTabsContext';
+import { useChatMode } from '../hooks/useChatMode';
+import { useDispatchNomi } from '../hooks/useDispatchNomi';
 import { api, hasTransport } from '../services/api';
 import { notifyConversationsChanged } from '../services/conversationStore';
 import { forkCrossBackend, forkSameBackend } from '../services/forkConversation';
@@ -56,6 +58,7 @@ export function useAppCommands(opts: {
   toggleTabs?: () => void;
 }) {
   const { actions, ipcClient, tabs, isDev, panels, setToast, cwd, toggleTabs } = opts;
+  const { hasAgents } = useChatMode();
   const { setSettings, openSettings, toggleSettings, toggleSidebar, expandSidebar } = panels;
   const { toggleHub, toggleExt, openLocal } = panels;
   const bindings = useShortcutBindings();
@@ -214,8 +217,8 @@ export function useAppCommands(opts: {
         if (isDev) tabs.cycle(-1);
       },
       renameTab: () => {
-        // 在侧栏的会话列表里给当前会话改名
-        if (isDev) window.dispatchEvent(new Event(RENAME_CHAT_EVENT));
+        // 在侧栏的会话列表里给当前会话改名（装了 agent 就有，与在哪个模式无关）
+        if (hasAgents) window.dispatchEvent(new Event(RENAME_CHAT_EVENT));
       },
       // 在终端打开当前会话的工作目录（services/openProjectTerminal）
       openTerminal: () => openProjectTerminal(cwd, setToast),
@@ -228,6 +231,7 @@ export function useAppCommands(opts: {
       focusInput,
       tabs,
       isDev,
+      hasAgents,
       cwd,
       setToast,
       expandSidebar,
@@ -277,6 +281,7 @@ export function useAppCommands(opts: {
     return () => window.removeEventListener('keydown', onKey);
   }, [bindings, shortcutActions, tabs, isDev]);
 
+  const dispatchNomi = useDispatchNomi();
   const paletteCommands = useMemo<PaletteCommand[]>(
     () => [
       {
@@ -284,6 +289,11 @@ export function useAppCommands(opts: {
         label: 'ui.foundation.palette-dispatch',
         group: 'ui.foundation.action',
         run: () => {
+          // Agents 模式只派出 Nomi（后台任务，由 Nomi 自己调度）；CLI 模式直接开一个独立 CLI 会话
+          if (!isDev) {
+            void dispatchNomi();
+            return;
+          }
           const backend = DISPATCH_CLIS[0];
           if (!tabs.available || !backend) return;
           void tabs.create(backend).catch(() => undefined);
@@ -321,7 +331,7 @@ export function useAppCommands(opts: {
         run: () => openSettings(sec.id),
       })),
     ],
-    [bindings, shortcutActions, openSettings, tabs],
+    [bindings, shortcutActions, openSettings, tabs, isDev, dispatchNomi],
   );
 
   return {

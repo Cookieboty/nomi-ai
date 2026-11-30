@@ -317,7 +317,9 @@ export const FleetPage: React.FC<
     idleErrors?: IdleCloseError[];
     onSetAutoPause?: (on: boolean) => void;
     onSetPolicy?: (mode: FleetPolicyMode) => void;
-    /** 还没有会话时的主操作：在工坊里派出 agent */
+    /** 还没有会话时的主操作：派出 Nomi（后台任务，由 Nomi 自己调度） */
+    onDispatchNomi?: () => void;
+    /** 只在 CLI 模式下有：直接开一个独立 CLI 会话 */
     onDispatch?: (backend: BuiltinCliId) => void;
   } & CardActions
 > = ({
@@ -328,6 +330,7 @@ export const FleetPage: React.FC<
   idleErrors,
   onSetAutoPause,
   onSetPolicy,
+  onDispatchNomi,
   onDispatch,
   ...actions
 }) => {
@@ -475,9 +478,21 @@ export const FleetPage: React.FC<
           <EmptyState
             className={board.emptyState}
             icon={SquareTerminal}
-            title={t('ui.cli-monitor.fleet-dispatch')}
-            description={t('ui.cli-monitor.fleet-dispatch-hint')}
-            action={onDispatch ? <DispatchCli onDispatch={onDispatch} /> : undefined}
+            title={t(
+              onDispatch ? 'ui.cli-monitor.fleet-dispatch' : 'ui.cli-monitor.fleet-dispatch-agents',
+              brand.appName,
+            )}
+            description={t(
+              onDispatch
+                ? 'ui.cli-monitor.fleet-dispatch-hint'
+                : 'ui.cli-monitor.fleet-dispatch-agents-hint',
+              brand.appName,
+            )}
+            action={
+              onDispatchNomi || onDispatch ? (
+                <DispatchCli onDispatchNomi={onDispatchNomi} onDispatch={onDispatch} />
+              ) : undefined
+            }
             data-testid="fleet-empty"
           />
         ) : visible.length ? (

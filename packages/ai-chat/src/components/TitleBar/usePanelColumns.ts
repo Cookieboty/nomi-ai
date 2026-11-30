@@ -127,11 +127,13 @@ export function usePanelColumns(ref: RefObject<HTMLDivElement | null>, key: stri
           const p0Right = Math.max(0, window.innerWidth - p0RightEdge);
           const p1Left = Math.max(r1.left, mainLeft);
           const p1Width = Math.max(0, main.right - p1Left);
+          const p1Right = Math.max(0, window.innerWidth - (p1Left + p1Width));
           setVar('--titlebar-pane-0-left', `${p0Left}px`);
           setVar('--titlebar-pane-0-w', `${p0Width}px`);
           setVar('--titlebar-pane-0-right', `${p0Right}px`);
           setVar('--titlebar-pane-1-left', `${p1Left}px`);
           setVar('--titlebar-pane-1-w', `${p1Width}px`);
+          setVar('--titlebar-pane-1-right', `${p1Right}px`);
         }
       }
       setVar('--titlebar-center-left', `${centerLeft}px`);

@@ -1,4 +1,10 @@
-import { BUILTIN_CLI_ORDER, byCli, cliFullName, cliName } from '@nomi-ai/cli-catalog';
+import {
+  BUILTIN_CLI_ORDER,
+  byCli,
+  cliFullName,
+  cliName,
+  isBuiltinCliId,
+} from '@nomi-ai/cli-catalog';
 /**
  * 端点徽标：短标签 + 与灵动岛一致的色调（claude 橙、codex 蓝、dsh 蓝紫、grok 黑、nomi 珊瑚）。
  */
@@ -31,4 +37,32 @@ export const CLI_BACKENDS: readonly ConversationBackend[] = BUILTIN_CLI_ORDER;
 
 export function isCliBackend(b: ConversationBackend): boolean {
   return b !== 'nomi';
+}
+
+/** 将托管运行时标识（如 'api' / 'claude' / 自定义 id）映射为展示用的端点键。 */
+export function runtimeEndpointKey(runtimeBackend: string | undefined): EndpointKey {
+  const id = runtimeBackend?.trim();
+  if (!id || id === 'api' || id === 'nomi') return 'nomi';
+  return isBuiltinCliId(id) ? id : 'other';
+}
+
+/** 解析会话在列表中实际使用的执行底座图标键：CLI 会话取自身 backend，Nomi 会话取当前托管底座。 */
+export function sessionEndpointKey(meta: {
+  backend: ConversationBackend;
+  runtimeBackend?: string;
+}): EndpointKey {
+  return meta.backend !== 'nomi' ? meta.backend : runtimeEndpointKey(meta.runtimeBackend);
+}
+
+/** 解析会话底座的展示名称（用于辅助无障碍标签）。 */
+export function sessionEndpointLabel(meta: {
+  backend: ConversationBackend;
+  runtimeBackend?: string;
+}): string {
+  const key = sessionEndpointKey(meta);
+  if (key === 'other') {
+    const raw = meta.runtimeBackend?.trim();
+    if (raw) return raw;
+  }
+  return ENDPOINT_NAME[key];
 }

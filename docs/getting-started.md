@@ -26,7 +26,7 @@ macOS 安装包已签名但尚未公证：若提示「已损坏」，先把 Nomi
 
 ### 首次引导
 
-第一次启动会打开工作台尺寸的对话窗口，引导盖住整个窗口。三步是：**语言和外观 → AI 能力（agents、对话模型）→ 个性化**，后两步都可以跳过。右上角可以跳过。结束后，本机装了 agent 的进看板（空看板上的主按钮是派出 Claude Code 或 Codex），一个都没装的留在对话，侧栏「开始使用」接着引导。之后可在「设置 → 通用 → 新手引导 → 重新打开」再走一遍。
+第一次启动会打开工作台尺寸的对话窗口，引导盖住整个窗口。三步是：**语言和外观 → AI 能力（agents、对话模型）→ 个性化**，后两步都可以跳过。右上角可以跳过。结束后，本机装了 agent 的进看板（空看板上的主按钮是派出 Nomi，在 CLI 模式里还能直接开 Claude Code 或 Codex），一个都没装的留在对话，侧栏「开始使用」接着引导。之后可在「设置 → 通用 → 新手引导 → 重新打开」再走一遍。
 
 - **AI 能力 · agents**：检查本机有没有装 Claude Code 和 Codex，装了的打勾，没装的点「安装」直接装，和「设置 → Agents」里一样；只有缺 Node.js、没有写入权限这类装不了的情况才弹框说明原因。agent 用自己的账号登录，派出它们不需要 Nomi 的模型。
 - **AI 能力 · 对话模型（可选）**：默认收起，点「接一个模型」展开。先选第三方供应商（预设或自定义地址），填 Key 后检测并保存；保存好之前模型列表是灰的，之后点一个模型就设为 Nomi 对话用的模型。也可以点「打开完整的模型设置」，结束引导并跳到「设置 → 模型与供应商」。不接模型也能派 agent。
@@ -44,7 +44,7 @@ macOS 安装包已签名但尚未公证：若提示「已损坏」，先把 Nomi
 
 ### 两种模式
 
-本机装了 agent（Claude Code、Codex、Gemini CLI、Grok、dsh、Kimi Code、MiniMax Code 等）时，界面里会一直显示 agent 相关的功能（派出 agent、改项目、看 Diff）；没装就只有和 Nomi 的对话。agent 的三栏布局、改动审查与提交见 [agents](features/coding-agents.md)。看板上的终端或 IDE 会话是只读的。
+本机装了 agent（Claude Code、Codex、Gemini CLI、Grok、dsh、Kimi Code、MiniMax Code 等）时，窗口右上角可以在 **Agents 模式**（默认：只有 Nomi，底座可以自由切换，由 Nomi 派出 agent）和 **CLI 模式**（CLI 的图形界面：直接开 Claude Code、Codex 等会话）之间切换，见 [AI 对话](features/chat.md#agents-模式与-cli-模式)；没装就只有和 Nomi 的对话。agent 的三栏布局、改动审查与提交见 [agents](features/coding-agents.md)。看板上的终端或 IDE 会话是只读的。
 
 ### 常用快捷键
 

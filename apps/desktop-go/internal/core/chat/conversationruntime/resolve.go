@@ -10,7 +10,7 @@ var ErrUnresolved = errors.New("conversationruntime: no unproven resume awaiting
 func (c *Session) ResolveUnprovenResume(expected *uint64) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.switching {
+	if c.switching || c.appending {
 		return ErrBusy
 	}
 	if c.storageErr != nil {
@@ -58,7 +58,7 @@ func (c *Session) ResolveInterruptedSwitch(expected *uint64, decision string) er
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.switching {
+	if c.switching || c.appending {
 		return ErrBusy
 	}
 	if c.storageErr != nil {
@@ -86,7 +86,7 @@ func (c *Session) ResolveInterruptedSwitch(expected *uint64, decision string) er
 func (c *Session) ResolveAbandon(expected *uint64) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.switching {
+	if c.switching || c.appending {
 		return ErrBusy
 	}
 	if c.storageErr != nil {

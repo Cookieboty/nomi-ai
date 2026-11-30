@@ -558,6 +558,10 @@ const SidebarImpl: React.FC<SidebarProps> = ({
     organize
   );
 
+  // Agents 模式、CLI「全部」视图、以及 CLI 按端筛选「Nomi」时，每条会话底座可能不同，均在行尾标出底座图标；
+  // 筛选单个 CLI 端时全列同端，不再重复标注。
+  const showEndpointIcon = view === 'all' || endpointFilter === 'nomi';
+
   // react-window 按浅比较 rowProps 决定是否重渲染行：对象本身也要稳定
   const rowProps = useMemo(
     () => ({
@@ -575,7 +579,7 @@ const SidebarImpl: React.FC<SidebarProps> = ({
       onMore: openMore,
       onPeek: handleSessionPeek,
       onDragPointerDown,
-      showIcon: isDev && view === 'all',
+      showIcon: showEndpointIcon,
     }),
     [
       ordered,
@@ -592,8 +596,7 @@ const SidebarImpl: React.FC<SidebarProps> = ({
       openMore,
       handleSessionPeek,
       onDragPointerDown,
-      isDev,
-      view,
+      showEndpointIcon,
     ],
   );
   // 收起退场动画（panelP.closing）期间，停靠面板保持宽位放推拉退场；浮层始终保持 rail 52px 宽度
@@ -712,7 +715,7 @@ const SidebarImpl: React.FC<SidebarProps> = ({
               doneIds={doneIds}
               outcomes={outcomes}
               renamingId={renamingId}
-              showIcon={isDev && view === 'all'}
+              showIcon={showEndpointIcon}
               histVisible={histVisible}
               histItems={histItems}
               histScanning={histScanning}

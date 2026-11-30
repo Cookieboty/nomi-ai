@@ -35,6 +35,7 @@ import {
   type HarnessTabsState,
 } from '../services/harnessClient';
 import { replyPermissionRequest } from '../services/permissionReply';
+import { enterCliModeFor, isStandaloneCliTab } from '../services/uiModeRouting';
 import { syncDelegateAliases } from '../utils/delegateAlias';
 import type { LiveStatus, TabLive } from '../utils/liveState';
 import { findReusableTab, isEmptyTab } from '../utils/reusableTab';
@@ -293,8 +294,13 @@ export function HarnessTabsProvider({ children }: { children: React.ReactNode })
   const rename = useCallback(async (id: string, title: string) => {
     await harnessClient.renameTab(id, title);
   }, []);
-  /** 先更新当前视图，再让主进程持久化；失败时重新读取权威状态。 */
+  /**
+   * 先更新当前视图，再让主进程持久化；失败时重新读取权威状态。
+   * 切到独立 CLI 会话（不是 Nomi 派出的）时先进 CLI 模式：Agents 模式下 CLI 会话会被带回 Nomi。
+   */
   const activate = useCallback(async (id: string) => {
+    const target = stateRef.current?.tabs.find((tab) => tab.id === id);
+    if (target && isStandaloneCliTab(target)) enterCliModeFor(target.backend);
     setState((cur) => {
       if (!cur || cur.activeTabId === id || !cur.tabs.some((tab) => tab.id === id)) return cur;
       return { ...cur, activeTabId: id };
