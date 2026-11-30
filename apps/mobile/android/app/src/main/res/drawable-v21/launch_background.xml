@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Launch screen: the app's warm background with the Nomi mark (dark mode: values-night colour +
-     drawable-night-*/launch_mark.png). Assets come from scripts/brand/build-mobile-icons.py. -->
+<!-- Official cream / ink plate with the centered Nomi mark (dark mode: values-night
+     colour + drawable-night-*/launch_mark.png). Matches the Flutter splash first frame.
+     Assets come from scripts/brand/build-mobile-icons.py. -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:drawable="@color/launch_background" />
     <item>

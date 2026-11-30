@@ -253,7 +253,8 @@ mDNS 发现、隧道、中继、推送通知都不在阶段 1。手机只用配�
 - 代码高亮：和桌面 `.hljs-*` 一样直接用主题 token：注释用次要色斜体，关键字用强调文字色，字符串 / 标题用成功色，数字 / 内建用警告色，删除用危险色。所以高亮跟着 light / dark 走。
 - 字号与间距沿用上一版：display 30、title 22、headline 17、body 16 / 1.55、callout 15、subhead 14、footnote 13、caption 12；4 / 8 网格，页边距 16；圆角 6 / 10 / 14 / 20 / 26 / 胶囊。中文回退 iOS `PingFang SC`、Android `Noto Sans SC`。
 - 图标：Material rounded 线性图标，强调处用强调色、放在浅强调底圆角方块里。Logo 用官方 N 标 + 字标（`docs/brand`）。Agent 图标和桌面同一套（LobeHub 静态 SVG，MIT，映射同 `packages/ui/src/brand/endpointGlyphs.ts`）：Claude Code、Codex（彩色）、Gemini（彩色星形，不用 Google G）、Grok（单色，跟随文字色），放在 44pt 浅色圆角方块里；Nomi 自己是奶油底 `#FCEFE1` 上的官方 N 标；未知 Agent 用通用图标，不用字母砖、不编造第三方商标。笔记本、手机插图用代码画，不用照片。
-- 应用图标（2026-11-29）：默认变体 B · ink，与桌面一致。iOS 是满版不透明方图（系统切圆角）；Android 是 adaptive icon（ink 渐变背景 + N 与星前景，整个图形在 66dp 安全圆内）加传统 mipmap；启动画面是 App 的页面底色（浅 `#faf9f6` / 深 `#141414`）+ 居中 N 标。生成脚本 `scripts/brand/build-mobile-icons.py`。
+- 应用图标（2026-11-29）：默认变体 B · ink，与桌面一致。iOS 是满版不透明方图（系统切圆角）；Android 是 adaptive icon（ink 渐变背景 + N 与星前景，整个图形在 66dp 安全圆内）加传统 mipmap。生成脚本 `scripts/brand/build-mobile-icons.py`。
+- 启动动画（2026-11-30）：系统启动屏与 Flutter 首帧都是官方奶油 / 墨色底板（`#FCEFE1` / `#33291F`）+ 居中 N 标，随后约 1.5 秒播官方半身立绘与英文字标入场（关闭动画时只显示静态锁紧构图）。配对与提醒深链接会立刻结束动画。应用内主题色不变。
 - 插画：`apps/mobile/assets/placeholder/` 下是从设计稿裁出的占位图（欢迎页大图、三个小人物、头像），自带桃色底（是插画本身的颜色，不随主题改），用圆形 / 圆角裁切或边缘羽化融进页面；正式发布前换成正式稿。
 - 诺米形象（2026-11-29 用户决定，和 Agent 一样默认不展示）：人物插画默认只出现在首次使用的欢迎页。其他页面默认不画人物：工作台 / 会话列表不放问候气泡与小人物；Agents 推广卡、设备指南卡用橙色 / 白色图标方块代替；「即将支持」页和空状态用图标；设置页用户卡的头像是强调色圆底首字母（取本机名称首字母）。「通用设置 → 外观 → 显示诺米形象」可以打开，默认关闭，存在普通偏好文件里（不进钥匙串），打开后恢复上面所有插画。Logo（波浪 N）不算人物形象，照常显示。
 - 动效：120 / 200 / 320ms，easeOutCubic；页面转场用平台默认。

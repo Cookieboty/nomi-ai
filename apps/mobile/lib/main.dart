@@ -13,8 +13,24 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final client = await createClient();
   final support = await getApplicationSupportDirectory();
-  final prefs = Prefs(FilePrefsStore(File('${support.path}${Platform.pathSeparator}prefs.json')));
+  final prefs = Prefs(
+    FilePrefsStore(File('${support.path}${Platform.pathSeparator}prefs.json')),
+  );
   await prefs.load();
-  runApp(NomiApp(client: client, prefs: prefs, links: AppLinks().uriLinkStream));
+  final links = AppLinks();
+  Uri? initial;
+  try {
+    initial = await links.getInitialLink();
+  } catch (_) {
+    initial = null;
+  }
+  runApp(
+    NomiApp(
+      client: client,
+      prefs: prefs,
+      links: links.uriLinkStream,
+      initialLink: initial,
+    ),
+  );
   unawaited(client.start());
 }

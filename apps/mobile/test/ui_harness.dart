@@ -141,11 +141,18 @@ Future<Harness> boot(
   Key? boundary,
   bool mascot = false,
   DiscoverFn? discover,
+  bool splash = false,
+  Uri? initialLink,
+  bool reduceMotion = false,
 }) async {
   // A phone-sized surface (390×844 pt at 3×) instead of the 800×600 default.
   t.view.physicalSize = const Size(1170, 2532);
   t.view.devicePixelRatio = 3;
   addTearDown(t.view.reset);
+  if (reduceMotion) {
+    t.platformDispatcher.accessibilityFeaturesTestValue = FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(t.platformDispatcher.clearAccessibilityFeaturesTestValue);
+  }
   final srv = server ?? fakeComputer();
   final dialer = FakeDialer(srv);
   if (reachable) {
@@ -199,6 +206,8 @@ Future<Harness> boot(
           client: client,
           prefs: prefs,
           links: h.links.stream,
+          splash: splash,
+          initialLink: initialLink,
           scanner: (context) => Scaffold(
             body: Center(
               child: TextButton(
@@ -213,7 +222,14 @@ Future<Harness> boot(
     ),
   );
   unawaited(client.start());
-  await settle(t);
+  if (splash) {
+    // Let the first frame and client.start land, but do not run out the splash.
+    for (var i = 0; i < 8; i++) {
+      await t.pump(const Duration(milliseconds: 16));
+    }
+  } else {
+    await settle(t);
+  }
   return h;
 }
 

@@ -10,17 +10,32 @@ import 'scan_screen.dart';
 import 'scope.dart';
 import 'home_screen.dart';
 import 'session_screen.dart';
+import 'splash.dart';
 import 'strings.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
 /// The whole app: welcome + pairing when there is no credential, the four-tab home otherwise. Deep links arrive on [links].
 class NomiApp extends StatefulWidget {
-  const NomiApp({super.key, required this.client, required this.prefs, this.links, this.scanner});
+  const NomiApp({
+    super.key,
+    required this.client,
+    required this.prefs,
+    this.links,
+    this.scanner,
+    this.splash = true,
+    this.initialLink,
+  });
   final NomiClient client;
   final Prefs prefs;
   final Stream<Uri>? links;
   final WidgetBuilder? scanner;
+
+  /// Cold-start official splash. Tests pass false so existing flows stay instant.
+  final bool splash;
+
+  /// Link that opened the app. A pairing or reminder link skips the splash.
+  final Uri? initialLink;
   @override
   State<NomiApp> createState() => _NomiAppState();
 }
@@ -32,15 +47,34 @@ class _NomiAppState extends State<NomiApp> {
   AppLifecycleListener? _life;
   String? _pendingLink;
   String? _pendingAction;
+  late bool _showSplash;
+  String? _handledInitial;
 
   @override
   void initState() {
     super.initState();
     widget.prefs.changed.listen(_rebuild);
     widget.client.changed.listen(_onClient);
-    _links = widget.links?.listen((u) => _onLink(u.toString()));
+    final initial = widget.initialLink;
+    _showSplash = widget.splash && !_isLaunchLink(initial);
+    _links = widget.links?.listen((u) {
+      final raw = u.toString();
+      if (raw == _handledInitial) return;
+      _onLink(raw);
+    });
+    if (initial != null) {
+      _handledInitial = initial.toString();
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _onLink(_handledInitial!),
+      );
+    }
     // Background drops the link; coming back reconnects right away (direct first, then relay).
-    _life = AppLifecycleListener(onPause: () { widget.client.pause(); }, onResume: widget.client.resume);
+    _life = AppLifecycleListener(
+      onPause: () {
+        widget.client.pause();
+      },
+      onResume: widget.client.resume,
+    );
   }
 
   @override
@@ -50,6 +84,17 @@ class _NomiAppState extends State<NomiApp> {
     _links?.cancel();
     _life?.dispose();
     super.dispose();
+  }
+
+  static bool _isLaunchLink(Uri? u) {
+    if (u == null || u.scheme != 'nomi-phone') return false;
+    if (u.host == 'needs-you' || u.host == 'open' || u.host == 'pair') return true;
+    return tryPairLink(u.toString()) != null;
+  }
+
+  void _dismissSplash() {
+    if (!_showSplash) return;
+    setState(() => _showSplash = false);
   }
 
   void _rebuild() {
@@ -72,7 +117,9 @@ class _NomiAppState extends State<NomiApp> {
     if (k == 1 && _pendingLink != null) {
       final l = _pendingLink!;
       _pendingLink = null;
-      WidgetsBinding.instance.addPostFrameCallback((_) => _pair.currentState?.pairWith(l));
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _pair.currentState?.pairWith(l),
+      );
     }
     if (widget.client.phase == Phase.online && _pendingAction != null) {
       final a = _pendingAction!;
@@ -90,7 +137,11 @@ class _NomiAppState extends State<NomiApp> {
     if (needs.isEmpty) return;
     final ctx = _nav.currentContext;
     if (ctx == null) return;
-    await nav.push(MaterialPageRoute<void>(builder: (_) => SessionScreen(summary: needs.first)));
+    await nav.push(
+      MaterialPageRoute<void>(
+        builder: (_) => SessionScreen(summary: needs.first),
+      ),
+    );
   }
 
   Future<void> _onReminder(String action) async {
@@ -103,8 +154,11 @@ class _NomiAppState extends State<NomiApp> {
   }
 
   Future<void> _onLink(String raw) async {
+    _dismissSplash();
     final uri = Uri.tryParse(raw);
-    if (uri != null && uri.scheme == 'nomi-phone' && (uri.host == 'needs-you' || uri.host == 'open')) {
+    if (uri != null &&
+        uri.scheme == 'nomi-phone' &&
+        (uri.host == 'needs-you' || uri.host == 'open')) {
       await _onReminder(uri.host);
       return;
     }
@@ -133,7 +187,10 @@ class _NomiAppState extends State<NomiApp> {
         title: Text(s.replaceTitle),
         content: Text(s.replaceBody),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: Text(s.cancel)),
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(s.cancel),
+          ),
           TextButton(
             key: const Key('confirm-replace'),
             onPressed: () => Navigator.pop(context, true),
@@ -173,8 +230,18 @@ class _NomiAppState extends State<NomiApp> {
         supportedLocales: S.supported,
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
         localeResolutionCallback: (l, supported) =>
-            l != null && l.languageCode == 'zh' ? const Locale('zh') : const Locale('en'),
-        home: home,
+            l != null && l.languageCode == 'zh'
+            ? const Locale('zh')
+            : const Locale('en'),
+        home: _showSplash
+            ? Stack(
+                fit: StackFit.expand,
+                children: [
+                  home,
+                  LaunchSplash(onFinished: _dismissSplash),
+                ],
+              )
+            : home,
       ),
     );
   }

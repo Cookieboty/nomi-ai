@@ -81,8 +81,13 @@
 - Android：adaptive icon（`mipmap-anydpi-v26/ic_launcher(_round).xml`，背景 = ink 渐变，前景 = N + 星，整个图形落在
   66dp 安全圆内，圆形 / 方圆 / 水滴遮罩都不会切到）；各密度的传统 `ic_launcher` / `ic_launcher_round`（48 / 72px 用
   flat-small）。
-- 启动画面：Android `launch_background`（桌面 light / dark 底色 `#FAF9F6` / `#141414` + 居中 N 标，`drawable-night-*` 是奶油色 N），
-  Android 12+ 闪屏底色（`values-v31`）；iOS `LaunchImage`（浅 / 深两套）+ `LaunchBackground` 颜色。
+- 启动画面：Android `launch_background`（官方奶油 / 墨色底板 `#FCEFE1` / `#33291F` + 居中 N 标，`drawable-night-*` 是奶油色 N），
+  Android 12+ 系统闪屏底色与图标（`values-v31`，图标也用 N 标，避免跳到启动器图标再跳到 Flutter）；
+  iOS `LaunchImage`（浅 / 深两套）+ `LaunchBackground` 颜色。与 Flutter 冷启动动画的首帧对齐。
+- Flutter 冷启动动画（`lib/ui/splash.dart`）：约 1.5 秒，官方半身立绘（`assets/brand/nomi-halfbody.webp`，由
+  `scripts/brand/build-mobile-splash.py` 从 `docs/brand/reference/nomi-clean-halfbody.jpg` 抠透明底并加底部柔边，不重绘）
+  与官方英文字标 **Nomi** 入场；关闭动画时只显示静态锁紧构图。配对 / 提醒深链接会立刻结束动画，不会卡在启动屏。
+  这属于首页初始化，启动动画里可以使用官方角色，不受用户的吉祥物开关影响；动画结束后仍维持「默认关闭吉祥物（欢迎页除外）」。
 - 不改 N 的颜色、不旋转、不拉伸、不加描边阴影、不拆星光。
 
 ## 构建与测试（Linux 盒子上）

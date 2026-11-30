@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Same as the app background (lib/ui/theme.dart bg = the desktop light theme bg). -->
-    <color name="launch_background">#FAF9F6</color>
+    <!-- Official cream plate (docs/BRAND.md). The in-app theme stays #FAF9F6. -->
+    <color name="launch_background">#FCEFE1</color>
 </resources>

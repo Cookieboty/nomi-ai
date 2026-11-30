@@ -8,6 +8,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:nomi_mobile/core/client.dart';
+import 'package:nomi_mobile/ui/splash.dart';
+import 'package:nomi_mobile/ui/theme.dart';
 
 import 'fake_files.dart';
 import 'fake_server.dart';
@@ -760,6 +762,41 @@ void main() {
   testWidgets('v2s2: route visibility dark (zh)', (t) async {
     _dark(t);
     await v2s2Set(t, 'dark');
+  }, skip: _skip);
+
+
+  testWidgets('launch splash frames', (t) async {
+    t.view.physicalSize = const Size(1170, 2532);
+    t.view.devicePixelRatio = 3;
+    t.view.padding = const FakeViewPadding(top: 141, bottom: 102);
+    addTearDown(t.view.reset);
+
+    Future<void> frame(String name, {required double reveal, bool dark = false}) async {
+      final brightness = dark ? Brightness.dark : Brightness.light;
+      t.platformDispatcher.platformBrightnessTestValue = brightness;
+      addTearDown(t.platformDispatcher.clearPlatformBrightnessTestValue);
+      await t.pumpWidget(const SizedBox());
+      await t.pumpWidget(
+        RepaintBoundary(
+          key: _shot,
+          child: MaterialApp(
+            debugShowCheckedModeBanner: false,
+            theme: buildTheme(brightness),
+            home: LaunchSplashView(reveal: reveal, brightness: brightness),
+          ),
+        ),
+      );
+      await _snap(t, name, 'splash');
+    }
+
+    await frame('mid-zh-light', reveal: 0.28);
+    await frame('settled-zh-light', reveal: 1);
+    await frame('static-zh-light', reveal: 1);
+    await frame('mark-zh-light', reveal: 0);
+    await frame('mid-zh-dark', reveal: 0.28, dark: true);
+    await frame('settled-zh-dark', reveal: 1, dark: true);
+    await frame('static-zh-dark', reveal: 1, dark: true);
+    await frame('mark-zh-dark', reveal: 0, dark: true);
   }, skip: _skip);
 
 }

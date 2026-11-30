@@ -9,8 +9,8 @@
                                ≤58px 用 flat-small 的加粗图形。
 - Android                      adaptive icon（背景 = ink 渐变，前景 = N + 星，整个图形落在 66dp 安全圆内）、
                                mipmap-anydpi-v26/ic_launcher(_round).xml，以及各密度的传统 ic_launcher / _round。
-- 启动画面                      Android launch_background（浅底 #FAF9F6 / 深底 #141414 + N 标）、Android 12+ 闪屏底色、
-                               iOS LaunchImage（浅 / 深两套）与 LaunchBackground 颜色。
+- 启动画面                      Android launch_background（官方奶油底 #FCEFE1 / 墨色底 #33291F + N 标）、Android 12+ 闪屏底色与图标、
+                               iOS LaunchImage（浅 / 深两套）与 LaunchBackground 颜色。与 Flutter 启动动画首帧对齐。
 - 预览（可选第二个参数）          v3c-icon-ios-1024.png、v3c-icon-ios-sizes.png、v3c-icon-android-adaptive.png。
 
 依赖：Pillow + headless Chrome / Chromium（CHROME 环境变量或 PATH）。
@@ -40,8 +40,8 @@ PREVIEW = Path(sys.argv[1]) if len(sys.argv) > 1 else None
 INK_TOP, INK_BOTTOM = '#43362B', '#1F1813'
 CREAM_N = '#FFF6EC'
 INK_N = '#33291F'
-# 与 App 背景一致（lib/ui/theme.dart bg = 桌面 light / dark 的 --cd-color-bg）
-LAUNCH_LIGHT, LAUNCH_DARK = '#FAF9F6', '#141414'
+# 官方品牌底板（docs/BRAND.md §5）。应用内主题底色仍是 #FAF9F6 / #141414，启动画面不跟主题走。
+LAUNCH_LIGHT, LAUNCH_DARK = '#FCEFE1', '#33291F'
 
 # 标在 256 画布上的外接框中心与最大半径（Chrome 栅格化实测：bbox 28,30–234,220）
 MARK_CX, MARK_CY, MARK_R = 131.0, 125.0, 131.9
@@ -170,7 +170,7 @@ def ios():
         px = round(pt * int(img['scale'][0]))
         src = small_src if px <= 58 else big
         save(src if px == 1024 else src.resize((px, px), Image.LANCZOS), d / img['filename'], rgb=True)
-    # 启动画面：奶油底 / 深色底 + 居中 N 标（96pt）
+    # 启动画面：官方奶油 / 墨色底板 + 居中 N 标（96pt），与 Flutter 首帧对齐
     li = XC / 'LaunchImage.imageset'
     for f in li.glob('*.png'):
         f.unlink()
