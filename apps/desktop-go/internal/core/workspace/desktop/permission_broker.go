@@ -904,11 +904,7 @@ func (b *PermissionBroker) review(i AuthorizeInput, cmd, cwd string) (r *Command
 			r = nil
 		}
 	}()
-	tainted := b.IsTainted(i.Signal)
-	if run := BackgroundFrom(i.Signal); run != nil {
-		tainted = run.effectiveTainted(b, i.Signal)
-	}
-	r = b.Reviewer(i.Signal, CommandReviewInput{Tool: i.Tool, Command: cmd, Cwd: cwd, UserText: i.UserText, Tainted: tainted})
+	r = b.Reviewer(i.Signal, CommandReviewInput{Tool: i.Tool, Command: cmd, Cwd: cwd, UserText: i.UserText, Tainted: b.reviewTainted(i.Signal)})
 	if r != nil && b.OnReviewed != nil {
 		b.OnReviewed(i.Tool, r)
 	}

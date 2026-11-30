@@ -90,6 +90,14 @@ func (r *BackgroundRun) effectiveTainted(b *PermissionBroker, sig context.Contex
 	return !r.Trusted && b.IsTainted(sig)
 }
 
+// reviewTainted：审查时用的污染判定；在有后台任务时按后台任务的规则算，否则直接看 IsTainted。
+func (b *PermissionBroker) reviewTainted(sig context.Context) bool {
+	if run := BackgroundFrom(sig); run != nil {
+		return run.effectiveTainted(b, sig)
+	}
+	return b.IsTainted(sig)
+}
+
 // isSandboxedCodeRun：严格白名单判断 code_run 是否运行在受限沙箱里：
 // JavaScript 受 Node 权限模型隔离；Python 仅在 OS 沙箱（sandbox-exec / bwrap）可用时放行，fallback / none 仍需人工确认。
 func isSandboxedCodeRun(args any) bool {
