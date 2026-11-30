@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../core/sync_store.dart';
 import '../core/transfer_log.dart';
 import '../platform/transfer_picker.dart';
 
@@ -12,6 +13,7 @@ class TransferScope extends InheritedWidget {
     super.key,
     required this.picker,
     required this.log,
+    this.syncStore,
     this.receiveDir,
     this.receiveWriter,
     required super.child,
@@ -19,6 +21,7 @@ class TransferScope extends InheritedWidget {
 
   final TransferPicker picker;
   final TransferLog log;
+  final SyncStore? syncStore;
   final Directory? receiveDir;
   /// Tests can capture received bytes without touching the disk.
   final Future<String> Function(String name, Uint8List bytes)? receiveWriter;
@@ -28,5 +31,5 @@ class TransferScope extends InheritedWidget {
 
   @override
   bool updateShouldNotify(TransferScope old) =>
-      picker != old.picker || log != old.log || receiveDir != old.receiveDir;
+      picker != old.picker || log != old.log || syncStore != old.syncStore || receiveDir != old.receiveDir;
 }

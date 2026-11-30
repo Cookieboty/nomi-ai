@@ -670,19 +670,66 @@ void main() {
       await h.close(t);
     });
 
-    testWidgets('task sync is a placeholder demo and does not pretend to call a protocol', (t) async {
+    testWidgets('task sync pulls list and history over the live link and records last sync', (t) async {
       final h = await boot(t);
       await openWorkbench(t);
       await t.tap(find.byKey(const Key('quick-sync')));
       await settle(t);
-      final before = h.server.calls.where((c) => c == 'sessions.list').length;
       expect(find.text('尚未同步'), findsOneWidget);
+      expect(find.textContaining('任务同步即将支持'), findsNothing);
+      expect(find.descendant(of: find.byKey(const Key('sync-files')), matching: find.text('即将支持')), findsNothing);
+      await t.tap(find.byKey(const Key('start-sync')));
+      await settle(t, 40);
+      expect(h.server.calls, contains('sessions.list'));
+      expect(h.server.calls.where((c) => c == 'sessions.history').length, greaterThanOrEqualTo(3));
+      expect(find.textContaining('上次同步于刚刚'), findsOneWidget);
+      expect(find.textContaining('已同步'), findsWidgets);
+      expect(find.textContaining('3 个任务'), findsWidgets);
+      final cached = await h.client.cache.loadTranscript('c:a');
+      expect(cached, isNotEmpty);
+      await h.close(t);
+    });
+
+    testWidgets('task sync requires a scope and stays honest when offline', (t) async {
+      final h = await boot(t, reachable: false);
+      await openWorkbench(t);
+      await t.tap(find.byKey(const Key('quick-sync')));
+      await settle(t);
+      await t.tap(find.byKey(const Key('sync-tasks')));
+      await t.tap(find.byKey(const Key('sync-history')));
+      await t.tap(find.byKey(const Key('sync-files')));
+      await settle(t);
+      await t.tap(find.byKey(const Key('start-sync')));
+      await settle(t, 12);
+      expect(find.text('请至少选择 1 项'), findsOneWidget);
+      expect(h.server.calls, isNot(contains('sessions.history')));
+      await t.tap(find.byKey(const Key('sync-tasks')));
+      await settle(t);
       await t.tap(find.byKey(const Key('start-sync')));
       await settle(t, 16);
-      expect(h.server.calls.where((c) => c == 'sessions.list').length, before);
-      expect(find.textContaining('已同步 3 个任务'), findsNothing);
-      expect(find.textContaining('任务同步即将支持'), findsOneWidget);
-      expect(find.descendant(of: find.byKey(const Key('sync-files')), matching: find.text('即将支持')), findsOneWidget);
+      expect(find.text('连上电脑后才能同步'), findsOneWidget);
+      expect(find.text('尚未同步'), findsOneWidget);
+      await h.close(t);
+    });
+
+    testWidgets('task sync downloads only files the user checked via files.*', (t) async {
+      final h = await boot(t);
+      installFakeFiles(h.server, toPhone: {
+        'brief.pdf': 'from the computer'.codeUnits,
+        'skip.txt': 'leave me'.codeUnits,
+      });
+      await openWorkbench(t);
+      await t.tap(find.byKey(const Key('quick-sync')));
+      await settle(t, 20);
+      expect(find.text('brief.pdf'), findsOneWidget);
+      await t.tap(find.byKey(const Key('sync-file-brief.pdf')));
+      await settle(t);
+      await t.tap(find.byKey(const Key('start-sync')));
+      await settle(t, 40);
+      expect(h.received['brief.pdf'], 'from the computer'.codeUnits);
+      expect(h.received.containsKey('skip.txt'), isFalse);
+      expect(h.server.calls, contains('files.get.chunk'));
+      expect(find.textContaining('1 个文件'), findsWidgets);
       await h.close(t);
     });
 

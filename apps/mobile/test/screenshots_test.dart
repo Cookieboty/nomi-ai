@@ -356,6 +356,35 @@ void main() {
     await h2.close(t);
   }, skip: _skip);
 
+  testWidgets('task sync v2s5', (t) async {
+    final light = fakeComputer();
+    installFakeFiles(light, toPhone: {'brief.pdf': List<int>.filled(2400, 1)});
+    final h = await boot(t, server: light, boundary: _shot, mascot: false);
+    await _tap(t, 'tab-workbench');
+    await _tap(t, 'quick-sync');
+    await settle(t, 20);
+    await _snap(t, 'scope-zh-light', 'v2s5');
+    await t.tap(find.byKey(const Key('sync-file-brief.pdf')));
+    await settle(t);
+    await t.tap(find.byKey(const Key('start-sync')));
+    await settle(t, 20);
+    await _snap(t, 'done-zh-light', 'v2s5');
+    await h.close(t);
+
+    _dark(t);
+    final dark = fakeComputer();
+    installFakeFiles(dark, toPhone: {'brief.pdf': List<int>.filled(2400, 1)});
+    final h2 = await boot(t, server: dark, language: 'en', boundary: _shot, mascot: false);
+    await _tap(t, 'tab-workbench');
+    await _tap(t, 'quick-sync');
+    await settle(t, 20);
+    await _snap(t, 'scope-en-dark', 'v2s5');
+    await t.tap(find.byKey(const Key('start-sync')));
+    await settle(t, 20);
+    await _snap(t, 'done-en-dark', 'v2s5');
+    await h2.close(t);
+  }, skip: _skip);
+
   testWidgets('home', (t) async {
     final h = await boot(t, server: _moreSessions(), boundary: _shot, mascot: true);
     await _tap(t, 'tab-workbench');

@@ -337,19 +337,33 @@ class S {
   String get syncHistory => _t('会话记录', 'Conversation history');
   String get syncHistoryNote => _t('此项目中的对话内容', 'Chats in this workspace');
   String get syncFiles => _t('文件与素材', 'Files and assets');
-  String get syncFilesNote => _t('项目引用的附件', 'Attachments this project references');
+  String get syncFilesNote => _t('电脑「To Phone」里你勾选的文件', 'Files you pick from the computer’s To Phone folder');
   String get startSync => _t('开始同步', 'Start sync');
   String get syncing => _t('正在同步数据...', 'Syncing…');
   String get syncCompleted => _t('已完成同步', 'Synced');
   String get syncPickOne => _t('请至少选择 1 项', 'Select at least one item');
+  String get syncPickFiles => _t('请勾选要同步到本机的文件', 'Check the files you want on this phone');
   String get lastSyncNever => _t('尚未同步', 'Not synced yet');
   String lastSyncAt(String when) => _t('上次同步于$when', 'Last synced $when');
+  String get lastSyncJustNow => _t('上次同步于刚刚', 'Last synced just now');
+  String lastSyncToday(String time) => _t('上次同步于今天 $time', 'Last synced today $time');
   String get channelOk => _t('通道正常', 'Link is up');
   String get channelOff => _t('当前离线', 'Offline right now');
-  String get syncDemo => _t('任务同步即将支持，现在点开始只会演示进度。', 'Task sync is coming soon; starting it now only previews the progress.');
-  String synced(int n) => _t('已同步 $n 个任务', n == 1 ? 'Synced 1 task' : 'Synced $n tasks');
   String get syncNeedsOnline => _t('连上电脑后才能同步', 'Connect to the computer to sync');
   String get syncFailed => _t('同步失败，请重试', 'Sync failed, try again');
+  String get syncHint => _t(
+    '电脑仍是运行主体。同步的是当前任务状态和最近会话记录（最多 30 段、每段 200 条），图片不会过来。文件只传你勾选的「To Phone」文件，不作为发指令的通道。',
+    'The computer stays in charge. This copies current task state and recent chats (up to 30 sessions, 200 messages each). Images are not transferred. Only To Phone files you check are copied, and never used as a command channel.',
+  );
+  String syncSummary({required int tasks, required int histories, required int files, required int failed}) {
+    final parts = <String>[];
+    if (tasks > 0) parts.add(_t('$tasks 个任务', tasks == 1 ? '1 task' : '$tasks tasks'));
+    if (histories > 0) parts.add(_t('$histories 段会话', histories == 1 ? '1 chat' : '$histories chats'));
+    if (files > 0) parts.add(_t('$files 个文件', files == 1 ? '1 file' : '$files files'));
+    if (failed > 0) parts.add(_t('$failed 项失败', failed == 1 ? '1 failed' : '$failed failed'));
+    if (parts.isEmpty) return _t('没有新的内容', 'Nothing new');
+    return _t('已同步 ${parts.join(" · ")}', 'Synced ${parts.join(" · ")}');
+  }
 
   // ---- settings / me ----
   String get settingsSubtitle => _t('此手机的连接与偏好', 'Connection and preferences on this phone');

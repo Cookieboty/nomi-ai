@@ -56,3 +56,20 @@ PairLink? tryPairLink(String raw) {
     return null;
   }
 }
+
+
+/// Design-copy last-sync line: "刚刚" / "今天 09:18" / an older list date.
+String lastSyncStamp(S s, int ms, {DateTime? now}) {
+  if (ms <= 0) return s.lastSyncNever;
+  final n = now ?? DateTime.now();
+  final d = DateTime.fromMillisecondsSinceEpoch(ms);
+  if (n.difference(d).inMinutes < 1) return s.lastSyncJustNow;
+  final today = DateTime(n.year, n.month, n.day);
+  final day = DateTime(d.year, d.month, d.day);
+  if (today == day) {
+    String two(int v) => v.toString().padLeft(2, '0');
+    return s.lastSyncToday('${two(d.hour)}:${two(d.minute)}');
+  }
+  final when = listTime(s, ms, now: now);
+  return when.isEmpty ? s.lastSyncNever : s.lastSyncAt(when);
+}

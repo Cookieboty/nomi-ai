@@ -5,6 +5,10 @@ import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/client.dart';
+import 'format.dart';
+import '../core/sync_store.dart';
+import '../core/sync.dart';
+import '../core/store.dart';
 import '../core/errors.dart';
 import '../core/files.dart';
 import '../core/transfer_log.dart';
@@ -577,68 +581,197 @@ class _DashedBorder extends CustomPainter {
   bool shouldRepaint(_DashedBorder old) => old.color != color;
 }
 
-/// Task sync structure. The dedicated sync protocol is not connected; the button only plays
-/// the "spin → check → rest" motion on placeholder state and never claims a real sync.
+/// Task sync: a computer-to-phone snapshot over the authenticated mobilecp link.
+/// Current tasks and recent chats use sessions.list / sessions.history; files the user
+/// checks use the existing files.* channel. This is not a cloud session client.
 class TaskSyncScreen extends StatefulWidget {
   const TaskSyncScreen({super.key});
   @override
   State<TaskSyncScreen> createState() => _TaskSyncScreenState();
 }
 
-enum _SyncPhase { idle, running, done }
+enum _SyncPhase { idle, running, done, failed }
 
 class _TaskSyncScreenState extends State<TaskSyncScreen> {
   final _on = [true, true, true];
+  final _fileOn = <String, bool>{};
+  List<RemoteFile> _remote = [];
+  bool _listing = false;
   _SyncPhase _phase = _SyncPhase.idle;
   String _label = '';
-  Timer? _spin;
+  String _note = '';
+  SyncReport? _last;
+  SyncStore? _store;
   Timer? _reset;
+  var _ready = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_ready) return;
+    _ready = true;
+    final scope = TransferScope.maybeOf(context);
+    _store = scope?.syncStore ?? SyncStore();
+    unawaited(_boot());
+  }
+
+  Future<void> _boot() async {
+    await _store?.load();
+    if (!mounted) return;
+    final client = AppScope.of(context).client;
+    final id = client.conn == null ? '' : hostId(client.conn!);
+    setState(() {
+      _last = id.isEmpty ? null : _store?.of(id);
+      _note = '';
+    });
+    if (_on[2] && client.phase == Phase.online) await _refreshFiles();
+  }
 
   @override
   void dispose() {
-    _spin?.cancel();
     _reset?.cancel();
     super.dispose();
   }
 
   int get _selected => _on.where((v) => v).length;
+  List<SyncFilePick> get _pickedFiles => [
+        for (final f in _remote)
+          if (_fileOn[f.id] == true) SyncFilePick(id: f.id, name: f.name, size: f.size),
+      ];
+
+  Future<void> _refreshFiles() async {
+    final client = AppScope.of(context).client;
+    if (client.phase != Phase.online) {
+      setState(() {
+        _remote = [];
+        _listing = false;
+      });
+      return;
+    }
+    setState(() => _listing = true);
+    try {
+      final list = await client.files.list();
+      if (!mounted) return;
+      setState(() {
+        _remote = list;
+        _listing = false;
+        for (final f in list) {
+          _fileOn.putIfAbsent(f.id, () => false);
+        }
+      });
+    } on Object {
+      if (!mounted) return;
+      setState(() => _listing = false);
+    }
+  }
 
   Future<void> _start() async {
     final s = S.of(context);
+    final client = AppScope.of(context).client;
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    _reset?.cancel();
     if (_selected == 0) {
       setState(() {
         _phase = _SyncPhase.idle;
         _label = s.syncPickOne;
+        _note = '';
       });
       return;
     }
-    final reduce = MediaQuery.disableAnimationsOf(context);
-    _spin?.cancel();
-    _reset?.cancel();
+    if (client.phase != Phase.online) {
+      setState(() {
+        _phase = _SyncPhase.failed;
+        _label = s.syncNeedsOnline;
+        _note = '';
+      });
+      return;
+    }
+    if (_on[2] && !_on[0] && !_on[1] && _pickedFiles.isEmpty) {
+      setState(() {
+        _phase = _SyncPhase.idle;
+        _label = s.syncPickFiles;
+        _note = '';
+      });
+      if (_remote.isEmpty && !_listing) unawaited(_refreshFiles());
+      return;
+    }
     setState(() {
       _phase = _SyncPhase.running;
       _label = s.syncing;
+      _note = '';
     });
-    void finish() {
+    final started = DateTime.now();
+    try {
+      final scope = TransferScope.maybeOf(context);
+      final report = await WorkspaceSync(
+        client,
+        pullFile: (file, onProgress) async {
+          final bytes = await client.files.get(id: file.id, size: file.size, onProgress: onProgress);
+          final writer = scope?.receiveWriter;
+          String saved = '';
+          if (writer != null) {
+            saved = await writer(file.name, bytes);
+          } else if (scope?.receiveDir != null) {
+            final dest = await uniqueReceivedFile(scope!.receiveDir!, file.name);
+            await dest.writeAsBytes(bytes, flush: true);
+            saved = dest.path;
+          } else {
+            final dir = await defaultReceiveDir();
+            final dest = await uniqueReceivedFile(dir, file.name);
+            await dest.writeAsBytes(bytes, flush: true);
+            saved = dest.path;
+          }
+          await scope?.log.upsert(TransferRecord(
+            id: 'sync-${file.id}-${DateTime.now().millisecondsSinceEpoch}',
+            name: file.name,
+            size: bytes.length,
+            direction: 'receive',
+            status: 'delivered',
+            at: DateTime.now().millisecondsSinceEpoch,
+            host: hostLabel(client, s),
+            received: bytes.length,
+            savedPath: saved,
+          ));
+        },
+      ).run(tasks: _on[0], history: _on[1], files: _on[2] ? _pickedFiles : const []);
+      final id = client.conn == null ? '' : hostId(client.conn!);
+      if (id.isNotEmpty) await _store?.save(id, report);
+      if (!reduce) {
+        final elapsed = DateTime.now().difference(started);
+        if (elapsed < const Duration(milliseconds: 650)) {
+          await Future<void>.delayed(const Duration(milliseconds: 650) - elapsed);
+        }
+      }
       if (!mounted) return;
       setState(() {
-        _phase = _SyncPhase.done;
-        _label = s.syncCompleted;
+        _last = report;
+        if (report.ok) {
+          _phase = _SyncPhase.done;
+          _label = s.syncCompleted;
+          _note = s.syncSummary(tasks: report.tasks, histories: report.histories, files: report.files, failed: report.failed);
+        } else {
+          _phase = _SyncPhase.failed;
+          _label = s.syncFailed;
+          _note = s.syncSummary(tasks: report.tasks, histories: report.histories, files: report.files, failed: report.failed);
+        }
       });
-      _reset = Timer(reduce ? Duration.zero : const Duration(milliseconds: 1600), () {
-        if (!mounted) return;
-        setState(() {
+    } on Object catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _phase = _SyncPhase.failed;
+        _label = e is RpcError && (e.code == 'DISCONNECTED' || e.code == 'UNAUTHORIZED') ? s.syncNeedsOnline : s.syncFailed;
+        _note = '';
+      });
+    }
+    _reset = Timer(reduce ? Duration.zero : const Duration(milliseconds: 1600), () {
+      if (!mounted) return;
+      setState(() {
+        if (_phase == _SyncPhase.done) {
           _phase = _SyncPhase.idle;
           _label = '';
-        });
+        }
       });
-    }
-
-    if (reduce) {
-      finish();
-    } else {
-      _spin = Timer(const Duration(milliseconds: 650), finish);
-    }
+    });
   }
 
   @override
@@ -655,6 +788,7 @@ class _TaskSyncScreenState extends State<TaskSyncScreen> {
       (s.syncFiles, s.syncFilesNote, Icons.folder_open_rounded, const Key('sync-files')),
     ];
     final btnLabel = _label.isEmpty ? s.startSync : _label;
+    final lastLine = lastSyncStamp(s, _last?.at ?? 0);
     return WarmScaffold(
       body: SafeArea(
         child: SignalBuilder(
@@ -674,8 +808,6 @@ class _TaskSyncScreenState extends State<TaskSyncScreen> {
                       children: [
                         Text(s.syncScope, style: t.caption.copyWith(fontWeight: FontWeight.w800)),
                         const Spacer(),
-                        const SoonBadge(),
-                        const SizedBox(width: Space.x2),
                         Text(s.syncSelected(_selected, 3), style: t.caption),
                       ],
                     ),
@@ -687,25 +819,32 @@ class _TaskSyncScreenState extends State<TaskSyncScreen> {
                         note: items[i].$2,
                         icon: items[i].$3,
                         checked: _on[i],
-                        soon: i == 2,
-                        onTap: () => setState(() => _on[i] = !_on[i]),
+                        onTap: () {
+                          setState(() => _on[i] = !_on[i]);
+                          if (i == 2 && _on[2] && online) unawaited(_refreshFiles());
+                        },
                       ),
+                      if (i == 2 && _on[2]) _fileList(context),
                       const SizedBox(height: Space.x2),
                     ],
                     const SizedBox(height: Space.x2),
                     Row(
                       children: [
-                        Expanded(child: Text(s.lastSyncNever, key: const Key('last-sync'), style: t.footnote)),
+                        Expanded(child: Text(lastLine, key: const Key('last-sync'), style: t.footnote)),
                         Dot(color: online ? c.success : c.textTertiary, size: 7),
                         const SizedBox(width: 6),
                         Text(online ? s.channelOk : s.channelOff, style: t.caption.copyWith(color: online ? c.success : c.textSecondary)),
                       ],
                     ),
+                    if (_note.isNotEmpty) ...[
+                      const SizedBox(height: Space.x2),
+                      Text(_note, key: const Key('sync-summary'), style: t.caption.copyWith(color: _phase == _SyncPhase.failed ? c.danger : c.textSecondary)),
+                    ],
                     const SizedBox(height: Space.x2),
-                    Text(s.syncDemo, style: t.caption),
+                    Text(s.syncHint, style: t.caption),
                     const SizedBox(height: Space.x4),
                     Pressable(
-                      onTap: _phase == _SyncPhase.running ? null : _start,
+                      onTap: _phase == _SyncPhase.running ? null : () => unawaited(_start()),
                       borderRadius: BorderRadius.circular(Radii.sm),
                       child: Container(
                         key: const Key('start-sync'),
@@ -731,6 +870,73 @@ class _TaskSyncScreenState extends State<TaskSyncScreen> {
       ),
     );
   }
+
+  Widget _fileList(BuildContext context) {
+    final s = S.of(context);
+    final c = context.colors;
+    final t = context.type;
+    if (_listing) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(Space.x2, Space.x2, Space.x2, 0),
+        child: Text(s.transferReceiving, style: t.caption),
+      );
+    }
+    if (_remote.isEmpty) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(Space.x2, Space.x2, Space.x2, 0),
+        child: Text(s.transferEmptyList, style: t.caption),
+      );
+    }
+    return Padding(
+      padding: const EdgeInsets.only(top: Space.x2),
+      child: AppCard(
+        key: const Key('sync-file-list'),
+        padding: EdgeInsets.zero,
+        child: Column(
+          children: [
+            for (var i = 0; i < _remote.length; i++) ...[
+              if (i > 0) Divider(height: 1, color: c.border),
+              Builder(builder: (context) {
+                final f = _remote[i];
+                final checked = _fileOn[f.id] == true;
+                return InkWell(
+                  key: Key('sync-file-${f.id}'),
+                  onTap: () => setState(() => _fileOn[f.id] = !checked),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: Space.x4, vertical: Space.x3),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(f.name, style: t.bodyStrong, maxLines: 1, overflow: TextOverflow.ellipsis),
+                              const SizedBox(height: 2),
+                              Text(formatFileSize(f.size), style: t.caption),
+                            ],
+                          ),
+                        ),
+                        Container(
+                          width: 22,
+                          height: 22,
+                          decoration: BoxDecoration(
+                            color: checked ? c.accent : Colors.transparent,
+                            borderRadius: BorderRadius.circular(6),
+                            border: checked ? null : Border.all(color: c.border, width: 1.4),
+                          ),
+                          child: checked ? Icon(Icons.check_rounded, size: 14, color: c.onAccent) : null,
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              }),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class _SyncCard extends StatelessWidget {
@@ -741,14 +947,12 @@ class _SyncCard extends StatelessWidget {
     required this.icon,
     required this.checked,
     required this.onTap,
-    this.soon = false,
   });
   final Key itemKey;
   final String title;
   final String note;
   final IconData icon;
   final bool checked;
-  final bool soon;
   final VoidCallback onTap;
 
   @override
@@ -779,7 +983,6 @@ class _SyncCard extends StatelessWidget {
             ),
           ),
           const SizedBox(width: Space.x2),
-          if (soon) ...[const SoonBadge(), const SizedBox(width: Space.x2)],
           Container(
             width: 22,
             height: 22,
@@ -815,6 +1018,7 @@ class _SyncIcon extends StatelessWidget {
                 child: CircularProgressIndicator(strokeWidth: 2.2, color: color),
               ),
         _SyncPhase.done => Icon(Icons.check_rounded, size: 18, color: color, key: const Key('sync-check')),
+        _SyncPhase.failed => Icon(Icons.error_outline_rounded, size: 18, color: color, key: const Key('sync-error')),
         _SyncPhase.idle => Icon(Icons.sync_rounded, size: 16, color: color),
       },
     );

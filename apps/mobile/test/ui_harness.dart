@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:nomi_mobile/core/client.dart';
 import 'package:nomi_mobile/core/discovery.dart';
 import 'package:nomi_mobile/core/store.dart';
+import 'package:nomi_mobile/core/sync_store.dart';
 import 'package:nomi_mobile/core/transfer_log.dart';
 import 'package:nomi_mobile/ui/app.dart';
 import 'package:nomi_mobile/ui/prefs.dart';
@@ -103,7 +104,7 @@ List<Map<String, Object?>> _approvals(Object? id) => id != 'c:b'
 int _ago(int minutes) => DateTime.now().subtract(Duration(minutes: minutes)).millisecondsSinceEpoch;
 
 class Harness {
-  Harness(this.server, this.dialer, this.client, this.prefs, this.secrets, this.picker, this.log);
+  Harness(this.server, this.dialer, this.client, this.prefs, this.secrets, this.picker, this.log, this.syncStore);
   final FakeServer server;
   final FakeDialer dialer;
   final NomiClient client;
@@ -111,6 +112,7 @@ class Harness {
   final MemorySecretStore secrets;
   final ScriptedPicker picker;
   final TransferLog log;
+  final SyncStore syncStore;
   final links = StreamController<Uri>.broadcast();
   final scanned = <String>[];
   String? scanResult;
@@ -180,13 +182,15 @@ Future<Harness> boot(
     ..showMascot = mascot;
   final picker = ScriptedPicker();
   final log = TransferLog();
-  final h = Harness(srv, dialer, client, prefs, secrets, picker, log);
+  final syncStore = SyncStore();
+  final h = Harness(srv, dialer, client, prefs, secrets, picker, log, syncStore);
   await t.pumpWidget(
     RepaintBoundary(
       key: boundary,
       child: TransferScope(
         picker: picker,
         log: log,
+        syncStore: syncStore,
         receiveWriter: (name, bytes) async {
           h.received[name] = bytes;
           return name;

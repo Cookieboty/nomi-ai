@@ -652,4 +652,24 @@ class NomiClient {
 
   /// File transfer over this authenticated link. Offline calls fail with DISCONNECTED.
   FileTransferClient get files => FileTransferClient(_call);
+
+  /// Pull a session's recent history (up to 200 messages) and store it in the local cache.
+  /// Does not subscribe or replace the open live session.
+  Future<FetchedHistory> fetchHistory(String id) async {
+    final h = await _call('sessions.history', {'sessionId': id});
+    final messages = (h['events'] as List? ?? const []).map(HistoryMessage.fromJson).whereType<HistoryMessage>().toList();
+    unawaited(cache.saveTranscript(id, messages.where((m) => !m.pending).toList()));
+    return FetchedHistory(
+      summary: SessionSummary.fromJson(h['session']),
+      messages: messages,
+      more: h['more'] == true,
+    );
+  }
+}
+
+class FetchedHistory {
+  const FetchedHistory({this.summary, this.messages = const [], this.more = false});
+  final SessionSummary? summary;
+  final List<HistoryMessage> messages;
+  final bool more;
 }
