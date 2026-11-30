@@ -47,7 +47,7 @@ import {
   isInteractiveOnly,
   thirdPartyOnly,
 } from '../../utils/cliCaps';
-import type { EndpointKey } from '../../utils/endpointBadge';
+import { runtimeEndpointKey, type EndpointKey } from '../../utils/endpointBadge';
 import { EndpointIcon } from '../EndpointIcon';
 import { backendName } from '../ManagedRuntimeDock/panel';
 import type { ManagedRuntimeSource, RuntimeChoiceView } from '../ManagedRuntimeDock/types';
@@ -96,10 +96,7 @@ const EFFORT_ORDER: readonly ReasoningEffort[] = [
   'ultra',
 ];
 
-export function endpointKeyOf(backend: string): EndpointKey {
-  if (!backend || backend === 'api' || backend === 'nomi') return 'nomi';
-  return isBuiltinCliId(backend) ? backend : 'other';
-}
+export const endpointKeyOf = runtimeEndpointKey;
 
 function runtimeChoiceDesc(choice: RuntimeChoiceView, hasApiProviders: boolean): string {
   if (choice.id === 'api') {

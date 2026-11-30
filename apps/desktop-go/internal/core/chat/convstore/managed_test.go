@@ -650,3 +650,70 @@ func TestManagedProjectionSynthesizesStoppedReplyForZeroOutputCancel(t *testing.
 		t.Fatalf("Messages after rewind = %d %v", len(afterRewind), err)
 	}
 }
+
+func TestManagedStateProjectsRuntimeBackend(t *testing.T) {
+	_, s, _, c, f := diskFixture(t)
+	mustPut(t, s, `{"id":"plain","backend":"nomi","name":"Plain"}`, msgs(`{"id":"u1","role":"user","content":"hi"}`))
+
+	state, err := s.State()
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]map[string]json.RawMessage{}
+	for _, rawMeta := range state.Conversations {
+		var m map[string]json.RawMessage
+		if err := json.Unmarshal(rawMeta, &m); err != nil {
+			t.Fatal(err)
+		}
+		var id string
+		_ = json.Unmarshal(m["id"], &id)
+		byID[id] = m
+	}
+
+	if _, has := byID["plain"]["runtimeBackend"]; has {
+		t.Fatalf("unmanaged session unexpectedly has runtimeBackend: %v", byID["plain"])
+	}
+	if string(byID["c"]["runtimeBackend"]) != `"fake"` {
+		t.Fatalf("initial projected runtimeBackend = %s, want \"fake\"", string(byID["c"]["runtimeBackend"]))
+	}
+	if string(byID["c"]["extra"]) != `{"unknown":9007199254740993}` {
+		t.Fatalf("large integer corrupted during meta projection: %s", string(byID["c"]["extra"]))
+	}
+
+	for _, driver := range []string{"claude", "codex", "api"} {
+		target := diskTarget(f)
+		target.Identity.DriverID = driver
+		if err := c.Select(target); err != nil {
+			t.Fatalf("Select(%s) failed: %v", driver, err)
+		}
+		nextState, err := s.State()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var gotDriver string
+		for _, rawMeta := range nextState.Conversations {
+			var m map[string]json.RawMessage
+			_ = json.Unmarshal(rawMeta, &m)
+			var id string
+			_ = json.Unmarshal(m["id"], &id)
+			if id == "c" {
+				_ = json.Unmarshal(m["runtimeBackend"], &gotDriver)
+			}
+		}
+		if gotDriver != driver {
+			t.Fatalf("after Select(%s), State runtimeBackend = %q", driver, gotDriver)
+		}
+	}
+
+	d, err := s.ReadManaged("c")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var diskMeta map[string]json.RawMessage
+	if err := json.Unmarshal(d.Meta, &diskMeta); err != nil {
+		t.Fatal(err)
+	}
+	if _, persisted := diskMeta["runtimeBackend"]; persisted {
+		t.Fatalf("projection must not mutate persisted d.Meta: %v", diskMeta)
+	}
+}

@@ -271,21 +271,30 @@ describe('sidebar project groups', () => {
     setGroupByWorkspace(true);
   });
 
-  it('标题前不画端点图标；工坊「全部」里 agent 的会话在行尾有灰色端点图标，Nomi 没有', async () => {
+  it('标题前不画端点图标；Agents 模式与 CLI「全部」均在行尾标出对应底座图标', async () => {
     setChatMode('normal');
     const r = mount();
     const app = (await r.findAllByTestId('workspace-group'))[0]!;
     const row = app.querySelector('[data-testid="history-item"]')!;
     expect(row.getAttribute('data-layout')).toBe('plain');
-    expect(row.querySelector('[data-testid^="endpoint-icon-"]')).toBeNull();
+    expect(row.querySelector('[data-testid="thread-endpoint"]')).toBeTruthy();
+    expect(
+      row.querySelector('[data-testid="thread-endpoint"] [data-testid="endpoint-icon-nomi"]'),
+    ).toBeTruthy();
     cleanup();
     setChatMode('dev');
     const d = mount();
     const groups = await d.findAllByTestId('workspace-group');
     const nomiRow = groups[0]!.querySelector('[data-testid="history-item"]')!;
-    expect(nomiRow.querySelector('[data-testid="thread-endpoint"]')).toBeNull();
+    expect(
+      nomiRow.querySelector('[data-testid="thread-endpoint"] [data-testid="endpoint-icon-nomi"]'),
+    ).toBeTruthy();
     const claudeRow = groups[1]!.querySelector('[data-testid="history-item"]')!;
-    expect(claudeRow.querySelector('[data-testid="thread-endpoint"]')).toBeTruthy();
+    expect(
+      claudeRow.querySelector(
+        '[data-testid="thread-endpoint"] [data-testid="endpoint-icon-claude"]',
+      ),
+    ).toBeTruthy();
   });
 
   it('「项目」「最近」分区标题可以收起整个分区，并记住', async () => {

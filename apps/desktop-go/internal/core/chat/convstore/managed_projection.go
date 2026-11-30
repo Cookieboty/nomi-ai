@@ -255,6 +255,31 @@ func projectTrace(entries []cr.TraceEntry) []map[string]any {
 	}
 	return out
 }
+func projectManagedMeta(d ManagedDocument) (json.RawMessage, error) {
+	driverID := strings.TrimSpace(d.State.Selected.Identity.DriverID)
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(d.Meta, &obj); err != nil {
+		return nil, ErrManagedCorrupt
+	}
+	if driverID == "" {
+		if _, has := obj["runtimeBackend"]; !has {
+			return json.RawMessage(append([]byte(nil), d.Meta...)), nil
+		}
+		delete(obj, "runtimeBackend")
+	} else {
+		rawDriver, err := json.Marshal(driverID)
+		if err != nil {
+			return nil, err
+		}
+		obj["runtimeBackend"] = rawDriver
+	}
+	b, err := json.Marshal(obj)
+	if err != nil {
+		return nil, err
+	}
+	return json.RawMessage(b), nil
+}
+
 func (s *Store) overlayManaged(st *State) error {
 	entries, err := os.ReadDir(filepath.Join(s.dir, "managed-v2"))
 	if os.IsNotExist(err) {
@@ -303,7 +328,10 @@ func (s *Store) overlayManaged(st *State) error {
 		if err != nil {
 			return err
 		}
-		meta := json.RawMessage(append([]byte(nil), d.Meta...))
+		meta, err := projectManagedMeta(d)
+		if err != nil {
+			return err
+		}
 		if i, ok := pos[id]; ok {
 			st.Conversations[i] = meta
 		} else {

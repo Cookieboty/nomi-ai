@@ -272,6 +272,7 @@ export const ManagedRuntimeProvider: React.FC<{
           });
         }
         rememberManagedState(state);
+        await store?.refreshManaged?.(targetId);
       });
     },
     [view, activeBackend, idle, hasMessages, autoAbandonable, ensurePersistedTarget, ipc, act],

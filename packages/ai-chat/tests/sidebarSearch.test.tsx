@@ -435,6 +435,22 @@ describe('normal mode: Nomi only', () => {
     expect(calls.some(([c]) => c === 'history.index')).toBe(false);
   });
 
+  it('hosted Nomi conversations render runtimeBackend icon while keeping data-backend="nomi"', async () => {
+    convs = convs.map((c) => (c.id === 'n2' ? { ...c, runtimeBackend: 'claude' } : c));
+    const r = mount();
+    await waitFor(() => r.getAllByTestId('history-item'));
+    await type(r, 'login');
+    const row = await waitFor(() => {
+      const hit = r
+        .getAllByTestId('search-result')
+        .find((x) => x.getAttribute('data-conversation-id') === 'n2');
+      expect(hit).toBeTruthy();
+      return hit!;
+    });
+    expect(row.getAttribute('data-backend')).toBe('nomi');
+    expect(row.querySelector('[data-testid="endpoint-icon-claude"]')).toBeTruthy();
+  });
+
   it('switching back to dev mode restores the saved view (by-endpoint) and the switch', async () => {
     localStorage.setItem('ai-chat:conversationListView', 'by-endpoint');
     localStorage.setItem('ai-chat:endpointFilter', 'claude');
