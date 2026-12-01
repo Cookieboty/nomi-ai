@@ -14,13 +14,20 @@ export const ORIGIN_LABEL: Record<NonNullable<UsageQuotaEntry['origin']>, string
   'session-log': 'ui.usage-tools.source-codex-session-logs',
   'app-server': 'ui.usage-tools.source-codex-app-server-official-cli',
   'grok-acp': 'ui.usage-tools.source-grok-acp-billing-official-cli',
+  'antigravity-usage': 'ui.usage-tools.source-antigravity-usage-official-cli',
 };
 
-const TOOL_NAME: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', grok: 'Grok' };
+const TOOL_NAME: Record<string, string> = {
+  claude: 'Claude Code',
+  codex: 'Codex',
+  grok: 'Grok',
+  antigravity: 'Antigravity',
+};
 const TOOL_CLI: Record<string, string> = {
   claude: 'claude -p /usage',
   codex: 'codex app-server',
   grok: 'grok ACP billing',
+  antigravity: 'agy -p /usage',
 };
 
 export const toolName = (id: string): string => TOOL_NAME[id] ?? id;

@@ -404,7 +404,7 @@ export const UsageQuotaEntry = loose({
   status: z.enum(['ok', 'unavailable', 'api']),
   windows: z.array(loose({ id: z.string(), usedPercent: z.number() })),
 });
-export const UsageQuotaTool = z.enum(['claude', 'codex', 'grok']);
+export const UsageQuotaTool = z.enum(['claude', 'codex', 'grok', 'antigravity']);
 export const UsageQuotaRefresh = loose({
   entries: z.array(UsageQuotaEntry),
   tools: z.partialRecord(UsageQuotaTool, loose({ state: z.string() })),

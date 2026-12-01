@@ -9,9 +9,9 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
-func TestAntigravityExcludedFromDelegationAndRouting(t *testing.T) {
-	if slices.Contains(DelegateClis, "antigravity") {
-		t.Fatalf("DelegateClis must exclude interactive-only antigravity: %v", DelegateClis)
+func TestAntigravityEnabledForDelegationAndRouting(t *testing.T) {
+	if !slices.Contains(DelegateClis, "antigravity") {
+		t.Fatalf("DelegateClis must include antigravity: %v", DelegateClis)
 	}
 
 	_, presets, _ := DeriveEffectiveRoutingWithEnv(util.NewObj(), RoutingEnv{
@@ -26,8 +26,8 @@ func TestAntigravityExcludedFromDelegationAndRouting(t *testing.T) {
 	})
 
 	for _, id := range []string{"high", "balanced", "low"} {
-		if p := FindPreset(presets, id); p != nil && util.Str(p.Get("cli")) == "antigravity" {
-			t.Fatalf("preset %q must not resolve to interactive-only antigravity: %s", id, util.Stringify(p))
+		if p := FindPreset(presets, id); p == nil || util.Str(p.Get("cli")) != "antigravity" {
+			t.Fatalf("preset %q should resolve to antigravity when it is the only installed cli: %s", id, util.Stringify(p))
 		}
 	}
 
@@ -50,13 +50,15 @@ func TestAntigravityExcludedFromDelegationAndRouting(t *testing.T) {
 	})
 	st := svc.Settings()
 	localAvail := util.AsObj(st.Get("localAvailable"))
-	if localAvail != nil && localAvail.Get("antigravity") != nil {
-		t.Fatalf("Settings().localAvailable must omit antigravity, got %s", util.Stringify(localAvail))
+	if localAvail == nil || localAvail.Get("antigravity") != true {
+		t.Fatalf("Settings().localAvailable must mark antigravity=true, got %s", util.Stringify(localAvail))
 	}
-	if _, err := svc.Pin("antigravity", "turn-1"); err == nil {
-		t.Fatal("Pin(\"antigravity\") must return error")
+	pinned, err := svc.Pin("antigravity", "turn-1")
+	if err != nil || pinned != "antigravity" {
+		t.Fatalf("Pin(\"antigravity\") = (%q, %v), want (\"antigravity\", nil)", pinned, err)
 	}
-	if _, err := svc.Dispatch(context.Background(), DispatchInput{Cli: "antigravity", Goal: "fix tests"}); err == nil {
-		t.Fatal("Dispatch(Cli: \"antigravity\") must return error")
+	disp, err := svc.Dispatch(context.Background(), DispatchInput{Cli: "antigravity", Goal: "fix tests", ConversationID: "conv-1"})
+	if err != nil || util.Str(disp.Get("cli")) != "antigravity" {
+		t.Fatalf("Dispatch(Cli: \"antigravity\") failed: disp=%s err=%v", util.Stringify(disp), err)
 	}
 }

@@ -24,6 +24,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/projects"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/provider/gwstore"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/provider/usage"
+	gwmodels "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/models"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
@@ -210,9 +211,17 @@ func defaultThirdPartyModel(gw *gwstore.Service, cliID string) string {
 			if en, ok := m.Get("enabled").(bool); ok && !en {
 				continue
 			}
-			if mID, _ := m.Get("id").(string); mID != "" {
-				return pID + "/" + mID
+			if tc, ok := m.Get("toolCalling").(bool); ok && !tc {
+				continue
 			}
+			mID, _ := m.Get("id").(string)
+			if mID == "" {
+				continue
+			}
+			if tc, _ := m.Get("toolCalling").(bool); !tc && gwmodels.IsNonChatModel(mID) {
+				continue
+			}
+			return pID + "/" + mID
 		}
 	}
 	return ""

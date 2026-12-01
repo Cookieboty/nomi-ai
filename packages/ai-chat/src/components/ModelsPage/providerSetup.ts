@@ -24,9 +24,9 @@ const PROTOCOL_WIRE: Record<Protocol, Wire> = {
   'openai-chat': 'chat',
 };
 
-/** 不能用来对话的模型（图像、向量、语音等）：列出来但默认不启用，也不给 agent 选 */
+/** 不能用来对话的模型（图像、向量、语音、视频等）：列出来但默认不启用，也不给 agent 选 */
 export const NON_CHAT =
-  /image|embed|tts|whisper|dall-e|audio|speech|video|seedance|rerank|moderation/i;
+  /image|embed|tts|whisper|dall-e|audio|speech|video|realtime|rerank|moderation|safeguard|ocr|flux|lyria|voxtral|pixtral|seedance|seedream|happyhorse|kling|sora|wan2|wanx|hailuo|vidu|jimeng|imagen|cogvideo|cogview|midjourney|ideogram|recraft|runway|kolors|kandinsky|(?:^|[-_./])(?:veo|pika|luma|t2i|i2i|t2v|i2v)(?:$|[-_.\d])/i;
 
 /** 探测结果 → 存进供应商的 detected（每种协议最近一次的结果） */
 export function storedProbes(result: DetectResult): Partial<Record<Wire, StoredProbe>> {

@@ -17,6 +17,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk/drivers"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/coding/cli"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/i18n"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/provider/usage"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
@@ -616,6 +617,14 @@ func (o *Orchestrator) ensureClaudeLive(tab *util.Obj, spawnLaunch *tabLaunch) *
 	o.startIdleSweepLocked()
 	o.mu.Unlock()
 
+	claudeTabSource := o.sourceOf(tabSnap)
+	claudeLaunchEnv := o.childEnv(false, sl, nil)
+	claudeCfgSettingsPath := filepath.Join(usage.ClaudeConfigDir(o.home, claudeLaunchEnv), "settings.json")
+	var claudeEffortEnv *string
+	if v, ok := claudeLaunchEnv.Get("CLAUDE_CODE_EFFORT_LEVEL").(string); ok {
+		claudeEffortEnv = &v
+	}
+
 	driver := drivers.NewStreamJsonDriver(drivers.StreamJsonDriverOptions{
 		Child:     child,
 		ParseLine: func(string) []clisdk.Ev { return nil },
@@ -627,6 +636,29 @@ func (o *Orchestrator) ensureClaudeLive(tab *util.Obj, spawnLaunch *tabLaunch) *
 			if sl.official && o.d.ClaudeConfigDir != nil {
 				if dir := claudeReportedConfigDir(response); dir != "" {
 					o.d.ClaudeConfigDir(dir)
+				}
+			}
+			if sl.official && response != nil {
+				if models, _ := response.Get("models").([]any); len(models) > 0 {
+					var eff any
+					if s, ok := cli.ClaudeConfiguredEffort(cli.ModelDiscoveryDeps{
+						ClaudeDefaults: &cli.ClaudeDefaults{
+							EffortEnv:    claudeEffortEnv,
+							SettingsPath: &claudeCfgSettingsPath,
+						},
+					}); ok {
+						eff = s
+					}
+					cat := claude.ParseModels(response, eff)
+					if parsed, _ := cat.Get("models").([]any); len(parsed) > 0 {
+						cacheKey := modelCatalogCacheKey("claude", claudeTabSource)
+						o.mu.Lock()
+						if o.tabLocked(id) != nil {
+							o.modelCatalogs[cacheKey] = catalogEntry{at: nowMs(), catalog: cat}
+							o.saveModelCatalogsLocked()
+						}
+						o.mu.Unlock()
+					}
 				}
 			}
 		},

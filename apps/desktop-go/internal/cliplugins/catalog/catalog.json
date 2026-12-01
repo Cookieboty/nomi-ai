@@ -41,15 +41,14 @@
           }
         ],
         "subagents": false,
-        "slashCommands": false,
+        "slashCommands": true,
         "resume": true,
         "history": false,
         "fork": false,
-        "usageQuota": false,
+        "usageQuota": true,
         "progressMonitor": false,
         "terminalCommand": true,
         "localAuth": true,
-        "interactiveOnly": true,
         "fixedThoughtSummary": true
       },
       "modelSwitch": "inplace",

@@ -1,10 +1,15 @@
 package grok
 
 import (
+	"regexp"
+	"strings"
+
 	sh "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/shared"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
+
+var grokAnsiRe = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)
 
 func coalesce(vs ...any) any {
 	for _, v := range vs {
@@ -97,6 +102,88 @@ func ParseModels(sessionResult any) *util.Obj {
 		}
 	}
 	return sh.CatalogOut("grok", models, def, sessionResult)
+}
+
+func cleanGrokCLILine(line string) string {
+	line = strings.TrimRight(line, "\r")
+	if idx := strings.LastIndexByte(line, '\r'); idx >= 0 {
+		line = line[idx+1:]
+	}
+	line = grokAnsiRe.ReplaceAllString(line, "")
+	return strings.TrimSpace(line)
+}
+
+// IsUnauthenticatedCLIOutput reports whether `grok models` output indicates the CLI is not signed in.
+func IsUnauthenticatedCLIOutput(stdout string) bool {
+	cleaned := strings.ToLower(grokAnsiRe.ReplaceAllString(stdout, ""))
+	return strings.Contains(cleaned, "you are not authenticated")
+}
+
+// ParseModelsCLI parses plain-text `grok models` output into a normalized model catalog.
+func ParseModelsCLI(stdout string) *util.Obj {
+	if IsUnauthenticatedCLIOutput(stdout) {
+		return sh.CatalogOut("grok", []any{}, nil, nil)
+	}
+	models := []any{}
+	seen := map[string]bool{}
+	defaultID := ""
+	starredDefaultID := ""
+
+	for _, rawLine := range strings.Split(stdout, "\n") {
+		line := cleanGrokCLILine(rawLine)
+		if line == "" {
+			continue
+		}
+		low := strings.ToLower(line)
+		if strings.HasPrefix(low, "default model:") {
+			rest := strings.TrimSpace(line[len("default model:"):])
+			if fields := strings.Fields(rest); len(fields) > 0 && clisdk.IsValidModelID(fields[0]) {
+				defaultID = fields[0]
+			}
+			continue
+		}
+		if !strings.HasPrefix(line, "* ") && !strings.HasPrefix(line, "- ") {
+			continue
+		}
+		isStar := strings.HasPrefix(line, "* ")
+		rest := strings.TrimSpace(line[2:])
+		fields := strings.Fields(rest)
+		if len(fields) == 0 {
+			continue
+		}
+		id := fields[0]
+		if !clisdk.IsValidModelID(id) {
+			continue
+		}
+		if (isStar || strings.Contains(low, "(default)")) && starredDefaultID == "" {
+			starredDefaultID = id
+		}
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		models = append(models, util.NewObj(
+			"id", id,
+			"label", id,
+			"description", sh.Undef,
+			"reasoning", false,
+			"efforts", []any{},
+		))
+	}
+
+	if defaultID == "" {
+		defaultID = starredDefaultID
+	}
+	var def any
+	if defaultID != "" {
+		for _, x := range models {
+			if x.(*util.Obj).Get("id") == defaultID {
+				def = x
+				break
+			}
+		}
+	}
+	return sh.CatalogOut("grok", models, def, nil)
 }
 
 func ModelArgs(o sh.ModelArgsIn) []string {

@@ -16,8 +16,9 @@ import (
 // 的名单，而是某几个 CLI 各自的实现（额度查询、日志解析……）；新加的内置助手要用其中的能力时，在那里补实现。
 var hardcodedAllow = map[string]map[string]string{
 	"internal/core/provider/usage/usageservice_quota_refresh.go": {
-		"QuotaPlaceholder{{ID: \"claude\"":                                   "额度面板的占位：只有实现了额度查询的才有",
-		"range []string{\"claude\", \"codex\", \"dsh\", \"grok\", \"nomi\"}": "各自实现的额度来源",
+		"QuotaPlaceholder{{ID: \"claude\"": "额度面板的占位：只有实现了额度查询的才有",
+		"{ID: \"dsh\", Label: \"dsh\"}":    "额度面板的占位：只有实现了额度查询的才有",
+		"range []string{\"claude\", \"codex\", \"dsh\", \"grok\", \"antigravity\", \"nomi\"}": "各自实现的额度来源",
 	},
 	"internal/core/provider/usage/logparsers.go": {
 		"var LogSources": "能读用量日志的工具（含不是内置助手的），每个都有自己的解析",

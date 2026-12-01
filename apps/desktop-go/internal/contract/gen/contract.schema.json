@@ -44084,7 +44084,8 @@
       "enum": [
        "claude",
        "codex",
-       "grok"
+       "grok",
+       "antigravity"
       ]
      }
     }
@@ -44148,7 +44149,8 @@
        "enum": [
         "claude",
         "codex",
-        "grok"
+        "grok",
+        "antigravity"
        ]
       },
       "additionalProperties": {

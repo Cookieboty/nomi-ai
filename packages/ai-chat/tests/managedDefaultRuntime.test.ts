@@ -420,7 +420,7 @@ describe('managed default runtime preference and new conversation adoption', () 
     expect(fake.inputs('conversations.runtimeCapabilities')).toHaveLength(0);
   });
 
-  it('never switches an existing managed conversation into or out of interactive-only antigravity', async () => {
+  it('allows switching an existing managed conversation into and out of antigravity', async () => {
     const setupFake = (activeBackend: string) =>
       installFakeApi((name) => {
         if (name === 'conversations.runtimeCapabilities') {
@@ -471,8 +471,8 @@ describe('managed default runtime preference and new conversation adoption', () 
       isManaged: () => true,
       refreshManaged: vi.fn(async () => undefined),
     });
-    expect(switchedIn).toBe(false);
-    expect(fake1.inputs('conversations.runtimeSwitch')).toHaveLength(0);
+    expect(switchedIn).toBe(true);
+    expect(fake1.inputs('conversations.runtimeSwitch')).toHaveLength(1);
 
     saveManagedDefaultRuntime({ backend: 'claude', model: 'sonnet' });
     const fake2 = setupFake('antigravity');
@@ -482,7 +482,7 @@ describe('managed default runtime preference and new conversation adoption', () 
       isManaged: () => true,
       refreshManaged: vi.fn(async () => undefined),
     });
-    expect(switchedOut).toBe(false);
-    expect(fake2.inputs('conversations.runtimeSwitch')).toHaveLength(0);
+    expect(switchedOut).toBe(true);
+    expect(fake2.inputs('conversations.runtimeSwitch')).toHaveLength(1);
   });
 });

@@ -33,10 +33,16 @@ describe('cli-catalog', () => {
     expect(cliCapability('unknown-cli', 'localAuth')).toBe(false);
   });
 
-  it('interactiveOnly 能力位只在 antigravity 上打开', () => {
-    expect(cliCapability('antigravity', 'interactiveOnly')).toBe(true);
-    for (const id of BUILTIN_CLI_IDS)
-      if (id !== 'antigravity') expect(cliCapability(id, 'interactiveOnly')).toBe(false);
+  it('antigravity 能力位符合满血版开放配置且禁止第三方转发', () => {
+    expect(cliCapability('antigravity', 'interactiveOnly')).toBe(false);
+    expect(cliCapability('antigravity', 'usageQuota')).toBe(true);
+    expect(cliCapability('antigravity', 'slashCommands')).toBe(true);
+    expect(cliCapability('antigravity', 'localAuth')).toBe(true);
+    expect(cliCapability('antigravity', 'resume')).toBe(true);
+    expect(cliCapability('antigravity', 'terminalCommand')).toBe(true);
+    expect(cliCapability('antigravity', 'thirdParty')).toBe(false);
+    expect(cliCapability('antigravity', 'officialAccount')).toBe(false);
+    for (const id of BUILTIN_CLI_IDS) expect(cliCapability(id, 'interactiveOnly')).toBe(false);
     expect(cliCapability('unknown-cli', 'interactiveOnly')).toBe(false);
   });
 });

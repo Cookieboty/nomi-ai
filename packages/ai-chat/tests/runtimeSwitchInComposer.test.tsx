@@ -924,7 +924,7 @@ describe('Composer runtime switching (scheme 1)', () => {
       expect(screen.queryByTestId('nomi-effort-unavailable')).toBeNull();
     });
 
-    // 在空白 Gemini 会话中可以切入 Antigravity；在非空白 Gemini 会话中才禁止切入 Antigravity（置灰禁用）
+    // 无论空白还是非空白 Gemini 会话，都可以自由切入 Antigravity
     fireEvent.click(screen.getByTestId('nomi-model-runtime-open'));
     const emptyAgyOpt = screen.getByTestId('runtime-option-antigravity');
     expect(emptyAgyOpt.getAttribute('aria-disabled')).not.toBe('true');
@@ -944,12 +944,13 @@ describe('Composer runtime switching (scheme 1)', () => {
     fireEvent.click(await waitFor(() => screen.getByTestId('nomi-model-chip')));
     fireEvent.click(await waitFor(() => screen.getByTestId('nomi-model-runtime-open')));
     const agyOpt = screen.getByTestId('runtime-option-antigravity');
-    expect(agyOpt.getAttribute('aria-disabled')).toBe('true');
+    expect(agyOpt.getAttribute('aria-disabled')).not.toBe('true');
     fireEvent.click(agyOpt);
-    expect(screen.getByTestId('nomi-model-chip').textContent).toContain('GPT-5');
-    expect(screen.getByTestId('nomi-model-chip').textContent).not.toContain('Antigravity');
+    await waitFor(() => {
+      expect(screen.getByTestId('nomi-model-chip').textContent).toContain('Antigravity');
+    });
 
-    // 独立新建的空白 Antigravity 单态底座会话不渲染来源分段条且仍可切换底座；已有消息后底座切换按钮置灰锁定
+    // 独立新建的空白 Antigravity 单态底座会话不渲染来源分段条且可自由切换底座
     cleanup();
     resetFakeApi();
     harness.state.messages = [];
@@ -982,9 +983,9 @@ describe('Composer runtime switching (scheme 1)', () => {
       expect(screen.getByTestId('nomi-model-chip').textContent).toContain('Antigravity');
     });
     fireEvent.click(screen.getByTestId('nomi-model-chip'));
-    const lockedRow = screen.getByTestId('nomi-model-runtime-open') as HTMLButtonElement;
-    expect(lockedRow.disabled).toBe(true);
-    expect(lockedRow.getAttribute('aria-label')).toContain('Antigravity CLI');
+    const unlockedNonEmptyRow = screen.getByTestId('nomi-model-runtime-open') as HTMLButtonElement;
+    expect(unlockedNonEmptyRow.disabled).toBe(false);
+    expect(unlockedNonEmptyRow.getAttribute('aria-label')).toContain('Antigravity CLI');
     harness.state.messages = [];
   });
 
@@ -1381,11 +1382,11 @@ describe('Composer runtime switching (scheme 1)', () => {
       });
     });
 
-    // 2b. 一旦对话已有消息：antigravity 不可切出，非 antigravity 不可切入
+    // 2b. 对话已有消息时：antigravity 仍可自由切出，非 antigravity 也可自由切入
     cleanup();
     resetFakeApi();
     harness.state.messages = [{ id: 'm-1', role: 'user', content: 'hi', timestamp: 1 }];
-    const agyLockedFake = setupBackendApi({
+    const agyUnlockedFake = setupBackendApi({
       initialManaged: true,
       initialBackend: 'antigravity',
       initialSource: 'local',
@@ -1393,13 +1394,16 @@ describe('Composer runtime switching (scheme 1)', () => {
     });
     mountComposer();
     fireEvent.click(await waitFor(() => screen.getByTestId('nomi-model-chip')));
-    const lockedRow = (await waitFor(() =>
+    const runtimeOpenRow = (await waitFor(() =>
       screen.getByTestId('nomi-model-runtime-open'),
     )) as HTMLButtonElement;
-    expect(lockedRow.disabled).toBe(true);
-    fireEvent.click(lockedRow);
-    expect(screen.queryByTestId('runtime-option-grok')).toBeNull();
-    expect(agyLockedFake.inputs('conversations.runtimeSwitch')).toHaveLength(0);
+    expect(runtimeOpenRow.disabled).toBe(false);
+    fireEvent.click(runtimeOpenRow);
+    const claudeOpt = await waitFor(() => screen.getByTestId('runtime-option-claude'));
+    fireEvent.click(claudeOpt);
+    await waitFor(() => {
+      expect(agyUnlockedFake.inputs('conversations.runtimeSwitch')).toHaveLength(1);
+    });
 
     cleanup();
     resetFakeApi();
@@ -1413,9 +1417,11 @@ describe('Composer runtime switching (scheme 1)', () => {
     fireEvent.click(await waitFor(() => screen.getByTestId('nomi-model-chip')));
     fireEvent.click(await waitFor(() => screen.getByTestId('nomi-model-runtime-open')));
     const agyOption = await waitFor(() => screen.getByTestId('runtime-option-antigravity'));
-    expect(agyOption.getAttribute('aria-disabled')).toBe('true');
+    expect(agyOption.getAttribute('aria-disabled')).not.toBe('true');
     fireEvent.click(agyOption);
-    expect(nonEmptyGrokFake.inputs('conversations.runtimeSwitch')).toHaveLength(0);
+    await waitFor(() => {
+      expect(nonEmptyGrokFake.inputs('conversations.runtimeSwitch')).toHaveLength(1);
+    });
     harness.state.messages = [];
 
     // 3. 常规 CLI (grok) 切回 Nomi 内置底座 api 时直接默认进入 auto
@@ -1651,7 +1657,7 @@ describe('Composer runtime switching (scheme 1)', () => {
     expect(harness.store.updateMeta).not.toHaveBeenCalled();
   });
 
-  it('disables antigravity option in non-empty API conversations', async () => {
+  it('allows adopting antigravity option in non-empty API conversations', async () => {
     harness.state.messages = [
       { id: 'm1', role: 'user', content: 'hello', timestamp: 1 } as ChatMessage,
     ];
@@ -1664,9 +1670,11 @@ describe('Composer runtime switching (scheme 1)', () => {
     fireEvent.click(await waitFor(() => screen.getByTestId('nomi-model-chip')));
     fireEvent.click(await waitFor(() => screen.getByTestId('nomi-model-runtime-open')));
     const agyOpt = await waitFor(() => screen.getByTestId('runtime-option-antigravity'));
-    expect(agyOpt.getAttribute('aria-disabled')).toBe('true');
+    expect(agyOpt.getAttribute('aria-disabled')).not.toBe('true');
     fireEvent.click(agyOpt);
-    expect(fake.inputs('conversations.runtimeAdopt')).toHaveLength(0);
+    await waitFor(() => {
+      expect(fake.inputs('conversations.runtimeAdopt')).toHaveLength(1);
+    });
   });
 
   it('refreshes runtime choices from missing-executable to ready when cli.launcherChanged arrives', async () => {

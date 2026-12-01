@@ -1080,4 +1080,45 @@ describe('UsagePanel 订阅额度：再次打开先显示上一次的结果', ()
     expect(await second.findByTestId('usage-quota-codex', {}, { timeout: 200 })).toBeTruthy();
     release();
   });
+
+  it('Antigravity 订阅额度卡片：展示 Gemini 与 Claude / GPT 四窗口并支持单卡刷新', async () => {
+    const now = Date.now();
+    quota = [
+      {
+        id: 'antigravity',
+        label: 'Antigravity CLI',
+        status: 'ok',
+        auth: 'subscription',
+        origin: 'antigravity-usage',
+        updatedAt: now - 30_000,
+        windows: [
+          { id: 'gemini-5h', usedPercent: 4, windowMinutes: 300, resetAt: now + 3_600_000 },
+          { id: 'gemini-weekly', usedPercent: 1, windowMinutes: 10080, resetAt: now + 86_400_000 },
+          { id: '3p-5h', usedPercent: 0, windowMinutes: 300 },
+          { id: '3p-weekly', usedPercent: 50, windowMinutes: 10080, resetAt: now + 86_400_000 * 5 },
+        ],
+      },
+    ];
+    refreshTools = { antigravity: { state: 'ok' } };
+    const { findByTestId, getByTestId } = renderQuota();
+    const card = await findByTestId('usage-quota-antigravity');
+    expect(card.textContent).toContain('Antigravity CLI');
+    expect(getByTestId('usage-quota-origin-antigravity').textContent).toContain('agy /usage');
+    const wins = card.querySelectorAll('[data-testid="usage-quota-window"]');
+    expect(wins).toHaveLength(4);
+    expect(wins[0]!.textContent).toContain('Gemini · 5 小时窗口');
+    expect(wins[1]!.textContent).toContain('Gemini · 每周窗口');
+    expect(wins[2]!.textContent).toContain('Claude / GPT · 5 小时窗口');
+    expect(wins[3]!.textContent).toContain('Claude / GPT · 每周窗口');
+
+    fireEvent.click(getByTestId('usage-quota-refresh-antigravity'));
+    await waitFor(() =>
+      expect(getByTestId('usage-quota-antigravity').getAttribute('data-phase')).toBe('ok'),
+    );
+    expect(
+      calls.some(
+        (c) => c[0] === 'usage.quotaRefresh' && (c[1] as { tool?: string })?.tool === 'antigravity',
+      ),
+    ).toBe(true);
+  });
 });

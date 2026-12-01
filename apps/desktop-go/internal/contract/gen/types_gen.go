@@ -45003,13 +45003,14 @@ func (x UsageQuotaHookSetOutput) MarshalJSON() ([]byte, error) {
 	return json.Marshal(m)
 }
 
-// UsageQuotaRefreshInputTool 枚举：claude | codex | grok
+// UsageQuotaRefreshInputTool 枚举：claude | codex | grok | antigravity
 type UsageQuotaRefreshInputTool = string
 
 const (
-	UsageQuotaRefreshInputToolClaude UsageQuotaRefreshInputTool = "claude"
-	UsageQuotaRefreshInputToolCodex  UsageQuotaRefreshInputTool = "codex"
-	UsageQuotaRefreshInputToolGrok   UsageQuotaRefreshInputTool = "grok"
+	UsageQuotaRefreshInputToolClaude      UsageQuotaRefreshInputTool = "claude"
+	UsageQuotaRefreshInputToolCodex       UsageQuotaRefreshInputTool = "codex"
+	UsageQuotaRefreshInputToolGrok        UsageQuotaRefreshInputTool = "grok"
+	UsageQuotaRefreshInputToolAntigravity UsageQuotaRefreshInputTool = "antigravity"
 )
 
 type UsageQuotaRefreshInput struct {

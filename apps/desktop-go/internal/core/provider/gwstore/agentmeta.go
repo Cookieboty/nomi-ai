@@ -34,6 +34,9 @@ func (s *Service) CliModels() []*u.Obj {
 				continue
 			}
 			mid, _ := m.Get("id").(string)
+			if mid == "" || (m.Get("toolCalling") != true && models.IsNonChatModel(mid)) {
+				continue
+			}
 			ref := pid + "/" + mid
 			meta := s.ModelMetaOf(ref, nil)
 			label := m.Get("label")
