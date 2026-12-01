@@ -2647,14 +2647,21 @@ kbd {
   background: rgba(10, 8, 7, 0.68);
 }
 
+#contact {
+  scroll-margin-top: 88px;
+}
+
 .contact-grid {
   display: flex;
   justify-content: center;
+  flex-wrap: wrap;
+  gap: 28px;
 }
 
 .contact-card {
   margin: 0;
-  max-width: 280px;
+  width: 240px;
+  max-width: 100%;
   text-align: center;
 }
 
@@ -2682,6 +2689,172 @@ kbd {
   color: var(--ink-2);
   font-size: 13px;
   font-weight: 400;
+}
+
+.nav a.nav-contact[aria-expanded="true"] {
+  color: var(--ink);
+  background: rgba(252, 239, 225, 0.07);
+}
+
+.cpop-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 110;
+  background: transparent;
+}
+
+.cpop {
+  position: fixed;
+  z-index: 120;
+  top: 76px;
+  width: min(720px, calc(100vw - 2rem));
+  background: var(--bg-elev);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+  color: var(--ink);
+  padding: 16px 18px 14px;
+}
+
+.cpop[hidden],
+.cpop-backdrop[hidden] {
+  display: none !important;
+}
+
+.cpop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.cpop-head h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.cpop-close {
+  appearance: none;
+  border: 0;
+  background: var(--surface);
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  cursor: pointer;
+  font-size: 18px;
+  line-height: 1;
+  color: var(--ink);
+}
+
+.cpop-close:hover {
+  background: rgba(252, 239, 225, 0.08);
+}
+
+.cpop-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+.cpop-grid figure {
+  margin: 0;
+  text-align: center;
+}
+
+.cpop-grid picture,
+.cpop-grid img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 12px;
+  background: #fff;
+  border: 1px solid var(--line);
+}
+
+.cpop-grid figcaption {
+  margin-top: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--ink);
+}
+
+.cpop-grid .contact-valid {
+  display: block;
+  margin-top: 2px;
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.cpop-hint {
+  display: none;
+  margin: 10px 0 0;
+  color: var(--ink-2);
+  font-size: 13px;
+  text-align: center;
+}
+
+.cpop-issues {
+  display: block;
+  margin-top: 12px;
+  color: var(--accent);
+  font-size: 13px;
+  text-align: center;
+  text-decoration: none;
+}
+
+.cpop-issues:hover {
+  color: var(--orange-hover);
+}
+
+@media (min-width: 901px) {
+  .cpop.cpop--anchored::before {
+    content: "";
+    position: absolute;
+    top: -6px;
+    left: var(--caret-x, 50%);
+    width: 12px;
+    height: 12px;
+    background: var(--bg-elev);
+    border-left: 1px solid var(--line-2);
+    border-top: 1px solid var(--line-2);
+    transform: translateX(-50%) rotate(45deg);
+  }
+}
+
+@media (max-width: 900px) {
+  .cpop-backdrop {
+    background: rgba(10, 8, 7, 0.68);
+  }
+  .cpop {
+    top: auto;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    width: auto;
+    max-width: none;
+    max-height: 88vh;
+    overflow-y: auto;
+    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+    padding: 14px 18px calc(18px + env(safe-area-inset-bottom));
+  }
+  .cpop-hint {
+    display: block;
+  }
+}
+
+@media (max-width: 520px) {
+  .cpop-grid {
+    grid-template-columns: 1fr;
+    justify-items: center;
+  }
+  .cpop-grid figure {
+    width: min(280px, 100%);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
