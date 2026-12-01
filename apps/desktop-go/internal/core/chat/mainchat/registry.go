@@ -42,18 +42,6 @@ type RuntimeConfig struct {
 	ContextLimit   *float64 `json:"contextLimit,omitempty"`
 }
 
-func cloneRuntimeConfig(cfg RuntimeConfig) RuntimeConfig {
-	if cfg.LongContext != nil {
-		v := *cfg.LongContext
-		cfg.LongContext = &v
-	}
-	if cfg.ContextLimit != nil {
-		v := *cfg.ContextLimit
-		cfg.ContextLimit = &v
-	}
-	return cfg
-}
-
 type NativeTitleLookup func(ctx context.Context, backend, nativeSessionID, configDir string) string
 
 type managedAutoTitle struct {

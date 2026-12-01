@@ -638,28 +638,8 @@ func (o *Orchestrator) ensureClaudeLive(tab *util.Obj, spawnLaunch *tabLaunch) *
 					o.d.ClaudeConfigDir(dir)
 				}
 			}
-			if sl.official && response != nil {
-				if models, _ := response.Get("models").([]any); len(models) > 0 {
-					var eff any
-					if s, ok := cli.ClaudeConfiguredEffort(cli.ModelDiscoveryDeps{
-						ClaudeDefaults: &cli.ClaudeDefaults{
-							EffortEnv:    claudeEffortEnv,
-							SettingsPath: &claudeCfgSettingsPath,
-						},
-					}); ok {
-						eff = s
-					}
-					cat := claude.ParseModels(response, eff)
-					if parsed, _ := cat.Get("models").([]any); len(parsed) > 0 {
-						cacheKey := modelCatalogCacheKey("claude", claudeTabSource)
-						o.mu.Lock()
-						if o.tabLocked(id) != nil {
-							o.modelCatalogs[cacheKey] = catalogEntry{at: nowMs(), catalog: cat}
-							o.saveModelCatalogsLocked()
-						}
-						o.mu.Unlock()
-					}
-				}
+			if sl.official {
+				o.cacheOfficialClaudeModels(id, claudeTabSource, claudeEffortEnv, claudeCfgSettingsPath, response)
 			}
 		},
 		ControlTimeoutMs: int(ctl),

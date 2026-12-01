@@ -461,13 +461,7 @@ func (o *Orchestrator) ensureAcpLive(tab *util.Obj, signal *util.AbortSignal) *u
 								}
 							}
 						}
-						if models, _ := cat.Get("models").([]any); len(models) > 0 && cli.SupportsModelOverride(backend) {
-							if src := o.sourceOf(o.tabLocked(id)); src != "thirdParty" {
-								cacheKey := modelCatalogCacheKey(backend, src)
-								o.modelCatalogs[cacheKey] = catalogEntry{at: nowMs(), catalog: cat}
-								o.saveModelCatalogsLocked()
-							}
-						}
+						o.cacheOfficialSessionCatalogLocked(id, backend, cat)
 					}
 				}
 			}
