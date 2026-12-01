@@ -7,6 +7,18 @@ All notable changes to Nomi. Generated from [changesets](.changeset/) by
 
 ### Maintenance
 
+- **release:** empty changeset after archiving 2.5.8
+
+## 2.5.8 — 2026-12-01
+
+### Features
+
+- **cli:** 满血接入 Antigravity、加速模型发现并过滤非文本模型 (`@nomi-ai/cli-catalog` patch, `@nomi-ai/contract` patch, `@nomi-ai/i18n` patch)
+- **ui:** 升级光学棱镜视觉、浅水波试管并修复 Grok 模型发现 (`@nomi-ai/cli-catalog` patch, `@nomi-ai/contract` patch, `@nomi-ai/i18n` patch, `@nomi-ai/ui` patch)
+- **usage:** 订阅额度窗口展示由已用改为剩余百分比 (`@nomi-ai/i18n` patch)
+
+### Maintenance
+
 - **release:** empty changeset after archiving 2.5.7
 
 ## 2.5.7 — 2026-12-01

@@ -865,12 +865,12 @@
   "ui.chat-settings.accent-tone-mono": "石墨单色",
   "ui.chat-settings.about-credits-title": "开源致谢与设计参考",
   "ui.chat-settings.about-credits-desc": "本项目完全基于自有组件与设计令牌独立实现，视觉与交互理念参考了以下优秀开源项目：",
-  "ui.chat-settings.about-credit-obsidian-prism": "黑曜棱镜光学主题、浅水波上下文试管、阻尼弹簧与语义余晖设计理念",
-  "ui.chat-settings.about-credit-periodic-console": "元素周期表控制台与键帽微交互视觉语言",
+  "ui.chat-settings.about-credit-obsidian-prism": "黑曜棱镜光学主题、浅水波上下文试管、阻尼弹簧与语义余晖设计理念（GPL-3.0-only）",
+  "ui.chat-settings.about-credit-periodic-console": "元素周期表控制台与键帽微交互视觉语言（保留所有权利；仅作设计参考，未拷贝代码或素材）",
   "ui.chat-settings.about-credit-agy-claude-style": "基础光学配色框架与二阶阻尼弹簧动效理念（MIT）",
   "ui.chat-settings.about-credit-antigrative-dashboard": "缓存命中率、双窗口配额监控与上下文拆分展示理念（MIT）",
-  "ui.chat-settings.about-credit-claude-style": "工作台极简排版、输入栏框体与暖色调表面语言",
-  "ui.chat-settings.about-credit-effort-slider": "星空档位轨道与阻尼吸附滑杆交互",
-  "ui.chat-settings.about-credit-optical-slider": "光学胶囊滑杆、切工碎晶 Auto 锁与星河高光圆球视觉理念",
-  "ui.chat-settings.about-credit-perf-slider": "性能与推理档位胶囊槽交互隐喻"
+  "ui.chat-settings.about-credit-claude-style": "工作台极简排版、输入栏框体与暖色调表面语言（插件/工作台代码为 MIT，另有非 MIT 组件；GitHub SPDX：NOASSERTION）",
+  "ui.chat-settings.about-credit-effort-slider": "星空档位轨道与阻尼吸附滑杆交互（MIT）",
+  "ui.chat-settings.about-credit-optical-slider": "光学胶囊滑杆、切工碎晶 Auto 锁与星河高光圆球视觉理念（MIT）",
+  "ui.chat-settings.about-credit-perf-slider": "性能与推理档位胶囊槽交互隐喻（MIT）"
 }

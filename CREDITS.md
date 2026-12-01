@@ -23,13 +23,13 @@
 
 The prism-faceted theme tokens, multi-tone optical accents, context vial gauge, and stepped effort/context sliders are independently designed and implemented on top of our own CSS token architecture (`@nomi-ai/ui`, MIT), with zero third-party code or visual assets copied. Design inspiration credits go to:
 
-- **[RMvdesi/obsidian-prism](https://github.com/RMvdesi/obsidian-prism)** — Obsidian Dark / Warm Charcoal / Daylight Crystal / Warm Alabaster theme philosophy, multi-tone optical accents, shallow-water context vial physics, damped-spring choreography, prism rim highlights, 0fps semantic aura, and subtle streaming fade-in concepts.
-- **[RMvdesi/prism-periodic-console](https://github.com/RMvdesi/prism-periodic-console)** — Periodic-table-inspired console layout and keycap micro-interaction visual language.
+- **[RMvdesi/obsidian-prism](https://github.com/RMvdesi/obsidian-prism)** (`GPL-3.0-only`) — Obsidian Dark / Warm Charcoal / Daylight Crystal / Warm Alabaster theme philosophy, multi-tone optical accents, shallow-water context vial physics, damped-spring choreography, prism rim highlights, 0fps semantic aura, and subtle streaming fade-in concepts.
+- **[RMvdesi/prism-periodic-console](https://github.com/RMvdesi/prism-periodic-console)** (`All Rights Reserved`; not an open-source license) — Periodic-table-inspired console layout and keycap micro-interaction visual language. Credited as design inspiration only; no code, shaders, or assets were copied from that repository.
 - **[0DNANCY/agy-claude-style](https://github.com/0DNANCY/agy-claude-style)** (`MIT License`) — Base optical palette structure and damped-spring choreography visual inspiration.
 - **[ATtacK030130/antigrative-dashboard](https://github.com/ATtacK030130/antigrative-dashboard)** (`MIT License`) — Real-time cache hit rate, dual-window quota telemetry, and context usage pool breakdown concepts.
-- **[Nwflower/dsh-claude-style](https://github.com/Nwflower/dsh-claude-style)** — Minimalist workbench typography, composer bezel proportions, and warm alabaster surface palette ideas.
-- **[Microqian2th/dsh-codex-effort-slider](https://github.com/Microqian2th/dsh-codex-effort-slider)** — Starfield-recessed track and damped snapping stop mechanics for segmented effort sliders.
-- **[LLYSH-HANNARI/antigravity-Codex-Claude-effort-slider](https://github.com/LLYSH-HANNARI/antigravity-Codex-Claude-effort-slider)** — Optical capsule slider geometry, faceted crystal auto-lock bar, and luminous nebula orb visual concept.
-- **[mobius/dsh-performance-slider](https://github.com/mobius/dsh-performance-slider)** — Performance/reasoning tier capsule bezel proportions and instant hover/drag feedback metaphors.
+- **[Nwflower/dsh-claude-style](https://github.com/Nwflower/dsh-claude-style)** (`MIT` for the plugin/workbench code, with additional non-MIT components: Sodium is PolyForm Shield 1.0.0, and bundled Anthropic fonts/artwork remain proprietary; GitHub SPDX `NOASSERTION`) — Minimalist workbench typography, composer bezel proportions, and warm alabaster surface palette ideas.
+- **[Microqian2th/dsh-codex-effort-slider](https://github.com/Microqian2th/dsh-codex-effort-slider)** (`MIT License`) — Starfield-recessed track and damped snapping stop mechanics for segmented effort sliders.
+- **[LLYSH-HANNARI/antigravity-Codex-Claude-effort-slider](https://github.com/LLYSH-HANNARI/antigravity-Codex-Claude-effort-slider)** (`MIT License`) — Optical capsule slider geometry, faceted crystal auto-lock bar, and luminous nebula orb visual concept.
+- **[mobius/dsh-performance-slider](https://github.com/mobius/dsh-performance-slider)** (`MIT License`) — Performance/reasoning tier capsule bezel proportions and instant hover/drag feedback metaphors.
 
 Third-party assets and their licences are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and enforced by `assets-licenses.json` (`node scripts/check-licenses.mjs`).
