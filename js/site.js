@@ -271,7 +271,7 @@
   }
 
   var V = "20261201c";
-  var GROUP_V = "20261201qr";
+  var GROUP_V = "20261201g";
   var pop, backdrop, built = false, opener = null;
 
   function assetPrefix() {
@@ -308,7 +308,7 @@
       '<div class="cpop-grid">' +
         card("qr-author-yxf", "contact.yxf.alt", "contact.yxf.cap", null, 720, 960, V) +
         card("qr-author", "contact.author.alt", "contact.author.cap", null, 720, 960, V) +
-        card("qr-group", "contact.group.alt", "contact.group.cap", "contact.group.valid", 720, 1094, GROUP_V) +
+        card("qr-group", "contact.group.alt", "contact.group.cap", "contact.group.valid", 720, 960, GROUP_V) +
       "</div>" +
       '<p class="cpop-hint" data-i18n="contactPop.hint">长按识别二维码</p>' +
       '<a class="cpop-issues" href="https://github.com/Cookieboty/nomi-ai/issues" target="_blank" rel="noopener noreferrer" data-i18n="contactPop.issues">遇到问题或有新想法？去 GitHub Issues 反馈</a>';
