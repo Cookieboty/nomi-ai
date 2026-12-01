@@ -221,12 +221,13 @@ pnpm test         # 视图与共享包的单元测试
 
 ## 联系与交流
 
-问题与建议请提 [GitHub Issues](https://github.com/Cookieboty/nomi-ai/issues)。微信扫码添加作者：
+问题与建议请提 [GitHub Issues](https://github.com/Cookieboty/nomi-ai/issues)。微信扫码添加作者，或加入 Nomi·诺米用户体验群：
 
 <table>
   <tr>
     <td align="center"><img src="docs/contact/qr-author-yxf.png" alt="作者微信 · 言萧凡" width="160"><br><sub>言萧凡</sub></td>
     <td align="center"><img src="docs/contact/qr-author.png" alt="作者微信 · Tomo" width="160"><br><sub>Tomo</sub></td>
+    <td align="center"><img src="docs/contact/qr-wechat-group.png" alt="微信群 · Nomi·诺米用户体验群" width="160"><br><sub>用户体验群</sub></td>
   </tr>
 </table>
 

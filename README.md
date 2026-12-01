@@ -221,12 +221,13 @@ Relays and model platforms can put an "Add to Nomi" button on their own site so 
 
 ## Contact
 
-Questions and ideas go to [GitHub Issues](https://github.com/Cookieboty/nomi-ai/issues). To reach the authors on WeChat:
+Questions and ideas go to [GitHub Issues](https://github.com/Cookieboty/nomi-ai/issues). To reach the authors on WeChat, or to join the Nomi·诺米 user experience group:
 
 <table>
   <tr>
     <td align="center"><img src="docs/contact/qr-author-yxf.png" alt="Author WeChat · 言萧凡" width="160"><br><sub>言萧凡</sub></td>
     <td align="center"><img src="docs/contact/qr-author.png" alt="Author WeChat · Tomo" width="160"><br><sub>Tomo</sub></td>
+    <td align="center"><img src="docs/contact/qr-wechat-group.png" alt="WeChat group · Nomi·诺米 user experience group" width="160"><br><sub>用户体验群</sub></td>
   </tr>
 </table>
 
