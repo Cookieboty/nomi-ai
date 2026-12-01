@@ -6,13 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sync"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/builtin"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/catalog"
 	cr "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/conversationruntime"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/coding/cli"
 )
 
 type Config struct {
@@ -115,16 +115,7 @@ func DefaultConfig(backendID, cwd string) (Config, error) {
 	if builtin.Transport(backendID) != "exec" {
 		return Config{}, fmt.Errorf("%q is not a builtin exec CLI", backendID)
 	}
-	var executable string
-	for _, bin := range builtin.Binaries(backendID) {
-		if bin == "" {
-			continue
-		}
-		if p, err := exec.LookPath(bin); err == nil {
-			executable = p
-			break
-		}
-	}
+	executable := cli.DiscoverBuiltinExecutable(backendID, nil)
 	if executable == "" {
 		return Config{}, fmt.Errorf("%s executable not found on PATH", builtin.FullName(backendID))
 	}

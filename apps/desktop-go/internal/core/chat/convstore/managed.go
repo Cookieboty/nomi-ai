@@ -77,6 +77,8 @@ type ManagedLease struct {
 	closed       bool
 	sessionBound bool
 	ops          managedIO
+	lastDoc      *ManagedDocument
+	lastFP       fileFingerprint
 }
 
 func (s *Store) OpenManaged(id string) (*ManagedLease, error) {
@@ -93,7 +95,8 @@ func (s *Store) OpenManaged(id string) (*ManagedLease, error) {
 		return nil, err
 	}
 	defer done()
-	d, err := readManaged(s.managedPath(id))
+	path := s.managedPath(id)
+	d, err := readManaged(path)
 	if err != nil {
 		unlock()
 		return nil, err
@@ -102,7 +105,13 @@ func (s *Store) OpenManaged(id string) (*ManagedLease, error) {
 		unlock()
 		return nil, ErrNotFound
 	}
-	return &ManagedLease{store: s, id: id, sequence: d.Sequence, unlock: unlock, ops: defaultManagedIO()}, nil
+	l := &ManagedLease{store: s, id: id, sequence: d.Sequence, unlock: unlock, ops: defaultManagedIO()}
+	if fp, ok := statFingerprint(path); ok {
+		docCopy := d
+		l.lastDoc = &docCopy
+		l.lastFP = fp
+	}
+	return l, nil
 }
 func (l *ManagedLease) Close() error {
 	l.mu.Lock()
@@ -132,9 +141,19 @@ func (l *ManagedLease) commit(state cr.Checkpoint, deleted bool) error {
 		return err
 	}
 	defer done()
-	old, err := readManaged(l.store.managedPath(l.id))
-	if err != nil {
-		return err
+	path := l.store.managedPath(l.id)
+	var old ManagedDocument
+	if fp, ok := statFingerprint(path); ok && l.lastDoc != nil && fp == l.lastFP && l.lastDoc.Sequence == l.sequence {
+		old = *l.lastDoc
+	} else {
+		old, err = readManaged(path)
+		if err != nil {
+			l.lastDoc = nil
+			if l.store.managedCache != nil {
+				delete(l.store.managedCache, path)
+			}
+			return err
+		}
 	}
 	if old.Deleted {
 		return ErrNotFound
@@ -156,10 +175,24 @@ func (l *ManagedLease) commit(state cr.Checkpoint, deleted bool) error {
 	if err != nil {
 		return err
 	}
-	if err = atomicManaged(l.store.managedPath(l.id), b, l.ops); err != nil {
+	if err = atomicManaged(path, b, l.ops); err != nil {
+		l.lastDoc = nil
+		if l.store.managedCache != nil {
+			delete(l.store.managedCache, path)
+		}
 		return err
 	}
+	if l.store.managedCache != nil {
+		delete(l.store.managedCache, path)
+	}
 	l.sequence = old.Sequence
+	if fp, ok := statFingerprint(path); ok {
+		docCopy := old
+		l.lastDoc = &docCopy
+		l.lastFP = fp
+	} else {
+		l.lastDoc = nil
+	}
 	return nil
 }
 
@@ -179,9 +212,19 @@ func (l *ManagedLease) UpdateMeta(fn func(meta map[string]any) bool) error {
 		return err
 	}
 	defer done()
-	old, err := readManaged(l.store.managedPath(l.id))
-	if err != nil {
-		return err
+	path := l.store.managedPath(l.id)
+	var old ManagedDocument
+	if fp, ok := statFingerprint(path); ok && l.lastDoc != nil && fp == l.lastFP && l.lastDoc.Sequence == l.sequence {
+		old = *l.lastDoc
+	} else {
+		old, err = readManaged(path)
+		if err != nil {
+			l.lastDoc = nil
+			if l.store.managedCache != nil {
+				delete(l.store.managedCache, path)
+			}
+			return err
+		}
 	}
 	if old.Deleted {
 		return ErrNotFound
@@ -235,10 +278,24 @@ func (l *ManagedLease) UpdateMeta(fn func(meta map[string]any) bool) error {
 	if err != nil {
 		return err
 	}
-	if err = atomicManaged(l.store.managedPath(l.id), docBytes, l.ops); err != nil {
+	if err = atomicManaged(path, docBytes, l.ops); err != nil {
+		l.lastDoc = nil
+		if l.store.managedCache != nil {
+			delete(l.store.managedCache, path)
+		}
 		return err
 	}
+	if l.store.managedCache != nil {
+		delete(l.store.managedCache, path)
+	}
 	l.sequence = old.Sequence
+	if fp, ok := statFingerprint(path); ok {
+		docCopy := old
+		l.lastDoc = &docCopy
+		l.lastFP = fp
+	} else {
+		l.lastDoc = nil
+	}
 	return nil
 }
 func (l *ManagedLease) Session() (*cr.Session, error) {

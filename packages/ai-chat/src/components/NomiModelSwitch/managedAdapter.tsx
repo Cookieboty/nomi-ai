@@ -61,7 +61,6 @@ import type {
   RuntimePageSource,
   SimpleModelChoiceSource,
 } from '../ModelControls/ModelEffortChip';
-import { thirdPartyProviderSource } from '../ModelControls/providerSource';
 import { ProjectPicker } from '../ProjectPicker';
 
 const OWN_TAB = '__cli';
@@ -628,12 +627,6 @@ export function useCliManagedSource({
       },
     };
 
-    const providerSource = thirdPartyProviderSource(tpProviders, effectiveRef, (ref) => {
-      if (ref !== view.model) {
-        pickManagedConfig({ model: ref });
-      }
-      return afterThirdPartyPick(ref);
-    });
     const long = longContextForRef(effectiveRef, view.longContext, gateway);
 
     return {
@@ -669,7 +662,6 @@ export function useCliManagedSource({
       showModelRow: true,
       effort: effortPage,
       model: modelPage,
-      provider: providerSource,
       account: null,
       modelIcon: modelBrand ? (
         <BrandIcon brand={modelBrand} name={modelDisplay} size={15} inline />
@@ -924,7 +916,6 @@ export function useCliManagedSource({
       },
     },
     model: modelPage,
-    provider: null,
     account: accountSource,
     modelIcon: modelBrand ? (
       <BrandIcon brand={modelBrand} name={modelDisplay} size={15} inline />

@@ -9,10 +9,12 @@ import (
 
 	blm "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/ai/bundleigbase/llm"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/ai/sdk/facade"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/builtin"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/app/browserwindow"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/app/tabwindows"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/chatassets"
 	mainchathost "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/mainchat/host"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/coding/cli"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/coding/sideterminal"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/companion/character"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/companion/island"
@@ -129,6 +131,12 @@ func (a *bootstrapApp) initHandlers() {
 		AskBroker:           askBroker,
 		ContextMcp:          mainchatContextMcp(a.bundle.ConversationRuntime),
 		ContextBridgeStatus: mainchatContextBridgeStatus,
+	})
+	a.registerShellPathHook(func() {
+		for _, id := range builtin.Ordered {
+			refreshManagedCLI(id)
+		}
+		a.router.EmitTo("cli.launcherChanged", cli.LaunchersView(), "chat")
 	})
 	worktreeMainchatRef.Store(a.bundle.ConversationRuntime)
 	a.bundle.ConversationRuntime.SetBeforeTurnCapture(func(convID, turnID, cwd string) {

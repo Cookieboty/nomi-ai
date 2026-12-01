@@ -79,6 +79,7 @@ type Registry struct {
 	releases               map[string]func(string)
 	releasing              map[string]chan struct{}
 	probe                  func(string) []RuntimeChoice
+	ensureFactory          func(string)
 	permModes              func(string) []string
 	bridgesLookup          func(string, string) *cr.CapabilityBridges
 	beforeTurnCapture      func(convID, turnID, cwd string)
@@ -258,6 +259,13 @@ func (r *Registry) SetProbe(probe func(string) []RuntimeChoice) {
 	r.probe = probe
 }
 
+// SetFactoryEnsurer 注册按需补注册工厂回调，用于冷启动 PATH 合并或运行期新装 CLI 时的即时补注册。
+func (r *Registry) SetFactoryEnsurer(fn func(name string)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.ensureFactory = fn
+}
+
 // SetPermissionModesLookup 注册纯内存的权限档位查询函数，用于展示态刷新旧会话持久化能力。
 func (r *Registry) SetPermissionModesLookup(fn func(backend string) []string) {
 	r.mu.Lock()
@@ -303,7 +311,15 @@ func (r *Registry) target(id, name string) (cr.Target, error) {
 	r.mu.Lock()
 	f := r.factories[name]
 	closed := r.closed
+	ensure := r.ensureFactory
 	r.mu.Unlock()
+	if !closed && f == nil && ensure != nil {
+		ensure(name)
+		r.mu.Lock()
+		f = r.factories[name]
+		closed = r.closed
+		r.mu.Unlock()
+	}
 	if closed {
 		return cr.Target{}, ErrClosed
 	}
@@ -1411,50 +1427,4 @@ func (r *Registry) CancelTurn(ctx context.Context, id, turn string, before uint6
 	result, err := a.session.CancelTurn(ctx, turn, before)
 	r.changed(id)
 	return result, err
-}
-
-// ActiveWriteConversation describes an active main-chat CLI session running in a non-read-only mode.
-type ActiveWriteConversation struct {
-	ConversationID string
-	Cwd            string
-}
-
-// ActiveWritingConversations returns active non-read-only mainchat conversations with a bound workspace directory.
-func (r *Registry) ActiveWritingConversations() []ActiveWriteConversation {
-	type item struct {
-		id      string
-		session *cr.Session
-	}
-	r.mu.Lock()
-	if r.closed {
-		r.mu.Unlock()
-		return nil
-	}
-	snap := make([]item, 0, len(r.actors))
-	for id, a := range r.actors {
-		if a != nil && a.session != nil {
-			snap = append(snap, item{id: id, session: a.session})
-		}
-	}
-	r.mu.Unlock()
-
-	var out []ActiveWriteConversation
-	for _, x := range snap {
-		st := x.session.State()
-		if st.Phase != cr.PhasePreparing && st.Phase != cr.PhaseRunning && st.Phase != cr.PhaseCanceling {
-			continue
-		}
-		if st.PermissionMode == "deny" || st.PermissionMode == "plan" {
-			continue
-		}
-		cwd := x.session.Checkpoint().Selected.Identity.Cwd
-		if cwd == "" {
-			continue
-		}
-		out = append(out, ActiveWriteConversation{
-			ConversationID: x.id,
-			Cwd:            cwd,
-		})
-	}
-	return out
 }

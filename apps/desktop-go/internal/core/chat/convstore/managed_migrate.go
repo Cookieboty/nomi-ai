@@ -146,7 +146,11 @@ func (s *Store) AdoptManaged(id string) (MigrationReport, error) {
 	if err != nil {
 		return report, err
 	}
-	return report, atomicManaged(s.managedPath(id), payload, defaultManagedIO())
+	path := s.managedPath(id)
+	if s.managedCache != nil {
+		delete(s.managedCache, path)
+	}
+	return report, atomicManaged(path, payload, defaultManagedIO())
 }
 func readLegacySource(path string) ([]byte, error) {
 	b, err := readRegularBounded(path, 64<<20)

@@ -25,10 +25,11 @@ import { isInteractiveOnly } from '../utils/cliCaps';
 import { selectIpcClient, selectMessageCount, useAiChatSelector } from './aiChatStore';
 import {
   adoptWithFallback,
+  applyRuntimeState,
   fetchManagedView,
   getManagedViewCache,
   IDLE_PHASES,
-  mergeRunningRuntimeState,
+  isRuntimeStateSnapshot,
   readCachedView,
   rememberManagedState,
 } from './managedRuntimeView';
@@ -85,6 +86,18 @@ export const ManagedRuntimeProvider: React.FC<{
   const nomiProject = useNomiProject(conversationId);
   const seqRef = useRef(0);
   const mountedRef = useRef(true);
+  const ipcStoreRef = useRef<ConversationStore | undefined>(ipcStore);
+  ipcStoreRef.current = ipcStore;
+  const convSigRef = useRef<{ id?: string; projectId?: string; managed?: boolean }>({});
+
+  const syncConvSig = useCallback((id?: string) => {
+    const st = ipcStoreRef.current;
+    convSigRef.current = {
+      id,
+      projectId: id && st ? st.get(id)?.projectId : undefined,
+      managed: id && st && typeof st.isManaged === 'function' ? st.isManaged(id) : undefined,
+    };
+  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -111,12 +124,13 @@ export const ManagedRuntimeProvider: React.FC<{
         if (next) cache?.set(conversationId, next);
         else cache?.delete(conversationId);
       }
+      syncConvSig(conversationId);
       setView(next);
     } catch {
       if (!mountedRef.current || reqId !== seqRef.current) return;
       setView(null);
     }
-  }, [conversationId, hidden]);
+  }, [conversationId, hidden, syncConvSig]);
 
   useEffect(() => {
     if (hidden || !hasTransport() || typeof api.conversations?.runtimeCapabilities !== 'function') {
@@ -124,35 +138,56 @@ export const ManagedRuntimeProvider: React.FC<{
       setView(null);
       return;
     }
+    syncConvSig(conversationId);
     void refresh();
     const offRuntime =
       typeof api.on === 'function'
         ? api.on('conversations.runtimeChanged', (state) => {
             if (!conversationId || state.id !== conversationId) return;
-            if (state.phase === 'running') {
-              const cur = viewRef.current;
-              if (
-                cur &&
-                cur.managed &&
-                cur.backend === state.backend &&
-                cur.generation === state.generation
-              ) {
-                setView((prev) => mergeRunningRuntimeState(prev, state, conversationId));
-                return;
-              }
+            if (viewRef.current) {
+              setView((prev) => applyRuntimeState(prev, state, conversationId));
+              return;
             }
             void refresh();
           })
         : () => undefined;
+    const offLauncher =
+      typeof api.on === 'function'
+        ? api.on('cli.launcherChanged', () => {
+            void refresh();
+          })
+        : () => undefined;
     const onConvChanged = () => {
+      if (!viewRef.current) {
+        void refresh();
+        return;
+      }
+      const st = ipcStoreRef.current;
+      if (!conversationId || !st) {
+        void refresh();
+        return;
+      }
+      const nextProjectId = st.get(conversationId)?.projectId;
+      const nextManaged =
+        typeof st.isManaged === 'function' ? st.isManaged(conversationId) : undefined;
+      const prev = convSigRef.current;
+      if (
+        prev.id === conversationId &&
+        prev.projectId === nextProjectId &&
+        prev.managed === nextManaged
+      ) {
+        return;
+      }
+      convSigRef.current = { id: conversationId, projectId: nextProjectId, managed: nextManaged };
       void refresh();
     };
     window.addEventListener(CONVERSATIONS_CHANGED_EVENT, onConvChanged);
     return () => {
       offRuntime();
+      offLauncher();
       window.removeEventListener(CONVERSATIONS_CHANGED_EVENT, onConvChanged);
     };
-  }, [conversationId, hidden, refresh]);
+  }, [conversationId, hidden, refresh, syncConvSig]);
 
   const activeBackend = view?.managed && view.backend ? view.backend : 'api';
   const isManagedActive = Boolean(view?.managed && view.backend);
@@ -167,7 +202,13 @@ export const ManagedRuntimeProvider: React.FC<{
   const act = useCallback(
     async (fn: () => Promise<unknown>): Promise<boolean> => {
       try {
-        await fn();
+        const res = await fn();
+        if (mountedRef.current && viewRef.current && isRuntimeStateSnapshot(res)) {
+          const targetId = res.id || conversationId;
+          syncConvSig(targetId);
+          setView((cur) => applyRuntimeState(cur, res, targetId));
+          return true;
+        }
         await refresh();
         return true;
       } catch (error) {
@@ -177,7 +218,7 @@ export const ManagedRuntimeProvider: React.FC<{
         return false;
       }
     },
-    [refresh],
+    [conversationId, refresh, syncConvSig],
   );
 
   const ensurePersistedTarget = useCallback(async (): Promise<string | undefined> => {
@@ -273,6 +314,7 @@ export const ManagedRuntimeProvider: React.FC<{
         }
         rememberManagedState(state);
         await store?.refreshManaged?.(targetId);
+        return state;
       });
     },
     [view, activeBackend, idle, hasMessages, autoAbandonable, ensurePersistedTarget, ipc, act],
@@ -315,6 +357,7 @@ export const ManagedRuntimeProvider: React.FC<{
           ...(patch.longContext ? { longContext: patch.longContext } : {}),
         });
         rememberManagedState(state);
+        return state;
       });
     },
     [view, conversationId, idle, autoAbandonable, act],

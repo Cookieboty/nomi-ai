@@ -6,7 +6,21 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sync"
 )
+
+var syncedParentDirs sync.Map
+
+func syncParentDirOnce(dir string) error {
+	if _, ok := syncedParentDirs.Load(dir); ok {
+		return nil
+	}
+	if err := syncDirectory(dir); err != nil {
+		return err
+	}
+	syncedParentDirs.Store(dir, struct{}{})
+	return nil
+}
 
 var ErrDurabilityUnsupported = errors.New("managed authority durability is not implemented on this platform")
 
@@ -49,13 +63,13 @@ func atomicManaged(path string, data []byte, ops managedIO) (err error) {
 	if err = ops.point("parent-sync"); err != nil {
 		return err
 	}
-	if err = syncDirectory(filepath.Dir(dir)); err != nil {
+	if err = syncParentDirOnce(filepath.Dir(dir)); err != nil {
 		return err
 	}
 	if err = ops.point("ancestor-sync"); err != nil {
 		return err
 	}
-	if err = syncDirectory(filepath.Dir(filepath.Dir(dir))); err != nil {
+	if err = syncParentDirOnce(filepath.Dir(filepath.Dir(dir))); err != nil {
 		return err
 	}
 	if err = ops.point("create"); err != nil {

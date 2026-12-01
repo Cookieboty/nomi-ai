@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -394,7 +393,6 @@ func managedPermissionModesLookup(backend string) []string {
 }
 
 func WireManagedCLIs(r *mainchat.Registry, s *convstore.Store, p *projects.Store, deps Deps) func(cliID string) {
-	r.SetProbe(func(id string) []mainchat.RuntimeChoice { return managedChoicesWith(s, p, r, id, deps) })
 	r.SetPermissionModesLookup(managedPermissionModesLookup)
 	if deps.ContextMcp != nil {
 		r.SetBridgesLookup(func(backend, _ string) *cr.CapabilityBridges {
@@ -405,83 +403,131 @@ func WireManagedCLIs(r *mainchat.Registry, s *convstore.Store, p *projects.Store
 		return cli.LookupNativeSessionTitle(backend, nativeSessionID, configDir)
 	})
 	if !convstore.ManagedSupported() {
+		r.SetProbe(func(id string) []mainchat.RuntimeChoice { return managedChoicesWith(s, p, r, id, deps) })
 		return func(string) {}
 	}
 	cache := newManagedLaunchCache(deps.Gateway)
+	var regMu sync.Mutex
+	registered := map[string]bool{}
+	ensureBuiltinCLI := func(cliID string) bool {
+		if !builtin.IsBuiltinCliID(cliID) {
+			return false
+		}
+		regMu.Lock()
+		if registered[cliID] {
+			regMu.Unlock()
+			return false
+		}
+		regMu.Unlock()
+		return registerBuiltinCLIOnce(cliID, r, s, p, deps, cache, &regMu, registered)
+	}
+	r.SetProbe(func(id string) []mainchat.RuntimeChoice {
+		return managedChoicesWithEnsurer(s, p, r, id, deps, ensureBuiltinCLI)
+	})
+	r.SetFactoryEnsurer(func(name string) { ensureBuiltinCLI(name) })
 	for _, cliID := range builtin.Ordered {
-		registerBuiltinCLI(cliID, r, s, p, deps, cache)
+		ensureBuiltinCLI(cliID)
 	}
 	return func(cliID string) {
-		if builtin.IsBuiltinCliID(cliID) {
-			registerBuiltinCLI(cliID, r, s, p, deps, cache)
-		}
+		ensureBuiltinCLI(cliID)
 	}
 }
 
-func registerBuiltinCLI(cliID string, r *mainchat.Registry, s *convstore.Store, p *projects.Store, deps Deps, cache *managedLaunchCache) {
+func registerBuiltinCLIOnce(cliID string, r *mainchat.Registry, s *convstore.Store, p *projects.Store, deps Deps, cache *managedLaunchCache, regMu *sync.Mutex, registered map[string]bool) bool {
 	wrapRelease := func(rel func(string)) func(string) {
 		return func(id string) {
 			rel(id)
 			cache.releaseConv(id)
 		}
 	}
+	var factoryTarget mainchat.Factory
+	var factoryRelease func(string)
 	switch builtin.Transport(cliID) {
 	case "stream-json":
-		if base, err := claudert.DefaultConfig(""); err == nil {
-			claudeBase := base
-			factory := claudert.New(func(id string) (claudert.Config, error) {
-				return claudeConfigFor(s, p, claudeBase, r.ConfigFor(id, cliID), id, deps, cache)
-			})
-			r.RegisterOwned(cliID, factory.Target, wrapRelease(factory.Release))
+		base, err := claudert.DefaultConfig("")
+		if err != nil {
+			return false
 		}
+		factory := claudert.New(func(id string) (claudert.Config, error) {
+			curBase := base
+			if fresh, err := claudert.DefaultConfig(""); err == nil {
+				curBase.Executable = fresh.Executable
+			}
+			return claudeConfigFor(s, p, curBase, r.ConfigFor(id, cliID), id, deps, cache)
+		})
+		factoryTarget, factoryRelease = factory.Target, factory.Release
 	case "app-server":
-		if base, err := codexrt.DefaultConfig(""); err == nil {
-			codexBase := base
-			factory := codexrt.New(func(id string) (codexrt.Config, error) {
-				return codexConfigFor(s, p, codexBase, r.ConfigFor(id, cliID), id, deps, cache)
-			})
-			r.RegisterOwned(cliID, factory.Target, wrapRelease(factory.Release))
+		base, err := codexrt.DefaultConfig("")
+		if err != nil {
+			return false
 		}
+		factory := codexrt.New(func(id string) (codexrt.Config, error) {
+			curBase := base
+			if fresh, err := codexrt.DefaultConfig(""); err == nil {
+				curBase.Executable = fresh.Executable
+			}
+			return codexConfigFor(s, p, curBase, r.ConfigFor(id, cliID), id, deps, cache)
+		})
+		factoryTarget, factoryRelease = factory.Target, factory.Release
 	case "acp":
-		if base, err := acprt.DefaultConfig(cliID, ""); err == nil {
-			acpBase := base
-			factory := acprt.New(cliID, func(id string) (acprt.Config, error) {
-				return acpConfigFor(s, p, acpBase, r.ConfigFor(id, cliID), id, deps, cache)
-			})
-			r.RegisterOwned(cliID, factory.Target, wrapRelease(factory.Release))
+		base, err := acprt.DefaultConfig(cliID, "")
+		if err != nil {
+			return false
 		}
+		factory := acprt.New(cliID, func(id string) (acprt.Config, error) {
+			curBase := base
+			if fresh, err := acprt.DefaultConfig(cliID, ""); err == nil {
+				curBase.Executable = fresh.Executable
+			}
+			return acpConfigFor(s, p, curBase, r.ConfigFor(id, cliID), id, deps, cache)
+		})
+		factoryTarget, factoryRelease = factory.Target, factory.Release
 	case "exec":
-		if base, err := dshrt.DefaultConfig(cliID, ""); err == nil {
-			dshBase := base
-			factory := dshrt.New(cliID, func(id string) (dshrt.Config, error) {
-				return dshConfigFor(s, p, dshBase, r.ConfigFor(id, cliID), id, deps, cache)
-			})
-			r.RegisterOwned(cliID, factory.Target, wrapRelease(factory.Release))
+		base, err := dshrt.DefaultConfig(cliID, "")
+		if err != nil {
+			return false
 		}
+		factory := dshrt.New(cliID, func(id string) (dshrt.Config, error) {
+			curBase := base
+			if fresh, err := dshrt.DefaultConfig(cliID, ""); err == nil {
+				curBase.Executable = fresh.Executable
+			}
+			return dshConfigFor(s, p, curBase, r.ConfigFor(id, cliID), id, deps, cache)
+		})
+		factoryTarget, factoryRelease = factory.Target, factory.Release
+	default:
+		return false
 	}
+	regMu.Lock()
+	defer regMu.Unlock()
+	if registered[cliID] {
+		return false
+	}
+	r.RegisterOwned(cliID, factoryTarget, wrapRelease(factoryRelease))
+	registered[cliID] = true
+	return true
 }
 
 // projectCwd returns the selected project's primary folder for one conversation.
 // There is no implicit home directory, temp directory or untracked workspace.
 func projectCwd(s *convstore.Store, p *projects.Store, id string) (string, error) {
-	st, err := s.State()
+	raw, ok, err := s.ConversationMeta(id)
 	if err != nil {
 		return "", err
 	}
-	for _, raw := range st.Conversations {
-		var meta struct {
-			ID        string
-			ProjectID string `json:"projectId"`
-		}
-		if json.Unmarshal(raw, &meta) != nil || meta.ID != id {
-			continue
-		}
-		if project, ok := p.Get(meta.ProjectID); ok && project.Primary != "" {
-			return project.Primary, nil
-		}
+	if !ok {
+		return "", errNoConversation
+	}
+	var meta struct {
+		ProjectID string `json:"projectId"`
+	}
+	if json.Unmarshal(raw, &meta) != nil {
 		return "", errNoProject
 	}
-	return "", errNoConversation
+	if project, ok := p.Get(meta.ProjectID); ok && project.Primary != "" {
+		return project.Primary, nil
+	}
+	return "", errNoProject
 }
 
 var errNoProject = errors.New("experimental managed chat requires an existing selected project; no implicit home-directory access")
@@ -601,24 +647,23 @@ func codexConfigFor(s *convstore.Store, p *projects.Store, base codexrt.Config, 
 }
 
 func projectRoots(s *convstore.Store, p *projects.Store, id string) (projects.Roots, error) {
-	st, err := s.State()
+	raw, ok, err := s.ConversationMeta(id)
 	if err != nil {
 		return projects.Roots{}, err
 	}
-	for _, raw := range st.Conversations {
-		var meta struct {
-			ID        string
-			ProjectID string `json:"projectId"`
-		}
-		if json.Unmarshal(raw, &meta) != nil || meta.ID != id {
-			continue
-		}
-		if r := p.Roots(meta.ProjectID); !r.Empty() {
-			return r, nil
-		}
+	if !ok {
+		return projects.Roots{}, errNoConversation
+	}
+	var meta struct {
+		ProjectID string `json:"projectId"`
+	}
+	if json.Unmarshal(raw, &meta) != nil {
 		return projects.Roots{}, errNoProject
 	}
-	return projects.Roots{}, errNoConversation
+	if r := p.Roots(meta.ProjectID); !r.Empty() {
+		return r, nil
+	}
+	return projects.Roots{}, errNoProject
 }
 
 func acpConfigFor(s *convstore.Store, p *projects.Store, base acprt.Config, pref mainchat.RuntimeConfig, id string, deps Deps, cache *managedLaunchCache) (acprt.Config, error) {
@@ -807,249 +852,19 @@ func liveBridgesFor(backend string, deps Deps) *cr.CapabilityBridges {
 	return applyContextBridges(backend, base, deps)
 }
 
-func managedChoices(s *convstore.Store, p *projects.Store, r *mainchat.Registry, id string) []mainchat.RuntimeChoice {
-	return managedChoicesWith(s, p, r, id, Deps{})
-}
-
-func managedChoicesWith(s *convstore.Store, p *projects.Store, r *mainchat.Registry, id string, deps Deps) []mainchat.RuntimeChoice {
-	out := []mainchat.RuntimeChoice{}
-	if contains(r.Available(), "api") {
-		apiBridges := &cr.CapabilityBridges{
-			Computer:    cr.BridgeState{Status: "native", Detail: "Nomi computer-use tools run through the managed permission broker"},
-			MCP:         cr.BridgeState{Status: "native", Detail: "Configured Nomi MCP servers remain attached"},
-			Persona:     cr.BridgeState{Status: "native", Detail: "Full character persona and workspace system prompts apply"},
-			Memory:      cr.BridgeState{Status: "native", Detail: "Nomi conversation memory remains enabled"},
-			Knowledge:   cr.BridgeState{Status: "native", Detail: "Nomi knowledge base retrieval remains enabled"},
-			Skills:      cr.BridgeState{Status: "native", Detail: "Configured Nomi skills remain enabled"},
-			Attachments: cr.BridgeState{Status: "bridged", Detail: "Current-turn image attachments supported; historical images do not migrate across backends"},
-		}
-		out = append(out, mainchat.RuntimeChoice{
-			ID:              "api",
-			Available:       true,
-			Status:          "requires-provider",
-			Login:           "not-applicable",
-			Detail:          "Interactive API runtime with Nomi tools, approvals and workspace prompts; needs a configured provider",
-			Degraded:        []string{"stateless native turns; history stays synced via bounded delta/full handoff"},
-			Accounts:        []mainchat.RuntimeAccountOption{{ID: "chat-route", Label: "Nomi Gateway Route"}},
-			Models:          []mainchat.RuntimeModelOption{{ID: "chat-route", Label: "Gateway Default (chat)"}},
-			PermissionModes: append([]string(nil), apiManagedPermissionModes...),
-			Bridges:         apiBridges,
-		})
-	}
-	for _, cliID := range builtin.Ordered {
-		switch builtin.Transport(cliID) {
-		case "stream-json":
-			out = append(out, claudeChoice(s, p, r, id, deps))
-		case "app-server":
-			out = append(out, codexChoice(s, p, r, id, deps))
-		case "acp":
-			out = append(out, acpChoice(cliID, s, p, r, id, deps))
-		case "exec":
-			out = append(out, dshChoice(cliID, s, p, r, id))
-		}
-	}
-	return out
-}
-
-// claudeChoice is metadata-only: existence on PATH is not a login, and the
-// choice never claims logged-in unless the user actually sends a turn.
-func claudeChoice(s *convstore.Store, p *projects.Store, r *mainchat.Registry, id string, deps Deps) mainchat.RuntimeChoice {
-	bridges := applyContextBridges("claude", baseBridgesFor("claude"), deps)
-	choice := mainchat.RuntimeChoice{
-		ID:              "claude",
-		RequiresProject: true,
-		HasLocalLogin:   boolPtr(cli.DetectLocalLogin("claude", "")),
-		Login:           "not-advertised",
-		Degraded:        []string{"login unverified; official CLI consults its own login only when a turn is sent"},
-		Models: []mainchat.RuntimeModelOption{
-			{ID: "cli-default", Label: "CLI Default"},
-			{ID: "claude-sonnet-4-5", Label: "Claude Sonnet 4.5"},
-			{ID: "claude-opus-4-5", Label: "Claude Opus 4.5"},
-		},
-		PermissionModes: claudert.PermissionModes(),
-		Bridges:         bridges,
-	}
-	if !convstore.ManagedSupported() {
-		choice.Status, choice.Detail = "unsupported-platform", "Managed Claude persistence is unsupported on this platform; existing API conversations remain available"
-		return choice
-	}
-	if _, err := exec.LookPath("claude"); err != nil {
-		choice.Status, choice.Detail = "missing-executable", "Claude Code is not on PATH. Install and log in with the official CLI; Nomi does not treat a missing or found executable as a login."
-		return choice
-	}
-	base, baseErr := claudert.DefaultConfig("")
-	if baseErr == nil {
-		choice.Accounts = scanAccountOptions(base.ConfigDir)
-	}
-	if id != "" {
-		if baseErr != nil || func() error {
-			_, e := projectCwd(s, p, id)
-			return e
-		}() != nil {
-			choice.Status, choice.Detail = "no-project", "Experimental Claude chat requires an existing selected project; home directory access is not implied"
-			return choice
-		}
-	}
-	choice.Available = true
-	choice.Status = "ready"
-	choice.Login = "unverified"
-	choice.Detail = "Official Claude Code executable is present. Login is not probed or advertised; the CLI uses its own local login when you send."
-	return choice
-}
-
-// codexChoice mirrors the Claude rules; a found executable is not proof of a login.
-func codexChoice(s *convstore.Store, p *projects.Store, r *mainchat.Registry, id string, deps Deps) mainchat.RuntimeChoice {
-	bridges := applyContextBridges("codex", baseBridgesFor("codex"), deps)
-	choice := mainchat.RuntimeChoice{
-		ID:              "codex",
-		RequiresProject: true,
-		HasLocalLogin:   boolPtr(cli.DetectLocalLogin("codex", "")),
-		Login:           "not-advertised",
-		Degraded:        []string{"login unverified; official CLI consults its own login only when a turn is sent"},
-		Models: []mainchat.RuntimeModelOption{
-			{ID: "cli-default", Label: "CLI Default"},
-			{ID: "gpt-5-codex", Label: "GPT-5 Codex"},
-			{ID: "o4-mini", Label: "o4-mini"},
-		},
-		PermissionModes: codexrt.PermissionModes(),
-		Bridges:         bridges,
-	}
-	if !convstore.ManagedSupported() {
-		choice.Status, choice.Detail = "unsupported-platform", "Managed Codex persistence is unsupported on this platform; existing API conversations remain available"
-		return choice
-	}
-	if _, err := exec.LookPath("codex"); err != nil {
-		choice.Status, choice.Detail = "missing-executable", "Codex CLI is not on PATH. Install and log in with the official CLI; Nomi does not treat a missing or found executable as a login."
-		return choice
-	}
-	base, baseErr := codexrt.DefaultConfig("")
-	if baseErr == nil {
-		choice.Accounts = scanAccountOptions(base.ConfigDir)
-	}
-	if id != "" {
-		if baseErr != nil || func() error {
-			_, e := projectCwd(s, p, id)
-			return e
-		}() != nil {
-			choice.Status, choice.Detail = "no-project", "Experimental Codex chat requires an existing selected project; home directory access is not implied"
-			return choice
-		}
-	}
-	choice.Available = true
-	choice.Status = "ready"
-	choice.Login = "unverified"
-	choice.Detail = "Official Codex executable is present. Login is not probed or advertised; the CLI uses its own local login when you send."
-	return choice
-}
-
-func acpChoice(cliID string, s *convstore.Store, p *projects.Store, r *mainchat.Registry, id string, deps Deps) mainchat.RuntimeChoice {
-	name := builtin.FullName(cliID)
-	bridges := applyContextBridges(cliID, baseBridgesFor(cliID), deps)
-	choice := mainchat.RuntimeChoice{
-		ID:              cliID,
-		RequiresProject: true,
-		HasLocalLogin:   boolPtr(cli.DetectLocalLogin(cliID, "")),
-		Login:           "not-advertised",
-		Degraded:        []string{"login unverified; official CLI consults its own login only when a turn is sent"},
-		Models:          []mainchat.RuntimeModelOption{{ID: "cli-default", Label: "CLI Default"}},
-		PermissionModes: acprt.PermissionModes(cliID),
-		Bridges:         bridges,
-	}
-	if !convstore.ManagedSupported() {
-		choice.Status, choice.Detail = "unsupported-platform", "Managed "+name+" persistence is unsupported on this platform; existing API conversations remain available"
-		return choice
-	}
-	base, baseErr := acprt.DefaultConfig(cliID, "")
-	if baseErr != nil {
-		choice.Status, choice.Detail = "missing-executable", name+" executable is not on PATH. Install and configure the official CLI; Nomi does not treat a missing or found executable as a login."
-		return choice
-	}
-	if builtin.WithAccounts(cliID) {
-		choice.Accounts = scanAccountOptions(base.ConfigDir)
-	} else {
-		choice.Accounts = []mainchat.RuntimeAccountOption{{ID: "default", Label: "default"}}
-	}
-	if id != "" {
-		if _, err := projectCwd(s, p, id); err != nil {
-			choice.Status, choice.Detail = "no-project", "Experimental "+name+" chat requires an existing selected project; home directory access is not implied"
-			return choice
-		}
-	}
-	choice.Available = true
-	choice.Status = "ready"
-	choice.Login = "unverified"
-	choice.Detail = "Official " + name + " executable is present. Login is not probed or advertised; the CLI uses its own local login when you send."
-	return choice
-}
-
-func dshChoice(cliID string, s *convstore.Store, p *projects.Store, r *mainchat.Registry, id string) mainchat.RuntimeChoice {
-	name := builtin.FullName(cliID)
-	bridges := &cr.CapabilityBridges{
-		Computer:    cr.BridgeState{Status: "unsupported", Detail: name + " runs read-only headless without Nomi computer-use tools"},
-		MCP:         cr.BridgeState{Status: "unsupported", Detail: "Nomi MCP servers are not mounted into headless " + name},
-		Persona:     cr.BridgeState{Status: "degraded", Detail: "Headless " + name + " does not inject Nomi persona prompts"},
-		Memory:      cr.BridgeState{Status: "degraded", Detail: "Conversation history is synced via bounded handoff; Nomi memory store is not shared"},
-		Knowledge:   cr.BridgeState{Status: "unsupported", Detail: "Nomi knowledge base is not mounted into " + name},
-		Skills:      cr.BridgeState{Status: "unsupported", Detail: "Nomi skills are not bridged into headless " + name},
-		Attachments: cr.BridgeState{Status: "unsupported", Detail: "Image attachments are unsupported in " + name + " headless profile"},
-	}
-	choice := mainchat.RuntimeChoice{
-		ID:              cliID,
-		RequiresProject: true,
-		HasLocalLogin:   boolPtr(cli.DetectLocalLogin(cliID, "")),
-		Login:           "not-advertised",
-		Degraded:        []string{"read-only headless per-turn execution; stateless handoff across turns"},
-		Accounts:        []mainchat.RuntimeAccountOption{{ID: "default", Label: "default"}},
-		Models:          []mainchat.RuntimeModelOption{{ID: "cli-default", Label: "CLI Default"}},
-		PermissionModes: dshrt.PermissionModes(cliID),
-		Bridges:         bridges,
-	}
-	if !convstore.ManagedSupported() {
-		choice.Status, choice.Detail = "unsupported-platform", "Managed "+name+" persistence is unsupported on this platform; existing API conversations remain available"
-		return choice
-	}
-	if _, baseErr := dshrt.DefaultConfig(cliID, ""); baseErr != nil {
-		choice.Status, choice.Detail = "missing-executable", name+" executable is not on PATH. Install and configure the CLI before enabling it in main chat."
-		return choice
-	}
-	if id != "" {
-		if _, err := projectCwd(s, p, id); err != nil {
-			choice.Status, choice.Detail = "no-project", "Experimental "+name+" chat requires an existing selected project; home directory access is not implied"
-			return choice
-		}
-	}
-	choice.Available = true
-	choice.Status = "ready"
-	choice.Login = "unverified"
-	choice.Detail = "Official " + name + " executable is present. Headless turns run in read-only mode with local configuration."
-	return choice
-}
-
-func contains(list []string, name string) bool {
-	for _, item := range list {
-		if item == name {
-			return true
-		}
-	}
-	return false
-}
-
 func ConversationProjectID(s *convstore.Store, id string) string {
 	if s == nil || id == "" {
 		return ""
 	}
-	st, err := s.State()
-	if err != nil {
+	raw, ok, err := s.ConversationMeta(id)
+	if err != nil || !ok {
 		return ""
 	}
-	for _, raw := range st.Conversations {
-		var meta struct {
-			ID        string `json:"id"`
-			ProjectID string `json:"projectId"`
-		}
-		if json.Unmarshal(raw, &meta) == nil && meta.ID == id {
-			return meta.ProjectID
-		}
+	var meta struct {
+		ProjectID string `json:"projectId"`
+	}
+	if json.Unmarshal(raw, &meta) == nil {
+		return meta.ProjectID
 	}
 	return ""
 }
@@ -1058,26 +873,23 @@ func ConversationNomiOverrides(s *convstore.Store, id string) (effort string, lo
 	if s == nil || id == "" {
 		return "", "", nil
 	}
-	st, err := s.State()
-	if err != nil {
+	raw, ok, err := s.ConversationMeta(id)
+	if err != nil || !ok {
 		return "", "", nil
 	}
-	for _, raw := range st.Conversations {
-		var meta struct {
-			ID              string `json:"id"`
-			ReasoningEffort string `json:"reasoningEffort"`
-			LongContext     *struct {
-				Model string `json:"model"`
-				On    bool   `json:"on"`
-			} `json:"longContext"`
+	var meta struct {
+		ReasoningEffort string `json:"reasoningEffort"`
+		LongContext     *struct {
+			Model string `json:"model"`
+			On    bool   `json:"on"`
+		} `json:"longContext"`
+	}
+	if json.Unmarshal(raw, &meta) == nil {
+		if meta.LongContext != nil && meta.LongContext.Model != "" {
+			on := meta.LongContext.On
+			return meta.ReasoningEffort, meta.LongContext.Model, &on
 		}
-		if json.Unmarshal(raw, &meta) == nil && meta.ID == id {
-			if meta.LongContext != nil && meta.LongContext.Model != "" {
-				on := meta.LongContext.On
-				return meta.ReasoningEffort, meta.LongContext.Model, &on
-			}
-			return meta.ReasoningEffort, "", nil
-		}
+		return meta.ReasoningEffort, "", nil
 	}
 	return "", "", nil
 }
