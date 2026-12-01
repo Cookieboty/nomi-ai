@@ -43,6 +43,8 @@ type Wails struct {
 	releases map[*application.WebviewWindow]func()
 	// loads：窗口页面还在加载时，等加载完成的回调
 	loads map[*application.WebviewWindow]*pageLoad
+	// deferring：macOS 启动前请求显示对话窗时，排队等待屏幕信息就绪再建窗
+	deferring map[shell.WindowKind]bool
 	// notes：系统通知（notify.go）
 	notes *notifier
 	// detached：对话标签弹出来的独立窗口（detachedwindow.go），按标签 id
@@ -59,7 +61,7 @@ type pageLoad struct {
 
 func New(cfg Config) *Wails {
 	w := &Wails{cfg: cfg, wins: map[shell.WindowKind]*application.WebviewWindow{}, aot: map[shell.WindowKind]bool{}, loads: map[*application.WebviewWindow]*pageLoad{},
-		releases: map[*application.WebviewWindow]func(){}, detached: map[string]*application.WebviewWindow{},
+		deferring: map[shell.WindowKind]bool{}, releases: map[*application.WebviewWindow]func(){}, detached: map[string]*application.WebviewWindow{},
 		browsers: map[string]*browserWin{},
 		notes:    newNotifier()}
 	w.app = application.New(application.Options{
@@ -238,14 +240,77 @@ func (w *Wails) release(win *application.WebviewWindow) {
 	}
 }
 
+const (
+	webContentMaxReloads  = 2
+	webContentReloadDelay = 3 * time.Second
+)
+
+// shouldDeferCreate：macOS 上应用启动前建对话窗只能走事后 SetBounds（placeChat），
+// 可能导致 WKWebView 全尺寸内容布局异常；冷启动对话窗等 ApplicationStarted 与屏幕就绪后再建。
+func shouldDeferCreate(goos string, k shell.WindowKind, started bool) bool {
+	return goos == "darwin" && k == shell.Chat && !started
+}
+
+// webContentRecovery：同一窗口的 WebContent 崩溃自动重载限流器（限总次数与最小冷却间隔）。
+type webContentRecovery struct {
+	mu       sync.Mutex
+	attempts int
+	lastAt   time.Time
+	now      func() time.Time
+}
+
+func (r *webContentRecovery) allow() (attempt, max int, ok bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.attempts >= webContentMaxReloads {
+		return r.attempts, webContentMaxReloads, false
+	}
+	nowFn := r.now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	now := nowFn()
+	if !r.lastAt.IsZero() && now.Sub(r.lastAt) < webContentReloadDelay {
+		return r.attempts, webContentMaxReloads, false
+	}
+	r.attempts++
+	r.lastAt = now
+	return r.attempts, webContentMaxReloads, true
+}
+
 func (w *Wails) Show(k shell.WindowKind) {
 	w.mu.Lock()
 	win := w.wins[k]
-	w.mu.Unlock()
 	if win != nil {
+		w.mu.Unlock()
 		win.Show()
 		return
 	}
+	if shouldDeferCreate(goruntime.GOOS, k, w.started) || w.deferring[k] {
+		first := !w.deferring[k]
+		w.deferring[k] = true
+		w.mu.Unlock()
+		if first {
+			w.whenStarted(func() {
+				w.waitScreens()
+				w.finishDeferred(k)
+			})
+		}
+		return
+	}
+	w.mu.Unlock()
+	w.create(k, nil)
+}
+
+func (w *Wails) finishDeferred(k shell.WindowKind) {
+	w.mu.Lock()
+	if !w.deferring[k] || w.wins[k] != nil {
+		delete(w.deferring, k)
+		w.mu.Unlock()
+		return
+	}
+	delete(w.deferring, k)
+	w.mu.Unlock()
 	w.create(k, nil)
 }
 
@@ -396,6 +461,23 @@ func (w *Wails) create(k shell.WindowKind, at *shell.Rect) *application.WebviewW
 	// did-finish-load：各平台 WebView 的页面加载完成事件（只有本平台的会触发）
 	for _, ev := range []events.WindowEventType{events.Linux.WindowLoadFinished, events.Mac.WebViewDidFinishNavigation, events.Windows.WebViewNavigationCompleted} {
 		win.OnWindowEvent(ev, func(*application.WindowEvent) { w.pageLoaded(win) })
+	}
+	if goruntime.GOOS == "darwin" {
+		var recovery webContentRecovery
+		win.OnWindowEvent(events.Mac.WebViewWebContentProcessDidTerminate, func(*application.WindowEvent) {
+			attempt, maxAttempts, ok := recovery.allow()
+			if !ok {
+				log.Printf("[shell] %s webcontent terminated; reload limit reached (%d)", k, maxAttempts)
+				return
+			}
+			log.Printf("[shell] %s webcontent terminated; force reloading (%d/%d)", k, attempt, maxAttempts)
+			// ForceReload 内部走 InvokeSync，必须在独立 goroutine 中调用避免主线程死锁
+			go func() {
+				if w.win(k) == win {
+					win.ForceReload()
+				}
+			}()
+		})
 	}
 	if w.cfg.OnFilesDropped != nil {
 		win.OnWindowEvent(events.Common.WindowFilesDropped, func(e *application.WindowEvent) {
@@ -681,6 +763,7 @@ func (w *Wails) Hide(k shell.WindowKind) {
 
 func (w *Wails) Destroy(k shell.WindowKind) {
 	w.mu.Lock()
+	delete(w.deferring, k)
 	win := w.wins[k]
 	delete(w.wins, k)
 	delete(w.loads, win)

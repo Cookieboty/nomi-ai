@@ -55,8 +55,9 @@ func TestMiddleware(t *testing.T) {
 
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/mascot/index.html", nil))
-	if !strings.Contains(rec.Body.String(), RuntimeTag) || rec.Header().Get("Content-Type") != "text/html; charset=utf-8" {
-		t.Fatalf("page not patched: %q", rec.Body.String())
+	if !strings.Contains(rec.Body.String(), RuntimeTag) || rec.Header().Get("Content-Type") != "text/html; charset=utf-8" ||
+		rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("page not patched or missing no-store: %q cache=%q", rec.Body.String(), rec.Header().Get("Cache-Control"))
 	}
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/mascot/assets/main.js", nil))
@@ -74,14 +75,14 @@ func TestMiddleware(t *testing.T) {
 
 	chatRec := httptest.NewRecorder()
 	hBoth.ServeHTTP(chatRec, httptest.NewRequest("GET", "/chat/index.html", nil))
-	if !strings.Contains(chatRec.Body.String(), "frame-src http: https:") {
-		t.Fatalf("chat frame-src should allow http/https:\n%s", chatRec.Body.String())
+	if !strings.Contains(chatRec.Body.String(), "frame-src http: https:") || chatRec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("chat frame-src or Cache-Control unexpected (cache=%q):\n%s", chatRec.Header().Get("Cache-Control"), chatRec.Body.String())
 	}
 
 	mascotRec := httptest.NewRecorder()
 	hBoth.ServeHTTP(mascotRec, httptest.NewRequest("GET", "/mascot/index.html", nil))
-	if !strings.Contains(mascotRec.Body.String(), "frame-src 'none'") {
-		t.Fatalf("mascot frame-src must remain 'none':\n%s", mascotRec.Body.String())
+	if !strings.Contains(mascotRec.Body.String(), "frame-src 'none'") || mascotRec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("mascot frame-src or Cache-Control unexpected (cache=%q):\n%s", mascotRec.Header().Get("Cache-Control"), mascotRec.Body.String())
 	}
 }
 
@@ -93,8 +94,9 @@ func TestHostScript(t *testing.T) {
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("GET", HostScriptPath, nil))
 	if rec.Code != 200 || !strings.HasPrefix(rec.Header().Get("Content-Type"), "text/javascript") ||
+		rec.Header().Get("Cache-Control") != "no-store" ||
 		!strings.Contains(rec.Body.String(), OpenExternalPrefix) {
-		t.Fatalf("host script not served: %d %q", rec.Code, rec.Header().Get("Content-Type"))
+		t.Fatalf("host script not served: %d %q cache=%q", rec.Code, rec.Header().Get("Content-Type"), rec.Header().Get("Cache-Control"))
 	}
 }
 
