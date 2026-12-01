@@ -3381,7 +3381,6 @@ export type TranslationKey =
   | 'ui.models.summaries'
   | 'ui.models.switch-cancelled'
   | 'ui.models.switch-official-account'
-  | 'ui.models.switch-third-party-provider'
   | 'ui.models.switching-restarts-this-tab-s-assistant'
   | 'ui.models.sync-now'
   | 'ui.models.sync-on-startup'

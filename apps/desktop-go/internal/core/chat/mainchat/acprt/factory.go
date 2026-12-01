@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -16,6 +15,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/builtin"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/catalog"
 	cr "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/conversationruntime"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/coding/cli"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
@@ -138,25 +138,15 @@ func DefaultConfig(backendID, cwd string) (Config, error) {
 	if !builtin.UsesAcp(backendID) {
 		return Config{}, fmt.Errorf("%q is not a builtin ACP CLI", backendID)
 	}
-	var executable string
-	if envBin := strings.TrimSpace(os.Getenv(builtin.BinEnv(backendID))); envBin != "" {
-		if st, err := os.Stat(envBin); err == nil && !st.IsDir() {
-			executable = envBin
-		}
-	}
 	home, homeErr := os.UserHomeDir()
-	for _, bin := range builtin.Binaries(backendID) {
-		if executable != "" {
-			break
+	executable := cli.DiscoverBuiltinExecutable(backendID, func() string {
+		if homeErr != nil || home == "" {
+			return ""
 		}
-		if bin == "" {
-			continue
-		}
-		if p, err := exec.LookPath(bin); err == nil {
-			executable = p
-			break
-		}
-		if homeErr == nil && home != "" {
+		for _, bin := range builtin.Binaries(backendID) {
+			if bin == "" {
+				continue
+			}
 			var candidates []string
 			if runtime.GOOS == "windows" {
 				localAppData := strings.TrimSpace(os.Getenv("LOCALAPPDATA"))
@@ -180,17 +170,16 @@ func DefaultConfig(backendID, cwd string) (Config, error) {
 				if runtime.GOOS != "windows" && st.Mode()&0o111 == 0 {
 					continue
 				}
-				executable = candidate
-				break
+				return candidate
 			}
 		}
-	}
+		return ""
+	})
 	if executable == "" {
 		return Config{}, fmt.Errorf("%s executable not found on PATH", builtin.FullName(backendID))
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return Config{}, err
+	if homeErr != nil {
+		return Config{}, homeErr
 	}
 	cfgDir := ""
 	if envVar := builtin.HomeEnv(backendID); envVar != "" {

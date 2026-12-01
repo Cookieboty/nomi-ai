@@ -175,6 +175,7 @@ func wireCoding(router *contract.Router, userData string, plugins *cli.CliPlugin
 			if refreshManaged != nil {
 				refreshManaged(kind)
 			}
+			router.EmitTo("cli.launcherChanged", cli.LaunchersView(), "chat")
 		},
 	})
 	if err != nil {

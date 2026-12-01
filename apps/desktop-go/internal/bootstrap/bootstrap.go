@@ -12,6 +12,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"sync"
 	"sync/atomic"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/ai/bundleigbase/tools"
@@ -75,6 +76,10 @@ type bootstrapApp struct {
 
 	shellP           *shellProcs
 	previewResources *resourcepreview.Service
+
+	shellPathMu    sync.Mutex
+	shellPathReady bool
+	onShellPath    []func()
 }
 
 func (a *bootstrapApp) addCleanup(fn func()) {

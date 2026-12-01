@@ -80,11 +80,6 @@ export interface AccountPageSource extends ModelChoiceSource {
   onChange: (id: string | null) => void;
 }
 
-export interface ProviderPageSource extends ModelChoiceSource {
-  /** 没有同名模型时去目标供应商的模型页，不立即改供应商。 */
-  onChange: (id: string) => 'effort' | 'model' | 'close';
-}
-
 export interface RuntimePageSource extends ModelChoiceSource {
   onChange: (id: string) => 'effort' | 'close' | 'stay' | Promise<'effort' | 'close' | 'stay'>;
 }
@@ -136,7 +131,6 @@ export interface ModelEffortSource {
   effort: EffortPageSource;
   model: ModelPageSource;
   account?: AccountPageSource | null;
-  provider?: ProviderPageSource | null;
   /** 「模型：xxx ›」行模型名左侧展示的图标（如托管 CLI 底座图标） */
   modelIcon?: React.ReactNode;
   /** 「模型：xxx ›」行显示的名字 */
@@ -168,11 +162,8 @@ export const ModelEffortChip: React.FC<ModelEffortChipProps> = ({
   disabled = null,
 }) => {
   const [open, setOpen] = useState(false);
-  const [view, setView] = useState<'effort' | 'model' | 'account' | 'provider' | 'runtime'>(
-    source.initialView,
-  );
+  const [view, setView] = useState<'effort' | 'model' | 'account' | 'runtime'>(source.initialView);
   const [query, setQuery] = useState('');
-  const [focusedProvider, setFocusedProvider] = useState<string>();
   /** 拖动滑杆时的预览档位（松手提交后清空，回到适配器给的值） */
   const [preview, setPreview] = useState<string | null>(null);
   const [pickerMax, setPickerMax] = useState(420);
@@ -204,7 +195,6 @@ export const ModelEffortChip: React.FC<ModelEffortChipProps> = ({
       setPickerMax(pickerHeight(btnRef.current, s.model.showBack, !!s.model.footer));
       setView(s.menuCommandView);
       setQuery(q);
-      setFocusedProvider(undefined);
       setPreview(null);
       setOpen(true);
       onOpenChangeRef.current?.(true);
@@ -234,7 +224,6 @@ export const ModelEffortChip: React.FC<ModelEffortChipProps> = ({
     if (!open) measure();
     setView(source.initialView);
     setQuery('');
-    setFocusedProvider(undefined);
     setPreview(null);
     setOpenWithNotify(!open);
   };
@@ -246,7 +235,6 @@ export const ModelEffortChip: React.FC<ModelEffortChipProps> = ({
 
   const toEffort = () => {
     setQuery('');
-    setFocusedProvider(undefined);
     setView('effort');
   };
 
@@ -254,7 +242,6 @@ export const ModelEffortChip: React.FC<ModelEffortChipProps> = ({
     picked.current = true;
     const next = source.model.onPick(value);
     setQuery('');
-    setFocusedProvider(undefined);
     setPreview(null);
     if (next === 'close') close();
     else setView('effort');
@@ -277,16 +264,6 @@ export const ModelEffortChip: React.FC<ModelEffortChipProps> = ({
     setView('effort');
   };
 
-  const onProviderPick = (id: string) => {
-    const next = source.provider?.onChange(id);
-    picked.current = true;
-    setQuery('');
-    setPreview(null);
-    setFocusedProvider(next === 'model' ? id : undefined);
-    if (next === 'close') close();
-    else setView(next ?? 'effort');
-  };
-
   const onRuntimePick = async (id: string) => {
     if (!source.runtime) return;
     picked.current = true;
@@ -297,15 +274,8 @@ export const ModelEffortChip: React.FC<ModelEffortChipProps> = ({
     else if (next === 'effort') setView('effort');
   };
 
-  const { effort, model, account, provider, longContext, runtime } = source;
+  const { effort, model, account, longContext, runtime } = source;
   const showModelRow = source.showModelRow !== false;
-  const providerRow = provider && (
-    <ModelChoiceRow
-      source={provider}
-      testId={`${prefix}-provider-open`}
-      onClick={() => setView('provider')}
-    />
-  );
   const shown = preview ?? effort.value;
 
   return (
@@ -435,7 +405,6 @@ export const ModelEffortChip: React.FC<ModelEffortChipProps> = ({
                   onClick={() => setView('account')}
                 />
               )}
-              {providerRow}
               {runtime && (
                 <ModelChoiceRow
                   source={runtime}
@@ -458,14 +427,6 @@ export const ModelEffortChip: React.FC<ModelEffortChipProps> = ({
               prefix="account"
               onBack={toEffort}
               onChange={(id) => onAccountPick(id || null)}
-              onOpenChange={onPickerOpenChange}
-            />
-          ) : view === 'provider' && provider ? (
-            <ModelChoicePage
-              source={provider}
-              prefix={`${prefix}-provider`}
-              onBack={() => setView(source.initialView)}
-              onChange={onProviderPick}
               onOpenChange={onPickerOpenChange}
             />
           ) : source.simpleModelChoice ? (
@@ -505,20 +466,19 @@ export const ModelEffortChip: React.FC<ModelEffortChipProps> = ({
                 inlineMaxHeight={pickerMax}
                 defaultQuery={query}
                 providers={model.providers}
-                value={focusedProvider ? null : model.value}
+                value={model.value}
                 extraOptions={model.extraOptions}
                 tailOptions={model.tailOptions}
                 notice={model.notice}
                 headerEnd={model.headerEnd}
                 optionTestId={model.optionTestId}
-                focusProvider={focusedProvider ?? model.focusProvider}
+                focusProvider={model.focusProvider}
                 onChange={onPick}
                 onOpenChange={onPickerOpenChange}
                 aria-label={t('ui.foundation.model')}
                 data-testid={`${prefix}-picker`}
               />
               {model.footer}
-              {!model.showBack && providerRow}
             </>
           )}
         </ChipMenu>

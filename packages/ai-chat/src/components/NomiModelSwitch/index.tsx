@@ -44,7 +44,6 @@ import type { IPCClient } from '../../types/ipc';
 import { EndpointIcon } from '../EndpointIcon';
 import { thinkingLevelLabel } from '../ModelControls/effortLabel';
 import { ModelEffortChip, type ModelEffortSource } from '../ModelControls/ModelEffortChip';
-import { thirdPartyProviderSource } from '../ModelControls/providerSource';
 
 import { buildRuntimePageSource, useCliManagedSource } from './managedAdapter';
 
@@ -323,7 +322,6 @@ export const NomiModelSwitch: React.FC<{ binding?: NomiModelBinding }> = ({ bind
       optionTestId: (ref) => `${binding?.testPrefix ?? 'nomi'}-model-${ref}`,
       onPick: pickModel,
     },
-    provider: fallbackCliOnly ? null : thirdPartyProviderSource(providers, activeRef, pickModel),
     modelIcon:
       !fallbackCliOnly && brand ? (
         <BrandIcon brand={brand} name={modelLabel} size={15} inline />

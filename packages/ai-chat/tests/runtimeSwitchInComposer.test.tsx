@@ -15,6 +15,7 @@ import {
   saveManagedDefaultRuntime,
   setChatMode,
 } from '../src/services/chatPrefs';
+import { CONVERSATIONS_CHANGED_EVENT } from '../src/services/conversationStore';
 import type { ChatMessage } from '../src/types/chat';
 
 import { installFakeApi, resetFakeApi } from './helpers/fakeApi';
@@ -324,12 +325,17 @@ function setupBackendApi(opts?: {
         effort: (input.effort as string | undefined) ?? '',
       };
       backendConfigs.set(b, cfg);
+      const activeChoice = choices.find((c) => c.id === b);
       runtimeState = {
         ...runtimeState,
         backend: b,
         ...cfg,
         permissionMode: (input.permissionMode as string | undefined) ?? defaultModeFor(b),
         generation: runtimeState.generation + 1,
+        capabilities: {
+          ...runtimeState.capabilities,
+          permissionModes: (activeChoice?.permissionModes as string[] | undefined) ?? ['ask'],
+        },
       };
       return runtimeState;
     }
@@ -393,6 +399,7 @@ function setupBackendApi(opts?: {
           : isCrossBackend
             ? defaultModeFor(nextBackend)
             : runtimeState.permissionMode;
+      const activeChoice = choices.find((c) => c.id === nextBackend);
       runtimeState = {
         ...runtimeState,
         backend: nextBackend,
@@ -400,6 +407,10 @@ function setupBackendApi(opts?: {
         longContext: nextLongContext,
         permissionMode: nextPerm,
         generation: runtimeState.generation + 1,
+        capabilities: {
+          ...runtimeState.capabilities,
+          permissionModes: (activeChoice?.permissionModes as string[] | undefined) ?? ['ask'],
+        },
       };
       return runtimeState;
     }
@@ -454,14 +465,13 @@ describe('Composer runtime switching (scheme 1)', () => {
     expect(runtimeRow.textContent).toContain('底座');
     expect(runtimeRow.textContent).toContain('Nomi');
 
-    // 底座行应位于推理强度视图最下方，在模型行与第三方供应商行之后；模型行展示模型品牌图标而非底座图标
+    // 底座行应位于推理强度视图最下方，在模型行之后；不再渲染重复的第三方供应商行；模型行展示模型品牌图标而非底座图标
     const effortView = screen.getByTestId('nomi-effort-view');
     const modelRow = screen.getByTestId('nomi-model-open');
-    const providerRow = screen.getByTestId('nomi-model-provider-open');
+    expect(screen.queryByTestId('nomi-model-provider-open')).toBeNull();
     const children = Array.from(effortView.children);
     expect(effortView.lastElementChild).toBe(runtimeRow);
     expect(children.indexOf(modelRow)).toBeLessThan(children.indexOf(runtimeRow));
-    expect(children.indexOf(providerRow)).toBeLessThan(children.indexOf(runtimeRow));
     expect(modelRow.querySelector('[data-testid^="endpoint-icon-"]')).toBeNull();
     expect(modelRow.querySelector('[data-brand="openai"]')).toBeTruthy();
 
@@ -825,7 +835,7 @@ describe('Composer runtime switching (scheme 1)', () => {
     });
     expect(screen.queryByTestId('nomi-model-provider-open')).toBeNull();
 
-    // 2. 切换到第三方来源：展示第三方供应商行、多供应商 ModelPicker 与网关思考深度；胶囊展示双图标+竖线；模型行展示模型品牌图标而非底座图标
+    // 2. 切换到第三方来源：展示多供应商 ModelPicker 与网关思考深度；不渲染重复的第三方供应商行；胶囊展示双图标+竖线；模型行展示模型品牌图标而非底座图标
     fireEvent.click(screen.getByTestId('managed-source-thirdParty'));
     await waitFor(() => {
       expect(fake.inputs('conversations.runtimeSwitch')).toContainEqual(
@@ -845,12 +855,12 @@ describe('Composer runtime switching (scheme 1)', () => {
     expect(tpModelIcon).toBeTruthy();
     expect(tpModelIcon?.nextElementSibling?.textContent).toBe('GPT-5');
     expect(screen.queryByTestId('account-open')).toBeNull();
-    const provOpen = await waitFor(() => screen.getByTestId('nomi-model-provider-open'));
+    expect(screen.queryByTestId('nomi-model-provider-open')).toBeNull();
     expect(screen.getByTestId('nomi-effort-view').lastElementChild).toBe(
       screen.getByTestId('nomi-model-runtime-open'),
     );
-    fireEvent.click(provOpen);
-    fireEvent.click(screen.getByTestId('provider-deep'));
+    fireEvent.click(tpModelRow);
+    fireEvent.click(await waitFor(() => screen.getByTestId('model-picker-tab-deep')));
     fireEvent.click(await waitFor(() => screen.getByTestId('model-deep/ds-reasoner')));
     await waitFor(() => {
       expect(fake.inputs('conversations.runtimeSwitch')).toContainEqual(
@@ -864,7 +874,7 @@ describe('Composer runtime switching (scheme 1)', () => {
       );
     });
 
-    // 3. 切回 local 后隐藏第三方供应商行与账号行
+    // 3. 切回 local 后隐藏模型行与账号行
     fireEvent.click(screen.getByTestId('managed-source-local'));
     await waitFor(() => {
       expect(fake.inputs('conversations.runtimeSwitch')).toContainEqual(
@@ -900,7 +910,7 @@ describe('Composer runtime switching (scheme 1)', () => {
     expect(document.body.textContent).not.toContain('没有文档化的思考深度控制');
     expect(screen.queryByTestId('nomi-model-open')).toBeNull();
 
-    // 切到第三方后出现模型、第三方供应商行与网关思考深度滑杆
+    // 切到第三方后出现模型行与网关思考深度滑杆，不显示重复的第三方供应商行
     fireEvent.click(screen.getByTestId('managed-source-thirdParty'));
     await waitFor(() => {
       expect(fake.inputs('conversations.runtimeSwitch')).toContainEqual(
@@ -909,7 +919,7 @@ describe('Composer runtime switching (scheme 1)', () => {
     });
     await waitFor(() => {
       expect(screen.getByTestId('nomi-model-open')).toBeTruthy();
-      expect(screen.getByTestId('nomi-model-provider-open')).toBeTruthy();
+      expect(screen.queryByTestId('nomi-model-provider-open')).toBeNull();
       expect(screen.getByTestId('nomi-effort-view')).toBeTruthy();
       expect(screen.queryByTestId('nomi-effort-unavailable')).toBeNull();
     });
@@ -1657,5 +1667,120 @@ describe('Composer runtime switching (scheme 1)', () => {
     expect(agyOpt.getAttribute('aria-disabled')).toBe('true');
     fireEvent.click(agyOpt);
     expect(fake.inputs('conversations.runtimeAdopt')).toHaveLength(0);
+  });
+
+  it('refreshes runtime choices from missing-executable to ready when cli.launcherChanged arrives', async () => {
+    const dynamicChoices: Array<Record<string, unknown>> = [
+      {
+        id: 'api',
+        available: true,
+        status: 'requires-provider',
+        detail: '',
+        login: 'not-applicable',
+        requiresProject: false,
+        degraded: [],
+        models: [{ id: 'chat-route', label: 'Gateway Default' }],
+        permissionModes: ['deny', 'ask', 'acceptEdits', 'auto', 'bypass'],
+      },
+      {
+        id: 'codex',
+        available: false,
+        status: 'missing-executable',
+        detail: '',
+        login: 'not-advertised',
+        requiresProject: true,
+        degraded: [],
+        permissionModes: ['deny', 'ask', 'acceptEdits', 'auto', 'bypass'],
+      },
+    ];
+    const fake = setupBackendApi({
+      initialManaged: false,
+      initialBackend: 'api',
+      choices: dynamicChoices,
+    });
+    mountComposer();
+
+    fireEvent.click(await waitFor(() => screen.getByTestId('nomi-model-chip')));
+    fireEvent.click(await waitFor(() => screen.getByTestId('nomi-model-runtime-open')));
+    expect(
+      (await waitFor(() => screen.getByTestId('runtime-option-codex'))).getAttribute(
+        'aria-disabled',
+      ),
+    ).toBe('true');
+
+    // 模拟冷启动登录 shell PATH 合并完成并广播 cli.launcherChanged
+    dynamicChoices[1] = {
+      id: 'codex',
+      available: true,
+      status: 'ready',
+      detail: '',
+      login: 'unverified',
+      requiresProject: true,
+      degraded: [],
+      models: [{ id: 'cli-default', label: 'CLI Default' }],
+      permissionModes: ['deny', 'ask', 'acceptEdits', 'auto', 'bypass'],
+    };
+    await fake.emit('cli.launcherChanged', {});
+
+    await waitFor(() =>
+      expect(screen.getByTestId('runtime-option-codex').getAttribute('aria-disabled')).not.toBe(
+        'true',
+      ),
+    );
+  });
+
+  it('does not redundantly re-fetch runtimeCapabilities on switch, runtimeChanged, or unrelated conversation changes', async () => {
+    harness.setManaged(true);
+    const fake = setupBackendApi({
+      initialManaged: true,
+      initialBackend: 'claude',
+      initialSource: 'local',
+    });
+    mountComposer();
+
+    await waitFor(() =>
+      expect(screen.getByTestId('nomi-model-chip').textContent).toContain('Claude Code'),
+    );
+    const baselineCaps = fake.inputs('conversations.runtimeCapabilities').length;
+    expect(baselineCaps).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByTestId('nomi-model-chip'));
+    fireEvent.click(await waitFor(() => screen.getByTestId('nomi-model-runtime-open')));
+    fireEvent.click(await waitFor(() => screen.getByTestId('runtime-option-gemini')));
+
+    await waitFor(() => {
+      expect(fake.inputs('conversations.runtimeSwitch')).toContainEqual(
+        expect.objectContaining({ id: 'c1', backend: 'gemini' }),
+      );
+      expect(screen.getByTestId('nomi-model-chip').textContent).toContain('Gemini CLI');
+    });
+
+    await fake.emit('conversations.runtimeChanged', {
+      id: 'c1',
+      backend: 'gemini',
+      generation: 3,
+      phase: 'idle',
+      queued: 0,
+      partial: '',
+      detail: '',
+      approvals: [],
+      recovery: 'none',
+      source: 'local',
+      model: 'cli-default',
+      permissionMode: 'acceptEdits',
+      effort: '',
+      capabilities: {
+        resume: true,
+        cancel: true,
+        approval: true,
+        attachments: false,
+        permissionModes: ['deny', 'ask', 'acceptEdits', 'bypass'],
+        degraded: [],
+      },
+    });
+    window.dispatchEvent(new CustomEvent(CONVERSATIONS_CHANGED_EVENT));
+    await Promise.resolve();
+
+    expect(fake.inputs('conversations.runtimeCapabilities')).toHaveLength(baselineCaps);
   });
 });

@@ -61,7 +61,6 @@ import { ENDPOINT_NAME } from '../../utils/endpointBadge';
 import { effortLabel, thinkingLevelLabel } from './effortLabel';
 import menuStyles from './index.module.css';
 import type { EffortPageSource, ModelEffortSource, ModelPageSource } from './ModelEffortChip';
-import { thirdPartyProviderSource } from './providerSource';
 
 /** 官方来源标签的模型页里，CLI 自己那一页的标签 id（不会和网关供应商 id 撞上） */
 const OWN_TAB = '__cli';
@@ -828,25 +827,6 @@ export function useCliModelEffortSource({
     topBar,
     effort: effortPage,
     model: modelPage,
-    provider: thirdParty
-      ? thirdPartyProviderSource(
-          codingProviders(gateway)
-            .map((p) => ({
-              id: p.id,
-              name: p.name,
-              brand: providerBrand(gateway, p.id),
-              models: p.models
-                .filter((m) => catalog.models.some((c) => c.id === m.ref))
-                .map((m) => ({ id: m.model })),
-            }))
-            .filter((p) => p.models.length > 0),
-          thirdPartyRef,
-          (ref) => {
-            pickModel(ref);
-            return afterThirdPartyPick(ref);
-          },
-        )
-      : null,
     account:
       accountKind && loggedInAccounts.length > 1
         ? {
