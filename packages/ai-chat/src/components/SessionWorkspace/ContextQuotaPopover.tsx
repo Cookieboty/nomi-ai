@@ -18,6 +18,7 @@ import type { ConversationBackend } from '../../types/chat';
 import { ENDPOINT_NAME } from '../../utils/endpointBadge';
 import { EndpointIcon } from '../EndpointIcon';
 import { formatTokens, quotaWindowShort } from '../UsagePanel/format';
+import { quotaRemainingPct } from '../UsagePanel/QuotaWindows';
 
 import styles from './ContextVial.module.css';
 import {
@@ -764,6 +765,7 @@ export const ContextQuotaPopover: React.FC<ContextQuotaPopoverProps> = ({
                 >
                   {activeWindows.map((w) => {
                     const usedPct = Math.round(w.usedPercent);
+                    const remainingPct = quotaRemainingPct(w.usedPercent);
                     const label = quotaWindowShort(w.id, w.windowMinutes);
                     const tone = poolToneFor(w, usedPct);
                     return (
@@ -785,7 +787,7 @@ export const ContextQuotaPopover: React.FC<ContextQuotaPopoverProps> = ({
                             ) : (
                               <>
                                 <span className={styles.quotaPctVal}>
-                                  {t('ui.usage-tools.used', usedPct)}
+                                  {t('ui.usage-tools.remaining', remainingPct)}
                                 </span>
                                 {w.resetAt ? (
                                   <span className={styles.quotaResetDim}>
@@ -803,15 +805,14 @@ export const ContextQuotaPopover: React.FC<ContextQuotaPopoverProps> = ({
                             role="progressbar"
                             aria-valuemin={0}
                             aria-valuemax={100}
-                            aria-valuenow={usedPct}
+                            aria-valuenow={remainingPct}
                             aria-label={label}
                           >
                             <i
                               className={styles.quotaBarFill}
                               data-tone={tone}
                               style={{
-                                width:
-                                  usedPct <= 0 ? '0%' : `${Math.max(4, Math.min(100, usedPct))}%`,
+                                width: remainingPct <= 0 ? '0%' : `${Math.max(4, remainingPct)}%`,
                               }}
                             />
                           </div>

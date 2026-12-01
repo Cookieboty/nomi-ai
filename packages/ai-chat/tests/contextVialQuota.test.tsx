@@ -142,7 +142,8 @@ describe('ContextUsageBar optical vial & active-backend quota popover', () => {
       const txt = screen.getByTestId('vial-quota-section').textContent ?? '';
       expect(txt).toContain('Sonnet');
       expect(txt).toContain('Opus');
-      expect(txt).toContain('55%');
+      expect(txt).toContain('剩余 45%');
+      expect(txt).toContain('剩余 0%');
       expect(txt).not.toContain('gpt-5.3-codex-spark');
     });
     expect(screen.getByTestId('vial-quota-exhausted')).toBeTruthy();
@@ -154,7 +155,7 @@ describe('ContextUsageBar optical vial & active-backend quota popover', () => {
     await waitFor(() => {
       const txt = screen.getByTestId('vial-quota-section').textContent ?? '';
       expect(txt).toContain('gpt-5.3-codex-spark');
-      expect(txt).toContain('42%');
+      expect(txt).toContain('剩余 58%');
     });
 
     rerender(<ContextUsageBar messages={[]} tab={makeTab('antigravity')} />);
@@ -162,8 +163,8 @@ describe('ContextUsageBar optical vial & active-backend quota popover', () => {
       const sec = screen.getByTestId('vial-quota-section').textContent ?? '';
       expect(sec).toContain('Gemini');
       expect(sec).toContain('Claude / GPT');
-      expect(sec).toContain('18%');
-      expect(sec).toContain('36%');
+      expect(sec).toContain('剩余 82%');
+      expect(sec).toContain('剩余 64%');
       expect(sec).not.toContain('API 密钥');
       expect(sec).not.toContain('账号登录');
       expect(sec).not.toContain('已让官方 CLI');
@@ -242,11 +243,11 @@ describe('ContextUsageBar optical vial & active-backend quota popover', () => {
     });
     await Promise.resolve();
 
-    // 重新挂载打开浮窗时，直接从内存缓存展示刚刚落地的 12%
+    // 重新挂载打开浮窗时，直接从内存缓存展示刚刚落地的剩余 88%（usedPercent=12）
     render(<ContextUsageBar messages={[]} tab={makeTab('antigravity')} />);
     fireEvent.click(screen.getByTestId('context-usage-toggle'));
     await waitFor(() => {
-      expect(screen.getByTestId('vial-quota-section').textContent).toContain('12%');
+      expect(screen.getByTestId('vial-quota-section').textContent).toContain('剩余 88%');
     });
   });
 
