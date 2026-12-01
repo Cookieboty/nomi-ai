@@ -7,6 +7,16 @@ All notable changes to Nomi. Generated from [changesets](.changeset/) by
 
 ### Maintenance
 
+- **release:** empty changeset after archiving 2.5.7
+
+## 2.5.7 — 2026-12-01
+
+### Fixes
+
+- **runtime:** 修复冷启动后已安装的 CLI 执行底座需手动刷新才出现的问题，加快会话内切换执行底座，并去掉模型菜单中重复的第三方供应商行 (`@nomi-ai/i18n` patch)
+
+### Maintenance
+
 - **release:** empty changeset after archiving 2.5.6
 
 ## 2.5.6 — 2026-11-30
