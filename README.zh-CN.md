@@ -227,9 +227,11 @@ pnpm test         # 视图与共享包的单元测试
   <tr>
     <td align="center"><img src="docs/contact/qr-author-yxf.png" alt="作者微信 · 言萧凡" width="160"><br><sub>言萧凡</sub></td>
     <td align="center"><img src="docs/contact/qr-author.png" alt="作者微信 · Tomo" width="160"><br><sub>Tomo</sub></td>
-    <td align="center"><img src="docs/contact/qr-wechat-group.png" alt="微信群 · Nomi·诺米用户体验群" width="160"><br><sub>用户体验群</sub></td>
+    <td align="center"><img src="docs/contact/qr-group.png" alt="微信群 · Nomi·诺米用户体验群" width="160"><br><sub>用户体验群</sub></td>
   </tr>
 </table>
+
+群二维码 7 天内有效（2026 年 12 月 8 日前）；如失效请先添加作者。
 
 ## 致谢
 
