@@ -6,6 +6,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/mainchat"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/mainchat/acprt"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/mainchat/codexrt"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/coding/cli/accounts"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/provider/gwstore"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 	"os"
@@ -361,5 +362,71 @@ func TestManagedChoicesGrokPermissionModes(t *testing.T) {
 	}
 	if codexCfg.PermissionMode != "auto" {
 		t.Fatalf("codexConfigFor PermissionMode = %q, want auto", codexCfg.PermissionMode)
+	}
+}
+
+func TestGrokDefaultSourcePrefersOfficialAndReconcilesStaleLocal(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX HOME fixture")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("GROK_HOME", "")
+	t.Setenv("XAI_API_KEY", "")
+	t.Setenv("GROK_API_KEY", "")
+
+	// 本机 ~/.grok 仅存在普通 config.toml 与空 {} auth.json（实际未登录）
+	localGrok := filepath.Join(home, ".grok")
+	if err := os.MkdirAll(localGrok, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(localGrok, "config.toml"), []byte("model = \"grok-4.6\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(localGrok, "auth.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	accRoot := t.TempDir()
+	if resolved, err := filepath.EvalSymlinks(accRoot); err == nil {
+		accRoot = resolved
+	}
+	accSvc, err := accounts.NewAccountService(accounts.ServiceDeps{
+		Root: accRoot,
+		Home: home,
+		Env:  util.NewObj("HOME", home),
+		Identity: &accounts.IdentityDeps{
+			GrokAuth: func(*util.Obj) (string, bool) {
+				return `{"authMethods":[{"id":"cached_token"},{"id":"grok.com"}],"_meta":{"defaultAuthMethodId":"cached_token"}}`, true
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := accSvc.Create("grok", "Official Grok")
+	if err != nil {
+		t.Fatal(err)
+	}
+	accID := created.Get("id").(string)
+	if _, err := accSvc.Refresh(accID); err != nil {
+		t.Fatal(err)
+	}
+
+	deps := Deps{Accounts: accSvc}
+	if got := defaultManagedSource("grok", deps); got != "official" {
+		t.Fatalf("defaultManagedSource(grok) = %q, want official", got)
+	}
+
+	// 即使历史配置仍带 source: "local"，无本机登录且有已登录官方账号时也应自动纠偏到 official
+	res, err := applyManagedSource("grok", "c-stale-local", localGrok, mainchat.RuntimeConfig{Source: "local"}, deps, newManagedLaunchCache(nil))
+	if err != nil {
+		t.Fatalf("applyManagedSource(grok, stale local): %v", err)
+	}
+	if res.Source != "official" || res.AccountID != accID {
+		t.Fatalf("applyManagedSource = {Source:%q AccountID:%q}, want {official %s}", res.Source, res.AccountID, accID)
+	}
+	if res.ConfigDir == localGrok || !strings.HasPrefix(res.ConfigDir, filepath.Join(accRoot, "homes", "grok")) {
+		t.Fatalf("ConfigDir = %q, want isolated official account dir under %s", res.ConfigDir, accRoot)
 	}
 }

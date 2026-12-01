@@ -126,8 +126,8 @@ export const ComposerBar: React.FC<ComposerBarProps> = ({
       </div>
       {compact && !modelControl && <EndpointControls part="mode" tab={endpointTab} />}
       {!compact && <VoiceButtons cv={cv} disabled={disabled} />}
-      {!compact && contextMessages?.length ? (
-        <ContextUsageBar messages={contextMessages} model={contextModel} tab={endpointTab} />
+      {!compact ? (
+        <ContextUsageBar messages={contextMessages ?? []} model={contextModel} tab={endpointTab} />
       ) : null}
       {canStop ? (
         <button

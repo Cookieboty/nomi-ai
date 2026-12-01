@@ -95,7 +95,12 @@ func InstallGateway(r *contract.Router, svc *gwstore.Service) {
 		if role == "" {
 			role = "chat"
 		}
-		if o := svc.NomiContextWith(role, in.LongContext); o != nil {
+		var tokPtr *float64
+		if in.ContextTokens != nil && *in.ContextTokens > 0 {
+			f := float64(*in.ContextTokens)
+			tokPtr = &f
+		}
+		if o := svc.NomiContextWithTokens(role, in.LongContext, tokPtr); o != nil {
 			return contract.Transcode[gen.GatewayNomiContextOutputT](o)
 		}
 		return nil, nil

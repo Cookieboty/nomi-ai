@@ -377,10 +377,21 @@ export const gatewayClient = {
   nomiContext: async (
     role: 'chat' | 'agent-tools' | 'summary' = 'chat',
     longContext?: boolean,
+    contextTokens?: number,
   ): Promise<NomiContextInfo | null> => {
     if (!hasTransport()) return null;
     try {
-      const input = longContext === undefined ? { role } : { role, longContext };
+      const input: {
+        role: 'chat' | 'agent-tools' | 'summary';
+        longContext?: boolean;
+        contextTokens?: number;
+      } = {
+        role,
+        ...(longContext !== undefined ? { longContext } : {}),
+        ...(contextTokens !== undefined && contextTokens > 0
+          ? { contextTokens: Math.round(contextTokens) }
+          : {}),
+      };
       const r = await call<NomiContextInfo | null>(() => api.gateway.nomiContext(input));
       return r && r.budget > 0 && r.compactAt > 0 ? r : null;
     } catch {

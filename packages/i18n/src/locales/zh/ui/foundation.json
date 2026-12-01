@@ -39,7 +39,6 @@
   "ui.foundation.confirmation": "确认方式",
   "ui.foundation.connect": "连接",
   "ui.foundation.connecting": "连接中…",
-  "ui.foundation.context-usage": "上下文占用",
   "ui.foundation.couldn-t-open": "打开失败",
   "ui.foundation.couldn-t-read": "无法读取：",
   "ui.foundation.create-one-or-import-a-folder-containing-skill": "新建一个，或导入包含 SKILL.md 的文件夹。",

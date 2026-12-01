@@ -93,6 +93,11 @@ func (s *Service) ModelMetaOf(ref string, longContext *bool) *ResolvedModelMeta 
 
 // AgentMeta = GatewayService.agentMeta(ref, {longContext})
 func (s *Service) AgentMeta(ref string, longContext *bool) *agents.ModelMeta {
+	return s.AgentMetaWithTokens(ref, longContext, nil)
+}
+
+// AgentMetaWithTokens：同 AgentMeta，支持按精确 contextTokens（受模型最大上限与全局 contextTier 约束）覆盖 Ctx。
+func (s *Service) AgentMetaWithTokens(ref string, longContext *bool, contextTokens *float64) *agents.ModelMeta {
 	meta := s.ModelMetaOf(ref, longContext)
 	if meta == nil {
 		return nil
@@ -125,7 +130,15 @@ func (s *Service) AgentMeta(ref string, longContext *bool) *agents.ModelMeta {
 			like = strings.TrimSpace(lk)
 		}
 	}
-	ctx := ApplyContextTier(meta.Ctx, s.ContextTier())
+	rawCtx := meta.Ctx
+	if contextTokens != nil && *contextTokens > 0 {
+		maxFull := rawCtx
+		if meta.LongContext != nil && meta.LongContext.Full > maxFull {
+			maxFull = meta.LongContext.Full
+		}
+		rawCtx = ClampContextTokens(*contextTokens, maxFull)
+	}
+	ctx := ApplyContextTier(rawCtx, s.ContextTier())
 	out := &agents.ModelMeta{Label: &label, Ctx: &ctx, MaxOutput: &meta.MaxOutput, Reasoning: meta.Reasoning, Vision: meta.Vision, NativeClient: models.NativeClientOf(ref[i+1:], m), Like: like}
 	if p != nil {
 		if n, ok := p.Get("name").(string); ok {

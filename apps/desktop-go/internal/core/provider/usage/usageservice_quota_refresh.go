@@ -483,11 +483,15 @@ func (s *UsageService) refreshAntigravity(active bool) *ToolRefresh {
 	if !active {
 		return s.inactiveRefresh("antigravity", s.auth.DetectPassive("antigravity").Mode)
 	}
-	home := ""
-	if s.d.Home != nil {
+	home := Homedir()
+	if s.d.Home != nil && *s.d.Home != "" {
 		home = *s.d.Home
 	}
-	if AntigravityAuthFromConfig(home, s.d.Env) == AuthAPI {
+	env := s.d.Env
+	if env == nil {
+		env = ProcessEnv()
+	}
+	if AntigravityAuthFromConfig(home, env) == AuthAPI {
 		return &ToolRefresh{State: "skipped", Reason: "not-subscription"}
 	}
 	if s.fresh(s.antigravityCache.Get()) {

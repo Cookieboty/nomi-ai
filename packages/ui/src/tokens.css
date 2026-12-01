@@ -131,6 +131,20 @@
   --cd-control-active-bg: var(--cd-color-active);
   --cd-settings-card-bg: var(--cd-panel-surface-raised);
 
+  /* 棱镜切面与光学控件令牌 */
+  --cd-facet-border: color-mix(in srgb, var(--cd-color-border) 78%, transparent);
+  --cd-facet-highlight: var(--cd-highlight-inset);
+  --cd-keycap-bg: var(--cd-color-surface-sunken);
+  --cd-keycap-border: color-mix(in srgb, var(--cd-color-border-strong) 45%, var(--cd-color-border));
+  --cd-prism-track: color-mix(in srgb, var(--cd-color-border) 72%, var(--cd-color-surface-sunken));
+  --cd-prism-fill: linear-gradient(90deg, var(--cd-color-accent-2), var(--cd-color-accent-strong));
+  --cd-prism-long-fill: linear-gradient(
+    90deg,
+    var(--cd-color-accent-strong),
+    var(--cd-color-warning)
+  );
+  --cd-prism-glow: 0 0 10px color-mix(in srgb, var(--cd-color-brand) 38%, transparent);
+
   /* motion */
   --cd-transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
   /* 只过渡某个属性时用这两个拼：transition: width var(--cd-duration-fast) var(--cd-ease)
@@ -226,8 +240,10 @@
   --cd-color-overlay: rgba(0, 0, 0, 0.3);
   --cd-title-fill: none;
   --cd-title-color: var(--cd-color-text);
-  --cd-app-glow: none;
-  --cd-highlight-inset: inset 0 1px 0 rgba(255, 255, 255, 0.78);
+  --cd-app-glow:
+    radial-gradient(ellipse 85% 42% at 18% -10%, rgba(196, 118, 74, 0.075), transparent 62%),
+    radial-gradient(ellipse 72% 38% at 84% 2%, rgba(74, 128, 204, 0.055), transparent 60%);
+  --cd-highlight-inset: inset 0 1px 0 rgba(255, 255, 255, 0.85);
   --cd-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04), 0 0 0 1px rgba(0, 0, 0, 0.02);
   --cd-shadow-md: 0 2px 6px rgba(0, 0, 0, 0.04), 0 12px 28px -4px rgba(0, 0, 0, 0.08);
   --cd-shadow-lg: 0 4px 12px rgba(0, 0, 0, 0.05), 0 24px 56px -12px rgba(0, 0, 0, 0.14);
@@ -765,8 +781,10 @@
   --cd-color-overlay: rgba(0, 0, 0, 0.55);
   --cd-title-fill: none;
   --cd-title-color: var(--cd-color-text);
-  --cd-app-glow: none;
-  --cd-highlight-inset: inset 0 1px 0 rgba(255, 255, 255, 0.055);
+  --cd-app-glow:
+    radial-gradient(ellipse 85% 44% at 18% -8%, rgba(240, 138, 93, 0.095), transparent 62%),
+    radial-gradient(ellipse 75% 40% at 86% 5%, rgba(104, 146, 240, 0.08), transparent 60%);
+  --cd-highlight-inset: inset 0 1px 0 rgba(255, 255, 255, 0.07);
   --cd-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.28), 0 0 0 1px rgba(255, 255, 255, 0.03);
   --cd-shadow-md: 0 4px 12px rgba(0, 0, 0, 0.3), 0 12px 32px -4px rgba(0, 0, 0, 0.42);
   --cd-shadow-lg: 0 8px 20px rgba(0, 0, 0, 0.36), 0 24px 60px -12px rgba(0, 0, 0, 0.52);
@@ -778,6 +796,366 @@
   --cd-bubble-text: #f2f2f2;
   --cd-bubble-link: #ffa47e;
   --cd-bubble-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+}
+
+/* 黑曜冷黑 Obsidian Dark：深邃冷黑曜切面 + 钴蓝光学强调 */
+[data-theme='obsidian'] {
+  color-scheme: dark;
+  --cd-color-bg: #0d0f14;
+  --cd-color-bg-gradient: #0d0f14;
+  --cd-color-bg-subtle: #13161d;
+  --cd-color-surface: #161a23;
+  --cd-color-surface-raised: #1d222e;
+  --cd-color-surface-sunken: #101319;
+  --cd-color-hover: #232a38;
+  --cd-color-active: #25314b;
+  --cd-color-selected-bg: #25314b;
+  --cd-color-selected-text: #9cc4ff;
+  --cd-color-user-msg: #1c2331;
+  --cd-color-text: #eef2f8;
+  --cd-color-text-muted: #c3cbd9;
+  --cd-color-text-subtle: #8f9bad;
+  --cd-color-text-on-accent: #091326;
+  --cd-color-border: #262e3d;
+  --cd-color-border-subtle: #1d232f;
+  --cd-color-border-strong: #3e4a61;
+  --cd-color-border-focus: #68a2ff;
+  --cd-accent-rgb: 104, 162, 255;
+  --cd-accent-2-rgb: 139, 184, 255;
+  --cd-accent-3-rgb: 180, 209, 255;
+  --cd-color-accent: #68a2ff;
+  --cd-color-brand: #68a2ff;
+  --cd-color-accent-hover: #8bb8ff;
+  --cd-color-accent-pressed: #4d88eb;
+  --cd-color-accent-2: #8bb8ff;
+  --cd-color-accent-3: #b4d1ff;
+  --cd-color-accent-strong: #8bb8ff;
+  --cd-color-accent-soft: rgba(104, 162, 255, 0.14);
+  --cd-color-btn-secondary-bg: #1d222e;
+  --cd-color-btn-secondary-border: #323c50;
+  --cd-color-btn-secondary-text: #eef2f8;
+  --cd-color-disabled-bg: #1e232e;
+  --cd-color-disabled-text: #657185;
+  --cd-color-switch-off: #353f52;
+  --cd-color-switch-thumb: #ffffff;
+  --cd-color-input-bg: #131720;
+  --cd-color-success: #6cc59a;
+  --cd-color-success-soft: rgba(108, 197, 154, 0.14);
+  --cd-color-success-border: rgba(108, 197, 154, 0.36);
+  --cd-color-warning: #e5b567;
+  --cd-color-warning-soft: rgba(229, 181, 103, 0.14);
+  --cd-color-warning-border: rgba(229, 181, 103, 0.36);
+  --cd-color-danger: #f29a8e;
+  --cd-color-danger-soft: rgba(242, 154, 142, 0.14);
+  --cd-color-danger-border: rgba(242, 154, 142, 0.36);
+  --cd-color-info: #94bfd3;
+  --cd-color-info-soft: rgba(148, 191, 211, 0.14);
+  --cd-color-info-border: rgba(148, 191, 211, 0.36);
+  --cd-color-neutral: #a9b3c4;
+  --cd-color-neutral-soft: rgba(169, 179, 196, 0.12);
+  --cd-color-neutral-border: rgba(169, 179, 196, 0.28);
+  --cd-color-danger-text: #f29a8e;
+  --cd-color-danger-fill: #b9382f;
+  --cd-color-text-on-danger: #ffffff;
+  --cd-color-danger-fill-hover: #9f2f28;
+  --cd-color-danger-fill-pressed: #84251f;
+  --cd-chart-1: var(--cd-color-brand);
+  --cd-chart-2: #8ea1b8;
+  --cd-chart-3: #c5a17d;
+  --cd-chart-4: #82a38b;
+  --cd-chart-5: #a597c2;
+  --cd-viz-1: #3987e5;
+  --cd-viz-2: #d95926;
+  --cd-viz-3: #199e70;
+  --cd-viz-4: #c98500;
+  --cd-color-overlay: rgba(0, 0, 0, 0.62);
+  --cd-title-fill: none;
+  --cd-title-color: var(--cd-color-text);
+  --cd-app-glow:
+    radial-gradient(ellipse 85% 45% at 18% -8%, rgba(86, 146, 255, 0.13), transparent 62%),
+    radial-gradient(ellipse 75% 42% at 86% 6%, rgba(139, 92, 246, 0.1), transparent 60%);
+  --cd-highlight-inset: inset 0 1px 0 rgba(238, 242, 248, 0.08);
+  --cd-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.34), 0 0 0 1px rgba(238, 242, 248, 0.04);
+  --cd-shadow-md: 0 4px 12px rgba(0, 0, 0, 0.36), 0 12px 32px -4px rgba(0, 0, 0, 0.48);
+  --cd-shadow-lg: 0 8px 20px rgba(0, 0, 0, 0.42), 0 24px 60px -12px rgba(0, 0, 0, 0.56);
+  --cd-shadow-glow: 0 0 0 1px rgba(238, 242, 248, 0.08);
+  --cd-focus-ring: 0 0 0 2px rgba(104, 162, 255, 1);
+  --cd-input-ring: 0 0 0 2px rgba(104, 162, 255, 0.32);
+  --cd-bubble-bg: rgba(22, 26, 35, 0.96);
+  --cd-bubble-border: rgba(238, 242, 248, 0.12);
+  --cd-bubble-text: #eef2f8;
+  --cd-bubble-link: #9cc4ff;
+  --cd-bubble-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+/* 暖炭黑 Warm Charcoal：深焙玄武岩切面 + 暖琥珀光晕 */
+[data-theme='charcoal'] {
+  color-scheme: dark;
+  --cd-color-bg: #131110;
+  --cd-color-bg-gradient: #131110;
+  --cd-color-bg-subtle: #191614;
+  --cd-color-surface: #1f1c19;
+  --cd-color-surface-raised: #28231f;
+  --cd-color-surface-sunken: #171412;
+  --cd-color-hover: #302a25;
+  --cd-color-active: #3d2f23;
+  --cd-color-selected-bg: #3d2f23;
+  --cd-color-selected-text: #f6c478;
+  --cd-color-user-msg: #28231f;
+  --cd-color-text: #f4efe8;
+  --cd-color-text-muted: #d3c8bc;
+  --cd-color-text-subtle: #a5988c;
+  --cd-color-text-on-accent: #1e1406;
+  --cd-color-border: #342d27;
+  --cd-color-border-subtle: #26211d;
+  --cd-color-border-strong: #54473d;
+  --cd-color-border-focus: #eba84d;
+  --cd-accent-rgb: 235, 168, 77;
+  --cd-accent-2-rgb: 245, 188, 110;
+  --cd-accent-3-rgb: 250, 212, 157;
+  --cd-color-accent: #eba84d;
+  --cd-color-brand: #eba84d;
+  --cd-color-accent-hover: #f5bc6e;
+  --cd-color-accent-pressed: #d18f35;
+  --cd-color-accent-2: #f5bc6e;
+  --cd-color-accent-3: #fad49d;
+  --cd-color-accent-strong: #f5bc6e;
+  --cd-color-accent-soft: rgba(235, 168, 77, 0.14);
+  --cd-color-btn-secondary-bg: #28231f;
+  --cd-color-btn-secondary-border: #483e35;
+  --cd-color-btn-secondary-text: #f4efe8;
+  --cd-color-disabled-bg: #26221e;
+  --cd-color-disabled-text: #7b6f64;
+  --cd-color-switch-off: #443b33;
+  --cd-color-switch-thumb: #ffffff;
+  --cd-color-input-bg: #1a1715;
+  --cd-color-success: #6cc59a;
+  --cd-color-success-soft: rgba(108, 197, 154, 0.14);
+  --cd-color-success-border: rgba(108, 197, 154, 0.36);
+  --cd-color-warning: #e5b567;
+  --cd-color-warning-soft: rgba(229, 181, 103, 0.14);
+  --cd-color-warning-border: rgba(229, 181, 103, 0.36);
+  --cd-color-danger: #f29a8e;
+  --cd-color-danger-soft: rgba(242, 154, 142, 0.14);
+  --cd-color-danger-border: rgba(242, 154, 142, 0.36);
+  --cd-color-info: #94bfd3;
+  --cd-color-info-soft: rgba(148, 191, 211, 0.14);
+  --cd-color-info-border: rgba(148, 191, 211, 0.36);
+  --cd-color-neutral: #c0b5aa;
+  --cd-color-neutral-soft: rgba(192, 181, 170, 0.12);
+  --cd-color-neutral-border: rgba(192, 181, 170, 0.28);
+  --cd-color-danger-text: #f29a8e;
+  --cd-color-danger-fill: #b9382f;
+  --cd-color-text-on-danger: #ffffff;
+  --cd-color-danger-fill-hover: #9f2f28;
+  --cd-color-danger-fill-pressed: #84251f;
+  --cd-chart-1: var(--cd-color-brand);
+  --cd-chart-2: #9ca5ab;
+  --cd-chart-3: #c5a17d;
+  --cd-chart-4: #889e85;
+  --cd-chart-5: #a699b6;
+  --cd-viz-1: #3987e5;
+  --cd-viz-2: #d95926;
+  --cd-viz-3: #199e70;
+  --cd-viz-4: #c98500;
+  --cd-color-overlay: rgba(0, 0, 0, 0.58);
+  --cd-title-fill: none;
+  --cd-title-color: var(--cd-color-text);
+  --cd-app-glow:
+    radial-gradient(ellipse 85% 45% at 20% -8%, rgba(235, 168, 77, 0.11), transparent 62%),
+    radial-gradient(ellipse 70% 40% at 85% 5%, rgba(217, 119, 6, 0.08), transparent 60%);
+  --cd-highlight-inset: inset 0 1px 0 rgba(244, 239, 232, 0.07);
+  --cd-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3), 0 0 0 1px rgba(244, 239, 232, 0.03);
+  --cd-shadow-md: 0 4px 12px rgba(0, 0, 0, 0.32), 0 12px 32px -4px rgba(0, 0, 0, 0.42);
+  --cd-shadow-lg: 0 8px 20px rgba(0, 0, 0, 0.38), 0 24px 60px -12px rgba(0, 0, 0, 0.52);
+  --cd-shadow-glow: 0 0 0 1px rgba(244, 239, 232, 0.07);
+  --cd-focus-ring: 0 0 0 2px rgba(235, 168, 77, 1);
+  --cd-input-ring: 0 0 0 2px rgba(235, 168, 77, 0.32);
+  --cd-bubble-bg: rgba(31, 28, 25, 0.96);
+  --cd-bubble-border: rgba(244, 239, 232, 0.1);
+  --cd-bubble-text: #f4efe8;
+  --cd-bubble-link: #f6c478;
+  --cd-bubble-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+}
+
+/* 日光晶白 Daylight Crystal：清透石英晶体 + 钴蓝光学强调 */
+[data-theme='crystal'] {
+  color-scheme: light;
+  --cd-color-bg: #f4f7fb;
+  --cd-color-bg-gradient: #f4f7fb;
+  --cd-color-bg-subtle: #ecf1f7;
+  --cd-color-surface: #ffffff;
+  --cd-color-surface-raised: #ffffff;
+  --cd-color-surface-sunken: #edf2f9;
+  --cd-color-hover: #e6edf7;
+  --cd-color-active: #c9daf4;
+  --cd-color-selected-bg: #c9daf4;
+  --cd-color-selected-text: #1f4f9e;
+  --cd-color-user-msg: #eaf1fb;
+  --cd-color-text: #16202e;
+  --cd-color-text-muted: #4a5a70;
+  --cd-color-text-subtle: #4b5a70;
+  --cd-color-text-on-accent: #ffffff;
+  --cd-color-border: #d4deeb;
+  --cd-color-border-subtle: #e4ebf4;
+  --cd-color-border-strong: #9fb1c7;
+  --cd-color-border-focus: #275eb8;
+  --cd-accent-rgb: 39, 94, 184;
+  --cd-accent-2-rgb: 93, 143, 224;
+  --cd-accent-3-rgb: 155, 192, 245;
+  --cd-color-accent: #275eb8;
+  --cd-color-brand: #2f6ed4;
+  --cd-color-accent-hover: #1f4f9e;
+  --cd-color-accent-pressed: #183e7d;
+  --cd-color-accent-2: #5d8fe0;
+  --cd-color-accent-3: #9bc0f5;
+  --cd-color-accent-strong: #1f4f9e;
+  --cd-color-accent-soft: rgba(47, 110, 212, 0.1);
+  --cd-color-btn-secondary-bg: #f4f7fb;
+  --cd-color-btn-secondary-border: #ccd8e8;
+  --cd-color-btn-secondary-text: #1c2c40;
+  --cd-color-disabled-bg: #e2e8f0;
+  --cd-color-disabled-text: #8c9bae;
+  --cd-color-switch-off: #c8d4e3;
+  --cd-color-switch-thumb: #ffffff;
+  --cd-color-input-bg: #ffffff;
+  --cd-color-success: #21734b;
+  --cd-color-success-soft: #e8f5ec;
+  --cd-color-success-border: #b9e2c7;
+  --cd-color-warning: #8f5a17;
+  --cd-color-warning-soft: #fff3d9;
+  --cd-color-warning-border: #f0d49a;
+  --cd-color-danger: #b8382f;
+  --cd-color-danger-soft: #fdebe8;
+  --cd-color-danger-border: #f3bdb6;
+  --cd-color-info: #2d5893;
+  --cd-color-info-soft: #e7eef9;
+  --cd-color-info-border: #c2d4ec;
+  --cd-color-neutral: #5a687a;
+  --cd-color-neutral-soft: #eef2f7;
+  --cd-color-neutral-border: #d4deeb;
+  --cd-color-danger-text: #b8382f;
+  --cd-color-danger-fill: #b9382f;
+  --cd-color-text-on-danger: #ffffff;
+  --cd-color-danger-fill-hover: #9f2f28;
+  --cd-color-danger-fill-pressed: #84251f;
+  --cd-chart-1: #2f6ed4;
+  --cd-chart-2: #76889e;
+  --cd-chart-3: #a6824e;
+  --cd-chart-4: #6a8d75;
+  --cd-chart-5: #8476a8;
+  --cd-viz-1: #2a78d6;
+  --cd-viz-2: #eb6834;
+  --cd-viz-3: #1baf7a;
+  --cd-viz-4: #eda100;
+  --cd-color-overlay: rgba(22, 32, 46, 0.3);
+  --cd-title-fill: none;
+  --cd-title-color: var(--cd-color-text);
+  --cd-app-glow:
+    radial-gradient(ellipse 85% 45% at 18% -10%, rgba(59, 130, 246, 0.09), transparent 62%),
+    radial-gradient(ellipse 75% 40% at 86% 4%, rgba(139, 92, 246, 0.07), transparent 60%);
+  --cd-highlight-inset: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --cd-shadow-sm: 0 1px 2px rgba(22, 32, 46, 0.04), 0 0 0 1px rgba(22, 32, 46, 0.02);
+  --cd-shadow-md: 0 2px 6px rgba(22, 32, 46, 0.05), 0 12px 28px -4px rgba(22, 32, 46, 0.1);
+  --cd-shadow-lg: 0 4px 12px rgba(22, 32, 46, 0.06), 0 24px 56px -12px rgba(22, 32, 46, 0.16);
+  --cd-shadow-glow: 0 0 0 1px rgba(22, 32, 46, 0.05);
+  --cd-focus-ring: 0 0 0 2px rgba(39, 94, 184, 1);
+  --cd-input-ring: 0 0 0 2px rgba(47, 110, 212, 0.24);
+  --cd-bubble-bg: rgba(255, 255, 255, 0.97);
+  --cd-bubble-border: #d4deeb;
+  --cd-bubble-text: #16202e;
+  --cd-bubble-link: #1f4f9e;
+  --cd-bubble-shadow: 0 8px 24px rgba(22, 32, 46, 0.12);
+}
+
+/* 暖雪花白 Warm Alabaster：温润石膏暖白 + 鸢尾光学强调 */
+[data-theme='alabaster'] {
+  color-scheme: light;
+  --cd-color-bg: #f7f4ee;
+  --cd-color-bg-gradient: #f7f4ee;
+  --cd-color-bg-subtle: #efeae2;
+  --cd-color-surface: #fcfbf8;
+  --cd-color-surface-raised: #ffffff;
+  --cd-color-surface-sunken: #f1ede4;
+  --cd-color-hover: #ece6db;
+  --cd-color-active: #d7cae8;
+  --cd-color-selected-bg: #d7cae8;
+  --cd-color-selected-text: #4c3475;
+  --cd-color-user-msg: #f2edf7;
+  --cd-color-text: #24201c;
+  --cd-color-text-muted: #5c544b;
+  --cd-color-text-subtle: #595046;
+  --cd-color-text-on-accent: #ffffff;
+  --cd-color-border: #e0d9ce;
+  --cd-color-border-subtle: #ece6dc;
+  --cd-color-border-strong: #b3a899;
+  --cd-color-border-focus: #624794;
+  --cd-accent-rgb: 98, 71, 148;
+  --cd-accent-2-rgb: 150, 123, 199;
+  --cd-accent-3-rgb: 194, 176, 227;
+  --cd-color-accent: #624794;
+  --cd-color-brand: #7255a8;
+  --cd-color-accent-hover: #533b7f;
+  --cd-color-accent-pressed: #422e66;
+  --cd-color-accent-2: #967bc7;
+  --cd-color-accent-3: #c2b0e3;
+  --cd-color-accent-strong: #533b7f;
+  --cd-color-accent-soft: rgba(114, 85, 168, 0.1);
+  --cd-color-btn-secondary-bg: #fcfbf8;
+  --cd-color-btn-secondary-border: #dad2c5;
+  --cd-color-btn-secondary-text: #2d2722;
+  --cd-color-disabled-bg: #eae4d9;
+  --cd-color-disabled-text: #9c9285;
+  --cd-color-switch-off: #d6cec1;
+  --cd-color-switch-thumb: #ffffff;
+  --cd-color-input-bg: #ffffff;
+  --cd-color-success: #21734b;
+  --cd-color-success-soft: #e8f5ec;
+  --cd-color-success-border: #b9e2c7;
+  --cd-color-warning: #8f5a17;
+  --cd-color-warning-soft: #fff3d9;
+  --cd-color-warning-border: #f0d49a;
+  --cd-color-danger: #b8382f;
+  --cd-color-danger-soft: #fdebe8;
+  --cd-color-danger-border: #f3bdb6;
+  --cd-color-info: #496d80;
+  --cd-color-info-soft: #eaf2f6;
+  --cd-color-info-border: #c8dde7;
+  --cd-color-neutral: #665e54;
+  --cd-color-neutral-soft: #f2eee6;
+  --cd-color-neutral-border: #dfd8cc;
+  --cd-color-danger-text: #b8382f;
+  --cd-color-danger-fill: #b9382f;
+  --cd-color-text-on-danger: #ffffff;
+  --cd-color-danger-fill-hover: #9f2f28;
+  --cd-color-danger-fill-pressed: #84251f;
+  --cd-chart-1: #7255a8;
+  --cd-chart-2: #7e888f;
+  --cd-chart-3: #ad8453;
+  --cd-chart-4: #768f6f;
+  --cd-chart-5: #8c7fa8;
+  --cd-viz-1: #2a78d6;
+  --cd-viz-2: #eb6834;
+  --cd-viz-3: #1baf7a;
+  --cd-viz-4: #eda100;
+  --cd-color-overlay: rgba(36, 32, 28, 0.3);
+  --cd-title-fill: none;
+  --cd-title-color: var(--cd-color-text);
+  --cd-app-glow:
+    radial-gradient(ellipse 85% 45% at 18% -10%, rgba(217, 155, 84, 0.08), transparent 62%),
+    radial-gradient(ellipse 75% 40% at 86% 4%, rgba(124, 92, 184, 0.06), transparent 60%);
+  --cd-highlight-inset: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --cd-shadow-sm: 0 1px 2px rgba(36, 32, 28, 0.04), 0 0 0 1px rgba(36, 32, 28, 0.02);
+  --cd-shadow-md: 0 2px 6px rgba(36, 32, 28, 0.04), 0 12px 28px -4px rgba(36, 32, 28, 0.08);
+  --cd-shadow-lg: 0 4px 12px rgba(36, 32, 28, 0.05), 0 24px 56px -12px rgba(36, 32, 28, 0.14);
+  --cd-shadow-glow: 0 0 0 1px rgba(36, 32, 28, 0.05);
+  --cd-focus-ring: 0 0 0 2px rgba(98, 71, 148, 1);
+  --cd-input-ring: 0 0 0 2px rgba(114, 85, 168, 0.24);
+  --cd-bubble-bg: rgba(252, 251, 248, 0.97);
+  --cd-bubble-border: #e0d9ce;
+  --cd-bubble-text: #24201c;
+  --cd-bubble-link: #533b7f;
+  --cd-bubble-shadow: 0 8px 24px rgba(36, 32, 28, 0.1);
 }
 
 html[data-chat-bg] {

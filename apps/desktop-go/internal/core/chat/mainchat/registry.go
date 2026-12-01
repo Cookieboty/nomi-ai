@@ -33,18 +33,23 @@ type actor struct {
 	cancel  context.CancelFunc
 }
 type RuntimeConfig struct {
-	Source         string `json:"source,omitempty"`
-	Model          string `json:"model,omitempty"`
-	AccountID      string `json:"accountId,omitempty"`
-	PermissionMode string `json:"permissionMode,omitempty"`
-	Effort         string `json:"effort,omitempty"`
-	LongContext    *bool  `json:"longContext,omitempty"`
+	Source         string   `json:"source,omitempty"`
+	Model          string   `json:"model,omitempty"`
+	AccountID      string   `json:"accountId,omitempty"`
+	PermissionMode string   `json:"permissionMode,omitempty"`
+	Effort         string   `json:"effort,omitempty"`
+	LongContext    *bool    `json:"longContext,omitempty"`
+	ContextLimit   *float64 `json:"contextLimit,omitempty"`
 }
 
 func cloneRuntimeConfig(cfg RuntimeConfig) RuntimeConfig {
 	if cfg.LongContext != nil {
 		v := *cfg.LongContext
 		cfg.LongContext = &v
+	}
+	if cfg.ContextLimit != nil {
+		v := *cfg.ContextLimit
+		cfg.ContextLimit = &v
 	}
 	return cfg
 }
@@ -479,7 +484,7 @@ func (r *Registry) AdoptWithOptions(id, name string, confirm bool, opts SwitchOp
 	if resetPerm {
 		baseCfg.PermissionMode = ""
 	}
-	hasCustom := resetPerm || opts.Source != "" || opts.Model != "" || opts.Effort != "" || opts.PermissionMode != "" || opts.AccountID != "" || opts.LongContext != ""
+	hasCustom := resetPerm || opts.Source != "" || opts.Model != "" || opts.Effort != "" || opts.PermissionMode != "" || opts.AccountID != "" || opts.LongContext != "" || opts.ContextLimit != nil
 	if hasCustom {
 		r.SetConfig(id, name, mergeRuntimeConfig(baseCfg, opts))
 	}
@@ -535,6 +540,7 @@ type SwitchOptions struct {
 	PermissionMode     string
 	AccountID          string
 	LongContext        string
+	ContextLimit       *float64
 	Confirm            bool
 	ConfirmUnsafe      bool
 	ExpectedGeneration *uint64
@@ -587,14 +593,16 @@ func mergeRuntimeConfig(prev RuntimeConfig, opts SwitchOptions) RuntimeConfig {
 		next.AccountID = ""
 		next.Effort = ""
 		next.LongContext = nil
+		next.ContextLimit = nil
 	}
 	if opts.Model == "cli-default" {
 		next.Model = ""
 	} else if opts.Model != "" {
 		next.Model = opts.Model
 	}
-	if modelChanged && opts.LongContext == "" {
+	if modelChanged && opts.LongContext == "" && opts.ContextLimit == nil {
 		next.LongContext = nil
+		next.ContextLimit = nil
 	}
 	if opts.PermissionMode != "" {
 		next.PermissionMode = opts.PermissionMode
@@ -612,12 +620,21 @@ func mergeRuntimeConfig(prev RuntimeConfig, opts SwitchOptions) RuntimeConfig {
 	switch opts.LongContext {
 	case "default":
 		next.LongContext = nil
+		next.ContextLimit = nil
 	case "on":
 		v := true
 		next.LongContext = &v
 	case "off":
 		v := false
 		next.LongContext = &v
+	}
+	if opts.ContextLimit != nil {
+		if *opts.ContextLimit <= 0 {
+			next.ContextLimit = nil
+		} else {
+			v := *opts.ContextLimit
+			next.ContextLimit = &v
+		}
 	}
 	return next
 }
@@ -1040,8 +1057,9 @@ func (r *Registry) ApplyNativeTitle(id, rawTitle string) {
 }
 
 type ManagedLongContext struct {
-	Model string `json:"model"`
-	On    bool   `json:"on"`
+	Model  string   `json:"model"`
+	On     bool     `json:"on"`
+	Tokens *float64 `json:"tokens,omitempty"`
 }
 
 type ManagedMetaPatch struct {
@@ -1086,7 +1104,12 @@ func (r *Registry) UpdateMeta(id string, patch ManagedMetaPatch) error {
 		if trimmedModel == "" {
 			return cr.ErrBadEdit
 		}
-		nextLong = &ManagedLongContext{Model: trimmedModel, On: patch.LongContext.On}
+		var tok *float64
+		if patch.LongContext.Tokens != nil && *patch.LongContext.Tokens > 0 {
+			v := *patch.LongContext.Tokens
+			tok = &v
+		}
+		nextLong = &ManagedLongContext{Model: trimmedModel, On: patch.LongContext.On, Tokens: tok}
 	}
 	a, err := r.get(id)
 	if err != nil {
@@ -1167,11 +1190,21 @@ func (r *Registry) UpdateMeta(id string, patch ManagedMetaPatch) error {
 				curMap, ok := meta["longContext"].(map[string]any)
 				curModel, _ := curMap["model"].(string)
 				curOn, hasOn := curMap["on"].(bool)
-				if !ok || !hasOn || curModel != nextLong.Model || curOn != nextLong.On {
-					meta["longContext"] = map[string]any{
+				curTok, hasTok := curMap["tokens"].(float64)
+				var nextTok float64
+				hasNextTok := nextLong.Tokens != nil && *nextLong.Tokens > 0
+				if hasNextTok {
+					nextTok = *nextLong.Tokens
+				}
+				if !ok || !hasOn || curModel != nextLong.Model || curOn != nextLong.On || hasTok != hasNextTok || (hasNextTok && curTok != nextTok) {
+					nextMap := map[string]any{
 						"model": nextLong.Model,
 						"on":    nextLong.On,
 					}
+					if hasNextTok {
+						nextMap["tokens"] = nextTok
+					}
+					meta["longContext"] = nextMap
 					dirty = true
 				}
 			} else if _, exists := meta["longContext"]; exists {

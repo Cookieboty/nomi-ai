@@ -165,6 +165,8 @@
   padding: var(--cd-space-2) 14px;
   border-radius: var(--cd-radius-lg) var(--cd-radius-lg) var(--cd-radius-xs) var(--cd-radius-lg);
   background: var(--cd-chat-user-bg);
+  border: 1px solid var(--cd-facet-border);
+  box-shadow: var(--cd-facet-highlight);
   color: var(--cd-color-text);
   font-size: var(--conv-text);
   line-height: var(--conv-leading);

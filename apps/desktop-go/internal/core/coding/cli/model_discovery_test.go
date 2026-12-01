@@ -87,9 +87,9 @@ func newFakeChild(onWrite func(*fakeChild, string), onEnd func(*fakeChild), onSt
 	return c
 }
 
-func (c *fakeChild) PID() int              { return 12345 }
-func (c *fakeChild) ExitCode() *int        { c.mu.Lock(); defer c.mu.Unlock(); return c.exitCode }
-func (c *fakeChild) Killed() bool          { c.mu.Lock(); defer c.mu.Unlock(); return c.killed }
+func (c *fakeChild) PID() int                { return 12345 }
+func (c *fakeChild) ExitCode() *int          { c.mu.Lock(); defer c.mu.Unlock(); return c.exitCode }
+func (c *fakeChild) Killed() bool            { c.mu.Lock(); defer c.mu.Unlock(); return c.killed }
 func (c *fakeChild) Stdin() clisdk.StdinLike { return c.stdin }
 func (c *fakeChild) OnStdout(f func(string)) {
 	c.mu.Lock()
@@ -402,5 +402,205 @@ func TestDiscoverModelsViaAcpCloseTimeoutIsShort(t *testing.T) {
 	}
 	if elapsed >= 1500*time.Millisecond {
 		t.Fatalf("expected session/close timeout around 300ms, took %v", elapsed)
+	}
+}
+
+func TestDiscoverGrokAcpAuthenticatesSilentlyAndHandlesInteractiveOnly(t *testing.T) {
+	// 1. `grok models` fails -> ACP requires `authenticate({"methodId":"cached_token"})` before `session/new`
+	var rpcMethods []string
+	cat, err := DiscoverModels("grok", ModelDiscoveryDeps{
+		Spawn: func(backend string, args []string) clisdk.ChildLike {
+			if len(args) == 1 && args[0] == "models" {
+				return newFakeChild(nil, func(c *fakeChild) { c.emitClose(1) }, nil)
+			}
+			authed := false
+			return newFakeChild(func(c *fakeChild, chunk string) {
+				for _, line := range strings.Split(strings.TrimSpace(chunk), "\n") {
+					v, _ := util.ParseString(line)
+					m, _ := v.(*util.Obj)
+					if m == nil {
+						continue
+					}
+					id := m.Get("id")
+					method, _ := m.Get("method").(string)
+					rpcMethods = append(rpcMethods, method)
+					switch method {
+					case "initialize":
+						c.emitStdout(util.Stringify(util.NewObj("jsonrpc", "2.0", "id", id, "result", util.NewObj(
+							"protocolVersion", 1,
+							"authMethods", []any{util.NewObj("id", "cached_token"), util.NewObj("id", "grok.com")},
+							"_meta", util.NewObj("defaultAuthMethodId", "cached_token"),
+						))) + "\n")
+					case "authenticate":
+						p, _ := m.Get("params").(*util.Obj)
+						if p == nil || p.Get("methodId") != "cached_token" {
+							c.emitStdout(util.Stringify(util.NewObj("jsonrpc", "2.0", "id", id, "error", util.NewObj("code", -32000, "message", "missing methodId"))) + "\n")
+							continue
+						}
+						authed = true
+						c.emitStdout(util.Stringify(util.NewObj("jsonrpc", "2.0", "id", id, "result", util.NewObj())) + "\n")
+					case "session/new":
+						if !authed {
+							c.emitStdout(util.Stringify(util.NewObj("jsonrpc", "2.0", "id", id, "error", util.NewObj("code", -32000, "message", "Authentication required: no auth method id provided"))) + "\n")
+							continue
+						}
+						c.emitStdout(util.Stringify(util.NewObj("jsonrpc", "2.0", "id", id, "result", util.NewObj(
+							"sessionId", "s-grok-auth",
+							"models", util.NewObj(
+								"currentModelId", "grok-4.7-build-fast",
+								"availableModels", []any{
+									util.NewObj("modelId", "grok-4.7-build-fast", "name", "Grok 4.7 Build Fast"),
+									util.NewObj("modelId", "grok-4.6", "name", "Grok 4.6"),
+									util.NewObj("modelId", "grok-4.5", "name", "Grok 4.5"),
+								},
+							),
+						))) + "\n")
+					case "session/close":
+						c.emitStdout(util.Stringify(util.NewObj("jsonrpc", "2.0", "id", id, "result", util.NewObj())) + "\n")
+					}
+				}
+			}, nil, nil)
+		},
+	})
+	if err != nil {
+		t.Fatalf("DiscoverModels(grok) with ACP authenticate failed: %v", err)
+	}
+	models, _ := cat.Get("models").([]any)
+	if len(models) != 3 {
+		t.Fatalf("len(models) = %d, want 3 (%s)", len(models), util.Stringify(cat))
+	}
+	if !slices.Equal(rpcMethods[:3], []string{"initialize", "authenticate", "session/new"}) {
+		t.Fatalf("unexpected RPC sequence: %v", rpcMethods)
+	}
+
+	// 2. When only interactive auth (`grok.com`) is advertised, fail cleanly without calling session/new
+	var sawSessionNew bool
+	_, err2 := DiscoverModels("grok", ModelDiscoveryDeps{
+		Spawn: func(backend string, args []string) clisdk.ChildLike {
+			if len(args) == 1 && args[0] == "models" {
+				return newFakeChild(nil, func(c *fakeChild) { c.emitClose(1) }, nil)
+			}
+			return newFakeChild(func(c *fakeChild, chunk string) {
+				for _, line := range strings.Split(strings.TrimSpace(chunk), "\n") {
+					v, _ := util.ParseString(line)
+					m, _ := v.(*util.Obj)
+					if m == nil {
+						continue
+					}
+					id := m.Get("id")
+					switch m.Get("method") {
+					case "initialize":
+						c.emitStdout(util.Stringify(util.NewObj("jsonrpc", "2.0", "id", id, "result", util.NewObj(
+							"protocolVersion", 1,
+							"authMethods", []any{util.NewObj("id", "cached_token"), util.NewObj("id", "grok.com")},
+							"_meta", util.NewObj("defaultAuthMethodId", "grok.com"),
+						))) + "\n")
+					case "session/new":
+						sawSessionNew = true
+					}
+				}
+			}, nil, nil)
+		},
+	})
+	if err2 == nil || !strings.Contains(err2.Error(), "not authenticated") {
+		t.Fatalf("expected unauthenticated error, got: %v", err2)
+	}
+	if sawSessionNew {
+		t.Fatal("must not send session/new when initialize reports interactive-only auth")
+	}
+
+	// 3. Grok 1.0.97 returns `_meta.modelState` in `initialize`: authenticate silently and return without `session/new`
+	var sawSessionNewFast bool
+	var rpcSeq []string
+	cat3, err3 := DiscoverModels("grok", ModelDiscoveryDeps{
+		Spawn: func(backend string, args []string) clisdk.ChildLike {
+			if len(args) == 1 && args[0] == "models" {
+				return newFakeChild(nil, func(c *fakeChild) { c.emitClose(1) }, nil)
+			}
+			return newFakeChild(func(c *fakeChild, chunk string) {
+				for _, line := range strings.Split(strings.TrimSpace(chunk), "\n") {
+					v, _ := util.ParseString(line)
+					m, _ := v.(*util.Obj)
+					if m == nil {
+						continue
+					}
+					id := m.Get("id")
+					method, _ := m.Get("method").(string)
+					rpcSeq = append(rpcSeq, method)
+					switch method {
+					case "initialize":
+						c.emitStdout(util.Stringify(util.NewObj("jsonrpc", "2.0", "id", id, "result", util.NewObj(
+							"protocolVersion", 1,
+							"authMethods", []any{util.NewObj("id", "cached_token"), util.NewObj("id", "grok.com")},
+							"_meta", util.NewObj(
+								"defaultAuthMethodId", "cached_token",
+								"modelState", util.NewObj(
+									"currentModelId", "grok-4.7",
+									"availableModels", []any{
+										util.NewObj("modelId", "grok-4.7", "name", "Grok 4.7"),
+										util.NewObj("modelId", "grok-4.7-build-fast", "name", "Grok 4.7 Build Fast"),
+										util.NewObj("modelId", "grok-4.6", "name", "Grok 4.6"),
+										util.NewObj("modelId", "grok-4.5", "name", "Grok 4.5"),
+									},
+								),
+							),
+						))) + "\n")
+					case "authenticate":
+						c.emitStdout(util.Stringify(util.NewObj("jsonrpc", "2.0", "id", id, "result", util.NewObj())) + "\n")
+					case "session/new":
+						sawSessionNewFast = true
+					}
+				}
+			}, nil, nil)
+		},
+	})
+	if err3 != nil {
+		t.Fatalf("DiscoverModels(grok) with init modelState failed: %v", err3)
+	}
+	if sawSessionNewFast {
+		t.Fatal("must not send session/new when initialize._meta.modelState already provides models")
+	}
+	if !slices.Equal(rpcSeq, []string{"initialize", "authenticate"}) {
+		t.Fatalf("unexpected RPC sequence: %v, want [initialize authenticate]", rpcSeq)
+	}
+	if models3, _ := cat3.Get("models").([]any); len(models3) != 4 {
+		t.Fatalf("len(models) = %d, want 4 (%s)", len(models3), util.Stringify(cat3))
+	}
+
+	// 4. Interactive-only auth must still fail even when initialize._meta.modelState contains models
+	_, err4 := DiscoverModels("grok", ModelDiscoveryDeps{
+		Spawn: func(backend string, args []string) clisdk.ChildLike {
+			if len(args) == 1 && args[0] == "models" {
+				return newFakeChild(nil, func(c *fakeChild) { c.emitClose(1) }, nil)
+			}
+			return newFakeChild(func(c *fakeChild, chunk string) {
+				for _, line := range strings.Split(strings.TrimSpace(chunk), "\n") {
+					v, _ := util.ParseString(line)
+					m, _ := v.(*util.Obj)
+					if m == nil {
+						continue
+					}
+					id := m.Get("id")
+					if m.Get("method") == "initialize" {
+						c.emitStdout(util.Stringify(util.NewObj("jsonrpc", "2.0", "id", id, "result", util.NewObj(
+							"protocolVersion", 1,
+							"authMethods", []any{util.NewObj("id", "grok.com")},
+							"_meta", util.NewObj(
+								"defaultAuthMethodId", nil,
+								"modelState", util.NewObj(
+									"currentModelId", "grok-4.6",
+									"availableModels", []any{
+										util.NewObj("modelId", "grok-4.6", "name", "Grok 4.6"),
+									},
+								),
+							),
+						))) + "\n")
+					}
+				}
+			}, nil, nil)
+		},
+	})
+	if err4 == nil || !strings.Contains(err4.Error(), "not authenticated") {
+		t.Fatalf("expected unauthenticated error even with init modelState, got: %v", err4)
 	}
 }

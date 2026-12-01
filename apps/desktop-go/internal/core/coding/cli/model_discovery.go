@@ -17,6 +17,7 @@ import (
 	grokp "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/grok"
 	sh "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/shared"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk/drivers"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk/rpc"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/nodepath"
@@ -342,8 +343,22 @@ func discoverModelsViaAcp(backend string, deps ModelDiscoveryDeps, timeoutMs int
 		opts := rpc.RequestOptions{TimeoutMs: &timeoutMs}
 		go func() {
 			res, err := func() (*util.Obj, error) {
-				if _, err := conn.Request("initialize", AcpInitializeParams(backend), opts).Wait(); err != nil {
+				initV, err := conn.Request("initialize", AcpInitializeParams(backend), opts).Wait()
+				if err != nil {
 					return nil, err
+				}
+				if drivers.IsInteractiveOnlyAcpAuth(initV) {
+					return nil, fmt.Errorf("%s CLI is not authenticated", backend)
+				}
+				if err := drivers.AuthenticateSilent(conn, initV, opts); err != nil {
+					return nil, err
+				}
+				if backend == "grok" {
+					if cat := grokp.ParseInitModels(initV); cat != nil {
+						if models, _ := cat.Get("models").([]any); len(models) > 0 {
+							return cat, nil
+						}
+					}
 				}
 				sv, err := conn.Request("session/new", util.NewObj("cwd", nodepath.Tmpdir(), "mcpServers", []any{}), opts).Wait()
 				if err != nil {
@@ -358,6 +373,11 @@ func discoverModelsViaAcp(backend string, deps ModelDiscoveryDeps, timeoutMs int
 				return catalog, nil
 			}()
 			if err != nil {
+				lowErr := strings.ToLower(err.Error())
+				if strings.Contains(lowErr, "not authenticated") || strings.Contains(lowErr, "authentication") {
+					fail(err)
+					return
+				}
 				if reason := stderr(); reason != "" {
 					fail(errors.New(reason))
 				} else {

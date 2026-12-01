@@ -5,8 +5,10 @@ import {
   fitContextWindow,
   estimateContext,
   estimateTokens,
+  explicitBackendOfMessage,
   formatTokens,
   formatUsd,
+  LIVE_CONTEXT_ID,
   reportedContextWindow,
   reportedModel,
   withLiveContext,
@@ -24,8 +26,10 @@ describe('tokens', () => {
     expect(contextWindowFor('claude-sonnet-4-5')).toEqual({ size: 200_000, source: 'table' });
     expect(contextWindowFor('claude-opus-4[1m]').size).toBe(1_000_000);
     expect(contextWindowFor('gpt-5-codex').size).toBe(400_000);
-    // Claude Code 对 claude-opus-5-5 上报的窗口是 1M
+    // Claude Code 对 claude-opus-5-5 / claude-sonnet-5-5 以及 Gemini（如 gemini-4-carbon）窗口均为 1M
     expect(contextWindowFor('claude-opus-5-5').size).toBe(1_000_000);
+    expect(contextWindowFor('claude-sonnet-5-5').size).toBe(1_000_000);
+    expect(contextWindowFor('gemini-4-carbon').size).toBe(1_000_000);
     expect(contextWindowFor('some-unknown-model')).toEqual({ size: 262_144, source: 'default' });
     expect(contextWindowFor(undefined).source).toBe('default');
   });
@@ -306,5 +310,94 @@ describe('压缩摘要之后（重启后没有实时值）', () => {
   it('模型名从用量里取，标签没指定模型也能查到 1M 窗口', () => {
     expect(reportedModel(msgs)).toBe('claude-opus-5-5');
     expect(contextWindowFor(reportedModel(msgs)).size).toBe(1_000_000);
+  });
+});
+
+describe('跨底座切换与同底座换模型时的上下文作用域过滤', () => {
+  it('切换底座后忽略上一个底座（如 Codex 249K）的 contextWindow 与 contextTokens', () => {
+    const msgs: ConvMessage[] = [
+      { id: 'u1', role: 'user', text: '翻译船长', at: 1 },
+      {
+        id: 'a1',
+        role: 'assistant',
+        text: 'capitan',
+        at: 2,
+        label: 'Codex',
+        model: 'maas/deepseek-v4.1-flash',
+        raw: { runtimeBackend: 'codex' },
+        usage: {
+          contextTokens: 14_700,
+          contextWindow: 249_036,
+          inputTokens: 1000,
+          cacheReadTokens: 900,
+        },
+      },
+      { id: 'u2', role: 'user', text: '继续分析', at: 3 },
+    ];
+    expect(explicitBackendOfMessage(msgs[1]!)).toBe('codex');
+    // 未切到新回复前：在 Antigravity · gemini-4-carbon 下忽略 Codex 的 249K，查表得到 1M
+    const rep = reportedContextWindow(msgs, {
+      backend: 'antigravity',
+      model: 'gemini-4-carbon',
+      ignoreEffortSuffix: true,
+    });
+    expect(rep).toBeUndefined();
+    expect(contextWindowFor('gemini-4-carbon', rep)).toEqual({
+      size: 1_000_000,
+      source: 'table',
+    });
+
+    // 且不沿用 Codex 的 14.7K，回退本地文本估算
+    const estBeforeNewTurn = estimateContext(msgs, labels, {
+      windowSize: 1_000_000,
+      backend: 'antigravity',
+    });
+    expect(estBeforeNewTurn.basis).toBe('estimate');
+    expect(estBeforeNewTurn.used).toBeLessThan(100);
+
+    // 若切到同底座的新模型（如 gemini-4-carbon -> claude-sonnet-4-5），也忽略旧模型上报窗口
+    const withAgyReply: ConvMessage[] = [
+      ...msgs,
+      {
+        id: 'a2',
+        role: 'assistant',
+        text: '分析完成',
+        at: 4,
+        label: 'Antigravity',
+        model: 'gemini-4-carbon-high',
+        raw: { runtimeBackend: 'antigravity' },
+        usage: { contextTokens: 22_000, contextWindow: 1_048_576 },
+      },
+    ];
+    // 同一模型仅思考档位后缀差异（gemini-4-carbon-high vs gemini-4-carbon）保留上报值
+    expect(
+      reportedContextWindow(withAgyReply, {
+        backend: 'antigravity',
+        model: 'gemini-4-carbon',
+        ignoreEffortSuffix: true,
+      }),
+    ).toBe(1_048_576);
+    // 换模型（claude-sonnet-4-5）时不沿用 gemini-4-carbon 的 1M
+    expect(
+      reportedContextWindow(withAgyReply, {
+        backend: 'antigravity',
+        model: 'claude-sonnet-4-5',
+        ignoreEffortSuffix: true,
+      }),
+    ).toBeUndefined();
+    // 正在流式实时上报的 LIVE_CONTEXT_ID 始终优先返回
+    expect(
+      reportedContextWindow(withLiveContext(withAgyReply, { tokens: 25_000, window: 200_000 }), {
+        backend: 'antigravity',
+        model: 'claude-sonnet-4-5',
+      }),
+    ).toBe(200_000);
+    // Antigravity 新回复后，estimateContext 恢复基于该条回复的 actual
+    const estAfterNewTurn = estimateContext(withAgyReply, labels, {
+      windowSize: 1_048_576,
+      backend: 'antigravity',
+    });
+    expect(estAfterNewTurn).toMatchObject({ used: 22_000, basis: 'actual' });
+    expect(LIVE_CONTEXT_ID).toBe('live-context');
   });
 });

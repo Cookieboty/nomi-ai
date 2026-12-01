@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 
 	aiproviders "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/ai/providers"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/builtin"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/coding/agents"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/coding/cli"
@@ -199,8 +200,8 @@ func wireUsage(router *contract.Router, userData string, desktopSvc *desktop.Ser
 			return (kind == "claude" || kind == "codex") && cli.LauncherFor(kind).Enabled
 		},
 		OfficialAccount: func(kind string, prepare bool) (*usage.OfficialAccount, error) {
-			if cli.LauncherManagesLogin(kind) {
-				return nil, nil // Keep the same local login/network configuration as chat.
+			if !builtin.WithAccounts(kind) || cli.LauncherManagesLogin(kind) {
+				return nil, nil // 无 Nomi 多账号隔离能力（如 Antigravity / dsh / nomi）或由启动器托管登录时，直接复用本机登录态
 			}
 			a := accountsRef.Load()
 			if a == nil {

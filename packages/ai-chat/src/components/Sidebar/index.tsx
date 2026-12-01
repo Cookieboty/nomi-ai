@@ -32,7 +32,6 @@ import { CONVERSATION_BACKENDS, type ConversationBackend } from '../../types/cha
 import { isSessionPaneDragging } from '../../utils/sessionPaneDrag';
 import type { SessionPaneSide } from '../../utils/sessionPanes';
 import { startupBrandIntro } from '../BrandIntro/state';
-import { EndpointInfoCard } from '../EndpointInfo';
 import { GettingStarted } from '../GettingStarted';
 import type { SettingsSectionInput, SettingsTab } from '../SettingsView/sections';
 
@@ -464,23 +463,22 @@ const SidebarImpl: React.FC<SidebarProps> = ({
     [openHistoryRaw, leaveRef],
   );
 
-  const { cardBackend, endpointRunning, endpointLastTab, pickEndpoint, endpointTip } =
-    useSidebarEndpoints({
-      tabs,
-      navList,
-      highlightId,
-      endpointFilter,
-      setEndpointFilter,
-      setView,
-      counts,
-      tabById,
-      histBackends,
-      historyItems,
-      cliMissing,
-      open,
-      createFor,
-      onLeavePage,
-    });
+  const { cardBackend, pickEndpoint, endpointTip } = useSidebarEndpoints({
+    tabs,
+    navList,
+    highlightId,
+    endpointFilter,
+    setEndpointFilter,
+    setView,
+    counts,
+    tabById,
+    histBackends,
+    historyItems,
+    cliMissing,
+    open,
+    createFor,
+    onLeavePage,
+  });
 
   useModeRedirect({ isDev, list, current, open, createFor });
 
@@ -737,21 +735,6 @@ const SidebarImpl: React.FC<SidebarProps> = ({
               onRefreshHistory={history.refresh}
             />
           </nav>
-
-          {/* 工作台模式：左下角固定一张当前会话所在端的信息卡（点击打开详情抽屉） */}
-          {isDev && (
-            <EndpointInfoCard
-              backend={cardBackend}
-              running={endpointRunning}
-              lastTabActivity={endpointLastTab}
-              bin={
-                cardBackend === 'nomi'
-                  ? undefined
-                  : (bins[cardBackend] ?? (cardBackend in bins ? null : undefined))
-              }
-              onOpenSettings={onOpenSettings}
-            />
-          )}
         </div>
       )}
 

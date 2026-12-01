@@ -1618,7 +1618,11 @@ func sanitizeLongContext(v any) any {
 	m, mok := ob.Get("model").(string)
 	on, ook := ob.Get("on").(bool)
 	if mok && m != "" && ook {
-		return util.NewObj("model", m, "on", on)
+		out := util.NewObj("model", m, "on", on)
+		if t, tok := ob.Get("tokens").(float64); tok && t > 0 {
+			out.Set("tokens", t)
+		}
+		return out
 	}
 	return nil
 }

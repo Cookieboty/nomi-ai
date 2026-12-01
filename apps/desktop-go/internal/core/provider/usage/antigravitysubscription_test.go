@@ -268,3 +268,91 @@ func TestAntigravityAuthFromConfig(t *testing.T) {
 		t.Fatalf("settings.json presence should default to %q, got %q", AuthSubscription, got)
 	}
 }
+
+func TestUsageServiceAntigravityNoOfficialAccountPanicAndCache(t *testing.T) {
+	home := t.TempDir()
+	agyDir := filepath.Join(home, ".gemini", "antigravity-cli")
+	if err := os.MkdirAll(agyDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(agyDir, "settings.json"), []byte(`{"authType":"oauth-personal"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	root := t.TempDir()
+	now := float64(1796100000000)
+	zero := 0
+	var scanZero float64
+	calls := 0
+
+	makeSvc := func() *UsageService {
+		return NewUsageService(ServiceDeps{
+			Root:   root,
+			Home:   &home,
+			Logger: nopLogger{},
+			Now:    func() float64 { return now },
+			ScanMs: &scanZero,
+			Env:    util.NewObj(),
+			// 模拟桌面真实接线：未拦住 !WithAccounts 时 AccountEnv 会 panic("Cannot read properties of undefined (reading 'filter')")
+			OfficialAccount: func(kind string, prepare bool) (*OfficialAccount, error) {
+				return &OfficialAccount{Args: []string{}}, nil
+			},
+			AccountEnv: func(kind string, base *util.Obj, dir *string) *util.Obj {
+				if kind != "claude" && kind != "codex" && kind != "grok" {
+					panic("Cannot read properties of undefined (reading 'filter')")
+				}
+				return base
+			},
+			AntigravityUsage: &AntigravityFetcherDeps{
+				ResolveBin: func() (string, bool) { return "/usr/local/bin/agy", true },
+				Now:        func() float64 { return now },
+				TmpRoot:    t.TempDir(),
+				Run: func(string, []string, RunOptions) (RunResult, error) {
+					calls++
+					return RunResult{Stdout: sampleAntigravityUsageJSON, Code: &zero}, nil
+				},
+			},
+		})
+	}
+
+	s := makeSvc()
+	defer s.Stop()
+
+	// QuotaView 绝不 panic
+	if _, err := s.QuotaView(); err != nil {
+		t.Fatalf("QuotaView error: %v", err)
+	}
+	// 首次拉取成功并落盘
+	rep1, err := s.RefreshQuota("antigravity")
+	if err != nil {
+		t.Fatalf("RefreshQuota error: %v", err)
+	}
+	if calls != 1 || len(rep1.Tools) != 1 || rep1.Tools[0].r.State != "ok" {
+		t.Fatalf("unexpected first refresh: calls=%d tools=%+v", calls, rep1.Tools)
+	}
+	// 5 分钟内再次刷新直接命中缓存，不拉起 agy CLI
+	rep2, err := s.RefreshQuota("antigravity")
+	if err != nil {
+		t.Fatalf("second RefreshQuota error: %v", err)
+	}
+	if calls != 1 || len(rep2.Tools) != 1 || rep2.Tools[0].r.State != "fresh-local" {
+		t.Fatalf("expected fresh-local cache hit, calls=%d tools=%+v", calls, rep2.Tools)
+	}
+	// 模拟应用重启：新实例从 quota.json 直接恢复 4 个额度窗口
+	s2 := makeSvc()
+	defer s2.Stop()
+	entries, err := s2.QuotaView()
+	if err != nil {
+		t.Fatalf("restarted QuotaView error: %v", err)
+	}
+	var restored *QuotaEntry
+	for i := range entries {
+		if entries[i].ID == "antigravity" {
+			restored = &entries[i]
+			break
+		}
+	}
+	if restored == nil || restored.Status != "ok" || len(restored.Windows) != 4 {
+		t.Fatalf("expected restored antigravity quota with 4 windows, got %+v", restored)
+	}
+}

@@ -131,21 +131,29 @@ function cliSourceLine(ctx: SlashContext, data: SlashData): CardRow {
 
 export function contextCard(ctx: SlashContext, data: SlashData): SlashCardInput {
   const m = currentModel(ctx, data);
-  const reported = reportedContextWindow(ctx.messages);
+  const reported = reportedContextWindow(ctx.messages, {
+    backend: ctx.backend,
+    model: m.model,
+    ignoreEffortSuffix: !m.thirdParty,
+  });
   const baseWin =
     data.nomiWindow && data.nomiWindow > 0 && !reported
       ? { size: data.nomiWindow, source: 'reported' as const }
       : contextWindowFor(m.model, reported);
-  const est = estimateContext(ctx.messages, {
-    user: t('ui.slash-commands.your-messages'),
-    assistant: t('ui.slash-commands.assistant-replies'),
-    tools: t('ui.slash-commands.tool-calls-and-results'),
-    thinking: t('ui.voice-mascot.think'),
-    system: t('ui.slash-commands.system-prompt-tool-definitions-memory-inferred'),
-    systemPrompt: t('ui.session-workspace.system-prompt'),
-    toolDefs: t('ui.session-workspace.tool-definitions'),
-    memory: t('ui.knowledge-local.long-term-memory'),
-  });
+  const est = estimateContext(
+    ctx.messages,
+    {
+      user: t('ui.slash-commands.your-messages'),
+      assistant: t('ui.slash-commands.assistant-replies'),
+      tools: t('ui.slash-commands.tool-calls-and-results'),
+      thinking: t('ui.voice-mascot.think'),
+      system: t('ui.slash-commands.system-prompt-tool-definitions-memory-inferred'),
+      systemPrompt: t('ui.session-workspace.system-prompt'),
+      toolDefs: t('ui.session-workspace.tool-definitions'),
+      memory: t('ui.knowledge-local.long-term-memory'),
+    },
+    { windowSize: baseWin.size, backend: ctx.backend },
+  );
   const win = fitContextWindow(baseWin, est.used);
   const notes: string[] = [];
   notes.push(

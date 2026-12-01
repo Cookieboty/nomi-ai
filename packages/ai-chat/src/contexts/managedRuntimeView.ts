@@ -99,6 +99,7 @@ function projectRuntimeFields(
     permissionMode: state.permissionMode,
     effort: state.effort,
     longContext: state.longContext,
+    contextLimit: state.contextLimit,
     partial: state.partial,
     thinking: state.thinking,
     thinkingActive: state.thinkingActive,

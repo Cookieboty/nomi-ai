@@ -1,15 +1,17 @@
 /**
- * 发送钮旁上下文占用环：默认只显示橙色进度环；悬停浮窗展示「当前上下文 xK / 最大」
- * 及按行明细（估算依据 + 各角色 token）。
- * 用量优先取 CLI 最近一轮真实 usage，否则本地估算（界面标明）。
+ * 发送钮旁竖向迷你硼硅玻璃试管液位计 + 百分比胶囊（替代圆环 + 侧栏左下角端卡片）：
+ * - 空会话（0 条消息）也常驻展示 0% 空试管，点击即可随时展开查询任意底座/CLI 模型额度；
+ * - 兼容悬停预览上下文与点击锁定展开双区浮窗（点击外部或 Esc 收起）。
  */
 import { formatContext, t } from '@nomi-ai/ui';
-import React, { useContext, useEffect, useMemo, useState } from 'react';
+import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
 
 import { AiChatStoreContext } from '../../contexts/aiChatStore';
 import { useHarnessTabsCore } from '../../contexts/HarnessTabsContext';
 import { useManagedRuntime } from '../../contexts/ManagedRuntimeContext';
+import { isQuotaTool } from '../../hooks/useToolQuota';
 import { api, hasTransport } from '../../services/api';
+import { tabSourceOf } from '../../services/cliSource';
 import {
   CONVERSATIONS_CHANGED_EVENT,
   notifyConversationsChanged,
@@ -19,52 +21,82 @@ import { gatewayClient, type GatewayState } from '../../services/gatewayClient';
 import { harnessClient, type HarnessTabMeta } from '../../services/harnessClient';
 import {
   injectedWindowFor,
+  injectedWindowForRef,
   LONG_CONTEXT_HINT_RATIO,
   longContextChoiceFor,
   longContextFor,
   longContextForRef,
+  longContextTokensFor,
   reportedMatchesInjected,
 } from '../../services/longContext';
 import { updateManagedConversationMeta } from '../../services/managedMainChat';
+import { normalizeSwitchBackend } from '../../services/modelSwitchTip';
 import { nomiMainRef, useGatewayState } from '../../services/nomiModel';
 import {
   contextWindowFor,
-  fitContextWindow,
   estimateContext,
+  explicitBackendOfMessage,
+  fitContextWindow,
   formatTokens,
   reportedContextWindow,
 } from '../../slash/tokens';
+import type { ConversationBackend } from '../../types/chat';
 import type { ConvMessage } from '../../types/conversation';
 import type { IPCClient } from '../../types/ipc';
 
-import styles from './SessionWorkspace.module.css';
+import { ContextQuotaPopover } from './ContextQuotaPopover';
+import styles from './ContextVial.module.css';
 
-// 与输入栏里的图标同大（16px，圆环留 1.5px 边距，和 Tabler 图标的留白一致）
-const R = 6.5;
-const C = 2 * Math.PI * R;
+const VIAL_BODY_TOP = 2.4;
+const VIAL_BODY_BOTTOM = 15.6;
+const VIAL_LIQUID_MAX_H = VIAL_BODY_BOTTOM - VIAL_BODY_TOP;
 
 /**
- * Nomi 对话实际路由到的模型的上下文窗口；网关状态变化（换模型、改模型元数据）时重新取。
- * 取不到时为 null。source = default 也用网关的 256K，不再改走按名字猜的表。
+ * Nomi 对话实际路由到的模型的上下文窗口；网关状态或精确上下文覆盖变化时重新取。
  */
 function useNomiContextWindow(
   enabled: boolean,
   gateway: GatewayState | null,
   longContext?: boolean,
+  contextTokens?: number,
 ): { size: number; source: string } | null {
   const [win, setWin] = useState<{ size: number; source: string } | null>(null);
   useEffect(() => {
     if (!enabled) return;
     let alive = true;
-    void gatewayClient.nomiContext('chat', longContext).then((r) => {
+    void gatewayClient.nomiContext('chat', longContext, contextTokens).then((r) => {
       if (alive)
         setWin(r && r.window > 0 ? { size: r.window, source: r.source ?? 'default' } : null);
     });
     return () => {
       alive = false;
     };
-  }, [enabled, gateway, longContext]);
+  }, [enabled, gateway, longContext, contextTokens]);
   return enabled ? win : null;
+}
+
+function estimateCacheHitRate(messages: readonly ConvMessage[], backend?: string): number | null {
+  const targetBackend = backend ? normalizeSwitchBackend(backend) : undefined;
+  let cacheRead = 0;
+  let totalInput = 0;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i]!;
+    if (m.role !== 'assistant') continue;
+    if (targetBackend) {
+      const msgBackend = explicitBackendOfMessage(m);
+      if (msgBackend && msgBackend !== targetBackend) break;
+    }
+    if (!m.usage) continue;
+    const r = m.usage.cacheReadTokens ?? 0;
+    const w = m.usage.cacheWriteTokens ?? 0;
+    const inp = m.usage.inputTokens ?? 0;
+    if (r > 0 || w > 0 || inp > 0) {
+      cacheRead += r;
+      totalInput += inp + r + w;
+    }
+  }
+  if (totalInput <= 0 || cacheRead <= 0) return null;
+  return Math.min(100, Math.round((cacheRead / totalInput) * 100));
 }
 
 export const ContextUsageBar: React.FC<{
@@ -73,7 +105,10 @@ export const ContextUsageBar: React.FC<{
   tab?: HarnessTabMeta | null;
 }> = ({ messages, model, tab: forcedTab }) => {
   const [hover, setHover] = useState(false);
-  // 当前 agent 标签：第三方模型快到标准窗口时，就地提议开启长上下文
+  const [pinned, setPinned] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const btnRef = useRef<HTMLButtonElement>(null);
+
   const tabs = useHarnessTabsCore();
   const tab = forcedTab === undefined ? (tabs.isCliTab ? tabs.activeTab : null) : forcedTab;
   const isCliTab = forcedTab === undefined ? tabs.isCliTab : Boolean(forcedTab);
@@ -87,6 +122,7 @@ export const ContextUsageBar: React.FC<{
     return () => window.removeEventListener(CONVERSATIONS_CHANGED_EVENT, bump);
   }, []);
   void convTick;
+
   const managed = useManagedRuntime();
   const ipc = storeCtx?.store.get().ipcClient as IPCClient | undefined;
   const convStore = ipc?.conversationStore?.() as ConversationStore | undefined;
@@ -95,24 +131,125 @@ export const ContextUsageBar: React.FC<{
     convId && convStore?.get(convId)?.backend === 'nomi' ? convStore.get(convId) : undefined;
   const nomiRef = !isCliTab ? nomiMainRef(gateway) : null;
   const nomiChoice = longContextChoiceFor(nomiMeta?.longContext, nomiRef);
-  const nomiLong = longContextForRef(nomiRef, nomiChoice, gateway);
-  const nomiLongOverride = nomiLong ? nomiChoice : undefined;
+  const nomiExplicitTokens = longContextTokensFor(nomiMeta?.longContext, nomiRef);
+  const nomiLong = longContextForRef(nomiRef, nomiChoice, gateway, nomiExplicitTokens);
+  const nomiLongOverride = nomiLong && nomiLong.hasLongTier ? nomiChoice : undefined;
 
   const isManagedCli = !isCliTab && Boolean(managed?.isCliBackend);
+  const activeBackend: ConversationBackend = tab
+    ? tab.backend
+    : isManagedCli && managed?.activeBackend
+      ? (managed.activeBackend as ConversationBackend)
+      : 'nomi';
+  const isThirdParty = tab
+    ? tabSourceOf(tab) === 'thirdParty'
+    : isManagedCli
+      ? managed?.view?.source === 'thirdParty'
+      : true;
+  const showQuotaSection = !isThirdParty && isQuotaTool(activeBackend);
+
   const long = tab ? longContextFor(tab, gateway) : null;
-  const injected = tab ? injectedWindowFor(tab, gateway) : null;
-  const effectiveModel = isManagedCli
-    ? managed?.view?.model && managed.view.model !== 'cli-default'
+  const explicitManagedModel =
+    isManagedCli &&
+    managed?.view?.model &&
+    managed.view.model !== 'cli-default' &&
+    managed.view.model !== 'chat-route'
       ? managed.view.model
+      : undefined;
+  const managedThirdPartyRef =
+    isManagedCli && isThirdParty
+      ? (explicitManagedModel ?? gateway?.clients?.[activeBackend]?.models?.main ?? null)
+      : null;
+  const explicitModel = isManagedCli ? explicitManagedModel : model?.trim() || undefined;
+  const catalogSource: 'local' | 'thirdParty' | undefined = tab
+    ? tabSourceOf(tab) === 'local'
+      ? 'local'
       : undefined
-    : (model ?? undefined);
-  // Nomi 对话：窗口取内核按路由到的模型算的预算（与自动压缩同一份，gateway.nomiContext），
-  // 托管 CLI 模式下优先使用 CLI 上报窗口或 CLI 模型对应的经验窗口
-  const nomiWin = useNomiContextWindow(!isCliTab && !isManagedCli, gateway, nomiLongOverride);
+    : managed?.view?.source === 'local' || managed?.view?.source === 'thirdParty'
+      ? managed.view.source
+      : undefined;
+  const needsCatalogDefault =
+    (isManagedCli || isCliTab) && !explicitModel && !isThirdParty && activeBackend !== 'nomi';
+  const cachedCatalog =
+    needsCatalogDefault && typeof harnessClient.cachedModelCatalog === 'function'
+      ? harnessClient.cachedModelCatalog(
+          activeBackend as HarnessTabMeta['backend'],
+          catalogSource ? { source: catalogSource } : {},
+        )
+      : undefined;
+  const cachedDefaultModel = cachedCatalog?.defaultModel?.id?.trim() || undefined;
+  const [fetchedDefault, setFetchedDefault] = useState<{
+    key: string;
+    model?: string;
+  } | null>(null);
+  const catalogKey = `${activeBackend}|${catalogSource ?? ''}`;
+  useEffect(() => {
+    if (
+      !needsCatalogDefault ||
+      cachedDefaultModel ||
+      !hasTransport() ||
+      typeof harnessClient.modelCatalog !== 'function'
+    ) {
+      return;
+    }
+    let alive = true;
+    void harnessClient
+      .modelCatalog(
+        activeBackend as HarnessTabMeta['backend'],
+        catalogSource ? { source: catalogSource } : {},
+      )
+      .then((c) => {
+        if (alive) {
+          setFetchedDefault({
+            key: catalogKey,
+            model: c?.defaultModel?.id?.trim() || undefined,
+          });
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [activeBackend, cachedDefaultModel, catalogKey, catalogSource, needsCatalogDefault]);
+  const catalogDefaultModel =
+    cachedDefaultModel ?? (fetchedDefault?.key === catalogKey ? fetchedDefault.model : undefined);
+
+  const effectiveModel = isManagedCli
+    ? (explicitManagedModel ?? managedThirdPartyRef ?? catalogDefaultModel)
+    : (model ?? catalogDefaultModel ?? undefined);
+  const managedLimit =
+    isManagedCli && typeof managed?.view?.contextLimit === 'number' && managed.view.contextLimit > 0
+      ? managed.view.contextLimit
+      : null;
+  const injected = tab
+    ? injectedWindowFor(tab, gateway)
+    : isManagedCli && isThirdParty
+      ? injectedWindowForRef(
+          managedThirdPartyRef,
+          managed?.view?.longContext,
+          gateway,
+          managedLimit ?? undefined,
+        )
+      : managedLimit;
+
+  const nomiWin = useNomiContextWindow(
+    !isCliTab && !isManagedCli,
+    gateway,
+    nomiLongOverride,
+    nomiExplicitTokens,
+  );
   const baseWin = useMemo(() => {
-    const reported = reportedContextWindow(messages);
-    // 第三方标签：上报的窗口来自换模型 / 切长上下文之前（与这次要注入的对不上）时已过期，
-    // 显示下一次启动会注入的窗口，而不是上一个模型的
+    const liveReported =
+      isManagedCli && managed?.view?.contextWindow && managed.view.contextWindow > 0
+        ? managed.view.contextWindow
+        : undefined;
+    const reported =
+      liveReported ??
+      reportedContextWindow(messages, {
+        backend: activeBackend,
+        model: effectiveModel,
+        ignoreEffortSuffix: !isThirdParty,
+      });
     if (injected && !(reported && reportedMatchesInjected(reported, injected)))
       return { size: injected, source: 'reported' as const };
     if (nomiWin && !reported)
@@ -121,7 +258,17 @@ export const ContextUsageBar: React.FC<{
         source: nomiWin.source === 'default' ? ('default' as const) : ('reported' as const),
       };
     return contextWindowFor(effectiveModel, reported);
-  }, [effectiveModel, messages, injected, nomiWin]);
+  }, [
+    activeBackend,
+    effectiveModel,
+    injected,
+    isManagedCli,
+    isThirdParty,
+    managed?.view?.contextWindow,
+    messages,
+    nomiWin,
+  ]);
+
   const est = useMemo(
     () =>
       estimateContext(
@@ -136,17 +283,22 @@ export const ContextUsageBar: React.FC<{
           toolDefs: t('ui.session-workspace.tool-definitions'),
           memory: t('ui.knowledge-local.long-term-memory'),
         },
-        { windowSize: baseWin.size },
+        { windowSize: baseWin.size, backend: activeBackend },
       ),
-    [messages, baseWin.size],
+    [activeBackend, baseWin.size, messages],
   );
   const win = useMemo(() => fitContextWindow(baseWin, est.used), [baseWin, est.used]);
   const over = est.used > win.size;
-  const pct = Math.min(100, Math.round((est.used / Math.max(1, win.size)) * 100));
+  const pct =
+    messages.length === 0 ? 0 : Math.min(100, Math.round((est.used / Math.max(1, win.size)) * 100));
   const level = over || pct >= 90 ? 'high' : pct >= 70 ? 'mid' : 'ok';
-  /** 只在数字可能不准时提示一行；准确时不显示来源（「CLI 上报 / 对照表」对用户没有意义） */
+  const cacheHitPct = useMemo(
+    () => estimateCacheHitRate(messages, activeBackend),
+    [activeBackend, messages],
+  );
+
   const basisRows = [
-    est.basis === 'estimate'
+    est.basis === 'estimate' && messages.length > 0
       ? t('ui.session-workspace.estimate-no-real-usage-reported-for-this-session')
       : null,
     win.widened
@@ -155,6 +307,7 @@ export const ContextUsageBar: React.FC<{
         ? t('ui.session-workspace.unknown-model-assuming-a-128k-window')
         : null,
   ].filter((row): row is string => !!row);
+
   const tip = over
     ? t(
         'ui.session-workspace.current-context-over-the-window',
@@ -162,19 +315,20 @@ export const ContextUsageBar: React.FC<{
         formatTokens(win.size),
       )
     : t('ui.session-workspace.current-context', formatTokens(est.used), formatTokens(win.size));
-  const dash = (pct / 100) * C;
-  // 快到标准窗口（将自动压缩）且这个模型能开长上下文：提议开启，而不是只看着它被压缩
+
   const activeLong = tab ? long : nomiLong;
   const offerLong =
     !isManagedCli &&
     !!activeLong &&
+    activeLong.hasLongTier &&
     !activeLong.on &&
     est.used >= activeLong.standard * LONG_CONTEXT_HINT_RATIO;
+
   const enableLong = () => {
     if (tab) {
       setLongError(null);
       harnessClient
-        .setTabLongContext(tab.id, true)
+        .setTabLongContext(tab.id, true, activeLong?.full)
         .catch((e: unknown) => setLongError(e instanceof Error ? e.message : String(e)));
       return;
     }
@@ -184,7 +338,9 @@ export const ContextUsageBar: React.FC<{
           ? convId
           : ipc?.ensureConversationId?.();
       if (!target) return;
-      const nextLong = nomiLong.modelDefault ? undefined : { model: nomiLong.ref, on: true };
+      const nextLong = nomiLong.modelDefault
+        ? undefined
+        : { model: nomiLong.ref, on: true, tokens: nomiLong.full };
       if (convStore.isManaged?.(target)) {
         if (!hasTransport()) return;
         setLongError(null);
@@ -194,110 +350,144 @@ export const ContextUsageBar: React.FC<{
           .catch((e: unknown) => setLongError(e instanceof Error ? e.message : String(e)));
         return;
       }
-      convStore.updateMeta(target, {
-        longContext: nextLong,
-      });
+      convStore.updateMeta(target, { longContext: nextLong });
       notifyConversationsChanged();
     }
   };
 
+  useEffect(() => {
+    if (!pinned) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setPinned(false);
+        setHover(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPinned(false);
+        setHover(false);
+        btnRef.current?.focus();
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [pinned]);
+
+  const liquidHeight = pct <= 0 ? 0 : Math.max(1.6, (pct / 100) * VIAL_LIQUID_MAX_H);
+  const liquidY = VIAL_BODY_BOTTOM - liquidHeight;
+  const open = hover || pinned;
+  const clipId = `vial-clip-${activeBackend}`;
+
   return (
     <div
-      className={styles.contextRingWrap}
+      ref={wrapRef}
+      className={styles.vialWrap}
       data-testid="context-usage-bar"
       data-basis={est.basis}
       data-level={level}
       data-over={over || undefined}
       data-long-offer={offerLong || undefined}
+      data-pinned={pinned || undefined}
       onMouseEnter={() => setHover(true)}
-      onMouseLeave={() => setHover(false)}
-      onFocus={() => setHover(true)}
-      onBlur={() => setHover(false)}
+      onMouseLeave={() => {
+        if (!pinned) setHover(false);
+      }}
     >
       <button
+        ref={btnRef}
         type="button"
-        className={styles.contextRingBtn}
-        aria-label={`${t('ui.foundation.context-usage')} ${pct}% · ${tip}`}
+        className={styles.vialBtn}
+        data-level={level}
+        aria-expanded={pinned}
+        aria-label={`${t('ui.usage-tools.context-vial-label')} ${pct}% · ${tip}`}
         data-testid="context-usage-toggle"
+        onClick={() => setPinned((p) => !p)}
       >
         <svg
-          className={styles.contextRingSvg}
-          width={16}
-          height={16}
-          viewBox="0 0 16 16"
-          aria-hidden
+          className={styles.vialSvg}
+          width={14}
+          height={18}
+          viewBox="0 0 14 18"
+          aria-hidden="true"
+          data-testid="context-vial-svg"
         >
-          <circle
-            className={styles.contextRingTrack}
-            cx={8}
-            cy={8}
-            r={R}
-            fill="none"
-            strokeWidth={1.75}
-            strokeDasharray="1.3 1.8"
+          <defs>
+            <clipPath id={clipId}>
+              <rect x={4.1} y={2.4} width={5.8} height={13.2} rx={2.9} />
+            </clipPath>
+          </defs>
+          {/* 封闭玻璃胶囊轮廓 */}
+          <rect
+            className={styles.vialGlass}
+            x={3.6}
+            y={1.9}
+            width={6.8}
+            height={14.2}
+            rx={3.4}
+            strokeWidth={1.15}
           />
-          <circle
-            className={styles.contextRingProg}
-            data-level={level}
-            cx={8}
-            cy={8}
-            r={R}
-            fill="none"
-            strokeWidth={2}
-            strokeLinecap="round"
-            strokeDasharray={`${dash} ${C}`}
-            transform="rotate(-90 8 8)"
+          {/* 内部双层无缝浅水波纹 */}
+          <g clipPath={`url(#${clipId})`}>
+            {liquidHeight > 0 && (
+              <>
+                <path
+                  className={`${styles.vialLiquid} ${styles.miniWaveBack}`}
+                  data-level={level}
+                  d={`M 0 ${(liquidY + 0.35).toFixed(2)} Q 1.7 ${(liquidY - 0.55).toFixed(2)} 3.4 ${(liquidY + 0.35).toFixed(2)} T 6.8 ${(liquidY + 0.35).toFixed(2)} T 10.2 ${(liquidY + 0.35).toFixed(2)} T 13.6 ${(liquidY + 0.35).toFixed(2)} L 13.6 ${(VIAL_BODY_BOTTOM + 1.5).toFixed(2)} L 0 ${(VIAL_BODY_BOTTOM + 1.5).toFixed(2)} Z`}
+                />
+                <path
+                  className={`${styles.vialLiquid} ${styles.miniWaveFront}`}
+                  data-level={level}
+                  data-testid="mini-vial-wave"
+                  d={`M 0 ${liquidY.toFixed(2)} Q 1.7 ${(liquidY - 0.85).toFixed(2)} 3.4 ${liquidY.toFixed(2)} T 6.8 ${liquidY.toFixed(2)} T 10.2 ${liquidY.toFixed(2)} T 13.6 ${liquidY.toFixed(2)} L 13.6 ${(VIAL_BODY_BOTTOM + 1.5).toFixed(2)} L 0 ${(VIAL_BODY_BOTTOM + 1.5).toFixed(2)} Z`}
+                />
+                <path
+                  className={`${styles.vialMeniscus} ${styles.miniWaveFront}`}
+                  d={`M 0 ${liquidY.toFixed(2)} Q 1.7 ${(liquidY - 0.85).toFixed(2)} 3.4 ${liquidY.toFixed(2)} T 6.8 ${liquidY.toFixed(2)} T 10.2 ${liquidY.toFixed(2)} T 13.6 ${liquidY.toFixed(2)}`}
+                />
+              </>
+            )}
+          </g>
+          {/* 左侧定量刻度线 */}
+          <line className={styles.vialTick} x1={4.6} y1={5.8} x2={6.3} y2={5.8} strokeWidth={0.8} />
+          <line className={styles.vialTick} x1={4.6} y1={9.0} x2={6.8} y2={9.0} strokeWidth={0.8} />
+          <line
+            className={styles.vialTick}
+            x1={4.6}
+            y1={12.2}
+            x2={6.3}
+            y2={12.2}
+            strokeWidth={0.8}
           />
         </svg>
-        {/* 默认不显示百分比；仅供读屏 / 测试属性 */}
-        <span className={styles.srOnly}>{pct}%</span>
-        {/* 有长上下文可开的提议时，环上加一个小点提醒悬停查看 */}
-        {offerLong && <span className={styles.contextRingDot} aria-hidden />}
+        <span className={styles.pctCapsule} data-testid="context-vial-pct">
+          {pct}%
+        </span>
+        {offerLong && <span className={styles.vialDot} aria-hidden="true" />}
       </button>
-      {hover ? (
-        <div
-          className={styles.contextRingTip}
-          // 带操作按钮时不再是纯提示
-          role={offerLong ? 'dialog' : 'tooltip'}
-          aria-label={offerLong ? t('ui.foundation.context-usage') : undefined}
-          data-testid="context-usage-detail"
-        >
-          <div className={styles.contextRingTipMain}>{tip}</div>
-          <div className={styles.contextRingTipMeta}>
-            {basisRows.map((row) => (
-              <div key={row} className={styles.contextRingTipRow}>
-                {row}
-              </div>
-            ))}
-            {est.categories.map((c) => (
-              <div key={c.key} className={styles.contextRingTipRow}>
-                <span className={styles.contextRingTipLabel}>{c.label}</span>
-                <span className={styles.contextRingTipValue}>{formatTokens(c.tokens)}</span>
-              </div>
-            ))}
-          </div>
-          {offerLong && activeLong ? (
-            <div className={styles.contextRingOffer} data-testid="long-context-offer">
-              <div>{t('ui.session-workspace.near-the-standard-window-cli-will-compact')}</div>
-              <button
-                type="button"
-                className={styles.contextRingOfferBtn}
-                data-testid="long-context-enable"
-                onClick={enableLong}
-              >
-                {t('ui.models.enable-long-context', formatContext(activeLong.full))}
-              </button>
-              {activeLong.priceNote ? (
-                <div className={styles.contextRingTipRow}>{activeLong.priceNote}</div>
-              ) : null}
-              {longError ? (
-                <div className={styles.contextRingOfferError} role="alert">
-                  {longError}
-                </div>
-              ) : null}
-            </div>
-          ) : null}
-        </div>
+
+      {open ? (
+        <ContextQuotaPopover
+          role={pinned || offerLong ? 'dialog' : 'tooltip'}
+          tip={tip}
+          pct={pct}
+          windowSize={win.size}
+          level={level}
+          cacheHitPct={cacheHitPct}
+          basisRows={basisRows}
+          categories={est.categories}
+          offerLong={offerLong}
+          activeLong={activeLong}
+          longError={longError}
+          onEnableLong={enableLong}
+          activeBackend={activeBackend}
+          showQuotaSection={showQuotaSection}
+        />
       ) : null}
     </div>
   );

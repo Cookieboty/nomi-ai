@@ -12,7 +12,6 @@ import {
   IconButton,
   Input,
   Modal,
-  Select,
   ModalHostContext,
   ModelPicker,
   Switch,
@@ -48,6 +47,7 @@ import { providerDisplayName } from '../../services/providerClient';
 import { ENDPOINT_NAME } from '../../utils/endpointBadge';
 import { confirmDialog, promptDialog } from '../ConfirmDialog';
 import { EndpointIcon } from '../EndpointIcon';
+import { ContextWindowSlider } from '../ModelControls/ContextWindowSlider';
 import { linkCallErrorText, providerLinkClient } from '../ProviderLink/client';
 
 import styles from './index.module.css';
@@ -452,28 +452,16 @@ export const ModelsPage: React.FC<{ hideAssignments?: boolean }> = ({
               />
               <span>{t('ui.models.show-apis')}</span>
             </label>
-            <label className={styles.inlineField}>
-              <span>{t('ui.models.context-tier')}</span>
-              <Select
-                size="sm"
-                disabled={!state}
-                value={String(state?.contextTier ?? 0)}
-                options={[
-                  { value: '0', label: t('ui.models.context-tier-model') },
-                  { value: '262144', label: t('ui.models.context-tier-256k') },
-                  { value: '200000', label: t('ui.models.context-tier-200k') },
-                  { value: '128000', label: t('ui.models.context-tier-128k') },
-                ]}
-                onChange={(e) => {
-                  const n = Number(e.target.value);
-                  if (!Number.isFinite(n)) return;
-                  run(gatewayClient.setOptions({ contextTier: n }));
-                }}
-                aria-label={t('ui.models.context-tier')}
-                data-testid="models-context-tier"
-              />
-            </label>
-            <p className={styles.sub}>{t('ui.models.context-tier-hint')}</p>
+            <ContextWindowSlider
+              mode="global"
+              disabled={!state}
+              value={state?.contextTier ?? 0}
+              testIdPrefix="models-context-tier"
+              onChange={(n) => {
+                if (!Number.isFinite(n)) return;
+                run(gatewayClient.setOptions({ contextTier: n }));
+              }}
+            />
             <label className={styles.inlineSwitch}>
               <Switch
                 checked={state?.strictParams === true}

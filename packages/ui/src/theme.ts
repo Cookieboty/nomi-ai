@@ -18,10 +18,22 @@ import {
   type ThemeBase,
 } from './customTheme';
 
-export type ThemeId = 'light' | 'dark' | 'mist' | 'graphite' | 'ink' | 'cream' | 'sunset';
+export type ThemeId =
+  | 'light'
+  | 'dark'
+  | 'mist'
+  | 'graphite'
+  | 'ink'
+  | 'cream'
+  | 'sunset'
+  | 'obsidian'
+  | 'charcoal'
+  | 'crystal'
+  | 'alabaster';
 /** 自定义主题：`custom:<id>`，定义由主进程（Go 内核）存储并随主题状态一起广播 */
 export type CustomThemePref = `custom:${string}`;
 export type ThemePref = ThemeId | 'system' | 'image' | CustomThemePref;
+export type AccentTone = 'theme' | 'follow-model' | 'cobalt' | 'iris' | 'amber' | 'mono';
 
 export interface ThemeInfo {
   id: ThemePref;
@@ -75,6 +87,30 @@ export const THEMES: ThemeInfo[] = [
     swatch: ['#f5f8f9', '#ffffff', '#20343d', '#4f7182'],
   },
   {
+    id: 'obsidian',
+    name: 'ui.mascot-theme.theme-obsidian',
+    desc: 'ui.mascot-theme.theme-obsidian-desc',
+    swatch: ['#0d0f14', '#161a23', '#eef2f8', '#68a2ff'],
+  },
+  {
+    id: 'charcoal',
+    name: 'ui.mascot-theme.theme-charcoal',
+    desc: 'ui.mascot-theme.theme-charcoal-desc',
+    swatch: ['#131110', '#1f1c19', '#f4efe8', '#eba84d'],
+  },
+  {
+    id: 'crystal',
+    name: 'ui.mascot-theme.theme-crystal',
+    desc: 'ui.mascot-theme.theme-crystal-desc',
+    swatch: ['#f4f7fb', '#ffffff', '#16202e', '#275eb8'],
+  },
+  {
+    id: 'alabaster',
+    name: 'ui.mascot-theme.theme-alabaster',
+    desc: 'ui.mascot-theme.theme-alabaster-desc',
+    swatch: ['#f7f4ee', '#fcfbf8', '#24201c', '#624794'],
+  },
+  {
     id: 'system',
     name: 'ui.mascot-theme.follow-system',
     desc: 'ui.mascot-theme.follow-system-light-dark',
@@ -91,10 +127,24 @@ export const THEMES: ThemeInfo[] = [
 /** 新用户默认；已保存的选择优先 */
 export const DEFAULT_THEME: ThemePref = 'light';
 const KEY = 'cd.theme';
+const ACCENT_KEY = 'cd.theme.accentTone';
 /** 当前自定义主题的定义缓存（启动时先注入，避免闪一下基底主题） */
 const CUSTOM_KEY = 'cd.theme.custom';
 const STYLE_ID = 'cd-custom-theme';
-const THEME_IDS: ThemeId[] = ['light', 'dark', 'mist', 'graphite', 'ink', 'cream', 'sunset'];
+const THEME_IDS: ThemeId[] = [
+  'light',
+  'dark',
+  'mist',
+  'graphite',
+  'ink',
+  'cream',
+  'sunset',
+  'obsidian',
+  'charcoal',
+  'crystal',
+  'alabaster',
+];
+const ACCENT_TONES: AccentTone[] = ['theme', 'follow-model', 'cobalt', 'iris', 'amber', 'mono'];
 /** 旧版 Light Paper / 纸白（v1.0.4 起改名奶油），本地缓存里可能还留着 */
 const LEGACY_THEME: Record<string, ThemeId> = { paper: 'cream' };
 
@@ -261,6 +311,7 @@ export function initTheme(): () => void {
     /* ignore */
   }
   applyTheme(normalizeThemePref(cached) ?? DEFAULT_THEME);
+  applyAccentTone(getAccentTone());
   const b = backend;
   if (!b) {
     // 浏览器 / 测试：跟随 prefers-color-scheme 实时变化
@@ -279,10 +330,61 @@ export function initTheme(): () => void {
       if (s) apply(s);
     })
     .catch(() => undefined);
+  applyAccentTone(getAccentTone());
   return b.onChanged((v) => {
     const s = fromPayload(v);
     if (s) apply(s);
   });
+}
+
+/** 光学强调色：持久化在 localStorage 并同步到 <html data-accent-tone> */
+export const isAccentTone = (v: unknown): v is AccentTone => ACCENT_TONES.includes(v as AccentTone);
+
+let accentToneState: AccentTone = (() => {
+  try {
+    const saved = localStorage.getItem(ACCENT_KEY);
+    return isAccentTone(saved) ? saved : 'theme';
+  } catch {
+    return 'theme';
+  }
+})();
+let activeModelCampState: string | null = null;
+
+function applyAccentTone(tone: AccentTone): void {
+  accentToneState = tone;
+  if (typeof document !== 'undefined') {
+    const el = document.documentElement;
+    if (tone === 'theme') el.removeAttribute('data-accent-tone');
+    else el.setAttribute('data-accent-tone', tone);
+  }
+}
+
+export function getAccentTone(): AccentTone {
+  return accentToneState;
+}
+
+export function setAccentTone(tone: AccentTone): void {
+  const next = isAccentTone(tone) ? tone : 'theme';
+  applyAccentTone(next);
+  try {
+    localStorage.setItem(ACCENT_KEY, next);
+  } catch {
+    /* ignore */
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent<AccentTone>('cd:accent-tone-changed', { detail: next }));
+  }
+}
+
+export function setActiveModelCamp(camp: string | null): void {
+  const norm = camp ? camp.trim().toLowerCase() : null;
+  if (activeModelCampState === norm) return;
+  activeModelCampState = norm;
+  if (typeof document !== 'undefined') {
+    const el = document.documentElement;
+    if (!norm) el.removeAttribute('data-model-camp');
+    else el.setAttribute('data-model-camp', norm);
+  }
 }
 
 /** 用户在设置里选择主题 */

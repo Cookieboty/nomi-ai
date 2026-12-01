@@ -94,6 +94,7 @@ import { useIslandOpenItem } from './hooks/useIslandOpenItem';
 import { useMainPages } from './hooks/useMainPages';
 import { useResourcePreview } from './hooks/useResourcePreview';
 import { useRestoreNomiOnMain } from './hooks/useRestoreNomiOnMain';
+import { useSemanticAura } from './hooks/useSemanticAura';
 import { useSessionComposerDrafts } from './hooks/useSessionComposerDrafts';
 import { useWorkspaceLayoutMotion } from './hooks/useTabMotion';
 import { useMigrateCliTranscriptView } from './hooks/useTranscriptView';
@@ -399,6 +400,9 @@ const AiChatContent: React.FC = () => {
     [ipcClient],
   );
   const mainHidden = openPage !== null;
+  const auraPhase = useSemanticAura(
+    Boolean(isLoading || busyHere || activeCliTab?.status === 'running'),
+  );
   const setHostSuspended = pane?.setHostSuspended;
   useEffect(() => {
     setHostSuspended?.(mainHidden || !!panels.settings);
@@ -584,7 +588,7 @@ const AiChatContent: React.FC = () => {
           />
 
           {/* 对话区（对话 / 中栏 / 任务 / 素材库 / 右栏）是白色圆角卡片；会话面板展开时是它左边的灰色半张 */}
-          <div className="workspace-card" data-testid="workspace-card">
+          <div className="workspace-card" data-testid="workspace-card" data-aura={auraPhase}>
             {/* 会话内容保活：设置只替换展示区域，草稿、滚动与订阅保留。 */}
             <div className={panels.settings ? 'chat-keepalive-hidden' : 'chat-keepalive'}>
               {/* 主内容：无查看区时对话全宽；有本会话 Diff 或右栏文件预览时 chat-column | 中栏 横排全高 */}

@@ -1602,33 +1602,33 @@ describe('Composer runtime switching (scheme 1)', () => {
     mountComposer();
 
     fireEvent.click(await waitFor(() => screen.getByTestId('nomi-model-chip')));
-    const sw = await waitFor(() => screen.getByTestId('nomi-model-long-context-switch'));
-    expect(sw.getAttribute('aria-checked')).toBe('false');
+    const slider = await waitFor(() => screen.getByTestId('nomi-model-long-context-slider'));
+    expect(screen.getByTestId('nomi-model-long-context-value').textContent).toBe('262K');
 
-    fireEvent.click(sw);
+    fireEvent.keyDown(slider, { key: 'End' });
     await waitFor(() =>
       expect(fake.inputs('conversations.runtimeSwitch')).toContainEqual(
         expect.objectContaining({
           id: 'c1',
           backend: 'claude',
           longContext: 'on',
+          contextLimit: 1_048_576,
         }),
       ),
     );
     await waitFor(() => {
       expect(screen.getByTestId('nomi-model-chip-long').textContent).toBe('长');
-      expect(
-        screen.getByTestId('nomi-model-long-context-switch').getAttribute('aria-checked'),
-      ).toBe('true');
+      expect(screen.getByTestId('nomi-model-long-context-value').textContent).toBe('1M');
     });
 
-    fireEvent.click(screen.getByTestId('nomi-model-long-context-switch'));
+    fireEvent.click(await waitFor(() => screen.getByTestId('nomi-model-long-context-restore')));
     await waitFor(() =>
       expect(fake.inputs('conversations.runtimeSwitch')).toContainEqual(
         expect.objectContaining({
           id: 'c1',
           backend: 'claude',
           longContext: 'default',
+          contextLimit: 0,
         }),
       ),
     );
@@ -1790,5 +1790,91 @@ describe('Composer runtime switching (scheme 1)', () => {
     await Promise.resolve();
 
     expect(fake.inputs('conversations.runtimeCapabilities')).toHaveLength(baselineCaps);
+  });
+
+  it('reconciles stale grok local source to signed-in official account and fetches official catalog', async () => {
+    const fake = setupBackendApi({
+      initialManaged: true,
+      initialBackend: 'grok',
+      initialSource: 'local',
+      initialModel: 'cli-default',
+      choices: [
+        {
+          id: 'grok',
+          available: true,
+          status: 'ready',
+          detail: '',
+          login: 'unverified',
+          requiresProject: true,
+          hasLocalLogin: false,
+          degraded: [],
+          models: [{ id: 'cli-default', label: 'CLI Default' }],
+          permissionModes: ['deny', 'ask', 'acceptEdits', 'auto', 'bypass'],
+          bridges,
+        },
+      ],
+      cliAccounts: [
+        {
+          id: 'grok-acc-1',
+          kind: 'grok',
+          label: 'cookieboty',
+          active: true,
+          loggedIn: true,
+        },
+      ],
+      catalogResolver: (input) => {
+        if (input?.source === 'local') {
+          return {
+            backend: 'grok',
+            models: [],
+            defaultModel: null,
+            error: 'grok CLI is not authenticated',
+          };
+        }
+        return {
+          backend: 'grok',
+          models: [
+            {
+              id: 'grok-4.7',
+              label: 'Grok 4.7',
+              reasoning: true,
+              efforts: ['low', 'medium', 'high'],
+            },
+            { id: 'grok-4.6', label: 'Grok 4.6', reasoning: false, efforts: [] },
+          ],
+          defaultModel: {
+            id: 'grok-4.7',
+            label: 'Grok 4.7',
+            reasoning: true,
+            efforts: ['low', 'medium', 'high'],
+          },
+        };
+      },
+    });
+    mountComposer();
+
+    await waitFor(() => {
+      expect(fake.inputs('conversations.runtimeSwitch')).toContainEqual(
+        expect.objectContaining({
+          id: 'c1',
+          backend: 'grok',
+          source: 'official',
+          accountId: 'grok-acc-1',
+        }),
+      );
+    });
+
+    await waitFor(() => {
+      const chip = screen.getByTestId('nomi-model-chip');
+      expect(chip.textContent).toContain('Grok');
+      expect(fake.inputs('harness.modelCatalog')).toContainEqual(
+        expect.objectContaining({ backend: 'grok' }),
+      );
+    });
+    expect(
+      fake
+        .inputs('harness.modelCatalog')
+        .some((call) => call?.backend === 'grok' && call?.source === undefined),
+    ).toBe(true);
   });
 });

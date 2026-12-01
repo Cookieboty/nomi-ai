@@ -122,6 +122,22 @@ describe('managed default runtime preference and new conversation adoption', () 
       effort: 'high',
     });
 
+    // When cached preference points to `local` while current host reports hasLocalLogin: false, omit stale `local` source.
+    expect(
+      buildManagedRuntimeInitFromPref(
+        {
+          source: 'local',
+          model: 'grok-4.6',
+          effort: 'high',
+        },
+        { permissionModes: ['ask', 'auto'], hasLocalLogin: false },
+        { includePermissionMode: false },
+      ),
+    ).toEqual({
+      model: 'grok-4.6',
+      effort: 'high',
+    });
+
     expect(defaultManagedPermissionMode(['deny', 'ask', 'acceptEdits', 'auto', 'bypass'])).toBe(
       'auto',
     );

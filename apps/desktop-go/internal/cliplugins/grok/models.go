@@ -91,6 +91,13 @@ func ParseModels(sessionResult any) *util.Obj {
 		}
 		models = append(models, m)
 	}
+	if len(models) == 0 {
+		if fallback := sh.ParseAcpSessionModels("grok", root); fallback != nil {
+			if fbModels, _ := fallback.Get("models").([]any); len(fbModels) > 0 {
+				return fallback
+			}
+		}
+	}
 	cur := strCo(ms.Get("currentModelId"), root.Get("currentModelId"), root.Get("defaultModel"), root.Get("default_model"))
 	var def any
 	if !sh.IsUndef(cur) {
@@ -102,6 +109,31 @@ func ParseModels(sessionResult any) *util.Obj {
 		}
 	}
 	return sh.CatalogOut("grok", models, def, sessionResult)
+}
+
+// ParseInitModels extracts the model catalog embedded in Grok ACP initialize._meta.modelState.
+func ParseInitModels(initResult any) *util.Obj {
+	root := sh.AsObj(initResult)
+	if root == nil {
+		return nil
+	}
+	meta := sh.AsObj(root.Get("_meta"))
+	if meta == nil {
+		return nil
+	}
+	modelState := sh.AsObj(meta.Get("modelState"))
+	if modelState == nil || modelState.Len() == 0 {
+		return nil
+	}
+	cat := ParseModels(util.NewObj("models", modelState))
+	if cat == nil {
+		return nil
+	}
+	models, _ := cat.Get("models").([]any)
+	if len(models) == 0 {
+		return nil
+	}
+	return cat
 }
 
 func cleanGrokCLILine(line string) string {

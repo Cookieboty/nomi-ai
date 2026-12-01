@@ -12,6 +12,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/foundation/utils"
@@ -77,13 +78,14 @@ func ParseStatuslineRateLimits(raw string, updatedAt float64) *QuotaReading {
 		}
 	}
 	windows := []QuotaWindow{}
-	for _, km := range []struct {
-		key     string
-		minutes float64
-	}{{"five_hour", 300}, {"seven_day", 10080}} {
+	seen := map[string]bool{}
+	appendWin := func(key string, minutes float64) {
+		if seen[key] {
+			return
+		}
 		var w *util.Obj
 		if rl != nil {
-			w, _ = rl.Get(km.key).(*util.Obj)
+			w, _ = rl.Get(key).(*util.Obj)
 		}
 		var pv, rv any
 		if w != nil {
@@ -91,14 +93,37 @@ func ParseStatuslineRateLimits(raw string, updatedAt float64) *QuotaReading {
 		}
 		pct, ok := slNum(pv)
 		if !ok || pct < 0 {
-			continue
+			return
 		}
-		m := km.minutes
-		qw := QuotaWindow{ID: km.key, UsedPercent: math.Min(100, pct), WindowMinutes: &m}
+		m := minutes
+		qw := QuotaWindow{ID: key, UsedPercent: math.Min(100, pct), WindowMinutes: &m}
 		if resetAt, ok := slToMs(rv); ok && resetAt != 0 {
 			qw.ResetAt = f64p(resetAt)
 		}
 		windows = append(windows, qw)
+		seen[key] = true
+	}
+	for _, km := range []struct {
+		key     string
+		minutes float64
+	}{{"five_hour", 300}, {"seven_day", 10080}, {"seven_day_sonnet", 10080}, {"seven_day_opus", 10080}} {
+		appendWin(km.key, km.minutes)
+	}
+	if rl != nil {
+		var extra []string
+		for _, k := range rl.Keys() {
+			if !seen[k] && (strings.HasPrefix(k, "seven_day_") || strings.HasPrefix(k, "five_hour_")) {
+				extra = append(extra, k)
+			}
+		}
+		sort.Strings(extra)
+		for _, k := range extra {
+			mins := 10080.0
+			if strings.HasPrefix(k, "five_hour_") {
+				mins = 300
+			}
+			appendWin(k, mins)
+		}
 	}
 	if len(windows) == 0 {
 		return nil

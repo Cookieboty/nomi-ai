@@ -374,5 +374,13 @@
   "ui.usage-tools.restore-checkpoint-confirm": "将把工作区恢复到该消息发送前的快照，以下 {0} 个文件的后续改动将被还原或清理（.gitignore 忽略的私有文件如 .env 不会被触碰）：{1}",
   "ui.usage-tools.restore-checkpoint-action": "恢复检查点",
   "ui.usage-tools.checkpoint-unavailable": "这一轮未记录可用工作区检查点（可能在只读模式下发送或未关联工作目录）。",
-  "ui.usage-tools.checkpoint-no-changes": "工作区与该轮检查点完全一致，无需恢复。"
+  "ui.usage-tools.checkpoint-no-changes": "工作区与该轮检查点完全一致，无需恢复。",
+  "ui.usage-tools.context-vial-label": "上下文与底座额度",
+  "ui.usage-tools.endpoint-model-quota": "当前底座模型额度",
+  "ui.usage-tools.sonnet-weekly-window": "Sonnet 每周窗口",
+  "ui.usage-tools.opus-weekly-window": "Opus 每周窗口",
+  "ui.usage-tools.sonnet-weekly-short": "Sonnet 周",
+  "ui.usage-tools.opus-weekly-short": "Opus 周",
+  "ui.usage-tools.cache-hit-rate-short": "缓存命中率",
+  "ui.usage-tools.model-quota-exhausted": "已达限额"
 }

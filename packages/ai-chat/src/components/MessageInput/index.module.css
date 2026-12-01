@@ -11,11 +11,11 @@
   align-items: flex-end;
   gap: var(--cd-space-3);
   background: var(--cd-chat-input-bg);
-  border: 1px solid var(--cd-color-border);
+  border: 1px solid var(--cd-facet-border);
   border-radius: var(--cd-radius-xl);
   padding: var(--cd-space-3) 14px;
   transition: var(--cd-transition);
-  box-shadow: var(--cd-shadow-sm);
+  box-shadow: var(--cd-shadow-sm), var(--cd-facet-highlight);
   position: relative;
   overflow: hidden;
   /* 与消息列同宽（--cd-chat-content-w）。纵向 flex 里 auto margin 会让它退成内容宽，必须写 width */
@@ -26,7 +26,83 @@
 }
 
 .inputWrapper::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1.5px;
+  background: linear-gradient(
+    115deg,
+    transparent 10%,
+    var(--cd-prism-flow-1) 34%,
+    var(--cd-prism-flow-2) 52%,
+    var(--cd-prism-flow-3) 70%,
+    transparent 92%
+  );
+  background-size: 220% 220%;
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 2;
+  opacity: 0.88;
+  transition: opacity var(--cd-duration-fast) var(--cd-ease);
+  animation: cdComposerPrismSlide 8s linear infinite;
+}
+
+@supports (background: conic-gradient(from 0deg, red, blue)) {
+  .inputWrapper::before {
+    background: conic-gradient(
+      from var(--cd-flow-angle),
+      transparent 0deg,
+      var(--cd-prism-flow-1) 24deg,
+      var(--cd-prism-flow-2) 86deg,
+      var(--cd-prism-flow-3) 144deg,
+      transparent 196deg,
+      color-mix(in srgb, var(--cd-prism-flow-2) 48%, transparent) 248deg,
+      color-mix(in srgb, var(--cd-prism-flow-1) 52%, transparent) 294deg,
+      transparent 340deg
+    );
+    background-size: auto;
+    animation: cdComposerPrismFlow 8s linear infinite;
+  }
+}
+
+.inputWrapper:hover::before,
+.inputWrapper:focus-within::before {
+  opacity: 1;
+  animation-duration: 5s;
+}
+
+.inputWrapper.floating::before {
   display: none;
+}
+
+@keyframes cdComposerPrismSlide {
+  0% {
+    background-position: 0% 50%;
+  }
+  100% {
+    background-position: 200% 50%;
+  }
+}
+
+@keyframes cdComposerPrismFlow {
+  to {
+    --cd-flow-angle: 360deg;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .inputWrapper::before {
+    animation: none;
+    transition: none;
+  }
 }
 
 .inputWrapper:focus-within {

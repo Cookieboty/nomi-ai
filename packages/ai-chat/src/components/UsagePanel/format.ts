@@ -146,19 +146,35 @@ export const listSep = (): string => (getLocale() === 'en' ? ', ' : '、');
 function quotaGroupPrefix(id: string): string | null {
   if (id.startsWith('gemini-')) return t('ui.usage-tools.quota-group-gemini');
   if (id.startsWith('3p-')) return t('ui.usage-tools.quota-group-third-party');
+  const colon = id.indexOf(':');
+  if (colon > 0) return id.slice(0, colon);
   return null;
 }
 
+function stripQuotaPrefix(id: string): string {
+  const colon = id.indexOf(':');
+  return colon > 0 ? id.slice(colon + 1) : id;
+}
+
 function baseQuotaWindowLabel(id: string, minutes?: number): string {
+  const leaf = stripQuotaPrefix(id);
+  if (leaf === 'seven_day_sonnet') return t('ui.usage-tools.sonnet-weekly-window');
+  if (leaf === 'seven_day_opus') return t('ui.usage-tools.opus-weekly-window');
+  if (leaf.startsWith('seven_day_')) {
+    const pool = leaf.slice('seven_day_'.length).replace(/_/g, ' ');
+    return `${pool} · ${t('ui.usage-tools.weekly-window')}`;
+  }
   if (!minutes)
-    return id === 'secondary' ? t('ui.usage-tools.long-window') : t('ui.usage-tools.short-window');
+    return leaf === 'secondary'
+      ? t('ui.usage-tools.long-window')
+      : t('ui.usage-tools.short-window');
   if (minutes === 10080) return t('ui.usage-tools.weekly-window');
   if (minutes < 60) return t('ui.usage-tools.minute-window', Math.round(minutes));
   if (minutes < 1440) return t('ui.usage-tools.hour-window', Number((minutes / 60).toFixed(1)));
   return t('ui.usage-tools.day-window', Number((minutes / 1440).toFixed(1)));
 }
 
-/** 额度窗口名：300 分钟 → 5 小时窗口，10080 → 每周窗口；带分组前缀（gemini- / 3p-）时自动拼上分组名 */
+/** 额度窗口名：300 分钟 → 5 小时窗口，10080 → 每周窗口；带分组前缀或分模型池时自动拼上名称 */
 export function quotaWindowLabel(id: string, minutes?: number): string {
   const base = baseQuotaWindowLabel(id, minutes);
   const group = quotaGroupPrefix(id);
@@ -174,8 +190,15 @@ export function resetText(resetAt: number, now: number): string {
 }
 
 function baseQuotaWindowShort(id: string, minutes?: number): string {
+  const leaf = stripQuotaPrefix(id);
+  if (leaf === 'seven_day_sonnet') return t('ui.usage-tools.sonnet-weekly-short');
+  if (leaf === 'seven_day_opus') return t('ui.usage-tools.opus-weekly-short');
+  if (leaf.startsWith('seven_day_')) {
+    const pool = leaf.slice('seven_day_'.length).replace(/_/g, ' ');
+    return `${pool} ${t('ui.knowledge-local.weekly')}`;
+  }
   if (!minutes)
-    return id === 'secondary'
+    return leaf === 'secondary'
       ? t('ui.usage-tools.long-window-short')
       : t('ui.usage-tools.short-window-short');
   if (minutes === 10080) return t('ui.knowledge-local.weekly');

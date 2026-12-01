@@ -374,5 +374,13 @@
   "ui.usage-tools.restore-checkpoint-confirm": "This restores the workspace to the snapshot captured before this message. Subsequent changes to {0} file(s) will be reverted or removed (gitignored private files such as .env are untouched): {1}",
   "ui.usage-tools.restore-checkpoint-action": "Restore checkpoint",
   "ui.usage-tools.checkpoint-unavailable": "No workspace checkpoint is available for this turn (sent in read-only mode or without a workspace folder).",
-  "ui.usage-tools.checkpoint-no-changes": "The workspace already matches this turn's checkpoint."
+  "ui.usage-tools.checkpoint-no-changes": "The workspace already matches this turn's checkpoint.",
+  "ui.usage-tools.context-vial-label": "Context & endpoint quota",
+  "ui.usage-tools.endpoint-model-quota": "Active endpoint quota",
+  "ui.usage-tools.sonnet-weekly-window": "Sonnet weekly window",
+  "ui.usage-tools.opus-weekly-window": "Opus weekly window",
+  "ui.usage-tools.sonnet-weekly-short": "Sonnet wk",
+  "ui.usage-tools.opus-weekly-short": "Opus wk",
+  "ui.usage-tools.cache-hit-rate-short": "Cache hit",
+  "ui.usage-tools.model-quota-exhausted": "Quota full"
 }

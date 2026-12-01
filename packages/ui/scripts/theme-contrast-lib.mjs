@@ -5,7 +5,19 @@
  */
 import fs from 'node:fs';
 
-export const THEME_IDS = ['light', 'dark', 'mist', 'graphite', 'ink', 'cream', 'sunset'];
+export const THEME_IDS = [
+  'light',
+  'dark',
+  'mist',
+  'graphite',
+  'ink',
+  'cream',
+  'sunset',
+  'obsidian',
+  'charcoal',
+  'crystal',
+  'alabaster',
+];
 /** 「跟随系统」解析为 graphite（深）/ cream（浅），无独立令牌 */
 export const SYSTEM_ALIAS = { 'system-dark': 'dark', 'system-light': 'light' };
 

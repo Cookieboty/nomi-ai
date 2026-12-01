@@ -40,13 +40,17 @@ describe('themes', () => {
     // 每个主题都写 data-theme（:root 只是浅色的默认值）
     expect(document.documentElement.getAttribute('data-theme')).toBe('mist');
     expect(THEMES.map((t) => t.id).sort()).toEqual([
+      'alabaster',
+      'charcoal',
       'cream',
+      'crystal',
       'dark',
       'graphite',
       'image',
       'ink',
       'light',
       'mist',
+      'obsidian',
       'sunset',
       'system',
     ]);
@@ -74,9 +78,9 @@ describe('themes', () => {
     const view = render(<ThemeSettings />);
     // 默认一行 5 个，其余点「更多主题」展开；「跟随系统」是标题行的开关，不占色卡
     expect(view.getAllByRole('radio')).toHaveLength(5);
-    expect(view.getByTestId('theme-more').textContent).toContain('3');
+    expect(view.getByTestId('theme-more').textContent).toContain('7');
     fireEvent.click(view.getByTestId('theme-more'));
-    expect(view.getAllByRole('radio')).toHaveLength(8);
+    expect(view.getAllByRole('radio')).toHaveLength(12);
     expect(view.queryByTestId('theme-system')).toBeNull();
     expect(view.getByTestId('theme-follow-system')).toBeTruthy();
     expect(view.queryByTestId('image-theme-settings')).toBeNull();

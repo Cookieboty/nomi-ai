@@ -159,4 +159,21 @@ func TestServiceNomiContextWithLongContext(t *testing.T) {
 	if got := s.NomiContextWith("chat", &tr); got == nil || got.Get("window") != float64(200_000) {
 		t.Fatalf("capped window = %v", got)
 	}
+
+	// 清除全局限制并验证精确上下文窗口 tokens 覆盖与物理上限钳位
+	if _, err := s.SetOptions(mustObj(t, `{"contextTier":0}`)); err != nil {
+		t.Fatal(err)
+	}
+	tok512k := float64(524_288)
+	if got := s.NomiContextWithTokens("chat", nil, &tok512k); got == nil || got.Get("window") != float64(524_288) {
+		t.Fatalf("exact 512k window = %v", got)
+	}
+	tok4M := float64(4_000_000)
+	if got := s.NomiContextWithTokens("chat", nil, &tok4M); got == nil || got.Get("window") != float64(1_048_576) {
+		t.Fatalf("clamped max window = %v", got)
+	}
+	tok8k := float64(8_000)
+	if got := s.NomiContextWithTokens("chat", nil, &tok8k); got == nil || got.Get("window") != float64(16_384) {
+		t.Fatalf("clamped min window = %v", got)
+	}
 }

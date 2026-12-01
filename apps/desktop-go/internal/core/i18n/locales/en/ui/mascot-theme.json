@@ -298,5 +298,13 @@
   "ui.mascot-theme.island-size-large": "Large",
   "ui.mascot-theme.island-size-small": "Small",
   "ui.mascot-theme.startup-animation-label": "Starting {0}",
-  "ui.mascot-theme.startup-animation-skip": "Skip animation"
+  "ui.mascot-theme.startup-animation-skip": "Skip animation",
+  "ui.mascot-theme.theme-obsidian": "Obsidian Dark",
+  "ui.mascot-theme.theme-obsidian-desc": "Deep obsidian facets with cool cobalt aurora",
+  "ui.mascot-theme.theme-charcoal": "Warm Charcoal",
+  "ui.mascot-theme.theme-charcoal-desc": "Warm basalt facets with soft amber glow",
+  "ui.mascot-theme.theme-crystal": "Daylight Crystal",
+  "ui.mascot-theme.theme-crystal-desc": "Crisp quartz daylight with cool optical highlights",
+  "ui.mascot-theme.theme-alabaster": "Warm Alabaster",
+  "ui.mascot-theme.theme-alabaster-desc": "Soft alabaster daylight with gentle warm contrast"
 }

@@ -28,6 +28,7 @@ export async function loadSlashData(
   backend: ConversationBackend,
   tabId?: string | null,
   nomiLongContext?: boolean,
+  nomiContextTokens?: number,
 ): Promise<SlashData> {
   const cli = backend !== 'nomi';
   if (cli) await cliLauncherClient.get().catch(() => undefined);
@@ -45,7 +46,7 @@ export async function loadSlashData(
     !cli ? soft(() => providerClient.state()) : Promise.resolve(null),
     gatewayClientAvailable() ? soft(() => gatewayClient.state()) : Promise.resolve(null),
     !cli && gatewayClientAvailable()
-      ? soft(() => gatewayClient.nomiContext('chat', nomiLongContext))
+      ? soft(() => gatewayClient.nomiContext('chat', nomiLongContext, nomiContextTokens))
       : Promise.resolve(null),
   ]);
   const cliTab =

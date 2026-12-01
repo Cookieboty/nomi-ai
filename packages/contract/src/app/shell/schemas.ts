@@ -36,7 +36,19 @@ export const opaqueObject = z.custom<object>(
 // theme / locale
 // ---------------------------------------------------------------------------
 
-export const ThemeId = z.enum(['light', 'dark', 'mist', 'graphite', 'ink', 'cream', 'sunset']);
+export const ThemeId = z.enum([
+  'light',
+  'dark',
+  'mist',
+  'graphite',
+  'ink',
+  'cream',
+  'sunset',
+  'obsidian',
+  'charcoal',
+  'crystal',
+  'alabaster',
+]);
 /** 自定义主题的选择值：`custom:<id>` */
 export const CustomThemePref = z.custom<`custom:${string}`>(
   (v) => typeof v === 'string' && /^custom:[a-z0-9]{1,32}$/.test(v),
@@ -294,7 +306,7 @@ export const GatewayOptionsPatch = z.object({
   strictParams: z.boolean().optional(),
   failoverEnabled: z.boolean().optional(),
   maxRequestBodyBytes: z.number().optional(),
-  /** 上下文档位。0 = 跟模型（标准窗口，长上下文开着才用满）；128000 / 200000 / 262144 是硬上限 */
+  /** 上下文档位。0 = 跟模型（标准窗口，长上下文开着才用满）；65536..2097152 为显式全局上限 */
   contextTier: z.number().optional(),
   /** 全局后台辅助轻量模型（网关 'provider/model' ref；null = 清除） */
   helperModel: z.string().nullable().optional(),

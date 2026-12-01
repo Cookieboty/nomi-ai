@@ -239,6 +239,9 @@ func (s *UsageService) officialAccountOf(kind string, prepare bool) launch {
 	if s.d.WithCliPath != nil {
 		base = s.d.WithCliPath(env)
 	}
+	if !builtin.WithAccounts(kind) {
+		return launch{env: base, args: []string{}}
+	}
 	var a *OfficialAccount
 	if s.d.OfficialAccount != nil {
 		func() {

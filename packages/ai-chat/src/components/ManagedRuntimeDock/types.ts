@@ -120,6 +120,7 @@ export type ManagedSwitchInput = {
   permissionMode?: string;
   effort?: string;
   longContext?: 'default' | 'on' | 'off';
+  contextLimit?: number;
   confirmUnsafe?: boolean;
 };
 
@@ -147,6 +148,7 @@ export type ManagedRuntimeView = {
   permissionMode?: string;
   effort?: string;
   longContext?: boolean;
+  contextLimit?: number;
   partial?: string;
   thinking?: string;
   thinkingActive?: boolean;
