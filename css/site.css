@@ -2647,6 +2647,43 @@ kbd {
   background: rgba(10, 8, 7, 0.68);
 }
 
+.contact-grid {
+  display: flex;
+  justify-content: center;
+}
+
+.contact-card {
+  margin: 0;
+  max-width: 280px;
+  text-align: center;
+}
+
+.contact-card picture,
+.contact-card img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 16px;
+  background: #fff;
+  border: 1px solid var(--line);
+}
+
+.contact-card figcaption {
+  margin-top: 14px;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.contact-card .contact-valid {
+  display: inline-block;
+  margin-top: 4px;
+  color: var(--ink-2);
+  font-size: 13px;
+  font-weight: 400;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
