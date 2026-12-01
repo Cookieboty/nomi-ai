@@ -22,7 +22,7 @@ import { api, hasTransport } from './api';
 import { createComposerDraftStore, type ComposerDraft } from './composerDrafts';
 import type { FileAttachment } from './fileAttachments';
 import type { HarnessTraceEvent } from './harnessClient';
-import { nomiLongContextOverride } from './longContext';
+import { nomiContextTokensOverride, nomiLongContextOverride } from './longContext';
 import { gatewayStateSnapshot, nomiMainRef, refLabel } from './nomiModel';
 import type { ImageAttachment } from './screenClient';
 import { resolveThinkingLevel, thinkingProfileOf } from './thinkingDepth';
@@ -51,7 +51,7 @@ export interface SideChatState {
   /** 选的思考深度；undefined = 这个模型的默认档 */
   effort?: string;
   /** 长上下文覆盖（按模型记录；undefined = 跟随模型默认） */
-  longContext?: { model: string; on: boolean };
+  longContext?: { model: string; on: boolean; tokens?: number };
   /** 正在回答的一轮 */
   running: {
     reqId: string;
@@ -215,10 +215,12 @@ export function setSideChatEffort(id: string, effort: string | undefined): void 
 
 export function setSideChatLongContext(
   id: string,
-  longContext: { model: string; on: boolean } | undefined,
+  longContext: { model: string; on: boolean; tokens?: number } | undefined,
 ): void {
   set(id, (s) =>
-    s.longContext?.model === longContext?.model && s.longContext?.on === longContext?.on
+    s.longContext?.model === longContext?.model &&
+    s.longContext?.on === longContext?.on &&
+    s.longContext?.tokens === longContext?.tokens
       ? s
       : { ...s, longContext },
   );
@@ -387,6 +389,9 @@ async function runTurn(id: string, user: ConvMessage, history: ConvMessage[]): P
   const reqLongContext = startChat
     ? nomiLongContextOverride(startChat.longContext, reqModel)
     : undefined;
+  const reqContextTokens = startChat
+    ? nomiContextTokensOverride(startChat.longContext, reqModel)
+    : undefined;
   const reqProjectId = startChat?.projectId ?? null;
   const requestedModel = reqModel ?? nomiMainRef(gatewayStateSnapshot()) ?? null;
   set(id, (s) => ({
@@ -445,6 +450,7 @@ async function runTurn(id: string, user: ConvMessage, history: ConvMessage[]): P
         ...(reqModel ? { sideChatModel: reqModel } : {}),
         ...(reqEffort ? { reasoningEffort: reqEffort } : {}),
         ...(reqLongContext !== undefined ? { longContext: reqLongContext } : {}),
+        ...(reqContextTokens !== undefined ? { contextTokens: reqContextTokens } : {}),
         ...(reqProjectId ? { projectId: reqProjectId } : {}),
       },
     });
@@ -689,7 +695,16 @@ export function importSideChat(
       ...(c.longContext &&
       typeof c.longContext.model === 'string' &&
       typeof c.longContext.on === 'boolean'
-        ? { longContext: { model: c.longContext.model, on: c.longContext.on } }
+        ? {
+            longContext: {
+              model: c.longContext.model,
+              on: c.longContext.on,
+              ...(typeof (c.longContext as { tokens?: unknown }).tokens === 'number' &&
+              (c.longContext as { tokens: number }).tokens > 0
+                ? { tokens: (c.longContext as { tokens: number }).tokens }
+                : {}),
+            },
+          }
         : {}),
       running: null,
       queued,

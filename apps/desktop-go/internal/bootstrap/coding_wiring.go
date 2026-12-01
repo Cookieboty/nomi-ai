@@ -388,6 +388,7 @@ func wireCoding(router *contract.Router, userData string, plugins *cli.CliPlugin
 		OnChanged: func(kind string) {
 			if o != nil {
 				o.InvalidateModelCatalog(kind)
+				go o.PrewarmModelCatalogs()
 			}
 			if refreshManaged != nil {
 				go refreshManaged(kind)
@@ -411,8 +412,14 @@ func wireCoding(router *contract.Router, userData string, plugins *cli.CliPlugin
 				o.LauncherChanged(kind, prev, next)
 			}
 		},
+		OnLocalAuthLogout: func(kind string) {
+			usageForgetAccountQuota(kind)
+		},
 	}
 	codinghandlers.RegisterCoding(router, svc)
+	if o != nil {
+		go o.PrewarmModelCatalogs()
+	}
 	return localAuth.Dispose
 }
 

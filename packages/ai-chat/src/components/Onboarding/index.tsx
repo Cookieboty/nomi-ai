@@ -512,6 +512,10 @@ export const Onboarding: React.FC<{ onDone: (skipped: boolean) => void }> = ({ o
           'mist',
           'ink',
           'graphite',
+          'obsidian',
+          'charcoal',
+          'crystal',
+          'alabaster',
           'image',
         ];
         const themes = [...THEMES].sort((a, b) => {

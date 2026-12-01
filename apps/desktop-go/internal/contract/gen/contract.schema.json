@@ -9597,6 +9597,11 @@
        "on",
        "off"
       ]
+     },
+     "contextLimit": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
      }
     },
     "required": [
@@ -9880,6 +9885,11 @@
      },
      "longContext": {
       "type": "boolean"
+     },
+     "contextLimit": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
      },
      "token": {
       "type": "object",
@@ -10566,6 +10576,11 @@
      "longContext": {
       "type": "boolean"
      },
+     "contextLimit": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
+     },
      "token": {
       "type": "object",
       "properties": {
@@ -11222,6 +11237,11 @@
      },
      "longContext": {
       "type": "boolean"
+     },
+     "contextLimit": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
      },
      "token": {
       "type": "object",
@@ -12188,6 +12208,11 @@
      "longContext": {
       "type": "boolean"
      },
+     "contextLimit": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
+     },
      "token": {
       "type": "object",
       "properties": {
@@ -12880,6 +12905,11 @@
      "longContext": {
       "type": "boolean"
      },
+     "contextLimit": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
+     },
      "token": {
       "type": "object",
       "properties": {
@@ -13540,6 +13570,11 @@
      "longContext": {
       "type": "boolean"
      },
+     "contextLimit": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
+     },
      "token": {
       "type": "object",
       "properties": {
@@ -14194,6 +14229,11 @@
      },
      "longContext": {
       "type": "boolean"
+     },
+     "contextLimit": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
      },
      "token": {
       "type": "object",
@@ -14922,6 +14962,11 @@
      "longContext": {
       "type": "boolean"
      },
+     "contextLimit": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
+     },
      "token": {
       "type": "object",
       "properties": {
@@ -15342,6 +15387,11 @@
        "on",
        "off"
       ]
+     },
+     "contextLimit": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
      }
     },
     "required": [
@@ -15625,6 +15675,11 @@
      },
      "longContext": {
       "type": "boolean"
+     },
+     "contextLimit": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
      },
      "token": {
       "type": "object",
@@ -16050,6 +16105,11 @@
          },
          "on": {
           "type": "boolean"
+         },
+         "tokens": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
          }
         },
         "required": [
@@ -24813,6 +24873,11 @@
      },
      "longContext": {
       "type": "boolean"
+     },
+     "contextTokens": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
      }
     }
    },
@@ -30077,11 +30142,22 @@
        "boolean",
        "null"
       ]
+     },
+     "tokens": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "exclusiveMinimum": 0,
+        "maximum": 9007199254740991
+       },
+       {
+        "type": "null"
+       }
+      ]
      }
     },
     "required": [
-     "id",
-     "on"
+     "id"
     ]
    },
    "output": {
@@ -42076,7 +42152,11 @@
          "graphite",
          "ink",
          "cream",
-         "sunset"
+         "sunset",
+         "obsidian",
+         "charcoal",
+         "crystal",
+         "alabaster"
         ]
        },
        {
@@ -42099,7 +42179,11 @@
        "graphite",
        "ink",
        "cream",
-       "sunset"
+       "sunset",
+       "obsidian",
+       "charcoal",
+       "crystal",
+       "alabaster"
       ]
      },
      "custom": {
@@ -42257,7 +42341,11 @@
          "graphite",
          "ink",
          "cream",
-         "sunset"
+         "sunset",
+         "obsidian",
+         "charcoal",
+         "crystal",
+         "alabaster"
         ]
        },
        {
@@ -42280,7 +42368,11 @@
        "graphite",
        "ink",
        "cream",
-       "sunset"
+       "sunset",
+       "obsidian",
+       "charcoal",
+       "crystal",
+       "alabaster"
       ]
      },
      "custom": {
@@ -44084,7 +44176,8 @@
       "enum": [
        "claude",
        "codex",
-       "grok"
+       "grok",
+       "antigravity"
       ]
      }
     }
@@ -44148,7 +44241,8 @@
        "enum": [
         "claude",
         "codex",
-        "grok"
+        "grok",
+        "antigravity"
        ]
       },
       "additionalProperties": {
@@ -46940,6 +47034,11 @@
     "longContext": {
      "type": "boolean"
     },
+    "contextLimit": {
+     "type": "integer",
+     "exclusiveMinimum": 0,
+     "maximum": 9007199254740991
+    },
     "token": {
      "type": "object",
      "properties": {
@@ -49660,7 +49759,11 @@
         "graphite",
         "ink",
         "cream",
-        "sunset"
+        "sunset",
+        "obsidian",
+        "charcoal",
+        "crystal",
+        "alabaster"
        ]
       },
       {
@@ -49683,7 +49786,11 @@
       "graphite",
       "ink",
       "cream",
-      "sunset"
+      "sunset",
+      "obsidian",
+      "charcoal",
+      "crystal",
+      "alabaster"
      ]
     },
     "custom": {

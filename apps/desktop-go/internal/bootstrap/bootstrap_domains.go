@@ -204,27 +204,32 @@ func (a *bootstrapApp) initDomains() {
 		BeforeTurnCapture:      captureConvCheckpoint,
 		ManagedConfig: func(id string) airouter.ManagedAPIConfig {
 			cfg := a.bundle.ConversationRuntime.ConfigFor(id, "api")
-			effort, longModel, longOn := mainchathost.ConversationNomiOverrides(a.bundle.Conversations, id)
+			effort, longModel, longOn, longTokens := mainchathost.ConversationNomiOverridesWithWindow(a.bundle.Conversations, id)
 			eff := cfg.Effort
 			if eff == "" {
 				eff = effort
 			}
 			var lc *bool
-			if longModel != "" && longOn != nil && a.gatewaySvc != nil {
+			var ct *float64
+			if longModel != "" && (longOn != nil || longTokens != nil) && a.gatewaySvc != nil {
 				if cur := a.gatewaySvc.NomiContext("chat"); cur != nil {
 					if pubModel, _ := cur.Get("model").(string); pubModel == longModel {
 						lc = longOn
+						ct = longTokens
 					}
 				}
 			}
-			return airouter.ManagedAPIConfig{Model: cfg.Model, PermissionMode: cfg.PermissionMode, Effort: eff, LongContext: lc}
+			if cfg.ContextLimit != nil && *cfg.ContextLimit > 0 {
+				ct = cfg.ContextLimit
+			}
+			return airouter.ManagedAPIConfig{Model: cfg.Model, PermissionMode: cfg.PermissionMode, Effort: eff, LongContext: lc, ContextTokens: ct}
 		},
 		PrepareChat: func(options map[string]any, method string, signal <-chan struct{}) error {
 			// 侧边聊天：只用 Nomi 的模型与只读工具、不挂会话（internal/core/sidechat）
 			side := sidechat.Apply(options)
 			// 上下文预算：按路由到的模型的窗口算（gwstore nomicontext），不再用固定的 8K
 			if a.gatewaySvc != nil {
-				gwstore.ApplyNomiContextWith(options, method, a.gatewaySvc.NomiContextWith)
+				gwstore.ApplyNomiContextWithTokens(options, method, a.gatewaySvc.NomiContextWithTokens)
 			}
 			prep := a.desktopSvc.ChatPrep()
 			// 用户对话（带工具的一轮）：追加「现在做还是派出去」的判断规则（docs/features/scheduling-calendar.md）

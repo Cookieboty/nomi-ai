@@ -60,7 +60,7 @@ type inflightCall[T any] struct {
 // Quota = quota()
 func (s *UsageService) Quota() []QuotaEntry {
 	return s.QuotaSources.Collect(s.now(), []QuotaPlaceholder{{ID: "claude", Label: "Claude Code"}, {ID: "codex", Label: "Codex"},
-		{ID: "dsh", Label: "dsh"}, {ID: "grok", Label: "Grok"}, {ID: "nomi", Label: AppName}})
+		{ID: "dsh", Label: "dsh"}, {ID: "grok", Label: "Grok"}, {ID: "antigravity", Label: "Antigravity CLI"}, {ID: "nomi", Label: AppName}})
 }
 
 // QuotaView = quotaView()
@@ -129,7 +129,7 @@ func (s *UsageService) AutoRefreshQuota() (struct{}, error) {
 
 func (s *UsageService) quotaEntries() []QuotaEntry {
 	modes := map[string]string{}
-	for _, id := range []string{"claude", "codex", "dsh", "grok", "nomi"} {
+	for _, id := range []string{"claude", "codex", "dsh", "grok", "antigravity", "nomi"} {
 		info := s.auth.DetectPassive(id)
 		modes[id] = info.Mode
 		if id == "claude" && info.SignedOut {
@@ -293,6 +293,8 @@ func (s *UsageService) coreToolRefresh(tool string) *ToolRefresh {
 		return s.refreshClaude(active)
 	case "codex":
 		return s.refreshCodex(active)
+	case "antigravity":
+		return s.refreshAntigravity(active)
 	}
 	return s.refreshGrok(active)
 }
@@ -308,7 +310,8 @@ func (s *UsageService) scanForRefresh() (struct{}, error) {
 }
 
 func (s *UsageService) applySignedOut(tool string) *ToolRefresh {
-	if tool == "claude" {
+	switch tool {
+	case "claude":
 		s.dropClaudeQuota()
 		s.qmu.Lock()
 		hadFp := s.claudeFp != ""
@@ -317,7 +320,10 @@ func (s *UsageService) applySignedOut(tool string) *ToolRefresh {
 		if hadFp {
 			s.saveQuota()
 		}
-	} else {
+	case "antigravity":
+		s.antigravityCache.Clear()
+		s.saveQuota()
+	default:
 		s.qmu.Lock()
 		s.codexFp = ""
 		s.qmu.Unlock()
@@ -471,6 +477,37 @@ func (s *UsageService) refreshGrok(active bool) *ToolRefresh {
 		return &ToolRefresh{State: "skipped", Reason: "not-subscription"}
 	}
 	return nil
+}
+
+func (s *UsageService) refreshAntigravity(active bool) *ToolRefresh {
+	if !active {
+		return s.inactiveRefresh("antigravity", s.auth.DetectPassive("antigravity").Mode)
+	}
+	home := Homedir()
+	if s.d.Home != nil && *s.d.Home != "" {
+		home = *s.d.Home
+	}
+	env := s.d.Env
+	if env == nil {
+		env = ProcessEnv()
+	}
+	if AntigravityAuthFromConfig(home, env) == AuthAPI {
+		return &ToolRefresh{State: "skipped", Reason: "not-subscription"}
+	}
+	if s.fresh(s.antigravityCache.Get()) {
+		return &ToolRefresh{State: "fresh-local"}
+	}
+	r, _ := s.antigravityCache.Refresh(nil, s.antigravityFetcher.Fetch)
+	if r.State == "auth" {
+		s.antigravityCache.Clear()
+		s.auth.ForgetKnown("antigravity")
+		s.saveQuota()
+		return &ToolRefresh{State: "auth", Reason: "not-signed-in"}
+	}
+	if r.State == "ok" {
+		s.auth.Invalidate("antigravity")
+	}
+	return s.mapRefresh(r, s.antigravityCache)
 }
 
 func (s *UsageService) hookDeps() HookDeps {

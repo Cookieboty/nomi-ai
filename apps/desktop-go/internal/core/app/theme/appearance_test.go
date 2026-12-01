@@ -3,7 +3,10 @@ package theme
 import "testing"
 
 func TestAppearanceFor(t *testing.T) {
-	for pref, want := range map[string]string{"system": "system", "light": "light", "dark": "dark", "graphite": "dark", "ink": "dark", "cream": "light", "image": "dark"} {
+	for pref, want := range map[string]string{
+		"system": "system", "light": "light", "dark": "dark", "graphite": "dark", "ink": "dark", "cream": "light", "image": "dark",
+		"obsidian": "dark", "charcoal": "dark", "crystal": "light", "alabaster": "light",
+	} {
 		if got := AppearanceFor(pref); got != want {
 			t.Errorf("%s: got %s want %s", pref, got, want)
 		}

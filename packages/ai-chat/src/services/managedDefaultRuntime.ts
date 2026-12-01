@@ -26,13 +26,15 @@ export function defaultManagedPermissionMode(
 
 export function buildManagedRuntimeInitFromPref(
   pref: ManagedBackendDefaultPref | undefined,
-  choice?: Pick<RuntimeChoiceView, 'permissionModes'>,
+  choice?: Pick<RuntimeChoiceView, 'permissionModes' | 'hasLocalLogin'>,
   options?: { includePermissionMode?: boolean },
 ): Partial<Omit<ManagedSwitchInput, 'backend'>> {
   if (!pref) return {};
   const out: Partial<Omit<ManagedSwitchInput, 'backend'>> = {};
   if (pref.source === 'local' || pref.source === 'official' || pref.source === 'thirdParty') {
-    out.source = pref.source;
+    if (!(pref.source === 'local' && choice?.hasLocalLogin === false)) {
+      out.source = pref.source;
+    }
   }
   if (pref.model && pref.model !== 'cli-default' && pref.model !== 'chat-route') {
     out.model = pref.model;

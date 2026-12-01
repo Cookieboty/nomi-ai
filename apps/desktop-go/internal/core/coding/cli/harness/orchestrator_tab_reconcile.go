@@ -9,6 +9,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/coding/cli"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/coding/cli/ports"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/provider/usage"
+	gwmodels "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/models"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
@@ -118,24 +119,8 @@ func (o *Orchestrator) hasLocalLogin(backend string) bool {
 	return cli.HasLocalLogin(backend, "")
 }
 
-var nonCodingModelParts = []string{
-	"embed", "rerank", "tts", "whisper", "audio", "realtime",
-	"moderation", "safeguard", "ocr", "lyria", "voxtral", "pixtral",
-	"image", "dall-e", "flux", "video", "seedance",
-}
-
 func isNonCodingThirdPartyRef(ref string) bool {
-	bare := ref
-	if i := strings.IndexByte(ref, '/'); i >= 0 {
-		bare = ref[i+1:]
-	}
-	bare = strings.ToLower(strings.TrimSpace(bare))
-	for _, part := range nonCodingModelParts {
-		if strings.Contains(bare, part) {
-			return true
-		}
-	}
-	return false
+	return gwmodels.IsNonChatModel(ref)
 }
 
 // hasThirdPartyModelFor：网关当前是否存在至少一个可用第三方模型（优先检查编码模型，全为非编码时退回任意可用模型；

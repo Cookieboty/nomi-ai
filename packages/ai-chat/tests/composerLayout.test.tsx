@@ -64,11 +64,12 @@ describe('输入框工具栏结构', () => {
     expect(n.queryByTestId('plugin-panel-open')).toBeNull();
   });
 
-  it('没有会话消息时不显示上下文用量环', () => {
-    const { queryByTestId } = render(
+  it('没有会话消息时也常驻显示空液位迷你试管（0%）', () => {
+    const { getByTestId } = render(
       <MessageInput onSend={vi.fn()} contextMessages={[]} contextModel="codex" />,
     );
-    expect(queryByTestId('context-usage-bar')).toBeNull();
+    expect(getByTestId('context-usage-bar')).toBeTruthy();
+    expect(getByTestId('context-vial-pct').textContent).toBe('0%');
   });
 });
 

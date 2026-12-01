@@ -181,6 +181,13 @@ func (s *UsageService) loadQuota() {
 	if grok != nil && savedGrokFp != "" && savedGrokFp == s.currentGrokFp() {
 		s.grokCache.Restore(&savedGrokFp, grok)
 	}
+	agy, ok := s.savedReading(o.Get("antigravity"))
+	if !ok {
+		return
+	}
+	if agy != nil {
+		s.antigravityCache.Restore(nil, agy)
+	}
 	s.savedAuthIDs, s.savedAuth = savedAuthModes(o.Get("auth"))
 }
 
@@ -203,6 +210,8 @@ func (s *UsageService) ForgetAccountQuota(kind string) {
 		s.dropCodexQuota(s.now())
 	case "grok":
 		s.grokCache.Clear()
+	case "antigravity":
+		s.antigravityCache.Clear()
 	default:
 		return
 	}
@@ -229,6 +238,9 @@ func (s *UsageService) officialAccountOf(kind string, prepare bool) launch {
 	base := env
 	if s.d.WithCliPath != nil {
 		base = s.d.WithCliPath(env)
+	}
+	if !builtin.WithAccounts(kind) {
+		return launch{env: base, args: []string{}}
 	}
 	var a *OfficialAccount
 	if s.d.OfficialAccount != nil {
@@ -324,6 +336,7 @@ func (s *UsageService) saveQuota() {
 	}
 	claudeSn := s.claudeCache.Snapshot()
 	grokSn := s.grokCache.Snapshot()
+	agySn := s.antigravityCache.Snapshot()
 
 	s.qmu.Lock()
 	codexQuota := s.codexQuota
@@ -356,6 +369,9 @@ func (s *UsageService) saveQuota() {
 		if truthy(grokSn.Identity) {
 			o.Set("grokFp", *grokSn.Identity)
 		}
+	}
+	if agySn != nil {
+		o.Set("antigravity", agySn.Value.ToObj())
 	}
 	if err := WritePrivateFile(s.quotaPath, util.Stringify(o)); err != nil {
 		s.d.Logger.Warn("usage quota save failed", util.NewObj("e", err.Error()))

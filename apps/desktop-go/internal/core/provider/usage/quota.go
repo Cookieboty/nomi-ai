@@ -22,7 +22,7 @@ type QuotaWindow struct {
 	Expired       *bool    `json:"expired,omitempty"`
 }
 
-// QuotaOrigin = 'statusline' | 'usage-cmd' | 'session-log' | 'app-server' | 'grok-acp'
+// QuotaOrigin = 'statusline' | 'usage-cmd' | 'session-log' | 'app-server' | 'grok-acp' | 'antigravity-usage'
 type QuotaOrigin = string
 
 // QuotaReading = interface QuotaReading。键顺序：windows, updatedAt, origin, plan, stale

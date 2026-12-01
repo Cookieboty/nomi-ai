@@ -355,6 +355,7 @@ export const ManagedRuntimeProvider: React.FC<{
           ...(patch.permissionMode ? { permissionMode: patch.permissionMode } : {}),
           ...(patch.effort ? { effort: patch.effort } : {}),
           ...(patch.longContext ? { longContext: patch.longContext } : {}),
+          ...(patch.contextLimit !== undefined ? { contextLimit: patch.contextLimit } : {}),
         });
         rememberManagedState(state);
         return state;

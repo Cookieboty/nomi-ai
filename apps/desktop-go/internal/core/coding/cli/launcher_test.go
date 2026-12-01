@@ -432,4 +432,32 @@ func TestDetectLocalLoginAllBuiltins(t *testing.T) {
 	if !DetectLocalLogin("antigravity", "") {
 		t.Fatal("antigravity DetectLocalLogin should use verified session cache when home is empty")
 	}
+
+	// 5. Grok：空 sessions 目录、普通 config.toml 或空 `{}` auth.json 不误判为已登录；写入非空 auth.json 后为 true
+	grokHome := t.TempDir()
+	grokDir := filepath.Join(grokHome, ".grok")
+	if err := os.MkdirAll(filepath.Join(grokDir, "sessions"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if HasLocalLogin("grok", grokHome) {
+		t.Fatal("grok empty sessions directory must not be detected as logged in")
+	}
+	if err := os.WriteFile(filepath.Join(grokDir, "config.toml"), []byte("model = \"grok-4.6\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if HasLocalLogin("grok", grokHome) {
+		t.Fatal("grok plain config.toml must not be detected as logged in")
+	}
+	if err := os.WriteFile(filepath.Join(grokDir, "auth.json"), []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if HasLocalLogin("grok", grokHome) {
+		t.Fatal("grok empty {} auth.json must not be detected as logged in")
+	}
+	if err := os.WriteFile(filepath.Join(grokDir, "auth.json"), []byte(`{"token":"grok-tok"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !HasLocalLogin("grok", grokHome) {
+		t.Fatal("grok with non-empty auth.json should be detected as logged in")
+	}
 }

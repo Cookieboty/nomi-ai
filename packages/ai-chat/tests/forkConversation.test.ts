@@ -188,10 +188,10 @@ describe('forkConversation', () => {
     expect(store.currentId()).toBe(src.id);
   });
 
-  it('blocks same-backend and cross-backend forking involving interactive-only antigravity', async () => {
+  it('allows same-backend and cross-backend forking with antigravity', async () => {
     const nomi = store.create({ name: 'N', backend: 'nomi' });
     store.append(msg('1', 'user', 'hi'));
-    await expect(forkCrossBackend(store, nomi.id, 'antigravity')).rejects.toThrow(/Antigravity/);
+    await forkCrossBackend(store, nomi.id, 'antigravity');
 
     const agyTab: HarnessTabMeta = {
       id: 'agy-tab-1',
@@ -212,8 +212,8 @@ describe('forkConversation', () => {
       { id: '1', role: 'user', content: 'hi', timestamp: 1 },
     ]);
     const agyMeta = store.upsertFromTab({ ...agyTab, cliSessionId: undefined });
-    await expect(forkSameBackend(store, agyMeta.id)).rejects.toThrow(/Antigravity/);
-    await expect(forkCrossBackend(store, agyMeta.id, 'codex')).rejects.toThrow(/Antigravity/);
+    await forkSameBackend(store, agyMeta.id);
+    await forkCrossBackend(store, agyMeta.id, 'codex');
 
     const managedAgy = store.create({ name: 'ManagedAgy', backend: 'nomi' });
     store.switchTo(managedAgy.id);
@@ -224,7 +224,7 @@ describe('forkConversation', () => {
       timestamp: 10,
       runtimeBackend: 'antigravity',
     } as ChatMessage);
-    await expect(forkSameBackend(store, managedAgy.id)).rejects.toThrow(/Antigravity/);
-    expect(harnessClient.createTab).not.toHaveBeenCalled();
+    await forkSameBackend(store, managedAgy.id);
+    expect(harnessClient.createTab).toHaveBeenCalled();
   });
 });

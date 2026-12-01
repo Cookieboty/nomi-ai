@@ -39,7 +39,6 @@
   "ui.foundation.confirmation": "Confirmation",
   "ui.foundation.connect": "Connect",
   "ui.foundation.connecting": "Connecting…",
-  "ui.foundation.context-usage": "Context usage",
   "ui.foundation.couldn-t-open": "Couldn't open",
   "ui.foundation.couldn-t-read": "Couldn't read: ",
   "ui.foundation.create-one-or-import-a-folder-containing-skill": "Create one, or import a folder containing SKILL.md.",

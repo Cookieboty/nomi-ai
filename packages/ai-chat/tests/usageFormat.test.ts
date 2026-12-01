@@ -13,6 +13,7 @@ import {
   heatLevels,
   presetRange,
   quotaWindowLabel,
+  quotaWindowShort,
   resetText,
   sessionUsageText,
   share,
@@ -161,6 +162,12 @@ describe('额度窗口文案', () => {
     expect(quotaWindowLabel('x', 2880)).toBe('2 天窗口');
     expect(quotaWindowLabel('primary')).toBe('短周期窗口');
     expect(quotaWindowLabel('secondary')).toBe('长周期窗口');
+    expect(quotaWindowLabel('gemini-5h', 300)).toBe('Gemini · 5 小时窗口');
+    expect(quotaWindowLabel('gemini-weekly', 10080)).toBe('Gemini · 每周窗口');
+    expect(quotaWindowLabel('3p-5h', 300)).toBe('Claude / GPT · 5 小时窗口');
+    expect(quotaWindowLabel('3p-weekly', 10080)).toBe('Claude / GPT · 每周窗口');
+    expect(quotaWindowShort('gemini-5h', 300)).toBe('Gemini 5 小时');
+    expect(quotaWindowShort('3p-weekly', 10080)).toBe('Claude / GPT 每周');
   });
   it('距重置', () => {
     const now = 1_000_000;

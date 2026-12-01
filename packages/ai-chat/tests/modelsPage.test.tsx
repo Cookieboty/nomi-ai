@@ -1377,9 +1377,9 @@ describe('ModelsPage', () => {
     });
     render(<ModelsPage />);
     fireEvent.click(await screen.findByTestId('models-advanced-toggle'));
-    const sel = await screen.findByTestId('models-context-tier');
-    expect((sel as HTMLSelectElement).value).toBe('0');
-    fireEvent.change(sel, { target: { value: '262144' } });
+    await screen.findByTestId('models-context-tier-slider');
+    expect(screen.getByTestId('models-context-tier-value').textContent).toBe('跟随模型上限');
+    fireEvent.click(screen.getByTestId('models-context-tier-label-3'));
     await waitFor(() =>
       expect(m.calls).toContainEqual(['gateway.setOptions', { contextTier: 262144 }]),
     );

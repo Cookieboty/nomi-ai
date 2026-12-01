@@ -161,7 +161,12 @@ func RegisterHarness(r *contract.Router, get func() *harness.Orchestrator) {
 		return contract.Transcode[gen.HarnessTabAccountOutputT](h().SetTabAccount(in.Id, id))
 	}))
 	contract.CallTyped(r, gen.ProcHarnessTabLongContext, plainFn(func(in gen.HarnessTabLongContextInputT) (gen.HarnessTabLongContextOutputT, error) {
-		return contract.Transcode[gen.HarnessTabLongContextOutputT](h().SetTabLongContext(in.Id, in.On))
+		var tok *float64
+		if in.Tokens != nil && *in.Tokens > 0 {
+			f := float64(*in.Tokens)
+			tok = &f
+		}
+		return contract.Transcode[gen.HarnessTabLongContextOutputT](h().SetTabLongContextWithTokens(in.Id, in.On, tok))
 	}))
 	contract.CallTyped(r, gen.ProcHarnessTabEffort, plainFn(func(in gen.HarnessTabEffortInputT) (gen.HarnessTabEffortOutputT, error) {
 		var effort any

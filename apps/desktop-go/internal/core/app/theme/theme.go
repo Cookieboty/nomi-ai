@@ -11,7 +11,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/foundation/utils"
 )
 
-var ThemeIDs = []string{"light", "dark", "mist", "graphite", "ink", "cream", "sunset"}
+var ThemeIDs = []string{"light", "dark", "mist", "graphite", "ink", "cream", "sunset", "obsidian", "charcoal", "crystal", "alabaster"}
 
 const DefaultTheme = "light"
 
@@ -98,7 +98,7 @@ func Normalize(v any) string {
 }
 
 // darkThemes = DARK_THEMES
-var darkThemes = map[string]bool{"dark": true, "graphite": true, "ink": true}
+var darkThemes = map[string]bool{"dark": true, "graphite": true, "ink": true, "obsidian": true, "charcoal": true}
 
 // AppearanceFor = appearanceFor：所选主题对应的原生窗口外观；「跟随系统」交还给系统
 func AppearanceFor(pref string) string {

@@ -1,5 +1,15 @@
 # @nomi-ai/ui
 
+## 0.2.12
+
+### Patch Changes
+
+- feat(ui): 升级光学棱镜视觉、浅水波试管并修复 Grok 模型发现
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+  - @nomi-ai/i18n@0.3.8
+
 ## 0.2.11
 
 ### Patch Changes

@@ -147,8 +147,12 @@ func RuntimeView(r *mainchat.Registry, id string) (any, error) {
 	if s.Effort != "" {
 		out["effort"] = s.Effort
 	}
-	if lc := r.ConfigFor(id, s.Backend).LongContext; lc != nil {
-		out["longContext"] = *lc
+	cfgForBackend := r.ConfigFor(id, s.Backend)
+	if cfgForBackend.LongContext != nil {
+		out["longContext"] = *cfgForBackend.LongContext
+	}
+	if cfgForBackend.ContextLimit != nil && *cfgForBackend.ContextLimit > 0 {
+		out["contextLimit"] = int64(*cfgForBackend.ContextLimit)
 	}
 	if s.PendingSwitch != nil {
 		ps := map[string]any{
@@ -241,6 +245,11 @@ func InstallConversationRuntime(router *contract.Router, s *convstore.Store) *ma
 		return runtimeViewAs[gen.ConversationsRuntimeStateOutputT](registry, in.Id)
 	})
 	contract.CallTyped(router, gen.ProcConversationsRuntimeAdopt, func(_ context.Context, _ contract.Caller, in gen.ConversationsRuntimeAdoptInputT) (gen.ConversationsRuntimeAdoptOutputT, error) {
+		var ctxLimit *float64
+		if in.ContextLimit != nil {
+			v := float64(*in.ContextLimit)
+			ctxLimit = &v
+		}
 		err := registry.AdoptWithOptions(in.Id, in.Backend, in.Confirm, mainchat.SwitchOptions{
 			Source:         strVal(in.Source),
 			Model:          strVal(in.Model),
@@ -248,6 +257,7 @@ func InstallConversationRuntime(router *contract.Router, s *convstore.Store) *ma
 			PermissionMode: strVal(in.PermissionMode),
 			AccountID:      strVal(in.AccountId),
 			LongContext:    strVal(in.LongContext),
+			ContextLimit:   ctxLimit,
 		})
 		if err != nil {
 			return gen.ConversationsRuntimeAdoptOutputT{}, runtimeFail(err)
@@ -265,6 +275,11 @@ func InstallConversationRuntime(router *contract.Router, s *convstore.Store) *ma
 		if err != nil {
 			return gen.ConversationsRuntimeSwitchOutputT{}, badInput(err)
 		}
+		var ctxLimit *float64
+		if in.ContextLimit != nil {
+			v := float64(*in.ContextLimit)
+			ctxLimit = &v
+		}
 		_, err = registry.Switch(ctx, in.Id, mainchat.SwitchOptions{
 			Backend:            in.Backend,
 			Source:             strVal(in.Source),
@@ -273,6 +288,7 @@ func InstallConversationRuntime(router *contract.Router, s *convstore.Store) *ma
 			PermissionMode:     strVal(in.PermissionMode),
 			AccountID:          strVal(in.AccountId),
 			LongContext:        strVal(in.LongContext),
+			ContextLimit:       ctxLimit,
 			Confirm:            in.Confirm,
 			ConfirmUnsafe:      boolVal(in.ConfirmUnsafe),
 			ExpectedGeneration: expectedGen,
@@ -412,13 +428,19 @@ func InstallConversationRuntime(router *contract.Router, s *convstore.Store) *ma
 				return true, nil, nil
 			}
 			var obj struct {
-				Model *string `json:"model"`
-				On    *bool   `json:"on"`
+				Model  *string  `json:"model"`
+				On     *bool    `json:"on"`
+				Tokens *float64 `json:"tokens"`
 			}
 			if err := json.Unmarshal(trimmed, &obj); err != nil || obj.Model == nil || obj.On == nil || len(bytes.TrimSpace([]byte(*obj.Model))) == 0 {
 				return false, nil, errors.New("invalid longContext")
 			}
-			return true, &mainchat.ManagedLongContext{Model: *obj.Model, On: *obj.On}, nil
+			var tok *float64
+			if obj.Tokens != nil && *obj.Tokens > 0 {
+				v := *obj.Tokens
+				tok = &v
+			}
+			return true, &mainchat.ManagedLongContext{Model: *obj.Model, On: *obj.On, Tokens: tok}, nil
 		}
 		pinSet, pinVal, err := parseOptTimestamp(optFields.PinnedAt)
 		if err != nil {

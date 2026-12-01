@@ -1,5 +1,12 @@
 # @nomi-ai/cli-catalog
 
+## 0.1.6
+
+### Patch Changes
+
+- feat(cli): 满血接入 Antigravity、加速模型发现并过滤非文本模型
+- feat(ui): 升级光学棱镜视觉、浅水波试管并修复 Grok 模型发现
+
 ## 0.1.5
 
 ### Patch Changes

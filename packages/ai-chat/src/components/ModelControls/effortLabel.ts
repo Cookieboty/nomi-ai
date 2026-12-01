@@ -28,3 +28,11 @@ export function effortLabel(e: ReasoningEffort): string {
       return t('ui.chat-settings.ultra');
   }
 }
+
+const AUTO_ORCHESTRATOR_MODEL_RE = /(?:^|[-_/])orchestrator(?:$|[-_/])|^auto$/i;
+
+/** 判断模型是否属于系统自动调度器（如 Antigravity Orchestrator / auto），不可手动调节思考档位 */
+export function isAutoOrchestratorModel(modelId?: string | null): boolean {
+  const trimmed = modelId?.trim();
+  return Boolean(trimmed && AUTO_ORCHESTRATOR_MODEL_RE.test(trimmed));
+}

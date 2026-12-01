@@ -128,6 +128,7 @@ export const RuntimeState = z.object({
   permissionMode: z.string().optional(),
   effort: z.string().optional(),
   longContext: z.boolean().optional(),
+  contextLimit: z.number().int().positive().optional(),
   token: RuntimeToken.optional(),
   recovery: z.enum(['none', 'resumed', 'new', 'fallback', 'unknown', 'error']),
   pendingSwitch: PendingSwitchState.optional(),
@@ -187,6 +188,7 @@ export const managedConversationProcedures = {
       permissionMode: z.string().min(1).max(64).optional(),
       accountId: z.string().min(1).max(128).optional(),
       longContext: z.enum(['default', 'on', 'off']).optional(),
+      contextLimit: z.number().int().nonnegative().optional(),
     }),
     output: RuntimeState,
     surfaces: chat,
@@ -213,6 +215,7 @@ export const managedConversationProcedures = {
       permissionMode: z.string().min(1).max(64).optional(),
       accountId: z.string().min(1).max(128).optional(),
       longContext: z.enum(['default', 'on', 'off']).optional(),
+      contextLimit: z.number().int().nonnegative().optional(),
     }),
     output: RuntimeState,
     surfaces: chat,
@@ -294,6 +297,7 @@ export const managedConversationProcedures = {
         .object({
           model: z.string().min(1).max(256),
           on: z.boolean(),
+          tokens: z.number().int().positive().optional(),
         })
         .nullable()
         .optional(),

@@ -24,6 +24,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/projects"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/provider/gwstore"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/provider/usage"
+	gwmodels "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/models"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
@@ -43,10 +44,11 @@ type Deps struct {
 }
 
 type cachedTabLaunch struct {
-	modelRef    string
-	effort      string
-	longContext *bool
-	launch      *gwstore.TabLaunch
+	modelRef      string
+	effort        string
+	longContext   *bool
+	contextTokens *float64
+	launch        *gwstore.TabLaunch
 }
 
 func boolPtrEqual(a, b *bool) bool {
@@ -56,7 +58,22 @@ func boolPtrEqual(a, b *bool) bool {
 	return *a == *b
 }
 
+func floatPtrEqual(a, b *float64) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
 func cloneBoolPtr(p *bool) *bool {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
+func cloneFloatPtr(p *float64) *float64 {
 	if p == nil {
 		return nil
 	}
@@ -78,20 +95,20 @@ func (c *managedLaunchCache) tabID(convID string) string {
 	return "mainchat:" + convID
 }
 
-func (c *managedLaunchCache) acquireThirdParty(cliID, convID, modelRef, effort string, longContext *bool) (*gwstore.TabLaunch, error) {
+func (c *managedLaunchCache) acquireThirdParty(cliID, convID, modelRef, effort string, longContext *bool, contextTokens *float64) (*gwstore.TabLaunch, error) {
 	if c == nil || c.gw == nil {
 		return nil, errors.New("gateway service unavailable for thirdParty source")
 	}
 	key := convID + "|" + cliID
 	c.mu.Lock()
-	if cur, ok := c.entries[key]; ok && cur.modelRef == modelRef && cur.effort == effort && boolPtrEqual(cur.longContext, longContext) && cur.launch != nil {
+	if cur, ok := c.entries[key]; ok && cur.modelRef == modelRef && cur.effort == effort && boolPtrEqual(cur.longContext, longContext) && floatPtrEqual(cur.contextTokens, contextTokens) && cur.launch != nil {
 		l := cur.launch
 		c.mu.Unlock()
 		return l, nil
 	}
 	c.mu.Unlock()
 
-	l, err := c.gw.CliLaunchForTab(cliID, c.tabID(convID), modelRef, effort, longContext)
+	l, err := c.gw.CliLaunchForTabWithWindow(cliID, c.tabID(convID), modelRef, effort, longContext, contextTokens)
 	if err != nil {
 		return nil, err
 	}
@@ -99,7 +116,7 @@ func (c *managedLaunchCache) acquireThirdParty(cliID, convID, modelRef, effort s
 		return nil, errors.New("gateway is not ready or CLI endpoint unavailable for thirdParty source")
 	}
 	c.mu.Lock()
-	c.entries[key] = cachedTabLaunch{modelRef: modelRef, effort: effort, longContext: cloneBoolPtr(longContext), launch: l}
+	c.entries[key] = cachedTabLaunch{modelRef: modelRef, effort: effort, longContext: cloneBoolPtr(longContext), contextTokens: cloneFloatPtr(contextTokens), launch: l}
 	c.mu.Unlock()
 	return l, nil
 }
@@ -210,22 +227,30 @@ func defaultThirdPartyModel(gw *gwstore.Service, cliID string) string {
 			if en, ok := m.Get("enabled").(bool); ok && !en {
 				continue
 			}
-			if mID, _ := m.Get("id").(string); mID != "" {
-				return pID + "/" + mID
+			if tc, ok := m.Get("toolCalling").(bool); ok && !tc {
+				continue
 			}
+			mID, _ := m.Get("id").(string)
+			if mID == "" {
+				continue
+			}
+			if tc, _ := m.Get("toolCalling").(bool); !tc && gwmodels.IsNonChatModel(mID) {
+				continue
+			}
+			return pID + "/" + mID
 		}
 	}
 	return ""
 }
 
 func defaultManagedSource(cliID string, deps Deps) string {
-	if cli.DetectLocalLogin(cliID, "") {
-		return "local"
-	}
-	if builtin.WithAccounts(cliID) && deps.Accounts != nil {
+	if builtin.WithAccounts(cliID) && !cli.LauncherManagesLogin(cliID) && deps.Accounts != nil {
 		if deps.Accounts.HasSignedInAccount(cliID) {
 			return "official"
 		}
+	}
+	if cli.DetectLocalLogin(cliID, "") {
+		return "local"
 	}
 	if builtin.WithThirdParty(cliID) && deps.Gateway != nil && defaultThirdPartyModel(deps.Gateway, cliID) != "" {
 		return "thirdParty"
@@ -249,6 +274,11 @@ func applyManagedSource(cliID, convID, defaultDir string, pref mainchat.RuntimeC
 		Source:    source,
 		ConfigDir: defaultDir,
 		Model:     pref.Model,
+	}
+	if source == "local" && builtin.WithAccounts(cliID) && !cli.LauncherManagesLogin(cliID) &&
+		!cli.DetectLocalLogin(cliID, "") && deps.Accounts != nil && deps.Accounts.HasSignedInAccount(cliID) {
+		source = "official"
+		res.Source = "official"
 	}
 	switch source {
 	case "local":
@@ -319,7 +349,7 @@ func applyManagedSource(cliID, convID, defaultDir string, pref mainchat.RuntimeC
 		if modelRef == "" {
 			return resolvedSourceConfig{}, fmt.Errorf("no third-party model selected or configured for %s", builtin.FullName(cliID))
 		}
-		tl, err := cache.acquireThirdParty(cliID, convID, modelRef, pref.Effort, pref.LongContext)
+		tl, err := cache.acquireThirdParty(cliID, convID, modelRef, pref.Effort, pref.LongContext, pref.ContextLimit)
 		if err != nil {
 			return resolvedSourceConfig{}, err
 		}
@@ -353,6 +383,9 @@ func applyManagedSource(cliID, convID, defaultDir string, pref mainchat.RuntimeC
 			} else {
 				lcTag = "off"
 			}
+		}
+		if pref.ContextLimit != nil && *pref.ContextLimit > 0 {
+			lcTag = fmt.Sprintf("%s:%.0f", lcTag, *pref.ContextLimit)
 		}
 		res.LaunchSig = fmt.Sprintf("thirdParty:%s:%s:%s", modelRef, pref.Effort, lcTag)
 		res.OnRelease = func() { cache.releaseBackend(convID, cliID) }
@@ -870,26 +903,37 @@ func ConversationProjectID(s *convstore.Store, id string) string {
 }
 
 func ConversationNomiOverrides(s *convstore.Store, id string) (effort string, longModel string, longOn *bool) {
+	effort, longModel, longOn, _ = ConversationNomiOverridesWithWindow(s, id)
+	return effort, longModel, longOn
+}
+
+func ConversationNomiOverridesWithWindow(s *convstore.Store, id string) (effort string, longModel string, longOn *bool, longTokens *float64) {
 	if s == nil || id == "" {
-		return "", "", nil
+		return "", "", nil, nil
 	}
 	raw, ok, err := s.ConversationMeta(id)
 	if err != nil || !ok {
-		return "", "", nil
+		return "", "", nil, nil
 	}
 	var meta struct {
 		ReasoningEffort string `json:"reasoningEffort"`
 		LongContext     *struct {
-			Model string `json:"model"`
-			On    bool   `json:"on"`
+			Model  string   `json:"model"`
+			On     bool     `json:"on"`
+			Tokens *float64 `json:"tokens"`
 		} `json:"longContext"`
 	}
 	if json.Unmarshal(raw, &meta) == nil {
 		if meta.LongContext != nil && meta.LongContext.Model != "" {
 			on := meta.LongContext.On
-			return meta.ReasoningEffort, meta.LongContext.Model, &on
+			var tok *float64
+			if meta.LongContext.Tokens != nil && *meta.LongContext.Tokens > 0 {
+				v := *meta.LongContext.Tokens
+				tok = &v
+			}
+			return meta.ReasoningEffort, meta.LongContext.Model, &on, tok
 		}
-		return meta.ReasoningEffort, "", nil
+		return meta.ReasoningEffort, "", nil, nil
 	}
-	return "", "", nil
+	return "", "", nil, nil
 }

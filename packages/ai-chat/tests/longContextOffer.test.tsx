@@ -115,7 +115,11 @@ describe('上下文环 · 长上下文提议', () => {
     );
     fireEvent.click(r.getByTestId('long-context-enable'));
     await waitFor(() =>
-      expect(invoke).toHaveBeenCalledWith('harness.tabLongContext', { id: 'cx', on: true }),
+      expect(invoke).toHaveBeenCalledWith('harness.tabLongContext', {
+        id: 'cx',
+        on: true,
+        tokens: 922_000,
+      }),
     );
   });
 

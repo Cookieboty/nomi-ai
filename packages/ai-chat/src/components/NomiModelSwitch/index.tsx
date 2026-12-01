@@ -23,7 +23,11 @@ import {
   type ConversationStore,
 } from '../../services/conversationStore';
 import { gatewayClientAvailable } from '../../services/gatewayClient';
-import { longContextChoiceFor, longContextForRef } from '../../services/longContext';
+import {
+  longContextChoiceFor,
+  longContextForRef,
+  longContextTokensFor,
+} from '../../services/longContext';
 import { updateManagedConversationMeta } from '../../services/managedMainChat';
 import { NOMI_MODEL_MENU } from '../../services/modelMenu';
 import {
@@ -47,7 +51,7 @@ import { ModelEffortChip, type ModelEffortSource } from '../ModelControls/ModelE
 
 import { buildRuntimePageSource, useCliManagedSource } from './managedAdapter';
 
-type LongContextChoice = { model: string; on: boolean };
+type LongContextChoice = { model: string; on: boolean; tokens?: number };
 
 /** 会话上存着的思考档位与长上下文覆盖（与消息一起保存，切换会话后各自独立） */
 function useStoredNomiOverrides(conversationId?: string): {
@@ -204,7 +208,12 @@ export const NomiModelSwitch: React.FC<{ binding?: NomiModelBinding }> = ({ bind
     () =>
       override
         ? null
-        : longContextForRef(activeRef, longContextChoiceFor(storedLong, activeRef), state),
+        : longContextForRef(
+            activeRef,
+            longContextChoiceFor(storedLong, activeRef),
+            state,
+            longContextTokensFor(storedLong, activeRef),
+          ),
     [override, activeRef, storedLong, state],
   );
   const usable = !override && providers.length > 0;
@@ -267,9 +276,18 @@ export const NomiModelSwitch: React.FC<{ binding?: NomiModelBinding }> = ({ bind
     return state && thinkingProfileOf(state, ref) ? 'effort' : 'close';
   };
 
-  const pickLong = (on: boolean) => {
-    if (!long || !saveLong || on === long.on) return;
-    saveLong(on === long.modelDefault ? undefined : { model: long.ref, on });
+  const pickLong = (nextTokens: number | null) => {
+    if (!long || !saveLong) return;
+    if (nextTokens === null) {
+      saveLong(undefined);
+      return;
+    }
+    const nextOn = long.hasLongTier ? nextTokens > long.standard : false;
+    if (nextTokens === long.defaultTokens && nextOn === long.modelDefault) {
+      saveLong(undefined);
+      return;
+    }
+    saveLong({ model: long.ref, on: nextOn, tokens: nextTokens });
   };
 
   const fallbackCliOnly = !usable && !override && Boolean(runtimeSource);
@@ -291,7 +309,12 @@ export const NomiModelSwitch: React.FC<{ binding?: NomiModelBinding }> = ({ bind
         ? {
             standard: long.standard,
             full: long.full,
+            defaultTokens: long.defaultTokens,
+            currentTokens: long.tokens,
+            tokens: long.explicitTokens ?? null,
+            overridden: long.explicitTokens !== undefined || long.on !== long.modelDefault,
             on: long.on,
+            hasLongTier: long.hasLongTier,
             note: long.priceNote,
             onChange: pickLong,
           }

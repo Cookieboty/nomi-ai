@@ -68,12 +68,13 @@ var (
 
 // CodingServices：getter 返回 nil（无类型）= 服务不可用
 type CodingServices struct {
-	Plugins         func() Plugins
-	Updates         func() Updates
-	Delegate        func() Delegate
-	History         func() History
-	LocalAuth       func() LocalAuth
-	OnLauncherSaved func(kind string, prev, next cli.LauncherSettings)
+	Plugins           func() Plugins
+	Updates           func() Updates
+	Delegate          func() Delegate
+	History           func() History
+	LocalAuth         func() LocalAuth
+	OnLauncherSaved   func(kind string, prev, next cli.LauncherSettings)
+	OnLocalAuthLogout func(kind string)
 }
 
 func need[T any](get func() T, name string) T {
@@ -264,6 +265,9 @@ func RegisterCoding(r *contract.Router, s CodingServices) {
 	contract.CallTyped(r, gen.ProcCliLocalAuthLogout, plainFn(func(in gen.CliLocalAuthLogoutInputT) (gen.CliLocalAuthLogoutOutputT, error) {
 		v, err := localAuth().Logout(in.Kind)
 		throwIf(err)
+		if s.OnLocalAuthLogout != nil {
+			s.OnLocalAuthLogout(in.Kind)
+		}
 		return contract.Transcode[gen.CliLocalAuthLogoutOutputT](v)
 	}))
 

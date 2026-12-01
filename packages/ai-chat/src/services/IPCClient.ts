@@ -14,7 +14,7 @@ import { chunkToTrace, chunkToUsage } from '../utils/chunkTrace';
 import { api, hasTransport } from './api';
 import { createConversationStore } from './conversationBoot';
 import { buildProviderMessages, type ProviderMessage } from './history';
-import { nomiLongContextOverride } from './longContext';
+import { nomiContextTokensOverride, nomiLongContextOverride } from './longContext';
 import {
   rewindManagedConversation as rewindManaged,
   sendManagedConversation as sendManaged,
@@ -237,6 +237,9 @@ export class SdkIPCClient implements IPCClient {
         ? currentNomiThinking(meta?.reasoningEffort)
         : undefined;
       const longContext = conversationId ? nomiLongContextOverride(meta?.longContext) : undefined;
+      const contextTokens = conversationId
+        ? nomiContextTokensOverride(meta?.longContext)
+        : undefined;
       const opts = {
         messages: await this.buildMessages(
           message,
@@ -254,6 +257,7 @@ export class SdkIPCClient implements IPCClient {
                 ...(fixed?.userMessageId ? { userMessageId: fixed.userMessageId } : {}),
                 ...(reasoningEffort ? { reasoningEffort } : {}),
                 ...(longContext !== undefined ? { longContext } : {}),
+                ...(contextTokens !== undefined ? { contextTokens } : {}),
               },
             }
           : {}),

@@ -209,6 +209,7 @@ export const shellProcedures = {
     input: z.object({
       role: z.enum(['chat', 'agent-tools', 'summary']).optional(),
       longContext: z.boolean().optional(),
+      contextTokens: z.number().int().positive().optional(),
     }),
     output: S.NomiContextInfo.nullable(),
   },

@@ -120,8 +120,9 @@ func placeholderModelOf(kind string) string {
 
 // CliLaunchOpts = cliLaunch 的 opts
 type CliLaunchOpts struct {
-	TabBound    bool
-	LongContext *bool
+	TabBound      bool
+	LongContext   *bool
+	ContextTokens *float64
 	// Token：写进启动配置 / 环境的网关令牌；空 = 这个端的全局令牌。标签启动用标签自己的令牌（CliLaunchForTab）
 	Token string
 }
@@ -148,8 +149,8 @@ func (s *Service) CliLaunch(kind, tabID, model string, o CliLaunchOpts) (*agents
 	c := &agents.LaunchContext{
 		URL: ep.URL, Token: token, Model: model,
 		MetaOf: func(ref string) *agents.ModelMeta {
-			if ref == model && o.LongContext != nil {
-				return (*agents.ModelMeta)(s.AgentMeta(ref, o.LongContext))
+			if ref == model && (o.LongContext != nil || o.ContextTokens != nil) {
+				return (*agents.ModelMeta)(s.AgentMetaWithTokens(ref, o.LongContext, o.ContextTokens))
 			}
 			return (*agents.ModelMeta)(s.AgentMeta(ref, nil))
 		},
@@ -181,6 +182,11 @@ var tabReadyTimeout time.Duration
 // config.yaml）里都是标签令牌，网关据此认出标签（tabId / generation / effort），标签关闭或换代时令牌随之作废（#301）。
 // 生成失败时撤销这次登记，不留绑定。
 func (s *Service) CliLaunchForTab(kind, tabID, model, effort string, longContext *bool) (*TabLaunch, error) {
+	return s.CliLaunchForTabWithWindow(kind, tabID, model, effort, longContext, nil)
+}
+
+// CliLaunchForTabWithWindow 支持传入标签级精确上下文窗口 tokens。
+func (s *Service) CliLaunchForTabWithWindow(kind, tabID, model, effort string, longContext *bool, contextTokens *float64) (*TabLaunch, error) {
 	// 先看有没有这个客户端的令牌，再等网关就绪，最后取地址：端口由系统分配时（port=0）网关进入 running
 	// 之前拿不到地址，先取地址会在启动中途直接判为「未就绪」，不等就失败
 	if token, ok := s.Store.View().ClientToken(kind); !ok || token == "" {
@@ -201,7 +207,7 @@ func (s *Service) CliLaunchForTab(kind, tabID, model, effort string, longContext
 	if err != nil {
 		return nil, err
 	}
-	l, err := s.CliLaunch(kind, tabID, model, CliLaunchOpts{TabBound: true, LongContext: longContext, Token: reg.Token})
+	l, err := s.CliLaunch(kind, tabID, model, CliLaunchOpts{TabBound: true, LongContext: longContext, ContextTokens: contextTokens, Token: reg.Token})
 	if err != nil || l == nil {
 		s.rt.tabs.Remove(kind, tabID, reg.Generation)
 		return nil, err

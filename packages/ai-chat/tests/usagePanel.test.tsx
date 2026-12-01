@@ -758,10 +758,10 @@ describe('UsagePanel 订阅额度', () => {
     expect(getByTestId('usage-quota-claude').getAttribute('data-status')).toBe('unavailable');
     expect(getByTestId('usage-quota-claude').textContent).toContain('暂未返回可用额度');
     expect(card.querySelector('[role="progressbar"]')).toBeNull();
-    expect(card.textContent).not.toMatch(/已用 \d/);
+    expect(card.textContent).not.toMatch(/剩余 \d/);
   });
 
-  it('有额度快照：显示窗口、已用百分比与重置时间；重置时间已过的窗口不显示百分比', async () => {
+  it('有额度快照：显示窗口、剩余百分比与重置时间；重置时间已过的窗口不显示百分比', async () => {
     const now = Date.now();
     quota = [
       {
@@ -788,14 +788,14 @@ describe('UsagePanel 订阅额度', () => {
     const wins = getAllByTestId('usage-quota-window');
     expect(wins).toHaveLength(2);
     expect(wins[0]!.textContent).toContain('5 小时窗口');
-    expect(wins[0]!.textContent).toContain('已用 42%');
+    expect(wins[0]!.textContent).toContain('剩余 58%');
     expect(wins[0]!.textContent).toContain('约 2 小时后重置');
     expect(wins[0]!.querySelector('[role="progressbar"]')!.getAttribute('aria-valuenow')).toBe(
-      '42',
+      '58',
     );
     expect(wins[1]!.textContent).toContain('每周窗口');
     expect(wins[1]!.textContent).toContain('窗口已重置');
-    expect(wins[1]!.textContent).not.toContain('80%');
+    expect(wins[1]!.textContent).not.toContain('20%');
     expect(card.textContent).toContain('plus');
     expect(getByTestId('usage-quota-claude').textContent).toContain('暂未返回可用额度');
   });
@@ -808,7 +808,7 @@ describe('UsagePanel 订阅额度', () => {
     await waitFor(() =>
       expect(getByRole('tab', { name: '订阅额度' }).getAttribute('aria-selected')).toBe('true'),
     );
-    expect(queryByTestId('usage-quota-card')?.textContent ?? '').not.toMatch(/已用/);
+    expect(queryByTestId('usage-quota-card')?.textContent ?? '').not.toMatch(/剩余/);
     fireEvent.click(getByRole('tab', { name: '概览' }));
     await findByTestId('usage-card-cost');
   });
@@ -900,7 +900,7 @@ describe('UsagePanel 订阅额度：按登录方式区分', () => {
       expect.stringContaining('5 小时窗口'),
       expect.stringContaining('每周窗口'),
     ]);
-    expect(wins[0]!.textContent).toContain('已用 24%');
+    expect(wins[0]!.textContent).toContain('剩余 76%');
     await findByTestId('usage-hook-off');
     expect(card.textContent).toContain('你原来的状态栏命令照常运行');
   });
@@ -966,7 +966,7 @@ describe('UsagePanel 订阅额度：卡片（非 Tabs）与单卡刷新', () => 
     // 多窗口进度条：5 小时 + 每周，各带重置倒计时；高占用着色
     const wins = codex.querySelectorAll('[data-testid="usage-quota-window"]');
     expect(wins).toHaveLength(2);
-    expect(wins[0]!.textContent).toContain('已用 95%');
+    expect(wins[0]!.textContent).toContain('剩余 5%');
     expect(wins[0]!.textContent).toContain('后重置');
     expect(codex.querySelector('[role="progressbar"]')!.className).toMatch(/barHigh/);
     expect(getByTestId('usage-tool-updated-codex').textContent).toContain('更新于');
@@ -1079,5 +1079,46 @@ describe('UsagePanel 订阅额度：再次打开先显示上一次的结果', ()
     fireEvent.click(second.getByRole('tab', { name: '订阅额度' }));
     expect(await second.findByTestId('usage-quota-codex', {}, { timeout: 200 })).toBeTruthy();
     release();
+  });
+
+  it('Antigravity 订阅额度卡片：展示 Gemini 与 Claude / GPT 四窗口并支持单卡刷新', async () => {
+    const now = Date.now();
+    quota = [
+      {
+        id: 'antigravity',
+        label: 'Antigravity CLI',
+        status: 'ok',
+        auth: 'subscription',
+        origin: 'antigravity-usage',
+        updatedAt: now - 30_000,
+        windows: [
+          { id: 'gemini-5h', usedPercent: 4, windowMinutes: 300, resetAt: now + 3_600_000 },
+          { id: 'gemini-weekly', usedPercent: 1, windowMinutes: 10080, resetAt: now + 86_400_000 },
+          { id: '3p-5h', usedPercent: 0, windowMinutes: 300 },
+          { id: '3p-weekly', usedPercent: 50, windowMinutes: 10080, resetAt: now + 86_400_000 * 5 },
+        ],
+      },
+    ];
+    refreshTools = { antigravity: { state: 'ok' } };
+    const { findByTestId, getByTestId } = renderQuota();
+    const card = await findByTestId('usage-quota-antigravity');
+    expect(card.textContent).toContain('Antigravity CLI');
+    expect(getByTestId('usage-quota-origin-antigravity').textContent).toContain('agy /usage');
+    const wins = card.querySelectorAll('[data-testid="usage-quota-window"]');
+    expect(wins).toHaveLength(4);
+    expect(wins[0]!.textContent).toContain('Gemini · 5 小时窗口');
+    expect(wins[1]!.textContent).toContain('Gemini · 每周窗口');
+    expect(wins[2]!.textContent).toContain('Claude / GPT · 5 小时窗口');
+    expect(wins[3]!.textContent).toContain('Claude / GPT · 每周窗口');
+
+    fireEvent.click(getByTestId('usage-quota-refresh-antigravity'));
+    await waitFor(() =>
+      expect(getByTestId('usage-quota-antigravity').getAttribute('data-phase')).toBe('ok'),
+    );
+    expect(
+      calls.some(
+        (c) => c[0] === 'usage.quotaRefresh' && (c[1] as { tool?: string })?.tool === 'antigravity',
+      ),
+    ).toBe(true);
   });
 });

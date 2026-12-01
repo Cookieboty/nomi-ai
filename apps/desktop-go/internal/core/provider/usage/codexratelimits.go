@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"sync"
 	"time"
 
@@ -66,36 +67,79 @@ func MapCodexRateLimits(result any, now float64, salt string) (reading *QuotaRea
 		return nil, nil, false
 	}
 	var snap *util.Obj
-	if byID := recObj(r.Get("rateLimitsByLimitId")); byID != nil {
+	byID := recObj(r.Get("rateLimitsByLimitId"))
+	if byID != nil {
 		snap = recObj(byID.Get("codex"))
 	}
 	if snap == nil {
 		snap = recObj(r.Get("rateLimits"))
 	}
+	var extraLimitIDs []string
+	if byID != nil {
+		for _, k := range byID.Keys() {
+			if k == "codex" {
+				continue
+			}
+			if sub := recObj(byID.Get(k)); sub != nil {
+				if snap == nil {
+					snap = sub
+				}
+				extraLimitIDs = append(extraLimitIDs, k)
+			}
+		}
+		sort.Strings(extraLimitIDs)
+	}
 	if snap == nil {
 		return nil, nil, false
 	}
-	windows := []QuotaWindow{}
-	for _, id := range []string{"primary", "secondary"} {
-		w := recObj(snap.Get(id))
-		if w == nil {
-			continue
+	extractWindows := func(src *util.Obj, prefix string) []QuotaWindow {
+		if src == nil {
+			return nil
 		}
-		used, uok := numFinite(w.Get("usedPercent"))
-		if !uok || used < 0 {
-			continue
-		}
-		qw := QuotaWindow{ID: id, UsedPercent: math.Min(100, used)}
-		if mins, ok := numFinite(w.Get("windowDurationMins")); ok && mins != 0 && mins > 0 {
-			qw.WindowMinutes = f64p(mins)
-		}
-		if at, ok := numFinite(w.Get("resetsAt")); ok && at != 0 && at > 0 {
-			if at < 1e11 {
-				at *= 1000
+		var out []QuotaWindow
+		for _, id := range []string{"primary", "secondary"} {
+			w := recObj(src.Get(id))
+			if w == nil {
+				continue
 			}
-			qw.ResetAt = f64p(at)
+			used, uok := numFinite(w.Get("usedPercent"))
+			if !uok || used < 0 {
+				continue
+			}
+			wid := id
+			if prefix != "" {
+				wid = prefix + ":" + id
+			}
+			qw := QuotaWindow{ID: wid, UsedPercent: math.Min(100, used)}
+			if mins, ok := numFinite(w.Get("windowDurationMins")); ok && mins != 0 && mins > 0 {
+				qw.WindowMinutes = f64p(mins)
+			}
+			if at, ok := numFinite(w.Get("resetsAt")); ok && at != 0 && at > 0 {
+				if at < 1e11 {
+					at *= 1000
+				}
+				qw.ResetAt = f64p(at)
+			}
+			out = append(out, qw)
 		}
-		windows = append(windows, qw)
+		return out
+	}
+	windows := []QuotaWindow{}
+	if primarySrc := func() *util.Obj {
+		if byID != nil {
+			if c := recObj(byID.Get("codex")); c != nil {
+				return c
+			}
+		}
+		if rl := recObj(r.Get("rateLimits")); rl != nil {
+			return rl
+		}
+		return nil
+	}(); primarySrc != nil {
+		windows = append(windows, extractWindows(primarySrc, "")...)
+	}
+	for _, k := range extraLimitIDs {
+		windows = append(windows, extractWindows(recObj(byID.Get(k)), k)...)
 	}
 	if len(windows) == 0 {
 		return nil, nil, false

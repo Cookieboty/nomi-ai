@@ -406,24 +406,23 @@ describe('Nomi model chip', () => {
     const r = setup(undefined, { gatewayState: stateWithLong });
     await r.open();
     const row = r.getByTestId('nomi-model-long-context');
-    expect(row.textContent).toContain('262K → 1M');
+    expect(row.textContent).toContain('标准 262K');
+    expect(row.textContent).toContain('1M');
     expect(row.textContent).toContain('超过 262K 的请求按输入 $0.28/M（标准 $0.14/M）计费');
-    const sw = r.getByTestId('nomi-model-long-context-switch');
-    expect(sw.getAttribute('aria-checked')).toBe('false');
+    const slider = r.getByTestId('nomi-model-long-context-slider');
+    expect(r.getByTestId('nomi-model-long-context-value').textContent).toBe('262K');
 
-    fireEvent.click(sw);
+    fireEvent.keyDown(slider, { key: 'End' });
     await waitFor(() =>
       expect(session.updateMeta).toHaveBeenCalledWith('c1', {
-        longContext: { model: 'amux/gpt-5', on: true },
+        longContext: { model: 'amux/gpt-5', on: true, tokens: 1_048_576 },
       }),
     );
     expect(r.getByTestId('nomi-model-chip-long').textContent).toBe('长');
-    expect(r.getByTestId('nomi-model-long-context-switch').getAttribute('aria-checked')).toBe(
-      'true',
-    );
+    expect(r.getByTestId('nomi-model-long-context-value').textContent).toBe('1M');
 
-    // 再点关闭：与模型默认(false)相同时清掉覆盖
-    fireEvent.click(r.getByTestId('nomi-model-long-context-switch'));
+    // 点恢复默认：清除覆盖
+    fireEvent.click(r.getByTestId('nomi-model-long-context-restore'));
     await waitFor(() =>
       expect(session.updateMeta).toHaveBeenCalledWith('c1', { longContext: undefined }),
     );
@@ -442,11 +441,11 @@ describe('Nomi model chip', () => {
     await r.open();
 
     // 1) 开启长上下文
-    fireEvent.click(r.getByTestId('nomi-model-long-context-switch'));
+    fireEvent.keyDown(r.getByTestId('nomi-model-long-context-slider'), { key: 'End' });
     await waitFor(() =>
       expect(r.invoke).toHaveBeenCalledWith('conversations.runtimeUpdateMeta', {
         id: 'c1',
-        longContext: { model: 'amux/gpt-5', on: true },
+        longContext: { model: 'amux/gpt-5', on: true, tokens: 1_048_576 },
       }),
     );
     expect(session.updateMeta).not.toHaveBeenCalled();
@@ -464,8 +463,8 @@ describe('Nomi model chip', () => {
     expect(session.updateMeta).not.toHaveBeenCalled();
     expect(r.chip().textContent).toBe('gpt-5 · 高长');
 
-    // 3) 关闭长上下文：传 null 清除覆盖
-    fireEvent.click(r.getByTestId('nomi-model-long-context-switch'));
+    // 3) 恢复默认：传 null 清除覆盖
+    fireEvent.click(r.getByTestId('nomi-model-long-context-restore'));
     await waitFor(() =>
       expect(r.invoke).toHaveBeenCalledWith('conversations.runtimeUpdateMeta', {
         id: 'c1',

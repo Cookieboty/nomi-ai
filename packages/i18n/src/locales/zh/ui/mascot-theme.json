@@ -298,5 +298,13 @@
   "ui.mascot-theme.island-size-large": "大",
   "ui.mascot-theme.island-size-small": "小",
   "ui.mascot-theme.startup-animation-label": "{0} 正在启动",
-  "ui.mascot-theme.startup-animation-skip": "跳过动画"
+  "ui.mascot-theme.startup-animation-skip": "跳过动画",
+  "ui.mascot-theme.theme-obsidian": "黑曜冷黑",
+  "ui.mascot-theme.theme-obsidian-desc": "冷邃黑曜石切面与钴蓝极光",
+  "ui.mascot-theme.theme-charcoal": "暖炭黑",
+  "ui.mascot-theme.theme-charcoal-desc": "深焙玄武岩切面与暖金微光",
+  "ui.mascot-theme.theme-crystal": "日光晶白",
+  "ui.mascot-theme.theme-crystal-desc": "清透石英晶体与冷色微光",
+  "ui.mascot-theme.theme-alabaster": "暖雪花白",
+  "ui.mascot-theme.theme-alabaster-desc": "温润石膏暖白与柔和日光"
 }

@@ -223,6 +223,10 @@ describe('first-launch onboarding', () => {
       'onb-theme-mist',
       'onb-theme-ink',
       'onb-theme-graphite',
+      'onb-theme-obsidian',
+      'onb-theme-charcoal',
+      'onb-theme-crystal',
+      'onb-theme-alabaster',
       'onb-theme-image',
     ]);
 
