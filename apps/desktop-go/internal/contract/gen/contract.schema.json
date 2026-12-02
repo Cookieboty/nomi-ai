@@ -26154,9 +26154,6 @@
      "maxRequestBodyBytes": {
       "type": "number"
      },
-     "contextTier": {
-      "type": "number"
-     },
      "helperModel": {
       "type": [
        "string",
@@ -42148,10 +42145,6 @@
         "enum": [
          "light",
          "dark",
-         "mist",
-         "graphite",
-         "ink",
-         "cream",
          "sunset",
          "obsidian",
          "charcoal",
@@ -42175,10 +42168,6 @@
       "enum": [
        "light",
        "dark",
-       "mist",
-       "graphite",
-       "ink",
-       "cream",
        "sunset",
        "obsidian",
        "charcoal",
@@ -42337,10 +42326,6 @@
         "enum": [
          "light",
          "dark",
-         "mist",
-         "graphite",
-         "ink",
-         "cream",
          "sunset",
          "obsidian",
          "charcoal",
@@ -42364,10 +42349,6 @@
       "enum": [
        "light",
        "dark",
-       "mist",
-       "graphite",
-       "ink",
-       "cream",
        "sunset",
        "obsidian",
        "charcoal",
@@ -49755,10 +49736,6 @@
        "enum": [
         "light",
         "dark",
-        "mist",
-        "graphite",
-        "ink",
-        "cream",
         "sunset",
         "obsidian",
         "charcoal",
@@ -49782,10 +49759,6 @@
      "enum": [
       "light",
       "dark",
-      "mist",
-      "graphite",
-      "ink",
-      "cream",
       "sunset",
       "obsidian",
       "charcoal",

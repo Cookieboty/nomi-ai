@@ -652,6 +652,7 @@ const MessageInputImpl: React.FC<MessageInputProps> = ({
       <div
         className={`${styles.inputWrapper} ${compact ? styles.compact : ''} ${floating ? styles.floating : ''} ${multiline ? styles.multiline : ''} ${dragOver || pathDragOver ? styles.dragOver : ''}`}
         data-compact={compact || undefined}
+        data-active={isLoading || streaming || busyOverride ? 'true' : undefined}
       >
         {pathDragOver && (
           <div className={styles.pathDropHint} data-testid="chat-path-drop-hint" aria-live="polite">

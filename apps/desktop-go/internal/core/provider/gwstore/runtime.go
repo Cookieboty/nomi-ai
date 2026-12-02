@@ -203,9 +203,6 @@ func (s *Store) RuntimeConfig(extra RuntimeExtra) *u.Obj {
 		out.Set("legacyToken", extra.LegacyToken)
 	}
 	out.Set("allowedPrivateHosts", d.Get("allowedPrivateHosts")).Set("learned", d.Get("learned"))
-	if u.Truthy(d.Get("strictParams")) {
-		out.Set("strictParams", true)
-	}
 	if u.Truthy(d.Get("failoverEnabled")) {
 		out.Set("failoverEnabled", true)
 	}

@@ -21,8 +21,8 @@ func TestDefaultsAndPersist(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.Resolved != "dark" {
-		t.Fatalf("system+dark → dark, got %s", st.Resolved)
+	if st.Resolved != "obsidian" {
+		t.Fatalf("system+dark → obsidian, got %s", st.Resolved)
 	}
 	raw, _ := os.ReadFile(f)
 	var j map[string]string
@@ -31,17 +31,28 @@ func TestDefaultsAndPersist(t *testing.T) {
 		t.Fatalf("persist: %s", raw)
 	}
 	s2 := theme.New(f, func() bool { return false }, nil)
-	if s2.Get().Resolved != "light" {
+	if s2.Get().Resolved != "alabaster" {
 		t.Fatalf("reload system+light: %+v", s2.Get())
 	}
 }
 
-func TestLegacyPaper(t *testing.T) {
-	dir := t.TempDir()
-	f := filepath.Join(dir, "theme.json")
-	_ = os.WriteFile(f, []byte(`{"theme":"paper"}`), 0o600)
-	s := theme.New(f, nil, nil)
-	if s.Get().Pref != "cream" {
-		t.Fatalf("paper→cream: %+v", s.Get())
+func TestLegacyMigration(t *testing.T) {
+	cases := map[string]string{
+		"paper":    "alabaster",
+		"cream":    "alabaster",
+		"mist":     "crystal",
+		"ink":      "charcoal",
+		"graphite": "obsidian",
+		"light":    "alabaster",
+		"dark":     "obsidian",
+	}
+	for oldID, want := range cases {
+		dir := t.TempDir()
+		f := filepath.Join(dir, "theme.json")
+		_ = os.WriteFile(f, []byte(`{"theme":"`+oldID+`"}`), 0o600)
+		s := theme.New(f, nil, nil)
+		if s.Get().Pref != want {
+			t.Fatalf("%s→%s: got %+v", oldID, want, s.Get())
+		}
 	}
 }

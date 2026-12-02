@@ -157,15 +157,11 @@ func ResolveModelMeta(stored *u.Obj, id string, preset *u.Obj, longContextOpt *b
 	}
 	ctx, maxOutput := pick("ctx"), pick("maxOutput")
 	reasoning, vision, toolCalling := pick("reasoning"), pick("vision"), pick("toolCalling")
-	// 标准窗口：用户声明的优先；否则目录里的分档（含同步目录补上的通用 256K）；
-	// 再否则预设上写的 ctxStandard。用户手填了上下文、又没声明标准窗口时不分标准 / 长。
+	// 标准窗口：目录里的分档（含同步目录补上的通用 256K）或预设上写的 ctxStandard；
+	// 用户手填了上下文（ctx.src == "user"）时不分标准 / 长。
 	// 窗口仍大于 256K 且到这里还没有标准档：补通用 256K，长上下文默认关。
-	userStandard, _ := objGet(stored, "ctxStandard").(float64)
-	if !(userStandard > 0) {
-		userStandard = 0
-	}
-	standard := userStandard
-	if standard == 0 && ctx != nil && ctx.src != "user" {
+	standard := 0.0
+	if ctx != nil && ctx.src != "user" {
 		standard, _ = objGet(models.CatalogEntry(lookup), "limits", "standard").(float64)
 	}
 	if standard == 0 && ctx != nil && ctx.src != "user" && preset != nil {
@@ -184,8 +180,6 @@ func ResolveModelMeta(stored *u.Obj, id string, preset *u.Obj, longContextOpt *b
 			on := false
 			if longContextOpt != nil {
 				on = *longContextOpt
-			} else if b, ok := objGet(stored, "longContext").(bool); ok {
-				on = b
 			}
 			long = &LongContext{Standard: standard, Full: full, FullSource: ctx.src, On: on}
 		}
@@ -194,9 +188,6 @@ func ResolveModelMeta(stored *u.Obj, id string, preset *u.Obj, longContextOpt *b
 	if long != nil && !long.On {
 		r.Ctx = long.Standard
 		r.Source = "catalog"
-		if userStandard > 0 {
-			r.Source = "user"
-		}
 	}
 	r.LongContext = long
 	return r

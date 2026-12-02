@@ -210,7 +210,7 @@ export interface TestClient<C extends AnyContract> {
  * 视图 / 内核单元测试用：只给出关心的处理函数，得到走完整线协议（strict 序列化）的类型化 api。
  *
  *   const { api, router, close } = createTestClient(appContract, {
- *     'theme.get': () => ({ pref: 'ink', resolved: 'ink' }),
+ *     'theme.get': () => ({ pref: 'charcoal', resolved: 'charcoal' }),
  *   });
  *   router.events.publish('theme.changed', …);   // 推事件给 api.on 的订阅者
  */

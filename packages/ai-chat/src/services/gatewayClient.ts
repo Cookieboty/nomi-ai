@@ -208,8 +208,6 @@ export interface GatewayState {
   strictParams?: boolean;
   /** 熔断降级（默认关）：打开后启用失败冷却熔断、健康度自适应降级与跨供应商自动回退 */
   failoverEnabled?: boolean;
-  /** 上下文档位。缺省 / 0 = 跟模型；128000 / 200000 / 262144 是硬上限 */
-  contextTier?: number;
   /** 全局后台辅助轻量模型（网关 'provider/model' ref） */
   helperModel?: string | null;
   /** CLI 子请求（起标题 / 摘要 / 轻量分类）自动路由到辅助轻量模型 */
@@ -424,7 +422,6 @@ export const gatewayClient = {
     strictParams?: boolean;
     failoverEnabled?: boolean;
     maxRequestBodyBytes?: number;
-    contextTier?: number;
     helperModel?: string | null;
     subrequestRouting?: boolean;
     privacyMode?: boolean;

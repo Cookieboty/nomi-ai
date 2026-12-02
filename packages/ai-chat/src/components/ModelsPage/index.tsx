@@ -2,7 +2,6 @@
  * 设置 →「模型」页（docs/development/gateway.md）：第三方供应商与模型分配，数据来自网关（ai:gateway:*）。
  * - 分配：Nomi 对话（main；tools / summary / image 收在「更多用途」里）；各 agent 的第三方模型（标签选「第三方」时用）；
  *   「新会话默认用」在「Agents」页各助手的详情里；
- * - 「显示协议」「上下文档位」「严格模式」「请求体上限」都在页底的「高级」里；
  * - 官方账号不在这里：仍在「Agents」页原位置（安装、账号也在那里）。
  */
 import {
@@ -10,7 +9,6 @@ import {
   Button,
   Icon,
   IconButton,
-  Input,
   Modal,
   ModalHostContext,
   ModelPicker,
@@ -21,7 +19,6 @@ import {
 import {
   IconAlertCircle as AlertCircle,
   IconGripVertical as GripVertical,
-  IconCheck as Check,
   IconChevronDown as ChevronDown,
   IconChevronRight as ChevronRight,
   IconDownload as Download,
@@ -47,7 +44,6 @@ import { providerDisplayName } from '../../services/providerClient';
 import { ENDPOINT_NAME } from '../../utils/endpointBadge';
 import { confirmDialog, promptDialog } from '../ConfirmDialog';
 import { EndpointIcon } from '../EndpointIcon';
-import { ContextWindowSlider } from '../ModelControls/ContextWindowSlider';
 import { linkCallErrorText, providerLinkClient } from '../ProviderLink/client';
 
 import styles from './index.module.css';
@@ -112,20 +108,17 @@ export const ModelsPage: React.FC<{ hideAssignments?: boolean }> = ({
 }) => {
   const state = useGatewayState();
   const [adding, setAdding] = useState(false);
-  const [showWire, setShowWire] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   /** 展开了「各档模型 / 更多」的 agent */
   const [openCli, setOpenCli] = useState<CliKind | 'nomi' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [revokeSeen, setRevokeSeen] = useState(false);
-  /** 页底「高级」：显示协议、严格模式、请求体上限 */
-  const [showAdvanced, setShowAdvanced] = useState(false);
 
   const providers = useMemo(() => state?.providers ?? [], [state]);
   const picker = useMemo(() => pickerProviders(providers), [providers]);
   const nomi = state?.clients.nomi?.models ?? {};
   // 与对话里的模型选择器同形：按供应商分标签、按厂商筛选 / 分组
-  const common = { providers: picker, showWire, size: 'sm' as const, browse: true };
+  const common = { providers: picker, size: 'sm' as const, browse: true };
   const imagePicker = useMemo(() => pickerProviders(providers, 'image'), [providers]);
 
   const run = (p: Promise<unknown>) => {
@@ -277,7 +270,6 @@ export const ModelsPage: React.FC<{ hideAssignments?: boolean }> = ({
               key={p.id}
               p={p}
               onOpen={() => setEditing(p.id)}
-              showWire={showWire}
               onToggle={(on) => run(gatewayClient.setProviderEnabled(p.id, on))}
               order={
                 i >= 0 && sortable.length > 1
@@ -430,82 +422,6 @@ export const ModelsPage: React.FC<{ hideAssignments?: boolean }> = ({
         </>
       )}
 
-      <section className={styles.card} data-testid="models-advanced-card">
-        <button
-          type="button"
-          className={styles.advancedToggle}
-          aria-expanded={showAdvanced}
-          data-testid="models-advanced-toggle"
-          onClick={() => setShowAdvanced((v) => !v)}
-        >
-          <Icon icon={showAdvanced ? ChevronDown : ChevronRight} size={14} />
-          <span>{t('ui.models.advanced')}</span>
-        </button>
-        {showAdvanced && (
-          <div className={styles.advanced} data-testid="models-advanced">
-            <label className={styles.inlineSwitch}>
-              <Switch
-                checked={showWire}
-                onChange={setShowWire}
-                aria-label={t('ui.models.show-apis')}
-                data-testid="models-show-wire"
-              />
-              <span>{t('ui.models.show-apis')}</span>
-            </label>
-            <ContextWindowSlider
-              mode="global"
-              disabled={!state}
-              value={state?.contextTier ?? 0}
-              testIdPrefix="models-context-tier"
-              onChange={(n) => {
-                if (!Number.isFinite(n)) return;
-                run(gatewayClient.setOptions({ contextTier: n }));
-              }}
-            />
-            <label className={styles.inlineSwitch}>
-              <Switch
-                checked={state?.strictParams === true}
-                onChange={(v) => run(gatewayClient.setOptions({ strictParams: v }))}
-                disabled={!state}
-                aria-label={t('ui.models.strict-mode')}
-                data-testid="models-strict"
-              />
-              <span>{t('ui.models.strict-mode')}</span>
-            </label>
-            <p className={styles.sub}>
-              {t('ui.models.when-on-parameters-the-model-doesn-t-support')}
-            </p>
-            <label className={styles.inlineField}>
-              <span>{t('ui.models.request-body-limit')}</span>
-              <Input
-                size="sm"
-                type="number"
-                min={1}
-                max={256}
-                step={1}
-                inputMode="numeric"
-                className={styles.bodyLimitInput}
-                disabled={!state}
-                value={Math.round((state?.maxRequestBodyBytes ?? 32 * 1024 * 1024) / (1024 * 1024))}
-                onChange={(e) => {
-                  const mib = Number(e.target.value);
-                  if (!Number.isFinite(mib)) return;
-                  run(
-                    gatewayClient.setOptions({
-                      maxRequestBodyBytes: Math.round(mib * 1024 * 1024),
-                    }),
-                  );
-                }}
-                aria-label={t('ui.models.request-body-limit')}
-                data-testid="models-body-limit"
-              />
-              <span className={styles.muted}>{t('ui.models.mib')}</span>
-            </label>
-            <p className={styles.sub}>{t('ui.models.posts-over-the-limit-get-413-default-32')}</p>
-          </div>
-        )}
-      </section>
-
       <TerminalCommandsCard />
 
       {adding && providers.length > 0 && (
@@ -545,7 +461,7 @@ export const ModelsPage: React.FC<{ hideAssignments?: boolean }> = ({
 const CliRow: React.FC<{
   kind: CliKind;
   client: GatewayState['clients'][CliKind];
-  common: Pick<React.ComponentProps<typeof ModelPicker>, 'providers' | 'showWire' | 'size'>;
+  common: Pick<React.ComponentProps<typeof ModelPicker>, 'providers' | 'size'>;
   disabled: boolean;
   open: boolean;
   onToggle: () => void;
@@ -731,9 +647,7 @@ const ProviderRow: React.FC<{
   };
   /** 列表上直接启用 / 停用（环境变量供应商没有） */
   onToggle?: (enabled: boolean) => void;
-  /** 「高级 → 显示协议」：列出各协议名 */
-  showWire?: boolean;
-}> = ({ p, onOpen, order, onToggle, showWire }) => {
+}> = ({ p, onOpen, order, onToggle }) => {
   const enabledCount = p.models.filter((x) => x.enabled).length;
   const fromEnv = p.source === 'env';
   const wires = WIRES.filter((w) => p.detected?.[w]?.ok ?? Boolean(p.urls[w]));
@@ -822,25 +736,14 @@ const ProviderRow: React.FC<{
               <span className={styles.badgeMuted}>{t('ui.slash-commands.disabled')}</span>
             )}
           </span>
-          {/* 协议：平时只显示几种（悬停看名字），「高级 → 显示协议」打开时列出来 */}
-          {showWire ? (
-            <span className={styles.wires}>
-              {wires.map((w) => (
-                <span key={w} className={styles.wireTag}>
-                  <Icon icon={Check} size={12} />
-                  {WIRE_LABEL[w]}
-                </span>
-              ))}
-            </span>
-          ) : (
-            <span
-              className={styles.count}
-              title={wires.map((w) => WIRE_LABEL[w]).join(' · ')}
-              data-testid={`provider-wires-${p.id}`}
-            >
-              {wires.length ? t('ui.models.wires-count', String(wires.length)) : ''}
-            </span>
-          )}
+          {/* 协议：只显示几种（悬停看名字） */}
+          <span
+            className={styles.count}
+            title={wires.map((w) => WIRE_LABEL[w]).join(' · ')}
+            data-testid={`provider-wires-${p.id}`}
+          >
+            {wires.length ? t('ui.models.wires-count', String(wires.length)) : ''}
+          </span>
           <span className={styles.count}>
             {t('ui.models.keys', String(p.keys.length))} ·{' '}
             {t('ui.models.models', String(enabledCount))}

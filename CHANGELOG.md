@@ -7,6 +7,21 @@ All notable changes to Nomi. Generated from [changesets](.changeset/) by
 
 ### Maintenance
 
+- **release:** empty changeset after archiving 2.5.9
+
+## 2.5.9 — 2026-12-02
+
+### Features
+
+- **theme:** 收敛内置纯色主题并还原四款棱镜配色。选择器不再列出浅色/深色（仍作自定义主题基底），默认改为雪花石膏；纸白与奶油迁到雪花石膏，冷雾迁到水晶，暖墨迁到炭灰，石墨迁到黑曜，已保存的浅色/深色分别迁到雪花石膏/黑曜；跟随系统浅色为雪花石膏、深色为黑曜，图片主题为黑曜 (`@nomi-ai/ui` patch, `@nomi-ai/i18n` patch, `@nomi-ai/contract` patch)
+- **ui:** 升级暗面光学明度阶梯、毛玻璃浮窗、极简阅读排版与状态流光 (`@nomi-ai/ui` patch)
+
+### Refactoring
+
+- **models:** 精简模型高级配置与全局上下文档位。模型页去掉显示协议、全局档位、严格模式和请求体上限界面，模型详情去掉标准窗口与默认长上下文开关；会话上下文滑杆保留。升级后旧的全局 contextTier 与模型级 longContext / ctxStandard 不再生效；严格模式不再进入运行时配置（状态里仍可能残留字段）；已保存的请求体上限仍生效但界面不可再改 (`@nomi-ai/contract` patch, `@nomi-ai/i18n` patch)
+
+### Maintenance
+
 - **release:** empty changeset after archiving 2.5.8
 
 ## 2.5.8 — 2026-12-01

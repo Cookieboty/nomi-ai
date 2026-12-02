@@ -19,17 +19,7 @@ import {
 } from './customTheme';
 
 export type ThemeId =
-  | 'light'
-  | 'dark'
-  | 'mist'
-  | 'graphite'
-  | 'ink'
-  | 'cream'
-  | 'sunset'
-  | 'obsidian'
-  | 'charcoal'
-  | 'crystal'
-  | 'alabaster';
+  'light' | 'dark' | 'sunset' | 'obsidian' | 'charcoal' | 'crystal' | 'alabaster';
 /** 自定义主题：`custom:<id>`，定义由主进程（Go 内核）存储并随主题状态一起广播 */
 export type CustomThemePref = `custom:${string}`;
 export type ThemePref = ThemeId | 'system' | 'image' | CustomThemePref;
@@ -45,16 +35,28 @@ export interface ThemeInfo {
 
 export const THEMES: ThemeInfo[] = [
   {
-    id: 'light',
-    name: 'ui.mascot-theme.theme-light',
-    desc: 'ui.mascot-theme.theme-light-desc',
-    swatch: ['#faf9f6', '#ffffff', '#211d19', '#9d3f29'],
+    id: 'alabaster',
+    name: 'ui.mascot-theme.theme-alabaster',
+    desc: 'ui.mascot-theme.theme-alabaster-desc',
+    swatch: ['#f5f4ef', '#faf9f5', '#262420', '#a84a2d'],
   },
   {
-    id: 'dark',
-    name: 'ui.mascot-theme.theme-dark',
-    desc: 'ui.mascot-theme.theme-dark-desc',
-    swatch: ['#141414', '#1f1f1f', '#f2f2f2', '#f08a5d'],
+    id: 'obsidian',
+    name: 'ui.mascot-theme.theme-obsidian',
+    desc: 'ui.mascot-theme.theme-obsidian-desc',
+    swatch: ['#09090b', '#111114', '#e6e6eb', '#68a2ff'],
+  },
+  {
+    id: 'charcoal',
+    name: 'ui.mascot-theme.theme-charcoal',
+    desc: 'ui.mascot-theme.theme-charcoal-desc',
+    swatch: ['#191816', '#23221f', '#eceae4', '#d9875e'],
+  },
+  {
+    id: 'crystal',
+    name: 'ui.mascot-theme.theme-crystal',
+    desc: 'ui.mascot-theme.theme-crystal-desc',
+    swatch: ['#f6f7f9', '#ffffff', '#181a1f', '#2563eb'],
   },
   {
     id: 'sunset',
@@ -63,69 +65,21 @@ export const THEMES: ThemeInfo[] = [
     swatch: ['#fff8f1', '#ffffff', '#3f332d', '#c45425'],
   },
   {
-    id: 'ink',
-    name: 'ui.mascot-theme.warm-ink',
-    desc: 'ui.mascot-theme.deep-coffee-with-sunset-orange-a-warm-dark',
-    swatch: ['#201a17', '#302722', '#f5ede6', '#f08a5d'],
-  },
-  {
-    id: 'graphite',
-    name: 'ui.chat-settings.graphite',
-    desc: 'ui.mascot-theme.neutral-charcoal-with-indigo-a-technical-dark-theme',
-    swatch: ['#13161b', '#20252d', '#f0f2f6', '#7887f5'],
-  },
-  {
-    id: 'cream',
-    name: 'ui.mascot-theme.cream-short',
-    desc: 'ui.mascot-theme.cream-white-with-soft-peach-the-lightest-theme',
-    swatch: ['#fffcf6', '#ffffff', '#403126', '#ab653e'],
-  },
-  {
-    id: 'mist',
-    name: 'ui.mascot-theme.cool-mist',
-    desc: 'ui.mascot-theme.cool-grey-with-mist-blue-clear-and-calm',
-    swatch: ['#f5f8f9', '#ffffff', '#20343d', '#4f7182'],
-  },
-  {
-    id: 'obsidian',
-    name: 'ui.mascot-theme.theme-obsidian',
-    desc: 'ui.mascot-theme.theme-obsidian-desc',
-    swatch: ['#0d0f14', '#161a23', '#eef2f8', '#68a2ff'],
-  },
-  {
-    id: 'charcoal',
-    name: 'ui.mascot-theme.theme-charcoal',
-    desc: 'ui.mascot-theme.theme-charcoal-desc',
-    swatch: ['#131110', '#1f1c19', '#f4efe8', '#eba84d'],
-  },
-  {
-    id: 'crystal',
-    name: 'ui.mascot-theme.theme-crystal',
-    desc: 'ui.mascot-theme.theme-crystal-desc',
-    swatch: ['#f4f7fb', '#ffffff', '#16202e', '#275eb8'],
-  },
-  {
-    id: 'alabaster',
-    name: 'ui.mascot-theme.theme-alabaster',
-    desc: 'ui.mascot-theme.theme-alabaster-desc',
-    swatch: ['#f7f4ee', '#fcfbf8', '#24201c', '#624794'],
-  },
-  {
     id: 'system',
     name: 'ui.mascot-theme.follow-system',
     desc: 'ui.mascot-theme.follow-system-light-dark',
-    swatch: ['#141414', '#1f1f1f', '#f7f7f7', '#f08a5d'],
+    swatch: ['#09090b', '#111114', '#e6e6eb', '#68a2ff'],
   },
   {
     id: 'image',
     name: 'ui.chat-settings.image-theme',
     desc: 'ui.chat-settings.covers-all-interfaces',
-    swatch: ['#13161b', '#20252d', '#f0f2f6', '#7887f5'],
+    swatch: ['#09090b', '#111114', '#e6e6eb', '#68a2ff'],
   },
 ];
 
 /** 新用户默认；已保存的选择优先 */
-export const DEFAULT_THEME: ThemePref = 'light';
+export const DEFAULT_THEME: ThemePref = 'alabaster';
 const KEY = 'cd.theme';
 const ACCENT_KEY = 'cd.theme.accentTone';
 /** 当前自定义主题的定义缓存（启动时先注入，避免闪一下基底主题） */
@@ -134,10 +88,6 @@ const STYLE_ID = 'cd-custom-theme';
 const THEME_IDS: ThemeId[] = [
   'light',
   'dark',
-  'mist',
-  'graphite',
-  'ink',
-  'cream',
   'sunset',
   'obsidian',
   'charcoal',
@@ -145,8 +95,18 @@ const THEME_IDS: ThemeId[] = [
   'alabaster',
 ];
 const ACCENT_TONES: AccentTone[] = ['theme', 'follow-model', 'cobalt', 'iris', 'amber', 'mono'];
-/** 旧版 Light Paper / 纸白（v1.0.4 起改名奶油），本地缓存里可能还留着 */
-const LEGACY_THEME: Record<string, ThemeId> = { paper: 'cream' };
+/** 历史与收敛后被合并的旧主题 id，老配置自动迁移到最接近的新精品主题 */
+const LEGACY_THEME: Record<string, ThemeId> = {
+  paper: 'alabaster',
+  cream: 'alabaster',
+  mist: 'crystal',
+  ink: 'charcoal',
+  graphite: 'obsidian',
+};
+const MIGRATED_BASE_PREF: Partial<Record<ThemePref, ThemeId>> = {
+  light: 'alabaster',
+  dark: 'obsidian',
+};
 
 export const isThemeId = (v: unknown): v is ThemeId => THEME_IDS.includes(v as ThemeId);
 export const isCustomThemePref = (v: unknown): v is CustomThemePref =>
@@ -157,7 +117,7 @@ export const customThemePref = (id: string): CustomThemePref => `custom:${id}`;
 export const isThemePref = (v: unknown): v is ThemePref =>
   v === 'system' || v === 'image' || isThemeId(v) || isCustomThemePref(v);
 
-/** 规范主题 id（旧 id paper → cream）；未知值返回 null */
+/** 规范主题 id（旧 id paper/cream/mist/ink/graphite → 新主题）；未知值返回 null */
 export const normalizeThemePref = (v: unknown): ThemePref | null => {
   if (typeof v !== 'string') return null;
   if (v === 'system' || v === 'image' || isCustomThemePref(v)) return v;
@@ -165,22 +125,22 @@ export const normalizeThemePref = (v: unknown): ThemePref | null => {
   return isThemeId(v) ? v : null;
 };
 
-/** 跟随系统：深色 → Dark，浅色 → Light；自定义主题解析为它的基底（带两套明暗的按系统） */
+/** 跟随系统：深色 → Obsidian，浅色 → Alabaster；图片 → Obsidian；自定义按其基底 */
 export const resolveTheme = (
   pref: ThemePref,
   dark: boolean,
   custom?: CustomThemeDef | null,
 ): ThemeId =>
   pref === 'image'
-    ? 'graphite'
+    ? 'obsidian'
     : pref === 'system'
       ? dark
-        ? 'dark'
-        : 'light'
+        ? 'obsidian'
+        : 'alabaster'
       : isCustomThemePref(pref)
         ? custom
           ? resolveCustomBase(custom, dark)
-          : 'light'
+          : 'alabaster'
         : pref;
 
 export interface ThemeState {
@@ -235,7 +195,11 @@ function paint(): void {
   el.setAttribute('data-theme', resolved);
   el.setAttribute('data-theme-pref', state.pref);
   // 自定义主题的 resolved 一定是 light / dark（它的某一套明暗）
-  paintCustom(el, preview?.def ?? state.custom ?? null, resolved === 'dark' ? 'dark' : 'light');
+  paintCustom(
+    el,
+    preview?.def ?? state.custom ?? null,
+    resolved === 'dark' || resolved === 'obsidian' || resolved === 'charcoal' ? 'dark' : 'light',
+  );
 }
 
 function apply(next: ThemeState): void {
@@ -310,7 +274,9 @@ export function initTheme(): () => void {
   } catch {
     /* ignore */
   }
-  applyTheme(normalizeThemePref(cached) ?? DEFAULT_THEME);
+  const initialPref = normalizeThemePref(cached);
+  const migrated = (initialPref && MIGRATED_BASE_PREF[initialPref]) ?? initialPref;
+  applyTheme(migrated ?? DEFAULT_THEME);
   applyAccentTone(getAccentTone());
   const b = backend;
   if (!b) {

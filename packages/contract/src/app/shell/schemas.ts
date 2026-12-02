@@ -39,10 +39,6 @@ export const opaqueObject = z.custom<object>(
 export const ThemeId = z.enum([
   'light',
   'dark',
-  'mist',
-  'graphite',
-  'ink',
-  'cream',
   'sunset',
   'obsidian',
   'charcoal',
@@ -306,8 +302,6 @@ export const GatewayOptionsPatch = z.object({
   strictParams: z.boolean().optional(),
   failoverEnabled: z.boolean().optional(),
   maxRequestBodyBytes: z.number().optional(),
-  /** 上下文档位。0 = 跟模型（标准窗口，长上下文开着才用满）；65536..2097152 为显式全局上限 */
-  contextTier: z.number().optional(),
   /** 全局后台辅助轻量模型（网关 'provider/model' ref；null = 清除） */
   helperModel: z.string().nullable().optional(),
   /** 是否开启 CLI 子请求（起标题 / 摘要等）自动分级路由至轻量模型 */

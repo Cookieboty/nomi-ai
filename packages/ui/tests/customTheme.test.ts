@@ -252,7 +252,7 @@ describe('theme.ts with custom themes', () => {
 
   it('falls back to the default without a cached definition (no backend)', () => {
     applyTheme('custom:nope');
-    expect(currentTheme().pref).toBe('light');
+    expect(currentTheme().pref).toBe('alabaster');
   });
 
   it('applies the cached definition and injects the style', () => {

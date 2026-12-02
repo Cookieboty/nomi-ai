@@ -1,7 +1,6 @@
 /**
  * 上下文窗口分档吸附滑杆（参考 obsidian-prism 棱镜能级滑杆）：
- * - 会话模式：64K · 128K · 标准档(200K/256K) · 512K · 1M（支持 2M 模型自动延伸至 2M），超上限置灰，超标准档变琥珀虹彩渐变；
- * - 全局设置模式：64K · 128K · 200K · 256K · 512K · 1M · 跟随模型上限(0)。
+ * 会话模式：64K · 128K · 标准档(200K/256K) · 512K · 1M（支持 2M 模型自动延伸至 2M），超上限置灰，超标准档变琥珀虹彩渐变。
  */
 import { formatContext, t } from '@nomi-ai/ui';
 import React, { useRef, useState } from 'react';
@@ -19,7 +18,6 @@ export interface ContextStop {
   disabled?: boolean;
   isStandard?: boolean;
   isOverStandard?: boolean;
-  isUnlimited?: boolean;
 }
 
 export function buildSessionContextStops(
@@ -87,25 +85,11 @@ export function buildSessionContextStops(
   }));
 }
 
-export const GLOBAL_CONTEXT_STOPS: ContextStop[] = [
-  { tokens: 65_536, label: '64K' },
-  { tokens: 128_000, label: '128K' },
-  { tokens: 200_000, label: '200K' },
-  { tokens: 262_144, label: '256K' },
-  { tokens: 524_288, label: '512K' },
-  { tokens: 1_048_576, label: '1M' },
-  { tokens: 0, label: 'MAX', isUnlimited: true },
-];
-
 const nearestStopIndex = (stops: readonly ContextStop[], targetTokens: number): number => {
-  if (targetTokens === 0) {
-    const unlimitedIdx = stops.findIndex((s) => s.isUnlimited);
-    if (unlimitedIdx >= 0) return unlimitedIdx;
-  }
   let best = 0;
   let bestDiff = Infinity;
   stops.forEach((s, i) => {
-    if (s.disabled || s.isUnlimited) return;
+    if (s.disabled) return;
     const d = Math.abs(s.tokens - targetTokens);
     if (d < bestDiff) {
       bestDiff = d;
@@ -115,31 +99,23 @@ const nearestStopIndex = (stops: readonly ContextStop[], targetTokens: number): 
   return best;
 };
 
-export type ContextWindowSliderProps =
-  | {
-      mode?: 'session';
-      standard: number;
-      max: number;
-      /** null 表示未显式锁定精确 token */
-      value: number | null;
-      /** 当前实际生效窗口（如开启了 on=true 但接口未单独回传 tokens 时为 full） */
-      currentTokens?: number;
-      defaultTokens: number;
-      /** 是否显式覆盖了模型默认（控制拇指高亮与「恢复默认」按钮） */
-      overridden?: boolean;
-      hasLongTier?: boolean;
-      priceNote?: string;
-      disabled?: boolean;
-      testIdPrefix?: string;
-      onChange: (tokens: number | null) => void;
-    }
-  | {
-      mode: 'global';
-      value: number;
-      disabled?: boolean;
-      testIdPrefix?: string;
-      onChange: (tier: number) => void;
-    };
+export interface ContextWindowSliderProps {
+  mode?: 'session';
+  standard: number;
+  max: number;
+  /** null 表示未显式锁定精确 token */
+  value: number | null;
+  /** 当前实际生效窗口（如开启了 on=true 但接口未单独回传 tokens 时为 full） */
+  currentTokens?: number;
+  defaultTokens: number;
+  /** 是否显式覆盖了模型默认（控制拇指高亮与「恢复默认」按钮） */
+  overridden?: boolean;
+  hasLongTier?: boolean;
+  priceNote?: string;
+  disabled?: boolean;
+  testIdPrefix?: string;
+  onChange: (tokens: number | null) => void;
+}
 
 export const ContextWindowSlider: React.FC<ContextWindowSliderProps> = (props) => {
   const trackRef = useRef<HTMLDivElement>(null);
@@ -148,16 +124,9 @@ export const ContextWindowSlider: React.FC<ContextWindowSliderProps> = (props) =
   const [previewIdx, setPreviewIdx] = useState<number | null>(null);
   const boxRim = usePrismRim<HTMLDivElement>();
 
-  const isGlobal = props.mode === 'global';
-  const stops = isGlobal
-    ? GLOBAL_CONTEXT_STOPS.map((s) =>
-        s.isUnlimited ? { ...s, label: t('ui.models.context-tier-unlimited') } : s,
-      )
-    : buildSessionContextStops(props.standard, props.max, props.hasLongTier ?? true);
+  const stops = buildSessionContextStops(props.standard, props.max, props.hasLongTier ?? true);
 
-  const committedTokens = isGlobal
-    ? props.value
-    : (props.value ?? props.currentTokens ?? props.defaultTokens);
+  const committedTokens = props.value ?? props.currentTokens ?? props.defaultTokens;
   const committedIdx = nearestStopIndex(stops, committedTokens);
   const activeIdx = previewIdx ?? committedIdx;
   const activeStop = stops[activeIdx] ?? stops[0];
@@ -193,11 +162,7 @@ export const ContextWindowSlider: React.FC<ContextWindowSliderProps> = (props) =
     const stop = stops[i];
     if (!stop || stop.disabled) return;
     setPreviewIdx(null);
-    if (isGlobal) {
-      if (stop.tokens !== props.value) props.onChange(stop.tokens);
-    } else {
-      if (stop.tokens !== props.value || !props.overridden) props.onChange(stop.tokens);
-    }
+    if (stop.tokens !== props.value || !props.overridden) props.onChange(stop.tokens);
   };
 
   const stepBy = (delta: number) => {
@@ -209,29 +174,23 @@ export const ContextWindowSlider: React.FC<ContextWindowSliderProps> = (props) =
     if (next >= 0 && next < stops.length) commitIdx(next);
   };
 
-  const prefix = props.testIdPrefix ?? (isGlobal ? 'models-context-tier' : 'context-window');
-  const isOverridden = !isGlobal && (props.overridden ?? props.value !== null);
-  const overStandard = !isGlobal && Boolean(activeStop?.isOverStandard);
-  const hasDisabledStops = !isGlobal && stops.some((s) => s.disabled);
+  const prefix = props.testIdPrefix ?? 'context-window';
+  const isOverridden = props.overridden ?? props.value !== null;
+  const overStandard = Boolean(activeStop?.isOverStandard);
+  const hasDisabledStops = stops.some((s) => s.disabled);
 
-  const valueText = activeStop?.isUnlimited
-    ? activeStop.label
-    : formatContext(activeStop?.tokens ?? 0);
+  const valueText = formatContext(activeStop?.tokens ?? 0);
 
-  const hintText = isGlobal
-    ? t('ui.models.context-tier-slider-hint')
-    : overStandard
-      ? (props.priceNote ?? t('ui.models.long-context-costs-more'))
-      : props.hasLongTier && props.priceNote
-        ? `${t('ui.models.context-slider-standard-hint')} · ${props.priceNote}`
-        : t('ui.models.context-slider-standard-hint');
+  const hintText = overStandard
+    ? (props.priceNote ?? t('ui.models.long-context-costs-more'))
+    : props.hasLongTier && props.priceNote
+      ? `${t('ui.models.context-slider-standard-hint')} · ${props.priceNote}`
+      : t('ui.models.context-slider-standard-hint');
 
   return (
     <div
       ref={boxRim.ref}
-      className={
-        isGlobal ? styles.ctxSliderGlobal : `${styles.longContextRow} ${styles.opticalBox}`
-      }
+      className={`${styles.longContextRow} ${styles.opticalBox}`}
       data-testid={`${prefix}-group`}
       data-over-standard={overStandard || undefined}
       onPointerMove={boxRim.onPointerMove}
@@ -239,9 +198,7 @@ export const ContextWindowSlider: React.FC<ContextWindowSliderProps> = (props) =
     >
       <div className={styles.longContextHead}>
         <span className={styles.longContextTitle}>
-          <span className={styles.modelRowLabel}>
-            {isGlobal ? t('ui.models.context-tier') : t('ui.models.context-limit-slider')}
-          </span>
+          <span className={styles.modelRowLabel}>{t('ui.models.context-limit-slider')}</span>
         </span>
         <span className={styles.opticalHeadRight}>
           <span
@@ -250,7 +207,7 @@ export const ContextWindowSlider: React.FC<ContextWindowSliderProps> = (props) =
           >
             {valueText}
           </span>
-          {!isGlobal && isOverridden && !props.disabled && (
+          {isOverridden && !props.disabled && (
             <button
               type="button"
               className={styles.ctxRestoreBtn}
@@ -271,7 +228,7 @@ export const ContextWindowSlider: React.FC<ContextWindowSliderProps> = (props) =
           data-dragging={isDragging ? 'true' : undefined}
           role="slider"
           tabIndex={props.disabled ? -1 : 0}
-          aria-label={isGlobal ? t('ui.models.context-tier') : t('ui.models.context-limit-slider')}
+          aria-label={t('ui.models.context-limit-slider')}
           aria-disabled={props.disabled || undefined}
           aria-valuemin={0}
           aria-valuemax={enabledMaxIdx}
@@ -341,11 +298,7 @@ export const ContextWindowSlider: React.FC<ContextWindowSliderProps> = (props) =
                 if (!props.disabled && !s.disabled) commitIdx(i);
               }}
             >
-              {s.isStandard
-                ? t('ui.models.context-standard-mark', s.label)
-                : s.isUnlimited && i < stops.length - 1
-                  ? s.label
-                  : s.label}
+              {s.isStandard ? t('ui.models.context-standard-mark', s.label) : s.label}
             </span>
           ))}
         </div>
@@ -354,7 +307,7 @@ export const ContextWindowSlider: React.FC<ContextWindowSliderProps> = (props) =
       <span className={styles.longContextNote}>
         {hintText}
         {hasDisabledStops
-          ? ` · ${t('ui.models.context-over-max-disabled', formatContext((props as { max: number }).max))}`
+          ? ` · ${t('ui.models.context-over-max-disabled', formatContext(props.max))}`
           : ''}
       </span>
     </div>

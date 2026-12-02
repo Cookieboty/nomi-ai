@@ -8,18 +8,14 @@ import fs from 'node:fs';
 export const THEME_IDS = [
   'light',
   'dark',
-  'mist',
-  'graphite',
-  'ink',
-  'cream',
   'sunset',
   'obsidian',
   'charcoal',
   'crystal',
   'alabaster',
 ];
-/** 「跟随系统」解析为 graphite（深）/ cream（浅），无独立令牌 */
-export const SYSTEM_ALIAS = { 'system-dark': 'dark', 'system-light': 'light' };
+/** 「跟随系统」解析为 obsidian（深）/ alabaster（浅），无独立令牌 */
+export const SYSTEM_ALIAS = { 'system-dark': 'obsidian', 'system-light': 'alabaster' };
 
 export const TEXT = 4.5; // WCAG AA 正文
 export const UI = 3; // WCAG AA 大字 / 非文字 UI
