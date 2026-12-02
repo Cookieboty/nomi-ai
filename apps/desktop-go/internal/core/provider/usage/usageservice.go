@@ -36,6 +36,7 @@ type ServiceDeps struct {
 	ClaudeUsage            *ClaudeFetcherDeps
 	CodexRPC               *CodexRPCDeps
 	GrokBilling            *GrokBillingDeps
+	AntigravityUsage       *AntigravityFetcherDeps
 	GrokAccountKey         func() *string
 	OfficialAccount        func(kind string, prepare bool) (*OfficialAccount, error)
 	PriceFetch             PriceFetch
@@ -60,68 +61,70 @@ const (
 )
 
 type UsageService struct {
-	d              ServiceDeps
-	priceAlias     atomic.Pointer[PriceAlias]
-	Ledger         *UsageLedger
-	smu            sync.RWMutex
-	settingsOpMu   sync.Mutex
-	settings       UsageSettings
-	pricesGen      int
-	settingsPath   string
-	scanner        *UsageLogScanner
-	logRoots       *usageLogRoots
-	timerMu        sync.Mutex
-	stopped        bool
-	scanInitTimer  *time.Timer
-	scanStop       chan struct{}
-	pruneStop      chan struct{}
-	budgetStop     chan struct{}
-	quotaAutoStop  chan struct{}
-	checkTimer     *time.Timer
-	broadcast      *time.Timer
-	scanMu         sync.Mutex
-	lastScanAt     float64
-	scanning       bool
-	rmu            sync.Mutex
-	routeInflight  map[string]float64
-	seq            atomic.Int64
-	lmu            sync.Mutex
-	listeners      []*func(*UsageRecord)
-	alertsPath     string
-	tmu            sync.Mutex
-	alertState     budgetAlertState
-	tasks          map[string]*taskState
-	taskOrder      []string
-	qmu            sync.Mutex
-	quotaSaveMu    sync.Mutex
-	lastQuotaView  float64
-	quotaAutoAt    map[string]float64
-	quotaPath      string
-	codexQuota     *codexStore
-	quotaFloor     float64
-	codexFp        string
-	claudeFp       string
-	salt           string
-	PriceSync      *PriceSync
-	claudeCache    *IdentityQuotaCache
-	codexCache     *IdentityQuotaCache
-	claudeFetcher  *ClaudeUsageFetcher
-	codexReader    *CodexRateLimitReader
-	grokFetcher    *GrokBillingFetcher
-	grokCache      *IdentityQuotaCache
-	quotaEpoch     int
-	dedupeMu       sync.Mutex
-	refreshing     *inflightCall[QuotaRefreshReport]
-	toolRefreshing map[string]*inflightCall[QuotaRefreshReport]
-	toolCore       map[string]*inflightCall[*ToolRefresh]
-	scanShared     *inflightCall[struct{}]
-	QuotaSources   *QuotaRegistry
-	auth           *AuthModeDetector
-	savedAuthIDs   []string
-	savedAuth      map[string]AuthInfo
-	cmu            sync.Mutex
-	sessionCache   *sessionCacheT
-	heatCache      *heatCacheT
+	d                  ServiceDeps
+	priceAlias         atomic.Pointer[PriceAlias]
+	Ledger             *UsageLedger
+	smu                sync.RWMutex
+	settingsOpMu       sync.Mutex
+	settings           UsageSettings
+	pricesGen          int
+	settingsPath       string
+	scanner            *UsageLogScanner
+	logRoots           *usageLogRoots
+	timerMu            sync.Mutex
+	stopped            bool
+	scanInitTimer      *time.Timer
+	scanStop           chan struct{}
+	pruneStop          chan struct{}
+	budgetStop         chan struct{}
+	quotaAutoStop      chan struct{}
+	checkTimer         *time.Timer
+	broadcast          *time.Timer
+	scanMu             sync.Mutex
+	lastScanAt         float64
+	scanning           bool
+	rmu                sync.Mutex
+	routeInflight      map[string]float64
+	seq                atomic.Int64
+	lmu                sync.Mutex
+	listeners          []*func(*UsageRecord)
+	alertsPath         string
+	tmu                sync.Mutex
+	alertState         budgetAlertState
+	tasks              map[string]*taskState
+	taskOrder          []string
+	qmu                sync.Mutex
+	quotaSaveMu        sync.Mutex
+	lastQuotaView      float64
+	quotaAutoAt        map[string]float64
+	quotaPath          string
+	codexQuota         *codexStore
+	quotaFloor         float64
+	codexFp            string
+	claudeFp           string
+	salt               string
+	PriceSync          *PriceSync
+	claudeCache        *IdentityQuotaCache
+	codexCache         *IdentityQuotaCache
+	claudeFetcher      *ClaudeUsageFetcher
+	codexReader        *CodexRateLimitReader
+	grokFetcher        *GrokBillingFetcher
+	grokCache          *IdentityQuotaCache
+	antigravityFetcher *AntigravityUsageFetcher
+	antigravityCache   *IdentityQuotaCache
+	quotaEpoch         int
+	dedupeMu           sync.Mutex
+	refreshing         *inflightCall[QuotaRefreshReport]
+	toolRefreshing     map[string]*inflightCall[QuotaRefreshReport]
+	toolCore           map[string]*inflightCall[*ToolRefresh]
+	scanShared         *inflightCall[struct{}]
+	QuotaSources       *QuotaRegistry
+	auth               *AuthModeDetector
+	savedAuthIDs       []string
+	savedAuth          map[string]AuthInfo
+	cmu                sync.Mutex
+	sessionCache       *sessionCacheT
+	heatCache          *heatCacheT
 }
 
 // NewUsageService = new UsageService(d)。
@@ -143,9 +146,11 @@ func NewUsageService(d ServiceDeps) *UsageService {
 	s.claudeCache = NewIdentityQuotaCache(s.now, 0)
 	s.codexCache = NewIdentityQuotaCache(s.now, 0)
 	s.grokCache = NewIdentityQuotaCache(s.now, 0)
+	s.antigravityCache = NewIdentityQuotaCache(s.now, 0)
 	s.loadQuota()
 	s.claudeCache.SetOnChange(s.saveQuota)
 	s.grokCache.SetOnChange(s.saveQuota)
+	s.antigravityCache.SetOnChange(s.saveQuota)
 	cd := ClaudeFetcherDeps{Invocation: d.CliInvocation, Now: d.Now, Env: func() *util.Obj { return ClaudeUsageEnv(s.accountLaunch("claude").env) }}
 	if d.ClaudeUsage != nil {
 		// { now, env, ...d.claudeUsage }：只覆盖调用方给了的字段
@@ -181,6 +186,21 @@ func NewUsageService(d ServiceDeps) *UsageService {
 		gd = o
 	}
 	s.grokFetcher = NewGrokBillingFetcher(gd)
+	ad := AntigravityFetcherDeps{Invocation: d.CliInvocation, Now: d.Now, Env: func() *util.Obj { return AntigravityUsageEnv(d.Env) }}
+	if d.AntigravityUsage != nil {
+		o := *d.AntigravityUsage
+		if o.Invocation == nil {
+			o.Invocation = ad.Invocation
+		}
+		if o.Now == nil {
+			o.Now = ad.Now
+		}
+		if o.Env == nil {
+			o.Env = ad.Env
+		}
+		ad = o
+	}
+	s.antigravityFetcher = NewAntigravityUsageFetcher(ad)
 	home := ""
 	if d.Home != nil {
 		home = *d.Home
@@ -205,6 +225,9 @@ func NewUsageService(d ServiceDeps) *UsageService {
 			case "grok":
 				g := s.grokCache.Get()
 				return g != nil && len(g.Windows) > 0
+			case "antigravity":
+				a := s.antigravityCache.Get()
+				return a != nil && len(a.Windows) > 0
 			}
 			return false
 		}})
@@ -254,6 +277,12 @@ func NewUsageService(d ServiceDeps) *UsageService {
 			return nil
 		}
 		return s.grokCache.Get()
+	}})
+	s.QuotaSources.Register(QuotaSource{ID: "antigravity", Label: "Antigravity CLI", Read: func(float64) *QuotaReading {
+		if !s.snapshot().Enabled {
+			return nil
+		}
+		return s.antigravityCache.Get()
 	}})
 	s.Ledger = NewUsageLedger(LedgerDeps{Root: d.Root, Logger: d.Logger, Now: d.Now,
 		OnPersistChange:  func(bool) { s.changed() },

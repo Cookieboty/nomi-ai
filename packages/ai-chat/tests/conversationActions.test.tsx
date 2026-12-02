@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { t } from '@nomi-ai/ui';
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -181,6 +182,16 @@ describe('消息操作', () => {
       fireEvent.click(getAllByTestId('msg-copy')[1]!);
     });
     expect(navigator.clipboard.writeText).toHaveBeenLastCalledWith('最终结论。');
+  });
+
+  it('操作图标悬停气泡显示对应功能', () => {
+    const { getAllByTestId } = render(view({ messages: [user('u', '问题'), asst('a', '答案')] }));
+    const copy = getAllByTestId('msg-copy')[0]!;
+    const id = copy.getAttribute('aria-describedby');
+    expect(id).toBeTruthy();
+    const tip = document.getElementById(id!);
+    expect(tip?.getAttribute('role')).toBe('tooltip');
+    expect(tip?.textContent).toBe(t('ui.knowledge-local.copy'));
   });
 
   it('重新生成只出现在最后一条助手消息，运行中不出现', () => {

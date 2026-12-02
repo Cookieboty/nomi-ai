@@ -139,6 +139,7 @@ func Middleware(assets fs.FS, pages ...string) func(http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == HostScriptPath {
 				w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+				w.Header().Set("Cache-Control", "no-store")
 				_, _ = w.Write([]byte(hostScript))
 				return
 			}
@@ -156,6 +157,7 @@ func Middleware(assets fs.FS, pages ...string) func(http.Handler) http.Handler {
 			}
 			body := Patch(raw, false)
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 			_, _ = w.Write(body)
 		})

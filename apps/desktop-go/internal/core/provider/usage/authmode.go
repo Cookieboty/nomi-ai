@@ -328,6 +328,35 @@ func HasGrokLocalPresence(home string, env *util.Obj) bool {
 	return ExistsSync(filepath.Join(dir, "config.toml")) || ExistsSync(filepath.Join(dir, "sessions"))
 }
 
+// HasAntigravityLocalPresence 判断本机是否存在 Antigravity CLI 配置痕迹（不读取任何凭据）。
+func HasAntigravityLocalPresence(home string, env *util.Obj) bool {
+	dir := AntigravityCliDir(home, env)
+	return ExistsSync(filepath.Join(dir, "settings.json")) || ExistsSync(filepath.Join(dir, "installation_id"))
+}
+
+// AntigravityAuthFromConfig 从非敏感配置推导 Antigravity 的登录模式（"" = 未知）。
+func AntigravityAuthFromConfig(home string, env *util.Obj) string {
+	dir := AntigravityCliDir(home, env)
+	if v, ok := readJSON(filepath.Join(dir, "settings.json")); ok {
+		if j := asRecord(v); j != nil {
+			for _, k := range []string{"authType", "selectedAuthType", "authMethod"} {
+				if raw, ok := j.Get(k).(string); ok {
+					switch strings.ToLower(strings.TrimSpace(raw)) {
+					case "gemini-api-key", "agent-platform":
+						return AuthAPI
+					case "oauth-personal", "oauth-business":
+						return AuthSubscription
+					}
+				}
+			}
+		}
+	}
+	if HasAntigravityLocalPresence(home, env) {
+		return AuthSubscription
+	}
+	return ""
+}
+
 // AuthInfo：登录方式 + 非敏感身份信息。FP nil = null；Plan nil = 无（恢复出来的 plan: "" 原样保留）。
 type AuthInfo struct {
 	Mode      string
@@ -743,6 +772,9 @@ func (a *AuthModeDetector) beforeCli(id string) *AuthInfo {
 	if id == "grok" && !HasGrokLocalPresence(home, env) && !HasCustomGrokConfiguration(home, env) {
 		return &AuthInfo{Mode: AuthUnknown}
 	}
+	if id == "antigravity" && AntigravityAuthFromConfig(home, env) == AuthAPI {
+		return &AuthInfo{Mode: AuthAPI}
+	}
 	return nil
 }
 
@@ -757,6 +789,8 @@ func (a *AuthModeDetector) afterCli(id string, signedOut bool) AuthInfo {
 		cfg = ClaudeAuthFromConfig(home, env)
 	case id == "codex":
 		cfg = CodexAuthFromConfig(home, env)
+	case id == "antigravity":
+		cfg = AntigravityAuthFromConfig(home, env)
 	default:
 		cfg = GrokAuthFromConfig(home, env)
 	}
@@ -775,6 +809,9 @@ func (a *AuthModeDetector) afterCli(id string, signedOut bool) AuthInfo {
 func (a *AuthModeDetector) probe(id string) AuthInfo {
 	if pre := a.beforeCli(id); pre != nil {
 		return *pre
+	}
+	if id == "antigravity" && a.d.Run == nil {
+		return a.afterCli(id, false)
 	}
 	text, ok := "", false
 	func() {

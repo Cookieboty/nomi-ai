@@ -17,6 +17,7 @@ import { hostAssetUrl } from '../../services/api';
 import type { HarnessTabMeta } from '../../services/harnessClient';
 import type { HistorySession } from '../../services/historyClient';
 import { sessionPlace } from '../../services/projects';
+import { sessionEndpointKey } from '../../utils/endpointBadge';
 import { rankItems, type Ranked } from '../../utils/fuzzy';
 import { useAssets } from '../AssetLibrary';
 import { sourceName, type AssetItem } from '../AssetLibrary/ImageViewer';
@@ -253,7 +254,12 @@ export const SearchDialog: React.FC<{
                         }
                         aria-hidden
                       />
-                      <EndpointIcon backend={c.backend} size={14} variant="color" decorative />
+                      <EndpointIcon
+                        backend={sessionEndpointKey(c)}
+                        size={14}
+                        variant="color"
+                        decorative
+                      />
                       <span className={styles.threadName}>
                         <Highlight text={item.title} ranges={ranges} />
                       </span>

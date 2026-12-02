@@ -11,7 +11,6 @@
  */
 import { BUILTIN_CLI_ORDER, cliCapability } from '@nomi-ai/cli-catalog';
 import {
-  formatContext,
   IconButton,
   Icon,
   modelBrandOf,
@@ -58,10 +57,10 @@ import {
 import { hasOfficialAccount } from '../../utils/cliCaps';
 import { ENDPOINT_NAME } from '../../utils/endpointBadge';
 
-import { effortLabel, thinkingLevelLabel } from './effortLabel';
+import { ContextWindowSlider } from './ContextWindowSlider';
+import { effortLabel, isAutoOrchestratorModel, thinkingLevelLabel } from './effortLabel';
 import menuStyles from './index.module.css';
 import type { EffortPageSource, ModelEffortSource, ModelPageSource } from './ModelEffortChip';
-import { thirdPartyProviderSource } from './providerSource';
 
 /** 官方来源标签的模型页里，CLI 自己那一页的标签 id（不会和网关供应商 id 撞上） */
 const OWN_TAB = '__cli';
@@ -542,10 +541,20 @@ export function useCliModelEffortSource({
     void run(() => harnessClient.setTabEffort(tab.id, e));
   };
 
-  /** 开 / 关长上下文；与模型默认相同时存 null（跟随默认），免得模型默认改了这里还钉着旧值 */
-  const pickLong = (on: boolean) => {
-    if (!long || on === long.on) return;
-    void run(() => harnessClient.setTabLongContext(tab.id, on === long.modelDefault ? null : on));
+  /** 调节上下文窗口大小；传 null 恢复跟随模型默认 */
+  const pickLong = (nextTokens: number | null) => {
+    if (!long) return;
+    if (nextTokens === null) {
+      if (long.explicitTokens === undefined && long.on === long.modelDefault) return;
+      void run(() => harnessClient.setTabLongContext(tab.id, null, null));
+      return;
+    }
+    const nextOn = long.hasLongTier ? nextTokens > long.standard : false;
+    if (nextTokens === long.defaultTokens && nextOn === long.modelDefault) {
+      void run(() => harnessClient.setTabLongContext(tab.id, null, null));
+      return;
+    }
+    void run(() => harnessClient.setTabLongContext(tab.id, nextOn, nextTokens));
   };
 
   /** 第三方模型选完：能调思考深度就回到档位页接着调（与 Nomi 对话的「一次选完」一致），否则收起浮层 */
@@ -616,6 +625,8 @@ export function useCliModelEffortSource({
 
   const effortPage: EffortPageSource = {
     supported: reasoningSupported,
+    lockedAuto:
+      !thirdParty && !reasoningSupported && isAutoOrchestratorModel(selectedModel?.id ?? current),
     levels,
     value: chipEffort,
     explicit: !!effort,
@@ -815,7 +826,12 @@ export function useCliModelEffortSource({
       ? {
           standard: long.standard,
           full: long.full,
+          defaultTokens: long.defaultTokens,
+          currentTokens: long.tokens,
+          tokens: long.explicitTokens ?? null,
+          overridden: long.explicitTokens !== undefined || long.on !== long.modelDefault,
           on: long.on,
+          hasLongTier: long.hasLongTier,
           note: long.priceNote,
           hint: t('ui.models.switching-restarts-this-tab-s-assistant'),
           onChange: pickLong,
@@ -828,25 +844,6 @@ export function useCliModelEffortSource({
     topBar,
     effort: effortPage,
     model: modelPage,
-    provider: thirdParty
-      ? thirdPartyProviderSource(
-          codingProviders(gateway)
-            .map((p) => ({
-              id: p.id,
-              name: p.name,
-              brand: providerBrand(gateway, p.id),
-              models: p.models
-                .filter((m) => catalog.models.some((c) => c.id === m.ref))
-                .map((m) => ({ id: m.model })),
-            }))
-            .filter((p) => p.models.length > 0),
-          thirdPartyRef,
-          (ref) => {
-            pickModel(ref);
-            return afterThirdPartyPick(ref);
-          },
-        )
-      : null,
     account:
       accountKind && loggedInAccounts.length > 1
         ? {
@@ -878,44 +875,24 @@ export function useCliModelEffortSource({
   };
 }
 
-/** 长上下文一组（分档计价模型的「标准 / 长上下文」开关） */
+/** 长上下文与上下文窗口上限滑杆 */
 const LongContextRow: React.FC<{
   long: LongContextInfo;
-  onPick: (on: boolean) => void;
+  onPick: (nextTokens: number | null) => void;
 }> = ({ long, onPick }) => (
-  <div
-    className={menuStyles.contextBar}
-    title={t('ui.models.switching-restarts-this-tab-s-assistant')}
-    data-testid="long-context-group"
-  >
-    <div className={menuStyles.contextBarRow}>
-      <span className={menuStyles.contextBarLabel}>{t('ui.models.context-window')}</span>
-      <div
-        className={menuStyles.segment}
-        role="radiogroup"
-        aria-label={t('ui.models.context-window')}
-      >
-        {[
-          { on: false, label: t('ui.models.standard-context'), size: long.standard },
-          { on: true, label: t('ui.models.long-context'), size: long.full },
-        ].map((o) => (
-          <button
-            key={String(o.on)}
-            type="button"
-            role="radio"
-            aria-checked={long.on === o.on}
-            className={menuStyles.segmentItem}
-            data-testid={o.on ? 'long-context-long' : 'long-context-standard'}
-            onClick={() => onPick(o.on)}
-          >
-            {o.label}
-            <span className={menuStyles.segmentSize}>{formatContext(o.size)}</span>
-          </button>
-        ))}
-      </div>
-    </div>
-    <span className={menuStyles.contextBarNote}>
-      {long.priceNote ?? t('ui.models.long-context-costs-more')}
-    </span>
+  <div className={menuStyles.contextBar}>
+    <ContextWindowSlider
+      mode="session"
+      standard={long.standard}
+      max={long.full}
+      defaultTokens={long.defaultTokens}
+      currentTokens={long.tokens}
+      value={long.explicitTokens ?? null}
+      overridden={long.explicitTokens !== undefined || long.on !== long.modelDefault}
+      hasLongTier={long.hasLongTier}
+      priceNote={long.priceNote}
+      testIdPrefix="long-context"
+      onChange={onPick}
+    />
   </div>
 );

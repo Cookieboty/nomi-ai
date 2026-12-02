@@ -13,6 +13,22 @@ const PANEL_EXIT_MS = Math.max(EXIT_MS, 220);
 const list = [
   { id: 'a', name: '修复登录', backend: 'codex', createdAt: 1, updatedAt: Date.now(), tabId: 't1' },
   { id: 'b', name: '聊聊天气', backend: 'nomi', createdAt: 1, updatedAt: Date.now() - 1000 },
+  {
+    id: 'b2',
+    name: '架构探讨',
+    backend: 'nomi',
+    runtimeBackend: 'claude',
+    createdAt: 1,
+    updatedAt: Date.now() - 1500,
+  },
+  {
+    id: 'b3',
+    name: '自定义底座聊',
+    backend: 'nomi',
+    runtimeBackend: 'custom-acp',
+    createdAt: 1,
+    updatedAt: Date.now() - 1800,
+  },
   { id: 'c', name: '重构模块', backend: 'claude', createdAt: 1, updatedAt: Date.now() - 2000 },
 ];
 
@@ -124,7 +140,7 @@ describe('Sidebar rows', () => {
     const r = render(
       <Sidebar collapsed={false} onToggle={() => undefined} onNewChat={() => undefined} />,
     );
-    await waitFor(() => expect(r.getAllByTestId('history-item')).toHaveLength(3));
+    await waitFor(() => expect(r.getAllByTestId('history-item')).toHaveLength(5));
     const rows = r.getAllByTestId('history-item');
     const byBackend = (b: string) => rows.find((x) => x.getAttribute('data-backend') === b)!;
     const codex = byBackend('codex');

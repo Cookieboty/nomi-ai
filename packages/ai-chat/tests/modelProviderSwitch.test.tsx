@@ -4,7 +4,6 @@ import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ModelControls } from '../src/components/ModelControls';
-import { thirdPartyProviderSource } from '../src/components/ModelControls/providerSource';
 import type { BackendModelCatalog, HarnessTabMeta } from '../src/services/harnessClient';
 import { resetGatewayStateCache } from '../src/services/nomiModel';
 
@@ -98,31 +97,35 @@ function setup(reasoning = true, error?: string) {
   });
   installFakeApi(invoke);
   const r = render(<ModelControls tab={tab} />);
-  const openProviders = async () => {
+  const openModels = async () => {
     await act(async () => {});
     fireEvent.click(await r.findByTestId('model-chip'));
-    fireEvent.click(await r.findByTestId('model-provider-open'));
+    if (reasoning) {
+      fireEvent.click(await r.findByTestId('model-open'));
+    }
   };
-  return { ...r, invoke, openProviders, update: () => r.rerender(<ModelControls tab={tab} />) };
+  return { ...r, invoke, openModels, update: () => r.rerender(<ModelControls tab={tab} />) };
 }
 
 describe('第三方供应商选择', () => {
-  it('CLI 显示独立供应商行，不展示官方账号或已停用 / 无工具能力的供应商', async () => {
+  it('CLI 不渲染独立供应商行与官方账号行，模型选择器内按供应商标签过滤不可用供应商', async () => {
     const r = setup();
-    await r.openProviders();
+    await r.openModels();
     expect(r.getByTestId('model-chip').textContent).toBe('gpt-5 · 高');
-    expect(r.getByTestId('provider-a').getAttribute('aria-selected')).toBe('true');
-    expect(r.getByTestId('provider-b')).toBeTruthy();
+    expect(r.queryByTestId('model-provider-open')).toBeNull();
     expect(r.queryByTestId('account-open')).toBeNull();
-    expect(r.queryByTestId('provider-disabled')).toBeNull();
-    expect(r.queryByTestId('provider-disabled-model')).toBeNull();
-    expect(r.queryByTestId('provider-no-tools')).toBeNull();
+    expect(r.getByTestId('model-picker-tab-a').getAttribute('aria-selected')).toBe('true');
+    expect(r.getByTestId('model-picker-tab-b')).toBeTruthy();
+    expect(r.queryByTestId('model-picker-tab-disabled')).toBeNull();
+    expect(r.queryByTestId('model-picker-tab-disabled-model')).toBeNull();
+    expect(r.queryByTestId('model-picker-tab-no-tools')).toBeNull();
   });
 
-  it('CLI 选择同名模型供应商时只改标签模型，不改思考档位 / 来源 / 官方账号', async () => {
+  it('CLI 直接在模型选择器标签页中切换供应商并选择模型', async () => {
     const r = setup();
-    await r.openProviders();
-    fireEvent.click(r.getByTestId('provider-b'));
+    await r.openModels();
+    fireEvent.click(r.getByTestId('model-picker-tab-b'));
+    fireEvent.click(r.getByTestId('model-b/gpt-5'));
     await waitFor(() =>
       expect(r.invoke).toHaveBeenCalledWith('harness.tabModel', {
         id: 'cx',
@@ -131,7 +134,6 @@ describe('第三方供应商选择', () => {
       }),
     );
     r.update();
-    expect(r.getByTestId('model-provider-open').textContent).toBe('第三方供应商B');
     expect(r.getByTestId('model-chip').textContent).toBe('gpt-5 · 高');
     expect(
       r.invoke.mock.calls.some(([ch]) =>
@@ -140,10 +142,10 @@ describe('第三方供应商选择', () => {
     ).toBe(false);
   });
 
-  it('CLI 无同名模型时定位目标供应商，取消不发生替换', async () => {
+  it('无模型切换提交时 Esc 取消不发生替换', async () => {
     const r = setup();
-    await r.openProviders();
-    fireEvent.click(r.getByTestId('provider-c'));
+    await r.openModels();
+    fireEvent.click(r.getByTestId('model-picker-tab-c'));
     expect(r.getByTestId('model-picker-tab-c').getAttribute('aria-selected')).toBe('true');
     expect(r.getByTestId('model-c/custom/model')).toBeTruthy();
     fireEvent.keyDown(window, { key: 'Escape' });
@@ -151,10 +153,12 @@ describe('第三方供应商选择', () => {
     await waitFor(() => expect(r.queryByTestId('model-menu')).toBeNull());
   });
 
-  it('不支持思考深度的模型也可直接切供应商', async () => {
+  it('不支持思考深度的模型打开直接列模型并可切换供应商标签', async () => {
     const r = setup(false);
-    await r.openProviders();
-    fireEvent.click(r.getByTestId('provider-b'));
+    await r.openModels();
+    expect(r.queryByTestId('model-provider-open')).toBeNull();
+    fireEvent.click(r.getByTestId('model-picker-tab-b'));
+    fireEvent.click(r.getByTestId('model-b/gpt-5'));
     await waitFor(() =>
       expect(r.invoke).toHaveBeenCalledWith('harness.tabModel', {
         id: 'cx',
@@ -165,40 +169,17 @@ describe('第三方供应商选择', () => {
     expect(r.queryByTestId('model-menu')).toBeNull();
   });
 
-  it('写入失败沿用原供应商并显示错误', async () => {
+  it('写入失败显示错误', async () => {
     const r = setup(true, 'Provider switch failed');
-    await r.openProviders();
-    fireEvent.click(r.getByTestId('provider-b'));
+    await r.openModels();
+    fireEvent.click(r.getByTestId('model-picker-tab-b'));
+    fireEvent.click(r.getByTestId('model-b/gpt-5'));
     await waitFor(() =>
       expect(r.getByTestId('model-chip-note').textContent).toBe('Provider switch failed'),
     );
-    expect(r.getByTestId('model-provider-open').textContent).toBe('第三方供应商A');
   });
 
-  it('供应商比较使用完整模型 id，不按显示名或最后一段误匹配', () => {
-    const onPick = vi.fn(() => 'effort' as const);
-    const source = thirdPartyProviderSource(
-      [
-        { id: 'a', name: 'A', models: [{ id: 'vendor/model', label: 'Same name' }] },
-        { id: 'b', name: 'B', models: [{ id: 'model', label: 'Same name' }] },
-      ],
-      'a/vendor/model',
-      onPick,
-    )!;
-    expect(source.onChange('b')).toBe('model');
-    expect(source.onChange('a')).toBe('effort');
-    expect(onPick).not.toHaveBeenCalled();
-    expect(thirdPartyProviderSource([], null, onPick)).toBeNull();
-    const only = thirdPartyProviderSource(
-      [{ id: 'amux', name: 'Amux AI', models: [{ id: 'gpt-4o' }] }],
-      null,
-      onPick,
-    )!;
-    expect(only.value).toBe('amux');
-    expect(only.rowValue).toBe('Amux AI');
-  });
-
-  it('仅有 1 家第三方供应商且未显式分配时，Gemini 默认选中首模型且供应商行显示供应商名而非「未配置」', async () => {
+  it('仅有 1 家第三方供应商且未显式分配时，Gemini 默认选中首模型且浮层不再渲染重复供应商行', async () => {
     const tab: HarnessTabMeta = {
       id: 'gm',
       title: 'Gemini',
@@ -252,9 +233,8 @@ describe('第三方供应商选择', () => {
     const r = render(<ModelControls tab={tab} />);
     await waitFor(() => expect(r.getByTestId('model-chip').textContent).toContain('gpt-4o'));
     fireEvent.click(r.getByTestId('model-chip'));
-    const provBtn = await r.findByTestId('model-provider-open');
-    expect(provBtn.textContent).toContain('Amux AI');
-    expect(provBtn.textContent).not.toContain('未配置');
+    expect(r.queryByTestId('model-provider-open')).toBeNull();
+    expect(await r.findByTestId('model-amux/gpt-4o')).toBeTruthy();
   });
 
   it('多供应商无默认且处于 thirdParty 待选态时：按钮显示「选择模型」，打开直接列全供应商标签并隐藏「默认模型」', async () => {

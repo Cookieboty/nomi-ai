@@ -309,48 +309,15 @@ describe('Nomi model chip', () => {
     expect((r.chip() as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it('浮层单列当前第三方供应商，使用与官方账号相同的行样式', async () => {
+  it('浮层不再单独渲染第三方供应商行，直接在模型选择器内按供应商标签切换模型', async () => {
     const r = setup();
     await r.open();
-    const row = r.getByTestId('nomi-model-provider-open');
-    expect(row.textContent).toBe('第三方供应商Amux');
-    expect(row.className).toBe(r.getByTestId('nomi-model-open').className);
+    expect(r.queryByTestId('nomi-model-provider-open')).toBeNull();
     expect(r.queryByTestId('account-open')).toBeNull();
-    fireEvent.click(row);
-    expect(r.getByTestId('provider-amux').getAttribute('aria-selected')).toBe('true');
-    expect(r.getByTestId('provider-deep')).toBeTruthy();
-    fireEvent.click(r.getByTestId('nomi-model-provider-back'));
-    expect(r.getByTestId('nomi-effort-view')).toBeTruthy();
-  });
 
-  it('目标供应商有同名模型时直接替换供应商，保留模型与思考档位', async () => {
-    const state = gateway();
-    const shared = state.providers[0]!.models[0]!;
-    state.providers[1]!.models.push({ ...shared, label: 'Another display name' });
-    const r = setup(undefined, { gatewayState: state });
-    await r.open();
-    fireEvent.click(r.getByTestId('nomi-model-provider-open'));
-    fireEvent.click(r.getByTestId('provider-deep'));
-    await waitFor(() =>
-      expect(r.invoke).toHaveBeenCalledWith('gateway.setAssignment', {
-        client: 'nomi',
-        patch: { models: { main: 'deep/gpt-5' } },
-      }),
-    );
-    expect(r.getByTestId('nomi-effort-view')).toBeTruthy();
-    expect(r.getByTestId('nomi-model-provider-open').textContent).toBe('第三方供应商DeepX');
-    expect(r.chip().textContent).toBe('Another display name · 中');
-    expect(session.updateMeta).not.toHaveBeenCalled();
-  });
-
-  it('没有同名模型时打开目标供应商的模型页，选模型前不修改供应商', async () => {
-    const r = setup();
-    await r.open();
-    fireEvent.click(r.getByTestId('nomi-model-provider-open'));
-    fireEvent.click(r.getByTestId('provider-deep'));
-    expect(r.getByTestId('model-picker-tab-deep').getAttribute('aria-selected')).toBe('true');
-    expect(r.getByTestId('model-picker-tab-amux').getAttribute('aria-selected')).toBe('false');
-    expect(r.invoke.mock.calls.some(([ch]) => ch === 'gateway.setAssignment')).toBe(false);
+    fireEvent.click(r.getByTestId('nomi-model-open'));
+    expect(r.getByTestId('model-picker-tab-amux').getAttribute('aria-selected')).toBe('true');
+    fireEvent.click(r.getByTestId('model-picker-tab-deep'));
     fireEvent.click(modelOption('deep/ds-v4'));
     await waitFor(() =>
       expect(r.invoke).toHaveBeenCalledWith('gateway.setAssignment', {
@@ -358,20 +325,6 @@ describe('Nomi model chip', () => {
         patch: { models: { main: 'deep/ds-v4' } },
       }),
     );
-    expect(r.getByTestId('nomi-model-provider-open').textContent).toBe('第三方供应商DeepX');
-  });
-
-  it('当前供应商重选不写入，供应商列表支持 Esc 关闭与焦点回收', async () => {
-    const r = setup();
-    const chip = await r.open();
-    fireEvent.click(r.getByTestId('nomi-model-provider-open'));
-    fireEvent.click(r.getByTestId('provider-amux'));
-    expect(r.getByTestId('nomi-effort-view')).toBeTruthy();
-    expect(r.invoke.mock.calls.some(([ch]) => ch === 'gateway.setAssignment')).toBe(false);
-    fireEvent.click(r.getByTestId('nomi-model-provider-open'));
-    fireEvent.keyDown(window, { key: 'Escape' });
-    await waitFor(() => expect(r.queryByTestId('nomi-model-menu')).toBeNull());
-    expect(document.activeElement).toBe(chip);
   });
 
   it('点开先是档位页：滑杆 + 「模型 ›」行；点模型行进模型页', async () => {
@@ -453,24 +406,23 @@ describe('Nomi model chip', () => {
     const r = setup(undefined, { gatewayState: stateWithLong });
     await r.open();
     const row = r.getByTestId('nomi-model-long-context');
-    expect(row.textContent).toContain('262K → 1M');
+    expect(row.textContent).toContain('标准 262K');
+    expect(row.textContent).toContain('1M');
     expect(row.textContent).toContain('超过 262K 的请求按输入 $0.28/M（标准 $0.14/M）计费');
-    const sw = r.getByTestId('nomi-model-long-context-switch');
-    expect(sw.getAttribute('aria-checked')).toBe('false');
+    const slider = r.getByTestId('nomi-model-long-context-slider');
+    expect(r.getByTestId('nomi-model-long-context-value').textContent).toBe('262K');
 
-    fireEvent.click(sw);
+    fireEvent.keyDown(slider, { key: 'End' });
     await waitFor(() =>
       expect(session.updateMeta).toHaveBeenCalledWith('c1', {
-        longContext: { model: 'amux/gpt-5', on: true },
+        longContext: { model: 'amux/gpt-5', on: true, tokens: 1_048_576 },
       }),
     );
     expect(r.getByTestId('nomi-model-chip-long').textContent).toBe('长');
-    expect(r.getByTestId('nomi-model-long-context-switch').getAttribute('aria-checked')).toBe(
-      'true',
-    );
+    expect(r.getByTestId('nomi-model-long-context-value').textContent).toBe('1M');
 
-    // 再点关闭：与模型默认(false)相同时清掉覆盖
-    fireEvent.click(r.getByTestId('nomi-model-long-context-switch'));
+    // 点恢复默认：清除覆盖
+    fireEvent.click(r.getByTestId('nomi-model-long-context-restore'));
     await waitFor(() =>
       expect(session.updateMeta).toHaveBeenCalledWith('c1', { longContext: undefined }),
     );
@@ -489,11 +441,11 @@ describe('Nomi model chip', () => {
     await r.open();
 
     // 1) 开启长上下文
-    fireEvent.click(r.getByTestId('nomi-model-long-context-switch'));
+    fireEvent.keyDown(r.getByTestId('nomi-model-long-context-slider'), { key: 'End' });
     await waitFor(() =>
       expect(r.invoke).toHaveBeenCalledWith('conversations.runtimeUpdateMeta', {
         id: 'c1',
-        longContext: { model: 'amux/gpt-5', on: true },
+        longContext: { model: 'amux/gpt-5', on: true, tokens: 1_048_576 },
       }),
     );
     expect(session.updateMeta).not.toHaveBeenCalled();
@@ -511,8 +463,8 @@ describe('Nomi model chip', () => {
     expect(session.updateMeta).not.toHaveBeenCalled();
     expect(r.chip().textContent).toBe('gpt-5 · 高长');
 
-    // 3) 关闭长上下文：传 null 清除覆盖
-    fireEvent.click(r.getByTestId('nomi-model-long-context-switch'));
+    // 3) 恢复默认：传 null 清除覆盖
+    fireEvent.click(r.getByTestId('nomi-model-long-context-restore'));
     await waitFor(() =>
       expect(r.invoke).toHaveBeenCalledWith('conversations.runtimeUpdateMeta', {
         id: 'c1',

@@ -70,7 +70,16 @@ export function rememberManagedState(
   });
 }
 
-type RuntimeStateSnapshot = Awaited<ReturnType<typeof api.conversations.runtimeState>>;
+export type RuntimeStateSnapshot = Awaited<ReturnType<typeof api.conversations.runtimeState>>;
+
+export function isRuntimeStateSnapshot(value: unknown): value is RuntimeStateSnapshot {
+  return (
+    Boolean(value) &&
+    typeof value === 'object' &&
+    typeof (value as { backend?: unknown }).backend === 'string' &&
+    typeof (value as { phase?: unknown }).phase === 'string'
+  );
+}
 
 /** 将内核 runtimeState 字段投影到 ManagedRuntimeView 上 */
 function projectRuntimeFields(
@@ -90,6 +99,7 @@ function projectRuntimeFields(
     permissionMode: state.permissionMode,
     effort: state.effort,
     longContext: state.longContext,
+    contextLimit: state.contextLimit,
     partial: state.partial,
     thinking: state.thinking,
     thinkingActive: state.thinkingActive,
@@ -116,14 +126,13 @@ export async function fetchManagedView(
   if (!hasTransport() || typeof api.conversations?.runtimeCapabilities !== 'function') {
     return null;
   }
-  const caps = await api.conversations.runtimeCapabilities(
-    conversationId ? { id: conversationId } : undefined,
+  const [caps, snapshot] = await Promise.all([
+    api.conversations.runtimeCapabilities(conversationId ? { id: conversationId } : undefined),
+    conversationId ? api.conversations.state() : Promise.resolve(null),
+  ]);
+  const managed = Boolean(
+    conversationId && snapshot && (snapshot.managed ?? []).includes(conversationId),
   );
-  let managed = false;
-  if (conversationId) {
-    const snapshot = await api.conversations.state();
-    managed = (snapshot.managed ?? []).includes(conversationId);
-  }
   const next: ManagedRuntimeView = {
     supported: caps.supported,
     managed,
@@ -143,6 +152,25 @@ export async function fetchManagedView(
     };
   }
   return next;
+}
+
+/** 根据内核返回的最新 RuntimeStateSnapshot 直接投影到当前视图与缓存，避免重复全量拉取 */
+export function applyRuntimeState(
+  prev: ManagedRuntimeView | null,
+  state: RuntimeStateSnapshot,
+  conversationId?: string,
+): ManagedRuntimeView | null {
+  if (!prev) return null;
+  const updated: ManagedRuntimeView = {
+    ...projectRuntimeFields(prev, state, !IDLE_PHASES.has(state.phase)),
+    managed: true,
+    backend: state.backend,
+    error: undefined,
+  };
+  if (conversationId) {
+    getManagedViewCache()?.set(conversationId, updated);
+  }
+  return updated;
 }
 
 /** 同 generation 运行中的增量状态合并：直接更新视图并同步写回 Transport WeakMap 缓存 */
@@ -170,7 +198,7 @@ export async function adoptWithFallback(
   backend: string,
   initPayload: Partial<Omit<ManagedSwitchInput, 'backend'>>,
   store?: ConversationStore,
-): Promise<void> {
+): Promise<RuntimeStateSnapshot> {
   const hasInitExtras = Object.keys(initPayload).length > 0;
   let state: RuntimeStateSnapshot;
   try {
@@ -190,4 +218,5 @@ export async function adoptWithFallback(
   }
   rememberManagedState(state);
   await store?.refreshManaged?.(targetId);
+  return state;
 }

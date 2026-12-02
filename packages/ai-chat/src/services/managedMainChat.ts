@@ -498,7 +498,7 @@ export async function updateManagedConversationMeta(
     pinnedAt?: number | null;
     archivedAt?: number | null;
     reasoningEffort?: string | null;
-    longContext?: { model: string; on: boolean } | null;
+    longContext?: { model: string; on: boolean; tokens?: number } | null;
   },
 ): Promise<void> {
   await api.conversations.runtimeUpdateMeta({ id, ...patch });

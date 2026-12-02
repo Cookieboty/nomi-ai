@@ -1,5 +1,6 @@
 /* Nomi 共享组件样式入口。依赖 tokens.css，按职责拆分实现。 */
 @import './tokens.css';
+@import './styles/accentTones.css';
 @import './styles/base.css';
 @import './styles/theme.css';
 @import './styles/select.css';

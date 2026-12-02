@@ -60,6 +60,8 @@ export class E2E {
     this.page.setDefaultTimeout(TIMEOUT);
     await this.page.goto(this.app.chatPageUrl);
     await this.dismissOnboarding();
+    // 看端点栏的用例要 CLI 模式（见 enterCliMode）；只读会话历史的用例不受影响：两种模式都有「历史对话」
+    await this.enterCliMode();
   }
 
   /** 关掉应用（保留沙箱：同一份 userData 再 start 就是「重启后续接」） */
@@ -111,6 +113,31 @@ export class E2E {
 
   input(scope?: Locator): Locator {
     return (scope ?? this.page).getByRole('textbox', { name: '消息输入框' }).first();
+  }
+
+  /**
+   * 进入 CLI 模式：2.5.6 默认 Agents 模式只有 Nomi，侧边端点栏只在 CLI 模式出现。
+   * 右上角模式切换按钮（装了 agent 才渲染）写的是要去的模式：无障碍名称是「切换到 CLI 模式…」就是在
+   * Agents 模式，点一下切过去，等按钮变成「切换到 Agents 模式…」再返回。已经在 CLI 模式就不点。
+   *
+   * 模式存在 localStorage，按页面地址（回环端口）分：重启应用后端口变了，视图又会回到默认 Agents
+   * 模式，所以每次 start() 之后都要重新进一次。模式存的是所有窗口共用的，但新页面的 localStorage
+   * 要等视图与内核握手、读写过存储之后才可靠，只连上端口就立刻点可能被旧值当成「已经是 CLI 模式」，
+   * 所以以按钮文案为准，实在变了再点一次。
+   *
+   * 没渲染 = 本机没装 agent，没有模式可切，交给调用方去点端点栏时报错。
+   */
+  async enterCliMode(): Promise<void> {
+    const modeSwitch = this.page.getByTestId('mode-switch');
+    const inAgents = modeSwitch.and(this.page.getByRole('button', { name: /^切换到 CLI 模式/ }));
+    const inCli = modeSwitch.and(this.page.getByRole('button', { name: /^切换到 Agents 模式/ }));
+    if (!(await modeSwitch.isVisible().catch(() => false))) return;
+    for (let click = 3; click > 0; click--) {
+      if ((await modeSwitch.getAttribute('data-mode')) === 'cli') return;
+      await inAgents.click();
+      if (await inCli.isVisible({ timeout: 1000 }).catch(() => false)) return;
+    }
+    await expect(inCli).toBeVisible();
   }
 
   /** 从「新建会话」菜单新建一个 Grok 会话（侧栏不再有端点图标列：项目树全项目唯一） */

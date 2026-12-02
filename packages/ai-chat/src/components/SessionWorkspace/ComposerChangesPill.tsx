@@ -17,7 +17,7 @@ import {
 } from '../../utils/sessionChanges';
 
 import { useChangesUi } from './ChangesUiContext';
-import styles from './SessionWorkspace.module.css';
+import styles from './ComposerChangesPill.module.css';
 
 /** 指针离开 pill 或弹层后多久收起；进入弹层或回到 pill 时取消。 */
 const POPOVER_CLOSE_DELAY_MS = 180;

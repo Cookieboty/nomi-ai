@@ -119,6 +119,8 @@ export const AppTitleBar: React.FC<{
   trailing?: React.ReactNode;
   /** 紧跟在侧栏收起按钮后面、任何页面都显示：Agent 看板的负载指示 */
   lead?: React.ReactNode;
+  /** 最右边：Agents 模式 / CLI 模式切换 */
+  modeSwitch?: React.ReactNode;
 }> = ({
   sidebarCollapsed,
   onToggleSidebar,
@@ -126,6 +128,7 @@ export const AppTitleBar: React.FC<{
   splitTitle,
   trailing,
   lead,
+  modeSwitch,
   filesOpen = false,
   centerOpen = false,
   layoutKey = '',
@@ -205,6 +208,7 @@ export const AppTitleBar: React.FC<{
         {splitTitle && trailing}
         <TitlebarSlot name="workspace-actions" className="app-titlebar-slot" />
         <TitlebarSlot name="rail-toggle" className="app-titlebar-slot" />
+        {modeSwitch}
       </div>
       {isGoHost() && <WindowControls />}
     </div>

@@ -28,6 +28,7 @@ import { StartupReady } from './components/BrandIntro/StartupReady';
 import { ChatBackgroundLayer } from './components/ChatBackground/ChatBackgroundLayer';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { prefetchPanels, SettingsView } from './components/lazyPanels';
+import { ModeSwitch } from './components/ModeSwitch';
 import { onboardingClient } from './components/Onboarding/client';
 import { OnboardingHost } from './components/Onboarding/host';
 import { PREVIEW_CHAT_OPEN } from './components/PreviewChat/dismiss';
@@ -94,6 +95,7 @@ import { useIslandOpenItem } from './hooks/useIslandOpenItem';
 import { useMainPages } from './hooks/useMainPages';
 import { useResourcePreview } from './hooks/useResourcePreview';
 import { useRestoreNomiOnMain } from './hooks/useRestoreNomiOnMain';
+import { useSemanticAura } from './hooks/useSemanticAura';
 import { useSessionComposerDrafts } from './hooks/useSessionComposerDrafts';
 import { useWorkspaceLayoutMotion } from './hooks/useTabMotion';
 import { useMigrateCliTranscriptView } from './hooks/useTranscriptView';
@@ -129,7 +131,7 @@ const AiChatContent: React.FC = () => {
   const settledNomi = useAiChatSelector(selectSettledNomi, shallowArrayEqual);
   // 不订阅完整标签列表：后台标签的状态 / 未读广播不让整个 App 重渲染
   const tabs = useHarnessTabsCore();
-  const { isDev } = useChatMode();
+  const { isDev, hasAgents, uiMode } = useChatMode();
   const harness = useHarnessState();
   // ───── 主区的会话面板：焦点会话信息与标签反查由外层 ScopedWorkspacePanes 统一下传 ─────
   const sessionPanes = useSessionPanes();
@@ -403,6 +405,9 @@ const AiChatContent: React.FC = () => {
     [ipcClient],
   );
   const mainHidden = openPage !== null;
+  const auraPhase = useSemanticAura(
+    Boolean(isLoading || busyHere || activeCliTab?.status === 'running'),
+  );
   const setHostSuspended = pane?.setHostSuspended;
   useEffect(() => {
     setHostSuspended?.(mainHidden || !!panels.settings);
@@ -543,10 +548,11 @@ const AiChatContent: React.FC = () => {
           <AppTitleBar
             sidebarCollapsed={panels.sidebarCollapsed}
             /* 顶栏只留会话标题与右侧的工具：标签栏（文件栏）排在会话标题下方自成一行（二级栏目），
-               右栏工具在面板自己头上；两者都不再 portal 进顶栏，顶栏也就不会和水话标题挤在一起。 */
+               右栏工具在面板自己头上；两者都不再 portal 进顶栏，顶栏也就不会和会话标题挤在一起。 */
             filesOpen={false}
             centerOpen={false}
-            layoutKey={`${panels.settings}:${openPage}:${sideMax}:${sideSplit}:${details?.visible}:${paneLayout.split}`}
+            /* layoutKey 带上模式：切 Agents / CLI 时顶栏重挂一次（main 新增的模式语义） */
+            layoutKey={`${panels.settings}:${openPage}:${sideMax}:${sideSplit}:${details?.visible}:${paneLayout.split}:${hasAgents}:${uiMode}`}
             onToggleSidebar={panels.toggleSidebar}
             title={
               panels.settings ? null : (
@@ -583,6 +589,7 @@ const AiChatContent: React.FC = () => {
               ) : undefined
             }
             lead={titleBar && !panels.settings ? mainPages.fleetIndicator : undefined}
+            modeSwitch={titleBar ? <ModeSwitch /> : undefined}
           />
           <Sidebar
             collapsed={panels.sidebarCollapsed}
@@ -604,7 +611,7 @@ const AiChatContent: React.FC = () => {
           />
 
           {/* 对话区（对话 / 中栏 / 任务 / 素材库 / 右栏）是白色圆角卡片；会话面板展开时是它左边的灰色半张 */}
-          <div className="workspace-card" data-testid="workspace-card">
+          <div className="workspace-card" data-testid="workspace-card" data-aura={auraPhase}>
             {/* 会话内容保活：设置只替换展示区域，草稿、滚动与订阅保留。 */}
             <div className={panels.settings ? 'chat-keepalive-hidden' : 'chat-keepalive'}>
               {/* 主内容：无查看区时对话全宽；有本会话 Diff 或右栏文件预览时 chat-column | 中栏 横排全高 */}

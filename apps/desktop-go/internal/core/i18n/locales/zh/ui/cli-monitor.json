@@ -302,10 +302,15 @@
   "ui.cli-monitor.fork-to": "分叉到",
   "ui.cli-monitor.fork-new-session-on": "新会话（{0}）",
   "ui.cli-monitor.fork-from-here": "从这里分叉",
-  "ui.cli-monitor.fleet-dispatch": "派出 Claude Code 或 Codex",
+  "ui.cli-monitor.fleet-dispatch": "派出 {0}，或直接开一个 CLI 会话",
   "ui.cli-monitor.fleet-dispatch-hint": "进度会出现在这张看板上。终端或 IDE 里已经开着的会话只读出现，不会被改。",
   "ui.cli-monitor.fleet-dispatch-one": "派出 {0}",
   "ui.cli-monitor.install-via-official-script": "请使用官方命令在终端安装：",
   "ui.cli-monitor.official-docs": "官方安装说明",
-  "ui.cli-monitor.fork-interactive-only-disabled": "{0} 会话不支持分叉或跨端复制上下文，请新建对话"
+  "ui.cli-monitor.fork-interactive-only-disabled": "{0} 会话不支持分叉或跨端复制上下文，请新建对话",
+  "ui.cli-monitor.fleet-dispatch-agents": "让 {0} 去做一件事",
+  "ui.cli-monitor.fleet-dispatch-agents-hint": "{0} 会在后台完成，需要时自己派出 Claude Code、Codex 等 agent。进度会出现在这张看板上。",
+  "ui.cli-monitor.fleet-dispatch-nomi-title": "要 {0} 在后台做什么？",
+  "ui.cli-monitor.fleet-dispatch-nomi-label": "后台任务的目标",
+  "ui.cli-monitor.fleet-dispatch-nomi-confirm": "交给后台"
 }

@@ -252,6 +252,11 @@ func (o *Orchestrator) SetTabReasoningEffort(id string, effort any) *util.Obj {
 
 // SetTabLongContext = setTabLongContext（on nil = null）。
 func (o *Orchestrator) SetTabLongContext(id string, on *bool) *util.Obj {
+	return o.SetTabLongContextWithTokens(id, on, nil)
+}
+
+// SetTabLongContextWithTokens 支持携带精确上下文窗口 tokens（>0 时覆盖或配合 on 生效）。
+func (o *Orchestrator) SetTabLongContextWithTokens(id string, on *bool, tokens *float64) *util.Obj {
 	var tabSnap *util.Obj
 	o.mu.Lock()
 	func() {
@@ -268,6 +273,12 @@ func (o *Orchestrator) SetTabLongContext(id string, on *bool) *util.Obj {
 		throw(i18n.T("electron.common.this-tab-has-no-third-party-model-yet"))
 	}
 
+	var validTok *float64
+	if tokens != nil && *tokens > 0 {
+		v := *tokens
+		validTok = &v
+	}
+
 	sbxStatus := o.SandboxStatus()
 	var eff changedEffect
 	var res *util.Obj
@@ -278,18 +289,31 @@ func (o *Orchestrator) SetTabLongContext(id string, on *bool) *util.Obj {
 		defer o.mu.Unlock()
 		tab := o.requireTabLocked(id)
 		var next any
-		if on != nil {
-			next = util.NewObj("model", *model, "on", *on)
+		if on != nil || validTok != nil {
+			ob := util.NewObj("model", *model)
+			if on != nil {
+				ob.Set("on", *on)
+			} else {
+				ob.Set("on", true)
+			}
+			if validTok != nil {
+				ob.Set("tokens", *validTok)
+			}
+			next = ob
 		}
 		var curOn any
+		var curTok any
 		if lc, _ := tab.Get("longContext").(*util.Obj); lc != nil && lc.Get("model") == *model {
 			curOn = lc.Get("on")
+			curTok = lc.Get("tokens")
 		}
 		var nextOn any
-		if on != nil {
-			nextOn = *on
+		var nextTok any
+		if ob, ok := next.(*util.Obj); ok {
+			nextOn = ob.Get("on")
+			nextTok = ob.Get("tokens")
 		}
-		if curOn == nextOn {
+		if curOn == nextOn && curTok == nextTok {
 			res = tab.Clone()
 			return
 		}
@@ -312,6 +336,16 @@ func (o *Orchestrator) longContextOf(tab *util.Obj, model string) *bool {
 	if lc, _ := tab.Get("longContext").(*util.Obj); lc != nil && lc.Get("model") == model {
 		if b, ok := lc.Get("on").(bool); ok {
 			return &b
+		}
+	}
+	return nil
+}
+
+// contextTokensOf：读取标签上针对当前模型的精确上下文窗口（>0 时有效）。
+func (o *Orchestrator) contextTokensOf(tab *util.Obj, model string) *float64 {
+	if lc, _ := tab.Get("longContext").(*util.Obj); lc != nil && lc.Get("model") == model {
+		if t, ok := lc.Get("tokens").(float64); ok && t > 0 {
+			return &t
 		}
 	}
 	return nil

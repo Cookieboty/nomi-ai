@@ -97,7 +97,7 @@ func TestMultiMcpInjectionWithContextBridge(t *testing.T) {
 	}
 
 	ag := util.NewObj("id", "t3", "backend", "antigravity", "permissionMode", "ask")
-	if got := o.acpComputerServers(ag); len(got) != 1 {
-		t.Fatalf("interactiveOnly antigravity must skip ContextMcp, got len=%d", len(got))
+	if got := o.acpComputerServers(ag); len(got) != 2 {
+		t.Fatalf("antigravity must inject nomi-computer and nomi-context, got len=%d", len(got))
 	}
 }

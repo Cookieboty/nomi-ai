@@ -23,6 +23,7 @@ import {
 } from '../contexts/aiChatStore';
 import { useHarnessLive, type HarnessTabsCore } from '../contexts/HarnessTabsContext';
 import { useManagedRuntime } from '../contexts/ManagedRuntimeContext';
+import { useChatMode } from '../hooks/useChatMode';
 import { useLiveWithGatewayRetry } from '../hooks/useGatewayRetry';
 import { useTranscriptView } from '../hooks/useTranscriptView';
 import { confirmRestoreCheckpoint } from '../services/checkpointRestoreFlow';
@@ -193,13 +194,15 @@ export const ChatBody: React.FC<{
   nomiMessages,
   slash,
 }) => {
+  // Nomi 会话的链路追踪与导航演示：装了 agent 就有（与在哪个模式无关）
+  const { hasAgents } = useChatMode();
   const [navDemoSessionKey, setNavDemoSessionKey] = useState<string | null | undefined>(undefined);
   useEffect(() => {
-    if (!isDev) return;
+    if (!hasAgents) return;
     const onDemo = () => setNavDemoSessionKey(sessionKey);
     window.addEventListener(CONVERSATION_NAV_DEMO_EVENT, onDemo);
     return () => window.removeEventListener(CONVERSATION_NAV_DEMO_EVENT, onDemo);
-  }, [isDev, sessionKey]);
+  }, [hasAgents, sessionKey]);
   const navDemoMessages = useMemo(
     () =>
       navDemoSessionKey !== undefined && navDemoSessionKey === sessionKey
@@ -262,7 +265,7 @@ export const ChatBody: React.FC<{
       onRetry={onRetry}
       onEdit={onEdit}
       onRestoreCheckpoint={onRestoreCheckpoint}
-      slots={isDev ? nomiTraceSlots : nomiSlots}
+      slots={hasAgents ? nomiTraceSlots : nomiSlots}
       cards={slash.cards}
       onDismissCard={slash.dismissCard}
       onHandoffToBackground={actions.handoffCurrentToBackground}

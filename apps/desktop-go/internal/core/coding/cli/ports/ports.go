@@ -28,10 +28,11 @@ type GatewayDefaults struct {
 	AccountId *string
 }
 
-// GatewayLaunchOpts：LongContext nil = 缺省（不带该键）。
+// GatewayLaunchOpts：LongContext nil = 缺省（不带该键），ContextTokens 为精确上下文窗口（>0 有效）。
 type GatewayLaunchOpts struct {
-	TabBound    bool
-	LongContext *bool
+	TabBound      bool
+	LongContext   *bool
+	ContextTokens *float64
 }
 
 // GatewayLaunch：ModelInConfig nil = 缺省（undefined）。
@@ -77,6 +78,11 @@ type HarnessGatewayTabs interface {
 	LaunchForTab(kind BuiltinCliId, tabId, model string, effort *string, longContext *bool) (*GatewayTabLaunch, error)
 	ReleaseTab(kind BuiltinCliId, tabId string, generation *float64)
 	UpdateTab(kind BuiltinCliId, tabId, model string, effort *string) (bool, error)
+}
+
+// HarnessGatewayTabsWindow = 支持透传精确上下文窗口（ContextTokens）的可选扩展接口。
+type HarnessGatewayTabsWindow interface {
+	LaunchForTabWithWindow(kind BuiltinCliId, tabId, model string, effort *string, longContext *bool, contextTokens *float64) (*GatewayTabLaunch, error)
 }
 
 type AccountLaunch struct {

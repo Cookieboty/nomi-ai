@@ -396,7 +396,6 @@ var legacyGoFileSizeLimits = map[string]int{
 	"internal/core/coding/cli/gitops.go":                      1149,
 	"internal/core/intelligence/memory/service.go":            1148,
 	"internal/ai/runtime/aisdk/provider.go":                   1130,
-	"internal/core/chat/mainchat/host/wiring.go":              1083,
 	"internal/ai/runtime/igtools/deskfs.go":                   1054,
 	"internal/core/intelligence/tasks/executor_cli.go":        1042,
 	"internal/core/workspace/desktop/desktop_service.go":      1039,

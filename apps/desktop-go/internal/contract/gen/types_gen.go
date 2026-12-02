@@ -5754,6 +5754,7 @@ type ConversationsRuntimeAdoptInput struct {
 	PermissionMode *string                                    `json:"permissionMode,omitempty"`
 	AccountId      *string                                    `json:"accountId,omitempty"`
 	LongContext    *ConversationsRuntimeAdoptInputLongContext `json:"longContext,omitempty"`
+	ContextLimit   *int64                                     `json:"contextLimit,omitempty"`
 }
 
 // ConversationsRuntimeAdoptOutputSource 枚举：local | official | thirdParty
@@ -6043,6 +6044,7 @@ type ConversationsRuntimeAdoptOutput struct {
 	PermissionMode  *string                                              `json:"permissionMode,omitempty"`
 	Effort          *string                                              `json:"effort,omitempty"`
 	LongContext     *bool                                                `json:"longContext,omitempty"`
+	ContextLimit    *int64                                               `json:"contextLimit,omitempty"`
 	Token           *ConversationsRuntimeAdoptOutputToken                `json:"token,omitempty"`
 	Recovery        ConversationsRuntimeAdoptOutputRecovery              `json:"recovery"`
 	PendingSwitch   *ConversationsRuntimeAdoptOutputPendingSwitch        `json:"pendingSwitch,omitempty"`
@@ -6351,6 +6353,7 @@ type ConversationsRuntimeApproveOutput struct {
 	PermissionMode  *string                                                `json:"permissionMode,omitempty"`
 	Effort          *string                                                `json:"effort,omitempty"`
 	LongContext     *bool                                                  `json:"longContext,omitempty"`
+	ContextLimit    *int64                                                 `json:"contextLimit,omitempty"`
 	Token           *ConversationsRuntimeApproveOutputToken                `json:"token,omitempty"`
 	Recovery        ConversationsRuntimeApproveOutputRecovery              `json:"recovery"`
 	PendingSwitch   *ConversationsRuntimeApproveOutputPendingSwitch        `json:"pendingSwitch,omitempty"`
@@ -6651,6 +6654,7 @@ type ConversationsRuntimeCancelOutput struct {
 	PermissionMode  *string                                               `json:"permissionMode,omitempty"`
 	Effort          *string                                               `json:"effort,omitempty"`
 	LongContext     *bool                                                 `json:"longContext,omitempty"`
+	ContextLimit    *int64                                                `json:"contextLimit,omitempty"`
 	Token           *ConversationsRuntimeCancelOutputToken                `json:"token,omitempty"`
 	Recovery        ConversationsRuntimeCancelOutputRecovery              `json:"recovery"`
 	PendingSwitch   *ConversationsRuntimeCancelOutputPendingSwitch        `json:"pendingSwitch,omitempty"`
@@ -7122,6 +7126,7 @@ type ConversationsRuntimeEditOutput struct {
 	PermissionMode  *string                                             `json:"permissionMode,omitempty"`
 	Effort          *string                                             `json:"effort,omitempty"`
 	LongContext     *bool                                               `json:"longContext,omitempty"`
+	ContextLimit    *int64                                              `json:"contextLimit,omitempty"`
 	Token           *ConversationsRuntimeEditOutputToken                `json:"token,omitempty"`
 	Recovery        ConversationsRuntimeEditOutputRecovery              `json:"recovery"`
 	PendingSwitch   *ConversationsRuntimeEditOutputPendingSwitch        `json:"pendingSwitch,omitempty"`
@@ -7436,6 +7441,7 @@ type ConversationsRuntimeResolveOutput struct {
 	PermissionMode  *string                                                `json:"permissionMode,omitempty"`
 	Effort          *string                                                `json:"effort,omitempty"`
 	LongContext     *bool                                                  `json:"longContext,omitempty"`
+	ContextLimit    *int64                                                 `json:"contextLimit,omitempty"`
 	Token           *ConversationsRuntimeResolveOutputToken                `json:"token,omitempty"`
 	Recovery        ConversationsRuntimeResolveOutputRecovery              `json:"recovery"`
 	PendingSwitch   *ConversationsRuntimeResolveOutputPendingSwitch        `json:"pendingSwitch,omitempty"`
@@ -7736,6 +7742,7 @@ type ConversationsRuntimeRewindOutput struct {
 	PermissionMode  *string                                               `json:"permissionMode,omitempty"`
 	Effort          *string                                               `json:"effort,omitempty"`
 	LongContext     *bool                                                 `json:"longContext,omitempty"`
+	ContextLimit    *int64                                                `json:"contextLimit,omitempty"`
 	Token           *ConversationsRuntimeRewindOutputToken                `json:"token,omitempty"`
 	Recovery        ConversationsRuntimeRewindOutputRecovery              `json:"recovery"`
 	PendingSwitch   *ConversationsRuntimeRewindOutputPendingSwitch        `json:"pendingSwitch,omitempty"`
@@ -8035,6 +8042,7 @@ type ConversationsRuntimeSelectOutput struct {
 	PermissionMode  *string                                               `json:"permissionMode,omitempty"`
 	Effort          *string                                               `json:"effort,omitempty"`
 	LongContext     *bool                                                 `json:"longContext,omitempty"`
+	ContextLimit    *int64                                                `json:"contextLimit,omitempty"`
 	Token           *ConversationsRuntimeSelectOutputToken                `json:"token,omitempty"`
 	Recovery        ConversationsRuntimeSelectOutputRecovery              `json:"recovery"`
 	PendingSwitch   *ConversationsRuntimeSelectOutputPendingSwitch        `json:"pendingSwitch,omitempty"`
@@ -8349,6 +8357,7 @@ type ConversationsRuntimeStateOutput struct {
 	PermissionMode  *string                                              `json:"permissionMode,omitempty"`
 	Effort          *string                                              `json:"effort,omitempty"`
 	LongContext     *bool                                                `json:"longContext,omitempty"`
+	ContextLimit    *int64                                               `json:"contextLimit,omitempty"`
 	Token           *ConversationsRuntimeStateOutputToken                `json:"token,omitempty"`
 	Recovery        ConversationsRuntimeStateOutputRecovery              `json:"recovery"`
 	PendingSwitch   *ConversationsRuntimeStateOutputPendingSwitch        `json:"pendingSwitch,omitempty"`
@@ -8386,6 +8395,7 @@ type ConversationsRuntimeSwitchInput struct {
 	PermissionMode     *string                                     `json:"permissionMode,omitempty"`
 	AccountId          *string                                     `json:"accountId,omitempty"`
 	LongContext        *ConversationsRuntimeSwitchInputLongContext `json:"longContext,omitempty"`
+	ContextLimit       *int64                                      `json:"contextLimit,omitempty"`
 }
 
 // ConversationsRuntimeSwitchOutputSource 枚举：local | official | thirdParty
@@ -8675,6 +8685,7 @@ type ConversationsRuntimeSwitchOutput struct {
 	PermissionMode  *string                                               `json:"permissionMode,omitempty"`
 	Effort          *string                                               `json:"effort,omitempty"`
 	LongContext     *bool                                                 `json:"longContext,omitempty"`
+	ContextLimit    *int64                                                `json:"contextLimit,omitempty"`
 	Token           *ConversationsRuntimeSwitchOutputToken                `json:"token,omitempty"`
 	Recovery        ConversationsRuntimeSwitchOutputRecovery              `json:"recovery"`
 	PendingSwitch   *ConversationsRuntimeSwitchOutputPendingSwitch        `json:"pendingSwitch,omitempty"`
@@ -8683,8 +8694,9 @@ type ConversationsRuntimeSwitchOutput struct {
 }
 
 type ConversationsRuntimeUpdateMetaInputLongContext struct {
-	Model string `json:"model"`
-	On    bool   `json:"on"`
+	Model  string `json:"model"`
+	On     bool   `json:"on"`
+	Tokens *int64 `json:"tokens,omitempty"`
 }
 
 type ConversationsRuntimeUpdateMetaInput struct {
@@ -21383,8 +21395,9 @@ const (
 )
 
 type GatewayNomiContextInput struct {
-	Role        *GatewayNomiContextInputRole `json:"role,omitempty"`
-	LongContext *bool                        `json:"longContext,omitempty"`
+	Role          *GatewayNomiContextInputRole `json:"role,omitempty"`
+	LongContext   *bool                        `json:"longContext,omitempty"`
+	ContextTokens *int64                       `json:"contextTokens,omitempty"`
 }
 
 type GatewayNomiContextOutput struct {
@@ -23030,7 +23043,6 @@ type GatewaySetOptionsInput struct {
 	StrictParams        *bool    `json:"strictParams,omitempty"`
 	FailoverEnabled     *bool    `json:"failoverEnabled,omitempty"`
 	MaxRequestBodyBytes *float64 `json:"maxRequestBodyBytes,omitempty"`
-	ContextTier         *float64 `json:"contextTier,omitempty"`
 	HelperModel         *string  `json:"helperModel,omitempty"`
 	SubrequestRouting   *bool    `json:"subrequestRouting,omitempty"`
 	PrivacyMode         *bool    `json:"privacyMode,omitempty"`
@@ -27760,8 +27772,9 @@ func (x HarnessTabEffortOutput) MarshalJSON() ([]byte, error) {
 }
 
 type HarnessTabLongContextInput struct {
-	Id string `json:"id"`
-	On *bool  `json:"on"`
+	Id     string `json:"id"`
+	On     *bool  `json:"on,omitempty"`
+	Tokens *int64 `json:"tokens,omitempty"`
 }
 
 // HarnessTabLongContextOutputSandboxPendingItemKind 枚举：category | read | folder | file | protected
@@ -38929,6 +38942,7 @@ type TasksHandoffFromChatInputImagesItem struct {
 type TasksHandoffFromChatInput struct {
 	ReqId           *string                               `json:"reqId,omitempty"`
 	ConversationId  string                                `json:"conversationId"`
+	MessageId       *string                               `json:"messageId,omitempty"`
 	ProjectId       *string                               `json:"projectId,omitempty"`
 	Title           *string                               `json:"title,omitempty"`
 	UserGoal        string                                `json:"userGoal"`
@@ -41902,17 +41916,17 @@ func (x ThemeCustomSaveOutput) MarshalJSON() ([]byte, error) {
 	return json.Marshal(m)
 }
 
-// ThemeGetOutputResolved 枚举：light | dark | mist | graphite | ink | cream | sunset
+// ThemeGetOutputResolved 枚举：light | dark | sunset | obsidian | charcoal | crystal | alabaster
 type ThemeGetOutputResolved = string
 
 const (
-	ThemeGetOutputResolvedLight    ThemeGetOutputResolved = "light"
-	ThemeGetOutputResolvedDark     ThemeGetOutputResolved = "dark"
-	ThemeGetOutputResolvedMist     ThemeGetOutputResolved = "mist"
-	ThemeGetOutputResolvedGraphite ThemeGetOutputResolved = "graphite"
-	ThemeGetOutputResolvedInk      ThemeGetOutputResolved = "ink"
-	ThemeGetOutputResolvedCream    ThemeGetOutputResolved = "cream"
-	ThemeGetOutputResolvedSunset   ThemeGetOutputResolved = "sunset"
+	ThemeGetOutputResolvedLight     ThemeGetOutputResolved = "light"
+	ThemeGetOutputResolvedDark      ThemeGetOutputResolved = "dark"
+	ThemeGetOutputResolvedSunset    ThemeGetOutputResolved = "sunset"
+	ThemeGetOutputResolvedObsidian  ThemeGetOutputResolved = "obsidian"
+	ThemeGetOutputResolvedCharcoal  ThemeGetOutputResolved = "charcoal"
+	ThemeGetOutputResolvedCrystal   ThemeGetOutputResolved = "crystal"
+	ThemeGetOutputResolvedAlabaster ThemeGetOutputResolved = "alabaster"
 )
 
 // ThemeGetOutputCustomBase 枚举：light | dark
@@ -42144,17 +42158,17 @@ type ThemeSetInput struct {
 	Pref string `json:"pref"`
 }
 
-// ThemeSetOutputResolved 枚举：light | dark | mist | graphite | ink | cream | sunset
+// ThemeSetOutputResolved 枚举：light | dark | sunset | obsidian | charcoal | crystal | alabaster
 type ThemeSetOutputResolved = string
 
 const (
-	ThemeSetOutputResolvedLight    ThemeSetOutputResolved = "light"
-	ThemeSetOutputResolvedDark     ThemeSetOutputResolved = "dark"
-	ThemeSetOutputResolvedMist     ThemeSetOutputResolved = "mist"
-	ThemeSetOutputResolvedGraphite ThemeSetOutputResolved = "graphite"
-	ThemeSetOutputResolvedInk      ThemeSetOutputResolved = "ink"
-	ThemeSetOutputResolvedCream    ThemeSetOutputResolved = "cream"
-	ThemeSetOutputResolvedSunset   ThemeSetOutputResolved = "sunset"
+	ThemeSetOutputResolvedLight     ThemeSetOutputResolved = "light"
+	ThemeSetOutputResolvedDark      ThemeSetOutputResolved = "dark"
+	ThemeSetOutputResolvedSunset    ThemeSetOutputResolved = "sunset"
+	ThemeSetOutputResolvedObsidian  ThemeSetOutputResolved = "obsidian"
+	ThemeSetOutputResolvedCharcoal  ThemeSetOutputResolved = "charcoal"
+	ThemeSetOutputResolvedCrystal   ThemeSetOutputResolved = "crystal"
+	ThemeSetOutputResolvedAlabaster ThemeSetOutputResolved = "alabaster"
 )
 
 // ThemeSetOutputCustomBase 枚举：light | dark
@@ -45002,13 +45016,14 @@ func (x UsageQuotaHookSetOutput) MarshalJSON() ([]byte, error) {
 	return json.Marshal(m)
 }
 
-// UsageQuotaRefreshInputTool 枚举：claude | codex | grok
+// UsageQuotaRefreshInputTool 枚举：claude | codex | grok | antigravity
 type UsageQuotaRefreshInputTool = string
 
 const (
-	UsageQuotaRefreshInputToolClaude UsageQuotaRefreshInputTool = "claude"
-	UsageQuotaRefreshInputToolCodex  UsageQuotaRefreshInputTool = "codex"
-	UsageQuotaRefreshInputToolGrok   UsageQuotaRefreshInputTool = "grok"
+	UsageQuotaRefreshInputToolClaude      UsageQuotaRefreshInputTool = "claude"
+	UsageQuotaRefreshInputToolCodex       UsageQuotaRefreshInputTool = "codex"
+	UsageQuotaRefreshInputToolGrok        UsageQuotaRefreshInputTool = "grok"
+	UsageQuotaRefreshInputToolAntigravity UsageQuotaRefreshInputTool = "antigravity"
 )
 
 type UsageQuotaRefreshInput struct {
@@ -48272,6 +48287,7 @@ type EventConversationsRuntimeChanged struct {
 	PermissionMode  *string                                               `json:"permissionMode,omitempty"`
 	Effort          *string                                               `json:"effort,omitempty"`
 	LongContext     *bool                                                 `json:"longContext,omitempty"`
+	ContextLimit    *int64                                                `json:"contextLimit,omitempty"`
 	Token           *EventConversationsRuntimeChangedToken                `json:"token,omitempty"`
 	Recovery        EventConversationsRuntimeChangedRecovery              `json:"recovery"`
 	PendingSwitch   *EventConversationsRuntimeChangedPendingSwitch        `json:"pendingSwitch,omitempty"`
@@ -51826,17 +51842,17 @@ type EventTasksLive struct {
 	Event     EventTasksLiveEvent `json:"event"`
 }
 
-// EventThemeChangedResolved 枚举：light | dark | mist | graphite | ink | cream | sunset
+// EventThemeChangedResolved 枚举：light | dark | sunset | obsidian | charcoal | crystal | alabaster
 type EventThemeChangedResolved = string
 
 const (
-	EventThemeChangedResolvedLight    EventThemeChangedResolved = "light"
-	EventThemeChangedResolvedDark     EventThemeChangedResolved = "dark"
-	EventThemeChangedResolvedMist     EventThemeChangedResolved = "mist"
-	EventThemeChangedResolvedGraphite EventThemeChangedResolved = "graphite"
-	EventThemeChangedResolvedInk      EventThemeChangedResolved = "ink"
-	EventThemeChangedResolvedCream    EventThemeChangedResolved = "cream"
-	EventThemeChangedResolvedSunset   EventThemeChangedResolved = "sunset"
+	EventThemeChangedResolvedLight     EventThemeChangedResolved = "light"
+	EventThemeChangedResolvedDark      EventThemeChangedResolved = "dark"
+	EventThemeChangedResolvedSunset    EventThemeChangedResolved = "sunset"
+	EventThemeChangedResolvedObsidian  EventThemeChangedResolved = "obsidian"
+	EventThemeChangedResolvedCharcoal  EventThemeChangedResolved = "charcoal"
+	EventThemeChangedResolvedCrystal   EventThemeChangedResolved = "crystal"
+	EventThemeChangedResolvedAlabaster EventThemeChangedResolved = "alabaster"
 )
 
 // EventThemeChangedCustomBase 枚举：light | dark

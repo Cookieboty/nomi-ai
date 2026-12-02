@@ -36,27 +36,29 @@ afterEach(() => {
 describe('hostBackends/shell', () => {
   it('主题：启动时以主进程为准，订阅 theme.changed，设置时写回', async () => {
     const set = vi.fn(({ pref }: { pref: string }) => ({
-      pref: pref as 'mist',
-      resolved: 'mist' as const,
+      pref: pref as 'crystal',
+      resolved: 'crystal' as const,
     }));
     const { api, router, close } = createTestClient(
       appContract,
-      { 'theme.get': () => ({ pref: 'ink', resolved: 'ink' }), 'theme.set': set },
+      { 'theme.get': () => ({ pref: 'charcoal', resolved: 'charcoal' }), 'theme.set': set },
       { caller: { surface: 'chat', trusted: true } },
     );
     installShellBackends(api);
     try {
       const off = initTheme();
-      await vi.waitFor(() => expect(currentTheme()).toEqual({ pref: 'ink', resolved: 'ink' }));
-      await tick();
-      router.events.publish('theme.changed', { pref: 'system', resolved: 'graphite' });
       await vi.waitFor(() =>
-        expect(currentTheme()).toEqual({ pref: 'system', resolved: 'graphite' }),
+        expect(currentTheme()).toEqual({ pref: 'charcoal', resolved: 'charcoal' }),
       );
-      expect(document.documentElement.getAttribute('data-theme')).toBe('graphite');
-      await setTheme('mist');
-      expect(set).toHaveBeenCalledWith({ pref: 'mist' }, expect.anything());
-      expect(currentTheme()).toEqual({ pref: 'mist', resolved: 'mist' });
+      await tick();
+      router.events.publish('theme.changed', { pref: 'system', resolved: 'obsidian' });
+      await vi.waitFor(() =>
+        expect(currentTheme()).toEqual({ pref: 'system', resolved: 'obsidian' }),
+      );
+      expect(document.documentElement.getAttribute('data-theme')).toBe('obsidian');
+      await setTheme('crystal');
+      expect(set).toHaveBeenCalledWith({ pref: 'crystal' }, expect.anything());
+      expect(currentTheme()).toEqual({ pref: 'crystal', resolved: 'crystal' });
       off();
     } finally {
       close();
@@ -102,8 +104,8 @@ describe('hostBackends/shell', () => {
     );
     installShellBackends(api);
     try {
-      await setTheme('cream');
-      expect(currentTheme()).toEqual({ pref: 'cream', resolved: 'cream' });
+      await setTheme('alabaster');
+      expect(currentTheme()).toEqual({ pref: 'alabaster', resolved: 'alabaster' });
     } finally {
       close();
     }

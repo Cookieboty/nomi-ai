@@ -6,13 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sync"
 
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/builtin"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/claude"
 	sh "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/shared"
 	cr "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/conversationruntime"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/coding/cli"
 )
 
 // PermissionModes 返回 Claude Code 底座支持的产品侧权限档位列表。
@@ -138,9 +139,9 @@ func New(resolve func(string) (Config, error)) *Factory {
 // DefaultConfig performs metadata-only discovery. Login is intentionally unverified;
 // only the official CLI may consult its own login when the user sends a turn.
 func DefaultConfig(cwd string) (Config, error) {
-	executable, err := exec.LookPath("claude")
-	if err != nil {
-		return Config{}, err
+	executable := cli.DiscoverBuiltinExecutable("claude", nil)
+	if executable == "" {
+		return Config{}, fmt.Errorf("%s executable not found on PATH", builtin.FullName("claude"))
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {

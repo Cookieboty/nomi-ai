@@ -216,13 +216,11 @@ describe('first-launch onboarding', () => {
       ).map((el) => el.getAttribute('data-testid')),
     ).toEqual([
       'onb-theme-system',
-      'onb-theme-light',
-      'onb-theme-dark',
+      'onb-theme-alabaster',
+      'onb-theme-obsidian',
+      'onb-theme-charcoal',
+      'onb-theme-crystal',
       'onb-theme-sunset',
-      'onb-theme-cream',
-      'onb-theme-mist',
-      'onb-theme-ink',
-      'onb-theme-graphite',
       'onb-theme-image',
     ]);
 
@@ -230,7 +228,7 @@ describe('first-launch onboarding', () => {
     expect(getLocale()).toBe('en');
     expect(screen.getByTestId('onboarding-next').textContent).toMatch(/^Next(?:⌘|Ctrl)↵$/);
     act(() => fireEvent.click(screen.getByTestId('onb-lang-zh-CN')));
-    expect(screen.getByTestId('onb-theme-light')).toBeTruthy();
+    expect(screen.getByTestId('onb-theme-alabaster')).toBeTruthy();
     expect(screen.getByTestId('onb-theme-sunset')).toBeTruthy();
     act(() => fireEvent.click(screen.getByTestId('onb-theme-system')));
     expect(currentTheme().pref).toBe('system');

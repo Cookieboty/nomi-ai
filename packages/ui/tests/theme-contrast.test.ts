@@ -51,8 +51,16 @@ const contrast = (a: string, b: string) => ratio(parseColor(a), parseColor(b)) a
 
 describe('theme contrast (all themes, all pairs)', () => {
   it('covers every theme plus both system aliases', () => {
-    expect(ids.sort()).toEqual(['cream', 'dark', 'graphite', 'ink', 'light', 'mist', 'sunset']);
-    expect(SYSTEM_ALIAS).toEqual({ 'system-dark': 'dark', 'system-light': 'light' });
+    expect(ids.sort()).toEqual([
+      'alabaster',
+      'charcoal',
+      'crystal',
+      'dark',
+      'light',
+      'obsidian',
+      'sunset',
+    ]);
+    expect(SYSTEM_ALIAS).toEqual({ 'system-dark': 'obsidian', 'system-light': 'alabaster' });
   });
 
   for (const id of THEME_IDS as string[]) {
@@ -69,7 +77,7 @@ describe('theme contrast (all themes, all pairs)', () => {
 
 describe('key pairs called out in the sunset feedback', () => {
   // 规范：选中导航用 bg-selected 底 + 深一档强调色（accent-strong）的文字与图标
-  it.each(['sunset', 'cream', 'mist'])(
+  it.each(['sunset', 'alabaster'])(
     '%s: selected nav/tab text is the deep accent on bg-selected (≥ 4.5:1)',
     (id) => {
       expect(hex(id, '--cd-color-selected-text')).toBe(hex(id, '--cd-color-accent-strong'));
@@ -80,18 +88,15 @@ describe('key pairs called out in the sunset feedback', () => {
     },
   );
 
-  it.each(['sunset', 'cream'])(
-    '%s: light-orange #FDBA94 is never the text colour of selected / link',
-    (id) => {
-      expect(hex(id, '--cd-color-selected-text').toLowerCase()).not.toBe('#fdba94');
-      expect(hex(id, '--cd-color-accent-strong').toLowerCase()).not.toBe('#fdba94');
-      expect(hex(id, '--cd-color-accent-strong').toLowerCase()).not.toBe('#fb9466');
-    },
-  );
+  it('sunset: light-orange #FDBA94 is never the text colour of selected / link', () => {
+    expect(hex('sunset', '--cd-color-selected-text').toLowerCase()).not.toBe('#fdba94');
+    expect(hex('sunset', '--cd-color-accent-strong').toLowerCase()).not.toBe('#fdba94');
+    expect(hex('sunset', '--cd-color-accent-strong').toLowerCase()).not.toBe('#fb9466');
+  });
 
-  it.each(['sunset', 'cream'])('%s: brand orange fill keeps dark (not white) label text', (id) => {
+  it('sunset: brand orange fill keeps dark (not white) label text', () => {
     expect(
-      contrast(hex(id, '--cd-color-text-on-accent'), hex(id, '--cd-color-accent')),
+      contrast(hex('sunset', '--cd-color-text-on-accent'), hex('sunset', '--cd-color-accent')),
     ).toBeGreaterThan(4.5);
   });
 
@@ -100,7 +105,7 @@ describe('key pairs called out in the sunset feedback', () => {
   });
 
   it('selected row is distinguishable from its unselected neighbours in light themes', () => {
-    for (const id of ['sunset', 'cream']) {
+    for (const id of ['sunset', 'alabaster', 'crystal']) {
       expect(find(id, 'selected row vs unselected subtle (distinguishable)').pass).toBe(true);
       expect(find(id, 'selected row vs unselected surface (distinguishable)').pass).toBe(true);
     }

@@ -33,20 +33,13 @@ type actor struct {
 	cancel  context.CancelFunc
 }
 type RuntimeConfig struct {
-	Source         string `json:"source,omitempty"`
-	Model          string `json:"model,omitempty"`
-	AccountID      string `json:"accountId,omitempty"`
-	PermissionMode string `json:"permissionMode,omitempty"`
-	Effort         string `json:"effort,omitempty"`
-	LongContext    *bool  `json:"longContext,omitempty"`
-}
-
-func cloneRuntimeConfig(cfg RuntimeConfig) RuntimeConfig {
-	if cfg.LongContext != nil {
-		v := *cfg.LongContext
-		cfg.LongContext = &v
-	}
-	return cfg
+	Source         string   `json:"source,omitempty"`
+	Model          string   `json:"model,omitempty"`
+	AccountID      string   `json:"accountId,omitempty"`
+	PermissionMode string   `json:"permissionMode,omitempty"`
+	Effort         string   `json:"effort,omitempty"`
+	LongContext    *bool    `json:"longContext,omitempty"`
+	ContextLimit   *float64 `json:"contextLimit,omitempty"`
 }
 
 type NativeTitleLookup func(ctx context.Context, backend, nativeSessionID, configDir string) string
@@ -79,6 +72,7 @@ type Registry struct {
 	releases               map[string]func(string)
 	releasing              map[string]chan struct{}
 	probe                  func(string) []RuntimeChoice
+	ensureFactory          func(string)
 	permModes              func(string) []string
 	bridgesLookup          func(string, string) *cr.CapabilityBridges
 	beforeTurnCapture      func(convID, turnID, cwd string)
@@ -258,6 +252,13 @@ func (r *Registry) SetProbe(probe func(string) []RuntimeChoice) {
 	r.probe = probe
 }
 
+// SetFactoryEnsurer 注册按需补注册工厂回调，用于冷启动 PATH 合并或运行期新装 CLI 时的即时补注册。
+func (r *Registry) SetFactoryEnsurer(fn func(name string)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.ensureFactory = fn
+}
+
 // SetPermissionModesLookup 注册纯内存的权限档位查询函数，用于展示态刷新旧会话持久化能力。
 func (r *Registry) SetPermissionModesLookup(fn func(backend string) []string) {
 	r.mu.Lock()
@@ -303,7 +304,15 @@ func (r *Registry) target(id, name string) (cr.Target, error) {
 	r.mu.Lock()
 	f := r.factories[name]
 	closed := r.closed
+	ensure := r.ensureFactory
 	r.mu.Unlock()
+	if !closed && f == nil && ensure != nil {
+		ensure(name)
+		r.mu.Lock()
+		f = r.factories[name]
+		closed = r.closed
+		r.mu.Unlock()
+	}
 	if closed {
 		return cr.Target{}, ErrClosed
 	}
@@ -463,7 +472,7 @@ func (r *Registry) AdoptWithOptions(id, name string, confirm bool, opts SwitchOp
 	if resetPerm {
 		baseCfg.PermissionMode = ""
 	}
-	hasCustom := resetPerm || opts.Source != "" || opts.Model != "" || opts.Effort != "" || opts.PermissionMode != "" || opts.AccountID != "" || opts.LongContext != ""
+	hasCustom := resetPerm || opts.Source != "" || opts.Model != "" || opts.Effort != "" || opts.PermissionMode != "" || opts.AccountID != "" || opts.LongContext != "" || opts.ContextLimit != nil
 	if hasCustom {
 		r.SetConfig(id, name, mergeRuntimeConfig(baseCfg, opts))
 	}
@@ -519,6 +528,7 @@ type SwitchOptions struct {
 	PermissionMode     string
 	AccountID          string
 	LongContext        string
+	ContextLimit       *float64
 	Confirm            bool
 	ConfirmUnsafe      bool
 	ExpectedGeneration *uint64
@@ -571,14 +581,16 @@ func mergeRuntimeConfig(prev RuntimeConfig, opts SwitchOptions) RuntimeConfig {
 		next.AccountID = ""
 		next.Effort = ""
 		next.LongContext = nil
+		next.ContextLimit = nil
 	}
 	if opts.Model == "cli-default" {
 		next.Model = ""
 	} else if opts.Model != "" {
 		next.Model = opts.Model
 	}
-	if modelChanged && opts.LongContext == "" {
+	if modelChanged && opts.LongContext == "" && opts.ContextLimit == nil {
 		next.LongContext = nil
+		next.ContextLimit = nil
 	}
 	if opts.PermissionMode != "" {
 		next.PermissionMode = opts.PermissionMode
@@ -596,12 +608,21 @@ func mergeRuntimeConfig(prev RuntimeConfig, opts SwitchOptions) RuntimeConfig {
 	switch opts.LongContext {
 	case "default":
 		next.LongContext = nil
+		next.ContextLimit = nil
 	case "on":
 		v := true
 		next.LongContext = &v
 	case "off":
 		v := false
 		next.LongContext = &v
+	}
+	if opts.ContextLimit != nil {
+		if *opts.ContextLimit <= 0 {
+			next.ContextLimit = nil
+		} else {
+			v := *opts.ContextLimit
+			next.ContextLimit = &v
+		}
 	}
 	return next
 }
@@ -1024,8 +1045,9 @@ func (r *Registry) ApplyNativeTitle(id, rawTitle string) {
 }
 
 type ManagedLongContext struct {
-	Model string `json:"model"`
-	On    bool   `json:"on"`
+	Model  string   `json:"model"`
+	On     bool     `json:"on"`
+	Tokens *float64 `json:"tokens,omitempty"`
 }
 
 type ManagedMetaPatch struct {
@@ -1070,7 +1092,12 @@ func (r *Registry) UpdateMeta(id string, patch ManagedMetaPatch) error {
 		if trimmedModel == "" {
 			return cr.ErrBadEdit
 		}
-		nextLong = &ManagedLongContext{Model: trimmedModel, On: patch.LongContext.On}
+		var tok *float64
+		if patch.LongContext.Tokens != nil && *patch.LongContext.Tokens > 0 {
+			v := *patch.LongContext.Tokens
+			tok = &v
+		}
+		nextLong = &ManagedLongContext{Model: trimmedModel, On: patch.LongContext.On, Tokens: tok}
 	}
 	a, err := r.get(id)
 	if err != nil {
@@ -1151,11 +1178,21 @@ func (r *Registry) UpdateMeta(id string, patch ManagedMetaPatch) error {
 				curMap, ok := meta["longContext"].(map[string]any)
 				curModel, _ := curMap["model"].(string)
 				curOn, hasOn := curMap["on"].(bool)
-				if !ok || !hasOn || curModel != nextLong.Model || curOn != nextLong.On {
-					meta["longContext"] = map[string]any{
+				curTok, hasTok := curMap["tokens"].(float64)
+				var nextTok float64
+				hasNextTok := nextLong.Tokens != nil && *nextLong.Tokens > 0
+				if hasNextTok {
+					nextTok = *nextLong.Tokens
+				}
+				if !ok || !hasOn || curModel != nextLong.Model || curOn != nextLong.On || hasTok != hasNextTok || (hasNextTok && curTok != nextTok) {
+					nextMap := map[string]any{
 						"model": nextLong.Model,
 						"on":    nextLong.On,
 					}
+					if hasNextTok {
+						nextMap["tokens"] = nextTok
+					}
+					meta["longContext"] = nextMap
 					dirty = true
 				}
 			} else if _, exists := meta["longContext"]; exists {
@@ -1411,50 +1448,4 @@ func (r *Registry) CancelTurn(ctx context.Context, id, turn string, before uint6
 	result, err := a.session.CancelTurn(ctx, turn, before)
 	r.changed(id)
 	return result, err
-}
-
-// ActiveWriteConversation describes an active main-chat CLI session running in a non-read-only mode.
-type ActiveWriteConversation struct {
-	ConversationID string
-	Cwd            string
-}
-
-// ActiveWritingConversations returns active non-read-only mainchat conversations with a bound workspace directory.
-func (r *Registry) ActiveWritingConversations() []ActiveWriteConversation {
-	type item struct {
-		id      string
-		session *cr.Session
-	}
-	r.mu.Lock()
-	if r.closed {
-		r.mu.Unlock()
-		return nil
-	}
-	snap := make([]item, 0, len(r.actors))
-	for id, a := range r.actors {
-		if a != nil && a.session != nil {
-			snap = append(snap, item{id: id, session: a.session})
-		}
-	}
-	r.mu.Unlock()
-
-	var out []ActiveWriteConversation
-	for _, x := range snap {
-		st := x.session.State()
-		if st.Phase != cr.PhasePreparing && st.Phase != cr.PhaseRunning && st.Phase != cr.PhaseCanceling {
-			continue
-		}
-		if st.PermissionMode == "deny" || st.PermissionMode == "plan" {
-			continue
-		}
-		cwd := x.session.Checkpoint().Selected.Identity.Cwd
-		if cwd == "" {
-			continue
-		}
-		out = append(out, ActiveWriteConversation{
-			ConversationID: x.id,
-			Cwd:            cwd,
-		})
-	}
-	return out
 }

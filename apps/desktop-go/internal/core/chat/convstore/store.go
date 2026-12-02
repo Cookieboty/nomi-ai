@@ -115,11 +115,12 @@ type Store struct {
 	dir string
 	now func() time.Time
 
-	mu       sync.Mutex
-	loaded   bool
-	doc      indexDoc
-	pos      map[string]int // id → doc.Conversations 下标
-	previews map[string]string
+	mu           sync.Mutex
+	loaded       bool
+	doc          indexDoc
+	pos          map[string]int // id → doc.Conversations 下标
+	previews     map[string]string
+	managedCache map[string]managedSummary // managedPath → 投影摘要缓存（受 lockStore 保护）
 	// writeFile：索引的原子写（测试里换成会失败的）
 	writeFile func(path string, b []byte) error
 }
@@ -427,6 +428,35 @@ func (s *Store) State() (State, error) {
 		return State{}, err
 	}
 	return st, nil
+}
+
+// ConversationMeta 返回单个会话的元信息（不触发全量托管目录扫描）。
+func (s *Store) ConversationMeta(id string) (json.RawMessage, bool, error) {
+	done, lockErr := s.lockStore()
+	if lockErr != nil {
+		return nil, false, lockErr
+	}
+	defer done()
+	if ValidID(id) {
+		sum, err := s.readManagedSummaryLocked(s.managedPath(id))
+		if err == nil {
+			if sum.deleted {
+				return nil, false, nil
+			}
+			return append(json.RawMessage(nil), sum.meta...), true, nil
+		}
+		if !os.IsNotExist(err) {
+			return nil, false, err
+		}
+	}
+	if err := s.load(); err != nil {
+		return nil, false, err
+	}
+	i, ok := s.pos[id]
+	if !ok {
+		return nil, false, nil
+	}
+	return append(json.RawMessage(nil), s.doc.Conversations[i].Meta...), true, nil
 }
 
 // Messages 读一个会话的消息（limit > 0 时只要最后 limit 条）。坏行（写了一半）跳过。

@@ -2,15 +2,20 @@
  * 前台长程对话主动转后台（`handoffCurrentToBackground`）与直接发后台任务（`sendAsBackgroundTask`）。
  */
 import { t } from '@nomi-ai/ui';
-import { useCallback } from 'react';
+import { useCallback, type Dispatch } from 'react';
 
+import { createManagedMessageId, formatManagedRuntimeError } from '../../services/managedMainChat';
 import { nomiModelLabel } from '../../services/nomiModel';
-import { maybeStartNomiSmartTitle } from '../../services/nomiSmartTitle';
+import {
+  maybeStartManagedSmartTitle,
+  maybeStartNomiSmartTitle,
+} from '../../services/nomiSmartTitle';
 import { schedClient } from '../../services/schedClient';
 import { tasksApi } from '../../services/tasksClient';
 import type { ChatMessage } from '../../types/chat';
-import { convoKey, errorMessage } from '../aiChatState';
-import { openTurn, userMessageSaver } from '../chatTurn';
+import type { IPCClient } from '../../types/ipc';
+import { convoKey, errorMessage, type AiChatAction } from '../aiChatState';
+import { openTurn, userMessageSaver, type ConversationTurn } from '../chatTurn';
 
 import { nextMessageId, type SendsOptions } from './managedSend';
 
@@ -79,8 +84,13 @@ export function useBackgroundHandoff({
       const s = stateRef.current;
       const turn = openTurn(s.ipcClient);
       if (turn.convoId && s.ipcClient.isManagedConversation?.(turn.convoId)) {
-        dispatch({ type: 'SET_ERROR', payload: t('ui.chat-settings.managed-unsupported') });
-        return null;
+        return sendManagedBackgroundTask(
+          s.ipcClient,
+          { ...turn, convoId: turn.convoId },
+          trimmed,
+          turn.isActive() ? s.messages : undefined,
+          dispatch,
+        );
       }
       const userMessage: ChatMessage = {
         id: nextMessageId(),
@@ -130,4 +140,87 @@ export function useBackgroundHandoff({
   );
 
   return { handoffCurrentToBackground, sendAsBackgroundTask };
+}
+
+/**
+ * 托管会话（内核单写者：底座是 CLI / 托管 API）里直接发后台任务。视图不能写这种会话，
+ * 「用户目标 + 任务卡回复」两条记录由内核在建任务时一并写入（tasks.handoffFromChat 带 messageId）；
+ * 会话正忙时内核拒绝（RUNTIME_BUSY）且不建任务。这里只在内存里乐观显示用户这条，最终以内核投影为准。
+ */
+async function sendManagedBackgroundTask(
+  client: IPCClient,
+  turn: ConversationTurn & { convoId: string },
+  text: string,
+  activeMessages: ChatMessage[] | undefined,
+  dispatch: Dispatch<AiChatAction>,
+): Promise<string | null> {
+  const messageId = createManagedMessageId();
+  const store = client.conversationStore?.();
+  const cached: unknown = store?.getMessages?.(turn.convoId);
+  const baseMessages: ChatMessage[] =
+    activeMessages ?? (Array.isArray(cached) ? (cached as ChatMessage[]) : []);
+  const optimisticUser: ChatMessage = {
+    id: messageId,
+    role: 'user',
+    content: text,
+    timestamp: Date.now(),
+  };
+  if (turn.isActive()) {
+    dispatch({
+      type: 'SET_MESSAGES',
+      payload: [...baseMessages, optimisticUser],
+      convoId: turn.convoId,
+    });
+  }
+  schedClient.activity();
+  /** 从内核权威投影对齐（刷新缓存后读这个会话的消息）；读不到时退回 fallback */
+  const reconcile = async (fallback: ChatMessage[]): Promise<void> => {
+    try {
+      await store?.refreshManaged?.(turn.convoId);
+    } catch {
+      // 刷新失败：下面按读到的 / fallback 显示，内核的 conversations.changed 之后还会再对齐
+    }
+    if (!turn.isActive()) return;
+    let messages = fallback;
+    if (typeof client.getChatHistory === 'function') {
+      try {
+        messages = await client.getChatHistory();
+      } catch {
+        messages = fallback;
+      }
+    }
+    if (turn.isActive())
+      dispatch({ type: 'SET_MESSAGES', payload: messages, convoId: turn.convoId });
+  };
+  try {
+    const task = await tasksApi.handoffFromChat({
+      conversationId: turn.convoId,
+      messageId,
+      ...(turn.projectId ? { projectId: turn.projectId } : {}),
+      userGoal: text,
+    });
+    const taskId = typeof task?.id === 'string' && task.id ? task.id : null;
+    if (taskId) void maybeStartManagedSmartTitle(client, turn.convoId, text);
+    await reconcile(
+      taskId
+        ? [
+            ...baseMessages,
+            optimisticUser,
+            {
+              id: `${messageId}__bg_task`,
+              role: 'assistant',
+              content: t('ui.providers-schedule.task-handoff-initial-reply'),
+              timestamp: Date.now(),
+              handoffTaskId: taskId,
+            },
+          ]
+        : baseMessages,
+    );
+    return taskId;
+  } catch (err) {
+    // 没发成（会话正忙 / 存储失败等）：撤掉乐观显示的那条，提示原因；内核没有写任何记录
+    await reconcile(baseMessages);
+    dispatch({ type: 'SET_ERROR', payload: formatManagedRuntimeError(err) });
+    return null;
+  }
 }

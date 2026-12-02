@@ -19,6 +19,7 @@ import (
 
 	gwcfg "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/config"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/ir"
+	gwmodels "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/models"
 	gwnet "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/net"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/upstream"
 	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
@@ -29,7 +30,6 @@ var (
 	trailing       = regexp.MustCompile(`/+$`)
 	httpScheme     = regexp.MustCompile(`(?i)^https?://`)
 	v1Suffix       = regexp.MustCompile(`/v1$`)
-	nonChat        = regexp.MustCompile(`(?i)image|embed|tts|whisper|dall-e|audio|speech|video|seedance|rerank|moderation`)
 	reClaude       = regexp.MustCompile(`(?i)^claude`)
 	reResponses    = regexp.MustCompile(`(?i)^(gpt-|codex|o[0-9])`)
 	reGemini       = regexp.MustCompile(`(?i)^gemini`)
@@ -144,7 +144,7 @@ var foreign = map[string]*regexp.Regexp{
 func FallbackModels(wire string, all []string, tried map[string]bool, okModel string, max int) []string {
 	var native, other []string
 	for _, m := range all {
-		if nonChat.MatchString(m) || tried[m] {
+		if gwmodels.IsNonChatModel(m) || tried[m] {
 			continue
 		}
 		if foreign[wire].MatchString(lastSeg(m)) {
@@ -188,7 +188,7 @@ func modelSpecific(ln *u.Obj) bool {
 func pickModel(wire string, all []string, fallback string) string {
 	var models []string
 	for _, m := range all {
-		if !nonChat.MatchString(m) {
+		if !gwmodels.IsNonChatModel(m) {
 			models = append(models, m)
 		}
 	}

@@ -245,7 +245,11 @@ export const harnessSessionProcedures = {
   'harness.tabLongContext': {
     kind: 'mutation',
     surfaces: ['chat'],
-    input: z.object({ id: z.string(), on: z.boolean().nullable() }),
+    input: z.object({
+      id: z.string(),
+      on: z.boolean().nullable().optional(),
+      tokens: z.number().int().positive().nullable().optional(),
+    }),
     output: HarnessTabMeta,
   },
   'harness.tabEffort': {

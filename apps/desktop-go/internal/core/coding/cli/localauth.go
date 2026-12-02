@@ -12,6 +12,7 @@ import (
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/builtin"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk/drivers"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk/rpc"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/i18n"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/provider/usage"
@@ -349,7 +350,8 @@ func (s *LocalAuthService) probeACP(kind, bin string) (bool, error) {
 		}, rpc.ConnectionOptions{TimeoutMessage: AcpTimeoutMessageFor(kind)})
 		opts := rpc.RequestOptions{TimeoutMs: &probeMs}
 		go func() {
-			if _, err := conn.Request("initialize", acpInitializeParams(kind), opts).Wait(); err != nil {
+			initV, err := conn.Request("initialize", acpInitializeParams(kind), opts).Wait()
+			if err != nil {
 				tailMu.Lock()
 				t := lastNonEmptyLines(tail, 3)
 				tailMu.Unlock()
@@ -360,6 +362,14 @@ func (s *LocalAuthService) probeACP(kind, bin string) (bool, error) {
 				} else {
 					fail(err)
 				}
+				return
+			}
+			if drivers.IsInteractiveOnlyAcpAuth(initV) {
+				done(false)
+				return
+			}
+			if err := drivers.AuthenticateSilent(conn, initV, opts); err != nil {
+				fail(err)
 				return
 			}
 			sv, err := conn.Request("session/new", util.NewObj("cwd", nodepath.Tmpdir(), "mcpServers", []any{}), opts).Wait()

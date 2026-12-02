@@ -8,7 +8,13 @@
 import { truncDigits } from '@nomi-ai/ui';
 
 import type { ContextBreakdown } from '../services/harnessClient';
+import {
+  isSameModelForSwitch,
+  normalizeSwitchBackend,
+  stripModelEffortSuffix,
+} from '../services/modelSwitchTip';
 import type { ConvMessage } from '../types/conversation';
+import { ENDPOINT_NAME } from '../utils/endpointBadge';
 
 import type { ContextCategory } from './types';
 
@@ -32,8 +38,8 @@ export function estimateTokens(text: string): number {
  * Nomi 对话和已解析的第三方模型优先用网关的有效窗口，不走这张表。
  */
 const WINDOWS: Array<[RegExp, number]> = [
-  // Opus 5.x：Claude Code 上报 modelUsage.contextWindow = 1M（2026-10 实测 claude-opus-5-5）
-  [/\[1m\]|[-_]1m\b|gpt-4\.1|gemini|opus-5/i, 1_000_000],
+  // Opus 5.x / Sonnet 5.x：1M 上下文（见 catalog.json 与 Claude Code 实测）
+  [/\[1m\]|[-_]1m\b|gpt-4\.1|gemini|opus-5|sonnet-5/i, 1_000_000],
   [/claude|opus|sonnet|haiku/i, 200_000],
   [/gpt-5|codex|\bo[134]\b/i, 400_000],
   [/grok-4|grok-code|grok-3/i, 256_000],
@@ -69,11 +75,78 @@ export function fitContextWindow(
   return { size, source: win.source, widened: true };
 }
 
-/** 最近一条带 CLI 上报窗口的助手消息的窗口大小 */
-export function reportedContextWindow(messages: readonly ConvMessage[]): number | undefined {
+export interface ContextScopeOptions {
+  /** 当前活跃底座（主对话或内置 CLI 后端标识） */
+  backend?: string;
+  /** 当前生效模型（用于识别同底座换模型导致的历史上报窗口失效） */
+  model?: string;
+  /** 比较模型时是否忽略末尾思考档位后缀（非第三方官方/本机模式为 true） */
+  ignoreEffortSuffix?: boolean;
+}
+
+/** 提取单条消息显式标注的执行底座；未标注时返回 undefined（向下兼容匿名测试消息） */
+export function explicitBackendOfMessage(m: ConvMessage): string | undefined {
+  const direct = (m as { runtimeBackend?: unknown }).runtimeBackend;
+  if (typeof direct === 'string' && direct.trim()) return normalizeSwitchBackend(direct);
+  const rawBackend =
+    m.raw && typeof m.raw === 'object'
+      ? (m.raw as { runtimeBackend?: unknown }).runtimeBackend
+      : undefined;
+  if (typeof rawBackend === 'string' && rawBackend.trim()) {
+    return normalizeSwitchBackend(rawBackend);
+  }
+  const label = m.label?.trim();
+  if (label) {
+    for (const [k, v] of Object.entries(ENDPOINT_NAME)) {
+      if (v === label) return normalizeSwitchBackend(k);
+    }
+  }
+  return undefined;
+}
+
+function isSameContextModel(
+  recorded: string,
+  current: string,
+  ignoreEffortSuffix: boolean,
+): boolean {
+  if (isSameModelForSwitch(recorded, current, { ignoreEffortSuffix })) return true;
+  const clean = (s: string): string => {
+    const trimmed = s.trim().toLowerCase();
+    return ignoreEffortSuffix && !trimmed.includes('/')
+      ? stripModelEffortSuffix(trimmed).toLowerCase()
+      : trimmed;
+  };
+  const rec = clean(recorded);
+  const cur = clean(current);
+  if (!rec || !cur) return false;
+  return cur === rec || cur.endsWith(`/${rec}`) || rec.endsWith(`/${cur}`);
+}
+
+/** 最近一条与当前底座 / 模型匹配的 CLI 上报窗口大小 */
+export function reportedContextWindow(
+  messages: readonly ConvMessage[],
+  opts?: ContextScopeOptions,
+): number | undefined {
+  const targetBackend = opts?.backend ? normalizeSwitchBackend(opts.backend) : undefined;
+  const rawModel = opts?.model?.trim();
+  const targetModel =
+    rawModel && rawModel !== 'cli-default' && rawModel !== 'chat-route' ? rawModel : undefined;
+  const ignoreEffort = opts?.ignoreEffortSuffix ?? true;
+
   for (let i = messages.length - 1; i >= 0; i--) {
-    const w = messages[i]!.usage?.contextWindow;
-    if (messages[i]!.role === 'assistant' && w && w > 0) return w;
+    const m = messages[i]!;
+    const w = m.usage?.contextWindow;
+    if (m.role !== 'assistant' || !(w && w > 0)) continue;
+    if (m.id === LIVE_CONTEXT_ID) return w;
+    if (targetBackend) {
+      const msgBackend = explicitBackendOfMessage(m);
+      if (msgBackend && msgBackend !== targetBackend) continue;
+    }
+    if (targetModel) {
+      const msgModel = m.model || m.usage?.model || m.responseModel;
+      if (msgModel && !isSameContextModel(msgModel, targetModel, ignoreEffort)) continue;
+    }
+    return w;
   }
   return undefined;
 }
@@ -166,7 +239,7 @@ export function estimateContext(
     toolDefs?: string;
     memory?: string;
   },
-  opts?: { windowSize?: number },
+  opts?: { windowSize?: number; backend?: string },
 ): ContextEstimate {
   // 压缩过：只看最后一次压缩摘要及之后的消息（压缩前的真实用量已作废）
   for (let i = messages.length - 1; i > 0; i--) {
@@ -175,6 +248,7 @@ export function estimateContext(
       break;
     }
   }
+  const targetBackend = opts?.backend ? normalizeSwitchBackend(opts.backend) : undefined;
   const sums = { user: 0, assistant: 0, tools: 0, thinking: 0 };
   let lastActualIdx = -1;
   let actual = 0;
@@ -184,6 +258,13 @@ export function estimateContext(
     sums.assistant += s.assistant;
     sums.tools += s.tools;
     sums.thinking += s.thinking;
+    const msgBackend = m.id === LIVE_CONTEXT_ID ? undefined : explicitBackendOfMessage(m);
+    if (m.role === 'assistant' && targetBackend && msgBackend && msgBackend !== targetBackend) {
+      // 跨底座之后，旧底座上报的 contextTokens 不再代表当前底座的真实占用，回退到文本估算
+      lastActualIdx = -1;
+      actual = 0;
+      return;
+    }
     const ctx = m.usage?.contextTokens;
     if (m.role === 'assistant' && ctx && ctx > 0) {
       lastActualIdx = i;

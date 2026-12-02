@@ -98,8 +98,65 @@ html[data-chat-bg] .ai-chat-app::before {
   border: none;
   border-radius: var(--cd-radius-xl) 0 var(--cd-radius-xl) 0;
   background: var(--cd-workspace-bg);
-  box-shadow: var(--cd-shadow-workspace);
+  box-shadow:
+    var(--cd-shadow-workspace),
+    var(--cd-facet-highlight),
+    inset 0 0 0 1px var(--cd-facet-border);
   overflow: clip;
+}
+.workspace-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--cd-app-glow);
+  opacity: 0.42;
+  pointer-events: none;
+  z-index: 0;
+  transition: opacity 0.4s var(--cd-ease-out);
+}
+.workspace-card[data-aura='active']::before {
+  background: var(--cd-prism-aura-active);
+  animation: cdAuraBreathe 4.8s ease-in-out infinite;
+}
+.workspace-card[data-aura='settle']::before {
+  background: var(--cd-prism-aura-active);
+  animation: cdAuraSettle 1.2s var(--cd-ease-out) forwards;
+}
+@keyframes cdAuraBreathe {
+  0%,
+  100% {
+    opacity: 0.46;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.84;
+    transform: scale(1.03);
+  }
+}
+@keyframes cdAuraSettle {
+  from {
+    opacity: 0.78;
+    transform: scale(1.02);
+  }
+  to {
+    opacity: 0.42;
+    transform: scale(1);
+  }
+}
+.workspace-card > * {
+  position: relative;
+  z-index: 1;
+}
+html[data-chat-bg] .workspace-card::before {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .workspace-card::before,
+  .workspace-card[data-aura='active']::before,
+  .workspace-card[data-aura='settle']::before {
+    animation: none;
+    transition: none;
+  }
 }
 html[data-platform] .workspace-card {
   /* 与顶栏直接相接，外阴影透过顶栏的透明背景向上延伸。 */

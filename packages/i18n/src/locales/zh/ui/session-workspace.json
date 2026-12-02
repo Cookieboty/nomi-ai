@@ -311,8 +311,6 @@
   "ui.session-workspace.side-tab-main": "主会话",
   "ui.session-workspace.side-tab-maximize": "铺满（双击标签也可以）",
   "ui.session-workspace.side-tab-restore": "回到分栏（Esc）",
-  "ui.session-workspace.side-tab-split": "向右拆分",
-  "ui.session-workspace.side-tab-unsplit": "取消拆分",
   "ui.session-workspace.side-tabs-label": "子任务与文件",
   "ui.session-workspace.some-files-failed-to-undo": "部分文件撤销失败：{0}",
   "ui.session-workspace.stage": "暂存",

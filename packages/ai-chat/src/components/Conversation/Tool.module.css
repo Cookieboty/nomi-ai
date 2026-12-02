@@ -315,9 +315,10 @@
 
 /* diff */
 .diff {
-  border: 1px solid var(--cd-color-border);
+  border: 1px solid var(--cd-facet-border);
   border-radius: var(--cd-radius-sm);
   background: var(--cd-chat-tool-detail-bg);
+  box-shadow: var(--cd-facet-highlight);
   overflow: hidden;
 }
 .diffHead {
@@ -642,9 +643,10 @@
 .planCard {
   margin: var(--cd-space-1) 0;
   padding: var(--cd-space-2) var(--cd-space-3);
-  border: 1px solid var(--cd-color-border);
+  border: 1px solid var(--cd-facet-border);
   border-radius: var(--cd-radius-lg);
   background: var(--cd-chat-tool-detail-bg);
+  box-shadow: var(--cd-facet-highlight);
   min-width: 0;
 }
 

@@ -5,6 +5,7 @@ package desktop
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/intelligence/connections"
@@ -79,6 +80,52 @@ func (r *BackgroundRun) autoJudge() bool {
 }
 
 func (r *BackgroundRun) autoAll() bool { return r.AutoAll != nil && r.AutoAll() }
+
+// effectiveTainted：外部事件触发（r.Tainted）始终视为受污染；
+// Trusted（用户主动转后台 / 派出 Nomi）只受外部事件污染，不被自身运行本地工具触发的 MarkRead 废掉自动放行与白名单。
+func (r *BackgroundRun) effectiveTainted(b *PermissionBroker, sig context.Context) bool {
+	if r.Tainted {
+		return true
+	}
+	return !r.Trusted && b.IsTainted(sig)
+}
+
+// reviewTainted：审查时用的污染判定；在有后台任务时按后台任务的规则算，否则直接看 IsTainted。
+func (b *PermissionBroker) reviewTainted(sig context.Context) bool {
+	if run := BackgroundFrom(sig); run != nil {
+		return run.effectiveTainted(b, sig)
+	}
+	return b.IsTainted(sig)
+}
+
+// isSandboxedCodeRun：严格白名单判断 code_run 是否运行在受限沙箱里：
+// JavaScript 受 Node 权限模型隔离；Python 仅在 OS 沙箱（sandbox-exec / bwrap）可用时放行，fallback / none 仍需人工确认。
+func isSandboxedCodeRun(args any) bool {
+	if args == nil {
+		return false
+	}
+	raw, err := json.Marshal(args)
+	if err != nil {
+		return false
+	}
+	var a struct {
+		Language  string `json:"language"`
+		Isolation string `json:"isolation"`
+	}
+	if json.Unmarshal(raw, &a) != nil {
+		return false
+	}
+	lang := strings.ToLower(strings.TrimSpace(a.Language))
+	iso := strings.ToLower(strings.TrimSpace(a.Isolation))
+	switch lang {
+	case "", "javascript":
+		return true
+	case "python":
+		return iso == "sandbox-exec" || iso == "bwrap"
+	default:
+		return false
+	}
+}
 
 // CurrentConnections：经连接的工具按任务当前授权收窄
 func (r *BackgroundRun) CurrentConnections() []ConnGrant { return r.conns() }
@@ -163,6 +210,7 @@ func (b *PermissionBroker) authorizeBackground(run *BackgroundRun, i AuthorizeIn
 	if i.Signal.Err() != nil {
 		return "denied"
 	}
+	tainted := run.effectiveTainted(b, i.Signal)
 	// MCP 工具（<服务器>__<工具>）：不继承服务器的前台信任级别，只认任务授权里逐个给出的工具
 	// （docs/features/scheduling-calendar.md）；只读工具给了就跑，对外工具还要 L4，读过外部内容时问人
 	if server, tool, ok := connections.SplitMcpTool(i.Tool); ok {
@@ -176,7 +224,7 @@ func (b *PermissionBroker) authorizeBackground(run *BackgroundRun, i AuthorizeIn
 		if run.level() < externalLevel {
 			return "denied"
 		}
-		if run.Trusted || (!b.IsTainted(i.Signal) && !run.Tainted) {
+		if run.Trusted || !tainted {
 			return "auto"
 		}
 		detail := i.Summary
@@ -203,8 +251,9 @@ func (b *PermissionBroker) authorizeBackground(run *BackgroundRun, i AuthorizeIn
 		return "auto"
 	}
 	command := ReviewedTools[i.Tool]
+	sandboxCode := i.Tool == "code_run" && isSandboxedCodeRun(i.Args)
 	need := backgroundLevel[i.Danger]
-	if command {
+	if command || i.Tool == "code_run" {
 		need = commandLevel
 	}
 	if run.level() < need {
@@ -226,7 +275,7 @@ func (b *PermissionBroker) authorizeBackground(run *BackgroundRun, i AuthorizeIn
 	if cls == "credential" || cls == "never" || (cls == "external" && (run.level() < externalLevel || !run.hasGithubExternal())) {
 		detail = "[" + cls + "] " + detail
 		hard = true
-	} else if command && (run.autoJudge() || run.autoAll()) && b.commandRuleFor(i) != "" && !run.Tainted && !b.IsTainted(i.Signal) {
+	} else if command && (run.autoJudge() || run.autoAll()) && b.commandRuleFor(i) != "" && !tainted {
 		// 命令白名单：与前台一致，读过外部内容时不认
 		return "auto"
 	} else if command {
@@ -235,7 +284,7 @@ func (b *PermissionBroker) authorizeBackground(run *BackgroundRun, i AuthorizeIn
 			if review != nil {
 				reviewedSafe = review.Risk == "low" || review.Risk == "medium"
 				// 任务关掉自动判断时，全局审核只能补充风险说明，不能替用户批准。
-				if reviewedSafe && review.Outcome == "allow" && (run.autoJudge() || run.autoAll()) && !run.Tainted {
+				if reviewedSafe && review.Outcome == "allow" && (run.autoJudge() || run.autoAll()) && !tainted {
 					return "auto"
 				}
 				d := string(review.Risk)
@@ -245,7 +294,10 @@ func (b *PermissionBroker) authorizeBackground(run *BackgroundRun, i AuthorizeIn
 				detail = d + "\n" + detail
 			}
 		}
-	} else if i.Danger == "write" && i.Force == nil && (run.Trusted || (!b.IsTainted(i.Signal) && !run.Tainted)) {
+	} else if sandboxCode && !tainted && (run.Trusted || run.autoAll() || run.autoJudge()) {
+		// 受沙箱隔离的 code_run（JS / 带 OS 沙箱的 Python）：在已授权的后台执行中免重复弹窗
+		return "auto"
+	} else if i.Danger == "write" && i.Force == nil && !tainted {
 		if b.Policy(i.Tool, i.Danger) != "ask" {
 			return "auto"
 		}
@@ -258,7 +310,7 @@ func (b *PermissionBroker) authorizeBackground(run *BackgroundRun, i AuthorizeIn
 	}
 	// 前台「全部自动」对后台任务生效：只放行写入与（审核没判高风险的）命令；
 	// 凭据 / 永不放行类、破坏性动作、事件触发读过外部内容后的操作仍问人
-	if run.autoAll() && !hard && !run.Tainted && !b.IsTainted(i.Signal) &&
+	if run.autoAll() && !hard && !tainted &&
 		((command && reviewedSafe) || (!command && i.Danger == "write")) {
 		return "auto"
 	}

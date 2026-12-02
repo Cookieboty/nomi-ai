@@ -1,5 +1,40 @@
 # @nomi-ai/ui
 
+## 0.2.13
+
+### Patch Changes
+
+- feat(ui): 升级暗面光学明度阶梯、毛玻璃浮窗、极简阅读排版与状态流光
+- feat(theme): 收敛内置纯色主题并还原四款棱镜配色。选择器不再列出浅色/深色（仍作自定义主题基底），默认改为雪花石膏；纸白与奶油迁到雪花石膏，冷雾迁到水晶，暖墨迁到炭灰，石墨迁到黑曜，已保存的浅色/深色分别迁到雪花石膏/黑曜；跟随系统浅色为雪花石膏、深色为黑曜，图片主题为黑曜
+- Updated dependencies
+- Updated dependencies
+  - @nomi-ai/i18n@0.3.9
+
+## 0.2.12
+
+### Patch Changes
+
+- feat(ui): 升级光学棱镜视觉、浅水波试管并修复 Grok 模型发现
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+  - @nomi-ai/i18n@0.3.8
+
+## 0.2.11
+
+### Patch Changes
+
+- Updated dependencies
+  - @nomi-ai/i18n@0.3.7
+
+## 0.2.10
+
+### Patch Changes
+
+- Updated dependencies [9125f96]
+- Updated dependencies [4d69529]
+  - @nomi-ai/i18n@0.3.6
+
 ## 0.2.9
 
 ### Patch Changes

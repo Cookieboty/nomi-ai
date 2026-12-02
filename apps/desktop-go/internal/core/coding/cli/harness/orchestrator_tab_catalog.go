@@ -31,11 +31,8 @@ func (o *Orchestrator) ModelCatalogFor(backend string, refresh bool, source stri
 		}
 		return util.ResolvedFuture[*util.Obj](nil)
 	}
-	cacheKey := backend
+	cacheKey := modelCatalogCacheKey(backend, source)
 	useLocal := source == "local" && isAccountBackend(backend)
-	if useLocal {
-		cacheKey = backend + ":local"
-	}
 	if isAccountBackend(backend) {
 		if useLocal && !o.hasLocalLogin(backend) {
 			o.mu.Lock()
@@ -75,10 +72,7 @@ func (o *Orchestrator) ModelCatalogFor(backend string, refresh bool, source stri
 				}
 				return o.officialLaunchFor(b, nil)
 			}
-			var claudeEnv *util.Obj
-			if backend == "claude" {
-				claudeEnv = o.childEnv(false, launchFn("claude"), nil)
-			}
+			launchEnv := o.childEnv(false, launchFn(backend), nil)
 			deps := cli.ModelDiscoveryDeps{
 				Spawn: func(b string, args []string) clisdk.ChildLike {
 					bin, prefix := resolveSessionBin(b, true)
@@ -87,33 +81,42 @@ func (o *Orchestrator) ModelCatalogFor(backend string, refresh bool, source stri
 					}
 					useNode := IsScript(bin)
 					l := launchFn(b)
-					cmd, full := bin, append(append(prefix, args...), l.args...)
+					extraArgs := l.args
+					if b == "grok" && len(args) > 0 && args[0] == "models" {
+						extraArgs = nil
+					}
+					cmd, full := bin, append(append(prefix, args...), extraArgs...)
 					if useNode {
 						cmd, full = nodeExecPath(), append([]string{bin}, full...)
 					}
-					return SpawnHarness(cmd, full, os.TempDir(), o.childEnv(useNode, l, nil), "models:"+b)
+					var extraEnv *util.Obj
+					if b == "claude" && !l.env.Has("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC") {
+						extraEnv = util.NewObj("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
+					}
+					return SpawnHarness(cmd, full, os.TempDir(), o.childEnv(useNode, l, extraEnv), "models:"+b)
 				},
 			}
-			if claudeEnv != nil {
-				cd := &cli.ClaudeDefaults{SettingsPath: sp(filepath.Join(usage.ClaudeConfigDir(o.home, claudeEnv), "settings.json"))}
-				if v, ok := claudeEnv.Get("CLAUDE_CODE_EFFORT_LEVEL").(string); ok {
+			if backend == "claude" {
+				cd := &cli.ClaudeDefaults{SettingsPath: sp(filepath.Join(usage.ClaudeConfigDir(o.home, launchEnv), "settings.json"))}
+				if v, ok := launchEnv.Get("CLAUDE_CODE_EFFORT_LEVEL").(string); ok {
 					cd.EffortEnv = &v
 				}
 				deps.ClaudeDefaults = cd
 			}
-			if ch := os.Getenv("CODEX_HOME"); ch != "" {
-				deps.CodexConfigPath = filepath.Join(ch, "config.toml")
-			} else {
-				deps.CodexConfigPath = filepath.Join(o.home, ".codex", "config.toml")
+			codexHome := filepath.Join(o.home, ".codex")
+			if ch, ok := launchEnv.Get("CODEX_HOME").(string); ok && ch != "" {
+				codexHome = ch
 			}
-			gh := usage.GrokHomeDir(o.home, usage.ProcessEnv())
+			deps.CodexConfigPath = filepath.Join(codexHome, "config.toml")
+			deps.CodexModelsCachePath = filepath.Join(codexHome, "models_cache.json")
+			gh := usage.GrokHomeDir(o.home, launchEnv)
 			deps.GrokModelsCachePath = filepath.Join(gh, "models_cache.json")
 			deps.GrokSettingsCachePath = filepath.Join(gh, "settings_cache.json")
-			if ah := os.Getenv("ANTIGRAVITY_CLI_HOME"); ah != "" {
-				deps.AntigravitySettingsPath = filepath.Join(ah, "settings.json")
-			} else {
-				deps.AntigravitySettingsPath = filepath.Join(o.home, ".gemini", "antigravity-cli", "settings.json")
+			agyHome := filepath.Join(o.home, ".gemini", "antigravity-cli")
+			if ah, ok := launchEnv.Get("ANTIGRAVITY_CLI_HOME").(string); ok && ah != "" {
+				agyHome = ah
 			}
+			deps.AntigravitySettingsPath = filepath.Join(agyHome, "settings.json")
 			catalog, err := cli.DiscoverModels(backend, deps)
 			if err != nil {
 				e := errMsg(err)
@@ -357,4 +360,47 @@ func (o *Orchestrator) CachedModelIDs(backend, source string) []string {
 		}
 	}
 	return out
+}
+
+func modelCatalogCacheKey(backend, source string) string {
+	if source == "local" && isAccountBackend(backend) {
+		return backend + ":local"
+	}
+	return backend
+}
+
+// PrewarmModelCatalogs 在后台静默预热已安装且已登录 CLI 的模型目录缓存。
+func (o *Orchestrator) PrewarmModelCatalogs() {
+	for _, backend := range builtin.Ordered {
+		if !cli.SupportsModelOverride(backend) {
+			continue
+		}
+		if ResolveEffectiveHarnessBin(backend) == "" {
+			continue
+		}
+		var sources []string
+		switch {
+		case builtin.LocalOnly(backend):
+			if o.hasLocalLogin(backend) {
+				sources = []string{"local"}
+			}
+		case isAccountBackend(backend):
+			if o.hasLocalLogin(backend) {
+				sources = append(sources, "local")
+			}
+			if cli.LauncherManagesLogin(backend) || o.d.Accounts == nil || o.hasSignedInOfficialAccount(backend) {
+				sources = append(sources, "")
+			}
+		}
+		for _, src := range sources {
+			key := modelCatalogCacheKey(backend, src)
+			o.mu.Lock()
+			entry, ok := o.modelCatalogs[key]
+			fresh := ok && nowMs()-entry.at < modelCatalogTTLMs
+			o.mu.Unlock()
+			if !fresh {
+				_ = o.ModelCatalogFor(backend, false, src)
+			}
+		}
+	}
 }

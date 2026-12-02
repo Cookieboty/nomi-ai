@@ -98,7 +98,13 @@ type Services struct {
 	// AbortChatReq / ResolveWorkspace：tasks.handoffFromChat 中止当前流并解析会话项目工作区
 	AbortChatReq     func(reqID string)
 	ResolveWorkspace func(projectID any) (cwd string, paths []string)
+	// ManagedHandoff：来源会话由内核托管（单写者）时，由内核把「用户目标 + 任务卡」两条记录写进会话
+	// （先预留空闲会话再调 create 建任务，忙则不建）；handled=false 表示不是托管会话，照旧由视图写
+	ManagedHandoff ManagedHandoffFunc
 }
+
+// ManagedHandoffFunc：见 Services.ManagedHandoff。create 的错误原样返回；created 表示 create 已建好任务
+type ManagedHandoffFunc func(convID, messageID, userGoal, replyText string, create func() (string, error)) (taskID string, created, handled bool, err error)
 
 func unavailable(name string) error {
 	return &contract.Error{Code: "UNAVAILABLE", Message: "Service '" + name + "' is not available"}

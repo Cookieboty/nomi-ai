@@ -63,7 +63,10 @@ if mv "$old" "$stage/previous.app"; then
     mv "$stage/previous.app" "$old"
   fi
 fi
-[ "$relaunch" = 1 ] && $opener "$old"
+if [ "$relaunch" = 1 ]; then
+  sleep 0.5
+  "$opener" "$old"
+fi
 exit 0
 `
 

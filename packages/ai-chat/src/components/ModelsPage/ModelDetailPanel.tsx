@@ -1,6 +1,6 @@
 /**
  * 供应商编辑里选中模型的设置（模型列表右侧，docs/development/gateway.md）：
- * 一个模型的所有设置都在这里——按哪个已知模型处理、上下文 / 标准窗口 / 输出上限、默认开长上下文、
+ * 一个模型的所有设置都在这里——按哪个已知模型处理、上下文 / 输出上限、
  * 实际请求名（模型映射）、限定协议。留空 = 自动（预设 → 模型列表接口 → 内置目录），占位里显示自动值与来源。
  */
 import {
@@ -11,7 +11,6 @@ import {
   Input,
   ModelPicker,
   splitModelRef,
-  Switch,
   t,
   type PickerProvider,
   type SelectOption,
@@ -111,7 +110,6 @@ export const ModelDetailPanel: React.FC<{
       : fallback;
   // 长上下文开着时 eff.ctx 是标准窗口：上下文的自动值显示完整窗口
   const autoCtx = eff?.longContext ? eff.longContext.full : eff?.ctx;
-  const autoStandard = eff?.longContext && !m.ctxStandard ? eff.longContext.standard : undefined;
   const number = (
     testId: string,
     label: string,
@@ -189,15 +187,6 @@ export const ModelDetailPanel: React.FC<{
           (v) => setLimit('ctx', v),
         )}
         {number(
-          `pd-model-standard-${m.id}`,
-          t('ui.models.standard-window'),
-          m.ctxStandard,
-          autoStandard
-            ? t('ui.models.auto-value', formatContext(autoStandard))
-            : t('ui.models.no-tier'),
-          (v) => onSet(m.id, { ctxStandard: tokenLimitOf(v) }),
-        )}
-        {number(
           `pd-model-max-output-${m.id}`,
           t('ui.models.max-output'),
           userLimit(m, 'maxOutput'),
@@ -205,31 +194,6 @@ export const ModelDetailPanel: React.FC<{
           (v) => setLimit('maxOutput', v),
         )}
       </div>
-
-      {eff?.longContext ? (
-        <div className={styles.detailRow}>
-          <span>
-            {t('ui.models.long-context-by-default')}
-            <span className={styles.detailHint}>
-              {' '}
-              {t(
-                'ui.models.standard-to-long',
-                formatContext(eff.longContext.standard),
-                formatContext(eff.longContext.full),
-              )}
-            </span>
-          </span>
-          <Switch
-            disabled={readOnly}
-            checked={m.longContext ?? false}
-            onChange={(v) => onSet(m.id, { longContext: v ? true : undefined })}
-            aria-label={t('ui.models.long-context-by-default-for', m.id)}
-            data-testid={`pd-model-long-${m.id}`}
-          />
-        </div>
-      ) : (
-        <p className={styles.detailHint}>{t('ui.models.standard-window-hint')}</p>
-      )}
 
       {!readOnly && (
         <>

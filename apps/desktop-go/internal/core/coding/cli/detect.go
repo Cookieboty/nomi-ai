@@ -962,4 +962,8 @@ func init() {
 		b := ResolveCliBinAsync("codex")
 		return b, b != ""
 	}
+	usage.DefaultAntigravityBin = func() (string, bool) {
+		b := ResolveCliBinAsync("antigravity")
+		return b, b != ""
+	}
 }

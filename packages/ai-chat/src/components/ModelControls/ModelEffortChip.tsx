@@ -12,10 +12,9 @@
  */
 import {
   BrandIcon,
-  formatContext,
   Icon,
   ModelPicker,
-  Switch,
+  setActiveModelCamp,
   t,
   type PickerProvider,
   type SelectOption,
@@ -25,19 +24,24 @@ import {
   IconChevronLeft as ChevronLeft,
   IconChevronRight as ChevronRight,
 } from '@tabler/icons-react';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 
+import { usePrismRim } from '../../hooks/usePrismRim';
 import { registerModelMenu } from '../../services/modelMenu';
 
 import { ChipMenu, pickerHeight } from './ChipMenu';
+import { ContextWindowSlider } from './ContextWindowSlider';
+import { thinkingLevelLabel } from './effortLabel';
 import { EffortSlider } from './EffortSlider';
 import styles from './index.module.css';
 import { ModelChoicePage, ModelChoiceRow, type ModelChoiceSource } from './ModelChoicePage';
 
 /** 档位页的数据与动作 */
 export interface EffortPageSource {
-  /** 这个模型能不能调档位：false 时显示原因，不画滑杆 */
+  /** 这个模型能不能调档位：false 时显示原因，不画滑杆（除非 lockedAuto 为 true） */
   supported: boolean;
+  /** 系统只读自动调度态（如 Orchestrator 模型）：展示不可手动调节的碎晶 Auto 柱 */
+  lockedAuto?: boolean;
   levels: readonly string[];
   /** 滑杆当前定位（显式设置过的档位，或模型默认档） */
   value: string | null;
@@ -80,24 +84,24 @@ export interface AccountPageSource extends ModelChoiceSource {
   onChange: (id: string | null) => void;
 }
 
-export interface ProviderPageSource extends ModelChoiceSource {
-  /** 没有同名模型时去目标供应商的模型页，不立即改供应商。 */
-  onChange: (id: string) => 'effort' | 'model' | 'close';
-}
-
 export interface RuntimePageSource extends ModelChoiceSource {
   onChange: (id: string) => 'effort' | 'close' | 'stay' | Promise<'effort' | 'close' | 'stay'>;
 }
 
-/** 档位页里的长上下文开关 */
+/** 档位页里的上下文大小滑杆控制 */
 export interface LongContextControl {
   standard: number;
   full: number;
+  defaultTokens?: number;
+  currentTokens?: number;
+  tokens?: number | null;
+  overridden?: boolean;
   on: boolean;
+  hasLongTier?: boolean;
   note?: string;
   hint?: string;
   disabled?: boolean;
-  onChange: (on: boolean) => void;
+  onChange: (tokens: number | null) => void;
 }
 
 export interface SimpleModelChoiceSource extends ModelChoiceSource {
@@ -136,7 +140,6 @@ export interface ModelEffortSource {
   effort: EffortPageSource;
   model: ModelPageSource;
   account?: AccountPageSource | null;
-  provider?: ProviderPageSource | null;
   /** 「模型：xxx ›」行模型名左侧展示的图标（如托管 CLI 底座图标） */
   modelIcon?: React.ReactNode;
   /** 「模型：xxx ›」行显示的名字 */
@@ -168,11 +171,8 @@ export const ModelEffortChip: React.FC<ModelEffortChipProps> = ({
   disabled = null,
 }) => {
   const [open, setOpen] = useState(false);
-  const [view, setView] = useState<'effort' | 'model' | 'account' | 'provider' | 'runtime'>(
-    source.initialView,
-  );
+  const [view, setView] = useState<'effort' | 'model' | 'account' | 'runtime'>(source.initialView);
   const [query, setQuery] = useState('');
-  const [focusedProvider, setFocusedProvider] = useState<string>();
   /** 拖动滑杆时的预览档位（松手提交后清空，回到适配器给的值） */
   const [preview, setPreview] = useState<string | null>(null);
   const [pickerMax, setPickerMax] = useState(420);
@@ -180,6 +180,21 @@ export const ModelEffortChip: React.FC<ModelEffortChipProps> = ({
   const menuRef = useRef<HTMLDivElement>(null);
   /** 选中了一项（inline 时点当前值也通知）：与 Esc 区分开 */
   const picked = useRef(false);
+  const effortBoxRim = usePrismRim<HTMLDivElement>();
+
+  // 根据当前激活模型 / 品牌推导阵营，用于「跟随模型」光学强调色实时联动
+  const campHint = `${source.brand ?? ''} ${source.modelLabel} ${source.label}`.toLowerCase();
+  const activeCamp = useMemo(() => {
+    if (/claude|minimax|sonnet|opus|haiku/.test(campHint)) return 'claude';
+    if (/gemini|antigravity/.test(campHint)) return 'gemini';
+    if (/grok|xai/.test(campHint)) return 'grok';
+    if (/kimi|moonshot|deepseek/.test(campHint)) return 'kimi';
+    if (/gpt|openai|codex|\bo[134]\b/.test(campHint)) return 'openai';
+    return null;
+  }, [campHint]);
+  useEffect(() => {
+    if (!disabled) setActiveModelCamp(activeCamp);
+  }, [disabled, activeCamp]);
 
   // 适配器每帧都是新对象：`/model` 的回调里用它拿最新的数据与度量参数
   const sourceRef = useRef(source);
@@ -204,7 +219,6 @@ export const ModelEffortChip: React.FC<ModelEffortChipProps> = ({
       setPickerMax(pickerHeight(btnRef.current, s.model.showBack, !!s.model.footer));
       setView(s.menuCommandView);
       setQuery(q);
-      setFocusedProvider(undefined);
       setPreview(null);
       setOpen(true);
       onOpenChangeRef.current?.(true);
@@ -234,7 +248,6 @@ export const ModelEffortChip: React.FC<ModelEffortChipProps> = ({
     if (!open) measure();
     setView(source.initialView);
     setQuery('');
-    setFocusedProvider(undefined);
     setPreview(null);
     setOpenWithNotify(!open);
   };
@@ -246,7 +259,6 @@ export const ModelEffortChip: React.FC<ModelEffortChipProps> = ({
 
   const toEffort = () => {
     setQuery('');
-    setFocusedProvider(undefined);
     setView('effort');
   };
 
@@ -254,7 +266,6 @@ export const ModelEffortChip: React.FC<ModelEffortChipProps> = ({
     picked.current = true;
     const next = source.model.onPick(value);
     setQuery('');
-    setFocusedProvider(undefined);
     setPreview(null);
     if (next === 'close') close();
     else setView('effort');
@@ -277,16 +288,6 @@ export const ModelEffortChip: React.FC<ModelEffortChipProps> = ({
     setView('effort');
   };
 
-  const onProviderPick = (id: string) => {
-    const next = source.provider?.onChange(id);
-    picked.current = true;
-    setQuery('');
-    setPreview(null);
-    setFocusedProvider(next === 'model' ? id : undefined);
-    if (next === 'close') close();
-    else setView(next ?? 'effort');
-  };
-
   const onRuntimePick = async (id: string) => {
     if (!source.runtime) return;
     picked.current = true;
@@ -297,15 +298,8 @@ export const ModelEffortChip: React.FC<ModelEffortChipProps> = ({
     else if (next === 'effort') setView('effort');
   };
 
-  const { effort, model, account, provider, longContext, runtime } = source;
+  const { effort, model, account, longContext, runtime } = source;
   const showModelRow = source.showModelRow !== false;
-  const providerRow = provider && (
-    <ModelChoiceRow
-      source={provider}
-      testId={`${prefix}-provider-open`}
-      onClick={() => setView('provider')}
-    />
-  );
   const shown = preview ?? effort.value;
 
   return (
@@ -351,65 +345,79 @@ export const ModelEffortChip: React.FC<ModelEffortChipProps> = ({
           {view === 'effort' ? (
             <div className={styles.effortView} data-testid={`${effortPrefix}-view`}>
               {source.sourceBar}
-              {effort.supported && (
-                <>
+              {(effort.supported || effort.lockedAuto) && (
+                <div
+                  ref={effortBoxRim.ref}
+                  className={styles.opticalBox}
+                  onPointerMove={effortBoxRim.onPointerMove}
+                  onPointerLeave={effortBoxRim.onPointerLeave}
+                >
                   <div className={styles.effortHead}>
                     <span className={styles.effortHeadLabel}>
                       {t('ui.chat-settings.reasoning-effort')}
                     </span>
-                    {effort.explicit ? (
-                      <button
-                        type="button"
-                        className={styles.link}
-                        data-testid={`${effortPrefix}-default`}
-                        onClick={effort.onRestore}
-                      >
-                        {t('ui.providers-schedule.restore-defaults')}
-                      </button>
-                    ) : (
-                      // 沿用默认、又没告诉我们默认是哪一档：说明由谁决定，而不是留一个空滑块
-                      effort.defaultUnknownNote && (
-                        <span
-                          className={styles.effortNote}
-                          data-testid={`${effortPrefix}-default-unknown`}
-                        >
-                          {effort.defaultUnknownNote}
-                        </span>
-                      )
-                    )}
+                    <span className={styles.opticalHeadRight}>
+                      {effort.lockedAuto ? (
+                        <span className={styles.opticalStateAuto}>Auto</span>
+                      ) : shown ? (
+                        <>
+                          <span className={styles.opticalStateActive}>
+                            {thinkingLevelLabel(shown)}
+                          </span>
+                          {effort.explicit && (
+                            <button
+                              type="button"
+                              className={styles.link}
+                              data-testid={`${effortPrefix}-default`}
+                              onClick={effort.onRestore}
+                            >
+                              {t('ui.providers-schedule.restore-defaults')}
+                            </button>
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          {effort.defaultUnknownNote ? (
+                            <span
+                              className={styles.effortNote}
+                              data-testid={`${effortPrefix}-default-unknown`}
+                            >
+                              {effort.defaultUnknownNote}
+                            </span>
+                          ) : null}
+                          <span className={styles.opticalStateAuto}>Auto</span>
+                        </>
+                      )}
+                    </span>
                   </div>
                   <EffortSlider
                     levels={effort.levels}
                     value={shown}
+                    lockedAuto={effort.lockedAuto}
                     onPreview={setPreview}
                     onCommit={effort.onCommit}
                   />
-                </>
+                </div>
               )}
               {longContext && (
-                <div
-                  className={styles.longContextRow}
-                  title={longContext.hint}
-                  data-testid={`${prefix}-long-context`}
-                >
-                  <div className={styles.longContextHead}>
-                    <span className={styles.longContextTitle}>
-                      <span className={styles.modelRowLabel}>{t('ui.models.long-context')}</span>
-                      <span className={styles.longContextRange}>
-                        {formatContext(longContext.standard)} → {formatContext(longContext.full)}
-                      </span>
-                    </span>
-                    <Switch
-                      checked={longContext.on}
-                      disabled={longContext.disabled}
-                      onChange={longContext.onChange}
-                      aria-label={t('ui.models.long-context')}
-                      data-testid={`${prefix}-long-context-switch`}
-                    />
-                  </div>
-                  <span className={styles.longContextNote}>
-                    {longContext.note ?? t('ui.models.long-context-costs-more')}
-                  </span>
+                <div data-testid={`${prefix}-long-context`}>
+                  <ContextWindowSlider
+                    mode="session"
+                    standard={longContext.standard}
+                    max={longContext.full}
+                    defaultTokens={
+                      longContext.defaultTokens ??
+                      (longContext.on ? longContext.full : longContext.standard)
+                    }
+                    currentTokens={longContext.currentTokens}
+                    value={longContext.tokens ?? null}
+                    overridden={longContext.overridden}
+                    hasLongTier={longContext.hasLongTier}
+                    priceNote={longContext.note}
+                    disabled={longContext.disabled}
+                    testIdPrefix={`${prefix}-long-context`}
+                    onChange={longContext.onChange}
+                  />
                 </div>
               )}
               {showModelRow && (
@@ -435,7 +443,6 @@ export const ModelEffortChip: React.FC<ModelEffortChipProps> = ({
                   onClick={() => setView('account')}
                 />
               )}
-              {providerRow}
               {runtime && (
                 <ModelChoiceRow
                   source={runtime}
@@ -458,14 +465,6 @@ export const ModelEffortChip: React.FC<ModelEffortChipProps> = ({
               prefix="account"
               onBack={toEffort}
               onChange={(id) => onAccountPick(id || null)}
-              onOpenChange={onPickerOpenChange}
-            />
-          ) : view === 'provider' && provider ? (
-            <ModelChoicePage
-              source={provider}
-              prefix={`${prefix}-provider`}
-              onBack={() => setView(source.initialView)}
-              onChange={onProviderPick}
               onOpenChange={onPickerOpenChange}
             />
           ) : source.simpleModelChoice ? (
@@ -505,20 +504,19 @@ export const ModelEffortChip: React.FC<ModelEffortChipProps> = ({
                 inlineMaxHeight={pickerMax}
                 defaultQuery={query}
                 providers={model.providers}
-                value={focusedProvider ? null : model.value}
+                value={model.value}
                 extraOptions={model.extraOptions}
                 tailOptions={model.tailOptions}
                 notice={model.notice}
                 headerEnd={model.headerEnd}
                 optionTestId={model.optionTestId}
-                focusProvider={focusedProvider ?? model.focusProvider}
+                focusProvider={model.focusProvider}
                 onChange={onPick}
                 onOpenChange={onPickerOpenChange}
                 aria-label={t('ui.foundation.model')}
                 data-testid={`${prefix}-picker`}
               />
               {model.footer}
-              {!model.showBack && providerRow}
             </>
           )}
         </ChipMenu>

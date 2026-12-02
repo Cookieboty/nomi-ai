@@ -216,7 +216,8 @@ const PaneNomiConversation: React.FC<{
   view: PaneSessionViewValue;
   transcriptView: ReturnType<typeof useTranscriptView>['view'];
 }> = ({ view, transcriptView }) => {
-  const { isDev } = useChatMode();
+  // Nomi 会话的链路追踪入口：装了 agent 就有（与在哪个模式无关）
+  const { hasAgents } = useChatMode();
   const modelSwitchTip = useNomiModelSwitchTip(view.nomiMessages);
   return (
     <ConversationView
@@ -227,7 +228,7 @@ const PaneNomiConversation: React.FC<{
       phase={view.running ? 'running' : 'idle'}
       modelSwitchTip={modelSwitchTip}
       onRetry={NOOP_RETRY}
-      slots={isDev ? nomiTraceSlots : nomiSlots}
+      slots={hasAgents ? nomiTraceSlots : nomiSlots}
     />
   );
 };

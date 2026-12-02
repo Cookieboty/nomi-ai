@@ -532,11 +532,11 @@ it('omits empty center slot when maximized so sidebar toggle stays clickable whi
   ).toBeTruthy();
 });
 
-it('excludes sideMax from AppTitleBar centerOpen and keeps fixed titlebar controls above columns', () => {
+it('顶栏不再承载中栏面板（centerOpen 恒为 false），固定控件仍压在列之上', () => {
   const appTsx = readFileSync(resolve(__dirname, '../src/App.tsx'), 'utf8');
-  expect(appTsx).toMatch(
-    /centerOpen=\{\s*!panels\.settings && !mainHidden && centerOpen && !sideMax\s*\}/,
-  );
+  // 标签栏改为排在会话标题下方自成一行（二级栏目），顶栏的 center / files 槽位都不再挂面板
+  expect(appTsx).toMatch(/centerOpen=\{false\}/);
+  expect(appTsx).toMatch(/filesOpen=\{false\}/);
 
   const readCss = (rel: string) =>
     readFileSync(resolve(__dirname, '..', rel), 'utf8')
@@ -635,6 +635,9 @@ it('measures split session panes across the whole session-panes container and ig
   ).toBeGreaterThanOrEqual(window.innerWidth - 760);
   expect(bar.style.getPropertyValue('--titlebar-pane-1-left')).toBe('760px');
   expect(bar.style.getPropertyValue('--titlebar-pane-1-w')).toBe('400px');
+  expect(bar.style.getPropertyValue('--titlebar-pane-1-right')).toBe(
+    `${Math.max(0, window.innerWidth - (760 + 400))}px`,
+  );
 
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 20));

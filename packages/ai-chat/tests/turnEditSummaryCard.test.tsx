@@ -92,7 +92,9 @@ describe('TurnEditSummaryCard', () => {
     // 只有变更记录，没有跳转到源文件（点击行仍是看变更）
     const buttons = screen.getAllByTestId('turn-open-in-side');
     expect(buttons).toHaveLength(2);
-    expect(buttons[0]!.getAttribute('aria-label')).toBe('在侧边打开文件');
+    // 已改成文字按钮（不再是图标 + aria-label）
+    expect(buttons[0]!.textContent).toBe('打开文件');
+    expect(buttons[0]!.getAttribute('aria-label')).toBeNull();
     expect(buttons[0]!.getAttribute('title')).toBeNull();
     fireEvent.click(buttons[0]!);
     expect(open).toHaveBeenCalledWith('/tmp/a.ts', expect.objectContaining({ cwd: '/tmp' }));

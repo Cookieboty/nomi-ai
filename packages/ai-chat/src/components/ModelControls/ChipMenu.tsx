@@ -5,6 +5,8 @@
 import React, { useEffect, useLayoutEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 
+import { usePrismRim } from '../../hooks/usePrismRim';
+
 import styles from './index.module.css';
 
 export const ChipMenu: React.FC<{
@@ -17,6 +19,7 @@ export const ChipMenu: React.FC<{
   children: React.ReactNode;
 }> = ({ btnRef, menuRef, onClose, label, testId, width = 300, children }) => {
   const [pos, setPos] = useState<React.CSSProperties>({});
+  const rim = usePrismRim<HTMLDivElement>();
   useLayoutEffect(() => {
     const r = btnRef.current?.getBoundingClientRect();
     if (!r) return;
@@ -60,6 +63,8 @@ export const ChipMenu: React.FC<{
       role="dialog"
       aria-label={label}
       data-testid={testId}
+      onPointerMove={rim.onPointerMove}
+      onPointerLeave={rim.onPointerLeave}
     >
       {children}
     </div>,

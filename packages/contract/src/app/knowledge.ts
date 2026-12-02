@@ -359,12 +359,17 @@ export const knowledgeProcedures = {
    * 只有后台接管成功后才中止前台这一轮；失败抛 TASKS_STORAGE_ERROR / TASKS_IMAGE_UNAVAILABLE，前台流保留。
    * reqId 是这一轮的来源轮次：同一轮重试复用同一个任务，重复点击只接管一次。
    * images 是这一轮已获准可读的原图（最多 8 张，base64，可带 data: 前缀）；后台首轮同样带上，读不到就失败。
+   * 来源会话由内核托管（单写者，底座是 CLI / 托管 API）且没有 reqId 时（直接发后台任务），
+   * 由内核把「用户目标 + 带 handoffTaskId 的回复」两条记录写进会话：messageId 是用户那条的 id 与幂等键
+   * （同一 messageId 重试返回已记录的任务，不再新建）；会话正忙（流式中 / 切换中 / 待处理）抛 RUNTIME_BUSY，
+   * 此时不建任务。非托管会话忽略 messageId，记录照旧由视图写。
    */
   'tasks.handoffFromChat': {
     kind: 'mutation',
     input: z.object({
       reqId: z.string().optional(),
       conversationId: z.string().min(1),
+      messageId: z.string().min(1).max(256).optional(),
       projectId: z.string().optional(),
       title: z.string().max(200).optional(),
       userGoal: z.string().min(1).max(8000),

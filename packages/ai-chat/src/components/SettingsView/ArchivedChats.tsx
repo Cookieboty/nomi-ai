@@ -15,6 +15,7 @@ import {
 import { updateManagedConversationMeta } from '../../services/managedMainChat';
 import { sessionPlace } from '../../services/projects';
 import type { IPCClient } from '../../types/ipc';
+import { sessionEndpointKey } from '../../utils/endpointBadge';
 import { confirmDialog } from '../ConfirmDialog';
 import { EndpointIcon } from '../EndpointIcon';
 import { rel } from '../Sidebar/SidebarRows';
@@ -79,7 +80,7 @@ export const ArchivedChats: React.FC = () => {
         <ul className={styles.list}>
           {items.map((c) => (
             <li key={c.id} className={styles.row} data-testid="archived-chat" data-id={c.id}>
-              <EndpointIcon backend={c.backend} size={16} decorative />
+              <EndpointIcon backend={sessionEndpointKey(c)} size={16} decorative />
               <span className={styles.main}>
                 <span className={styles.name}>
                   {c.name ? t(c.name) : t('ui.chat-settings.new-chat')}
