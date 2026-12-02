@@ -354,6 +354,49 @@ func isAllowedClaudeNativeMode(requested, reported string) bool {
 	return ok1 && ok2 && repRank <= reqRank
 }
 
+// acceptForegroundBashTaskLocked tracks foreground local_bash task events within an active non-terminal turn.
+func (w *worker) acceptForegroundBashTaskLocked(subtype, taskID, taskType, subagentType string, isBackgrounded bool, patchRaw json.RawMessage) bool {
+	t := w.active
+	if t == nil || t.terminal || w.permissionMode == "deny" {
+		return false
+	}
+	taskID = strings.TrimSpace(taskID)
+	if taskID == "" || isBackgrounded || subagentType != "" {
+		return false
+	}
+	if len(patchRaw) > 0 && strings.TrimSpace(string(patchRaw)) != "null" {
+		var patch struct {
+			IsBackgrounded bool   `json:"is_backgrounded"`
+			TaskType       string `json:"task_type"`
+			SubagentType   string `json:"subagent_type"`
+		}
+		if json.Unmarshal(patchRaw, &patch) != nil {
+			return false
+		}
+		if patch.IsBackgrounded || patch.SubagentType != "" || (patch.TaskType != "" && patch.TaskType != "local_bash") {
+			return false
+		}
+	}
+	if taskType != "" && taskType != "local_bash" {
+		return false
+	}
+	switch subtype {
+	case "task_started":
+		if taskType != "local_bash" {
+			return false
+		}
+		if t.fgBashTasks == nil {
+			t.fgBashTasks = map[string]bool{}
+		}
+		t.fgBashTasks[taskID] = true
+		return true
+	case "task_progress", "task_updated", "task_notification":
+		return t.fgBashTasks[taskID]
+	default:
+		return false
+	}
+}
+
 func (w *worker) line(line string, final bool) bool {
 	w.mu.Lock()
 	stopRead, failDetail := w.lineLocked(line, final)
@@ -383,6 +426,11 @@ func (w *worker) lineLocked(line string, _ bool) (bool, string) {
 		Result              json.RawMessage   `json:"result"`
 		Errors              []json.RawMessage `json:"errors"`
 		Error               json.RawMessage   `json:"error"`
+		TaskID              string            `json:"task_id"`
+		TaskType            string            `json:"task_type"`
+		SubagentType        string            `json:"subagent_type"`
+		IsBackgrounded      bool              `json:"is_backgrounded"`
+		Patch               json.RawMessage   `json:"patch"`
 	}
 	if len(line) > 2<<20 || !utf8.ValidString(line) || json.Unmarshal([]byte(line), &j) != nil || j.Type == "" {
 		return true, "malformed native event"
@@ -405,11 +453,17 @@ func (w *worker) lineLocked(line string, _ bool) (bool, string) {
 			return true, fd
 		}
 	}
-	if j.Type == "system" && (strings.HasPrefix(j.Subtype, "task_") || strings.HasPrefix(j.Subtype, "hook_")) {
-		return true, "background work/hooks unsupported: " + j.Subtype
-	}
 	if j.Type != "control_request" && (j.RequestID != "" || hasNonNullJSON(j.Request)) {
 		return true, "unsupported native request event: " + j.Type
+	}
+	if j.Type == "system" && strings.HasPrefix(j.Subtype, "hook_") {
+		return true, "background work/hooks unsupported: " + j.Subtype
+	}
+	if j.Type == "system" && strings.HasPrefix(j.Subtype, "task_") {
+		if w.acceptForegroundBashTaskLocked(j.Subtype, j.TaskID, j.TaskType, j.SubagentType, j.IsBackgrounded, j.Patch) {
+			return true, ""
+		}
+		return true, "background work/hooks unsupported: " + j.Subtype
 	}
 	isActive := isActiveClaudeWorkEvent(j.Type)
 	t := w.active
