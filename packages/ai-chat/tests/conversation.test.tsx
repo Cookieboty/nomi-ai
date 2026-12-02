@@ -754,7 +754,7 @@ describe('follow-scroll is ResizeObserver-driven (no per-frame forced layout)', 
     const items = getAllByTestId('conversation-quick-nav-item');
     expect(items).toHaveLength(6);
     fireEvent.mouseEnter(items[1]!);
-    const tip = document.querySelector('[role="tooltip"]');
+    const tip = document.querySelector('[class*="quickNavTip"]');
     expect(tip?.textContent).toContain('第 2 轮完成');
     expect(tip?.textContent).not.toContain('继续检查第 2 个文件');
     expect(items[1]?.querySelector('[class*="quickNavLine"]')?.getAttribute('style')).toContain(
