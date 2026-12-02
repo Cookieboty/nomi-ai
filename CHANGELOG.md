@@ -5,6 +5,10 @@ All notable changes to Nomi. Generated from [changesets](.changeset/) by
 
 ## Unreleased
 
+### Fixes
+
+- **chat:** 消息操作图标悬停时显示功能气泡 (`@nomi-ai/ai-chat` patch)
+
 ### Maintenance
 
 - **release:** empty changeset after archiving 2.5.9

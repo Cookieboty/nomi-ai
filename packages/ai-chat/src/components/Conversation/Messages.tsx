@@ -71,15 +71,17 @@ export const ActionButton: React.FC<{
   onClick: () => void;
   testId: string;
 }> = ({ icon, label, onClick, testId }) => (
-  <button
-    type="button"
-    className={styles.action}
-    onClick={onClick}
-    aria-label={label}
-    data-testid={testId}
-  >
-    <Icon icon={icon} size={13} />
-  </button>
+  <Tooltip content={label} placement="top-end">
+    <button
+      type="button"
+      className={styles.action}
+      onClick={onClick}
+      aria-label={label}
+      data-testid={testId}
+    >
+      <Icon icon={icon} size={13} />
+    </button>
+  </Tooltip>
 );
 
 /** 复制：成功后图标短暂变成对勾 */
@@ -451,7 +453,7 @@ export const UserMessage = memo(function UserMessage({
             {canEdit && onEdit && (
               <ActionButton
                 icon={Pencil}
-                label={t('ui.usage-tools.edit-and-resend')}
+                label={t('ui.foundation.edit')}
                 testId="msg-edit"
                 onClick={() => {
                   setDraft(bodyText);
