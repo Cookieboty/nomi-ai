@@ -77,7 +77,6 @@
   "ui.usage-tools.didn-t-work-try-again": "这次没成功，再试试？",
   "ui.usage-tools.discard-edits-and-load-latest": "放弃修改并载入最新",
   "ui.usage-tools.done": "完成",
-  "ui.usage-tools.edit-and-resend": "编辑并重新发送",
   "ui.usage-tools.edit-message": "编辑消息",
   "ui.usage-tools.edited-files": "已编辑 {0} 个文件",
   "ui.usage-tools.editing-files": "正在编辑 {0} 个文件",

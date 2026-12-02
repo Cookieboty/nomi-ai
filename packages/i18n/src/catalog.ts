@@ -4607,7 +4607,6 @@ export type TranslationKey =
   | 'ui.usage-tools.didn-t-work-try-again'
   | 'ui.usage-tools.discard-edits-and-load-latest'
   | 'ui.usage-tools.done'
-  | 'ui.usage-tools.edit-and-resend'
   | 'ui.usage-tools.edit-message'
   | 'ui.usage-tools.edited-files'
   | 'ui.usage-tools.editing-files'

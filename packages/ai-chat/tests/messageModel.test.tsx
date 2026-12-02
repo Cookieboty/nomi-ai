@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, cleanup, render, renderHook } from '@testing-library/react';
+import { act, cleanup, render, renderHook, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { ConversationView } from '../src/components/Conversation';
@@ -100,7 +100,7 @@ describe('助手消息上的模型', () => {
     const actual = getByTestId('conv-msg-actual-model');
     expect(actual.textContent).toContain('claude-fable-5');
     expect(actual.getAttribute('title')).toBeNull();
-    expect(getByRole('tooltip').textContent).toContain('claude-fable-5');
+    expect(within(el).getByRole('tooltip').textContent).toContain('claude-fable-5');
   });
 });
 
