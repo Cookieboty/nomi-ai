@@ -32,6 +32,10 @@ type worker struct {
 	closeOnce                     sync.Once
 	active                        *turn
 	confirmed, completed, stopped bool
+	// shellTasks：已按普通工具调用接受的前台 local_bash 任务 id。Claude Code 会把
+	// 跑得久的前台命令提升成任务并发 system.task_* 旁路事件；这些事件不能当成
+	// 后台工作终止整轮。
+	shellTasks map[string]struct{}
 }
 
 func (r *Runtime) spawn(sid string, resume bool) *worker {
@@ -383,6 +387,10 @@ func (w *worker) lineLocked(line string, _ bool) (bool, string) {
 		Result              json.RawMessage   `json:"result"`
 		Errors              []json.RawMessage `json:"errors"`
 		Error               json.RawMessage   `json:"error"`
+		TaskID              string            `json:"task_id"`
+		TaskType            string            `json:"task_type"`
+		IsBackgrounded      *bool             `json:"is_backgrounded"`
+		Patch               json.RawMessage   `json:"patch"`
 	}
 	if len(line) > 2<<20 || !utf8.ValidString(line) || json.Unmarshal([]byte(line), &j) != nil || j.Type == "" {
 		return true, "malformed native event"
@@ -405,7 +413,15 @@ func (w *worker) lineLocked(line string, _ bool) (bool, string) {
 			return true, fd
 		}
 	}
-	if j.Type == "system" && (strings.HasPrefix(j.Subtype, "task_") || strings.HasPrefix(j.Subtype, "hook_")) {
+	if j.Type == "system" && strings.HasPrefix(j.Subtype, "task_") {
+		if detail := w.noteTaskEventLocked(j.Subtype, j.TaskID, j.TaskType, j.IsBackgrounded, j.Patch); detail != "" {
+			return true, detail
+		}
+		// 前台 shell 的旁路任务事件：跳过产品层解析（托管运行时没有 agent 卡片
+		// 可展示），也不终止这一轮。
+		return true, ""
+	}
+	if j.Type == "system" && strings.HasPrefix(j.Subtype, "hook_") {
 		return true, "background work/hooks unsupported: " + j.Subtype
 	}
 	if j.Type != "control_request" && (j.RequestID != "" || hasNonNullJSON(j.Request)) {
@@ -503,6 +519,53 @@ func (w *worker) lineLocked(line string, _ bool) (bool, string) {
 	}
 	return false, ""
 }
+
+// noteTaskEventLocked 处理 system.task_* 旁路事件（调用方持有 w.mu）。
+//
+// Claude Code 2.1.3x 会把运行超过阈值的前台 Bash 命令提升为 local_bash 任务，
+// 依次发 task_started / task_progress / task_updated / task_notification；
+// 其中 task_started 带 is_backgrounded=false。这类任务仍是普通工具调用的一部分，
+// 命令结果照常走 tool_use / tool_result，运行时不能因此把整轮判失败——否则任何
+// 跑慢命令（测试、构建）的一轮都会误报 background work/hooks unsupported。
+//
+// 只接受登记过的前台 shell 任务；子代理（local_agent）、真正的后台任务
+// （is_backgrounded=true）、被移到后台的前台任务、hook 与未知任务 id 仍然 fail closed。
+func (w *worker) noteTaskEventLocked(subtype, id, taskType string, backgrounded *bool, patch json.RawMessage) string {
+	if w.shellTasks == nil {
+		w.shellTasks = map[string]struct{}{}
+	}
+	if subtype == "task_started" {
+		if id == "" || taskType != "local_bash" || backgrounded == nil || *backgrounded {
+			return "background work/hooks unsupported: " + subtype
+		}
+		if len(w.shellTasks) >= 128 {
+			w.shellTasks = map[string]struct{}{}
+		}
+		w.shellTasks[id] = struct{}{}
+		return ""
+	}
+	if id == "" {
+		return "background work/hooks unsupported: " + subtype
+	}
+	if _, ok := w.shellTasks[id]; !ok {
+		return "background work/hooks unsupported: " + subtype
+	}
+	if subtype == "task_updated" && len(patch) > 0 {
+		var p struct {
+			IsBackgrounded *bool `json:"is_backgrounded"`
+		}
+		if json.Unmarshal(patch, &p) == nil && p.IsBackgrounded != nil && *p.IsBackgrounded {
+			// 前台命令被移到后台：从这一刻起是真正的后台工作，保持 fail closed。
+			delete(w.shellTasks, id)
+			return "background work/hooks unsupported: " + subtype
+		}
+	}
+	if subtype == "task_notification" {
+		delete(w.shellTasks, id)
+	}
+	return ""
+}
+
 func readTool(name string) bool {
 	return name == "Read" || name == "Glob" || name == "Grep" ||
 		name == "mcp__nomi-context__memory_search" || name == "mcp__nomi-context__kb_search"
