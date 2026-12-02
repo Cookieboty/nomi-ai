@@ -1,5 +1,13 @@
 # @nomi-ai/ui
 
+## 0.2.15
+
+### Patch Changes
+
+- feat(ui): 优化模型选择器、调度器厂商图标与下拉样式
+- Updated dependencies
+  - @nomi-ai/i18n@0.3.11
+
 ## 0.2.14
 
 ### Patch Changes
