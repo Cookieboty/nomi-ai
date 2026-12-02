@@ -3,7 +3,6 @@ import { t } from '@nomi-ai/ui';
 import {
   IconChevronDown as ChevronDown,
   IconChevronRight as ChevronRight,
-  IconLayoutSidebarRightExpand as OpenSide,
   IconMaximize as Expand,
   IconExternalLink as ExternalLink,
   IconFileDiff as FileDiff,
@@ -267,12 +266,11 @@ export const TurnEditSummaryCard: React.FC<{
                   {resource ? (
                     <button
                       type="button"
-                      className={styles.iconBtn}
+                      className={styles.turnOpenFile}
                       onClick={() => openInSide(e.file)}
-                      aria-label={t('ui.session-workspace.open-file-to-the-side')}
                       data-testid="turn-open-in-side"
                     >
-                      <OpenSide size={14} />
+                      {t('ui.session-workspace.open-file-to-the-side')}
                     </button>
                   ) : null}
                 </div>
@@ -323,12 +321,11 @@ export const TurnEditSummaryCard: React.FC<{
                   {resource ? (
                     <button
                       type="button"
-                      className={styles.iconBtn}
+                      className={styles.turnOpenFile}
                       onClick={() => openInSide(e.file)}
-                      aria-label={t('ui.session-workspace.open-file-to-the-side')}
                       data-testid="turn-open-in-side"
                     >
-                      <OpenSide size={14} />
+                      {t('ui.session-workspace.open-file-to-the-side')}
                     </button>
                   ) : null}
                 </li>

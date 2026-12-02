@@ -1,8 +1,5 @@
 import { Icon, t } from '@nomi-ai/ui';
-import {
-  IconLayoutSidebarLeftCollapse as PanelLeftClose,
-  IconLayoutSidebarLeftExpand as PanelLeftOpen,
-} from '@tabler/icons-react';
+import { IconLayoutSidebarLeftCollapse as PanelLeftClose } from '@tabler/icons-react';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { startSplitDrag } from '../../utils/splitDrag';
@@ -14,6 +11,8 @@ export interface DocumentHeading {
   text: string;
   level: number;
 }
+/** 拖到比这个还窄就收起文档目录（与右侧文件目录栏同一阈值） */
+const COLLAPSE_W = 96;
 /** A reversible outline rail. The resize handle always remains inside the pane. */
 export function DocumentOutline({
   headings,
@@ -38,6 +37,8 @@ export function DocumentOutline({
   const remembered = useRef(width);
   const [localWidth, setLocalWidth] = useState(width);
   const [dragging, setDragging] = useState(false);
+  /** 拖动中最后一帧的宽度：松手时用它判断是收起还是记住这个宽度 */
+  const dragWidth = useRef(width);
   useEffect(() => () => stop.current?.(), []);
   useLayoutEffect(() => {
     const list = nav.current;
@@ -52,7 +53,7 @@ export function DocumentOutline({
   const maxWidth = () =>
     Math.max(160, Math.min(480, (root.current?.parentElement?.clientWidth || 960) - 180));
   const resize = (next: number) => {
-    if (next < 96) {
+    if (next < COLLAPSE_W) {
       onOpen(false);
       return;
     }
@@ -61,6 +62,16 @@ export function DocumentOutline({
     setLocalWidth(value);
     onWidth?.(value);
     onOpen(true);
+  };
+  /**
+   * 拖动中的一帧：允许一路压到 0（看着就是缩进去了），**不在拖动过程中收起**。
+   * 拖动中收起会把这整个组件卸载，而卸载会把进行中的拖拽当成取消并弹回来，
+   * 看起来就是「拖到快要收起来时又自己展开」。是否收起放到松手时决定。
+   */
+  const dragResize = (next: number) => {
+    const value = Math.max(0, Math.min(maxWidth(), next));
+    dragWidth.current = value;
+    setLocalWidth(value);
   };
   const toggle = () => {
     stop.current?.();
@@ -71,31 +82,29 @@ export function DocumentOutline({
     }
     onOpen(!open);
   };
+  // 收起后完全隐藏：连左侧那条只有按钮的窄条也不留（改由操作区的「文档目录」按钮开合）。
+  // 拖动中仍保持挂载，否则拖拽会被当成取消。
+  if (!open && !dragging) return null;
   return (
     <div
       ref={root}
       className={`${styles.outlinePane} ${dragging ? styles.outlineDragging : ''}`}
       data-testid="preview-outline-pane"
-      data-collapsed={!open || undefined}
-      style={open ? { width: localWidth } : undefined}
+      style={{ width: localWidth }}
     >
       <div className={styles.outlineHead}>
-        {open && <strong>{t('ui.session-workspace.preview-outline')}</strong>}
+        <strong>{t('ui.session-workspace.preview-outline')}</strong>
         <button
           type="button"
           onClick={toggle}
-          aria-expanded={open}
-          aria-label={t(
-            open
-              ? 'ui.session-workspace.preview-hide-outline'
-              : 'ui.session-workspace.preview-show-outline',
-          )}
+          aria-expanded
+          aria-label={t('ui.session-workspace.preview-hide-outline')}
           data-testid="preview-outline-toggle"
         >
-          <Icon icon={open ? PanelLeftClose : PanelLeftOpen} size={16} />
+          <Icon icon={PanelLeftClose} size={16} />
         </button>
       </div>
-      {open && (
+      {
         <nav
           ref={nav}
           className={styles.outline}
@@ -118,14 +127,14 @@ export function DocumentOutline({
             </button>
           ))}
         </nav>
-      )}
+      }
       <div
         role="separator"
         aria-label={t('ui.session-workspace.preview-outline-resize')}
         aria-orientation="vertical"
         aria-valuemin={40}
         aria-valuemax={480}
-        aria-valuenow={open ? Math.round(localWidth) : 40}
+        aria-valuenow={Math.round(localWidth)}
         tabIndex={0}
         className={styles.outlineSplitter}
         data-testid="preview-outline-splitter"
@@ -151,11 +160,12 @@ export function DocumentOutline({
           const before = localWidth,
             wasOpen = open,
             oldRemembered = remembered.current;
+          dragWidth.current = localWidth;
           setDragging(true);
           stop.current = startSplitDrag({
             el: event.currentTarget,
             pointerId: event.pointerId,
-            onMove: (ev) => resize(ev.clientX - bounds.left),
+            onMove: (ev) => dragResize(ev.clientX - bounds.left),
             onEnd: (cancelled) => {
               stop.current = undefined;
               setDragging(false);
@@ -164,7 +174,21 @@ export function DocumentOutline({
                 setLocalWidth(before);
                 onWidth?.(before);
                 onOpen(wasOpen);
+                return;
               }
+              const final = dragWidth.current;
+              if (final < COLLAPSE_W) {
+                // 拖得很窄：完全收起（不写宽度，下次展开还是收起前那个宽度）
+                setLocalWidth(before);
+                onOpen(false);
+                return;
+              }
+              // 停在最小与最大之间：比 160 还窄就回弹到 160，与记住的宽度一致
+              const settled = Math.max(160, Math.min(maxWidth(), final));
+              remembered.current = settled;
+              setLocalWidth(settled);
+              onWidth?.(settled);
+              onOpen(true);
             },
           });
         }}

@@ -9,12 +9,16 @@
   background: var(--cd-workspace-bg);
   border-left: 1px solid var(--cd-color-border);
 }
-/* 图片主题：整栏透明，底图透出来；标签栏只压一层很浅的底色 */
+/* 图片主题：文件主窗口统一压一层与文件预览同底的半透明深色（--cd-panel-surface-sunken，
+   底图透出来、文字不直接压在图上），各标签页自己不再叠一层；标签栏（上面的文件栏）保持
+   跟主会话同样的色调（--cd-chat-header-bg，与对话头同一值），不跟内容区一起变浅 ——
+   上下两段颜色分得开，与左边对话列之间那条 1px 分隔也就不适眼了。 */
 :global(html[data-chat-bg]) .workspace {
-  background: transparent;
+  border-left-color: var(--cd-panel-border);
+  background: var(--cd-panel-surface-sunken);
 }
 :global(html[data-chat-bg]) .strip {
-  background: var(--cd-chat-files-bg);
+  background: var(--cd-chat-header-bg);
 }
 
 .body {
@@ -103,6 +107,7 @@
   margin-inline-start: var(--cd-space-1);
 }
 
+/* 终端本身是实色表面（xterm 自己刷背景），加载占位与它同色，避免切换时闪一下 */
 .terminalLoading {
   flex: 1 1 0;
   min-height: 0;
@@ -260,6 +265,8 @@
   border: 1px solid var(--cd-panel-border);
   border-radius: var(--cd-radius-md);
   background: var(--cd-chat-popover-bg);
+  backdrop-filter: var(--cd-overlay-blur, none);
+  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
   box-shadow: var(--cd-shadow-md);
   animation: sideMenuPop 0.15s var(--cd-ease-out);
 }

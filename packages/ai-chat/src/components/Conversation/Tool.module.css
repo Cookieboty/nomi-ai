@@ -741,3 +741,15 @@
     animation: none;
   }
 }
+
+/* 自定义背景图：工具卡（命令输出 / Diff / 计划卡）与模型列表浮层同一套——
+   45% 底 + 3px 毛玻璃 + 1px `--cd-panel-border` 描边 + `--cd-embed-shadow` 投影。
+   （行内 code / 行内 code 背景不动：尺寸太小。） */
+:global(html[data-chat-bg]) .pre,
+:global(html[data-chat-bg]) .diff,
+:global(html[data-chat-bg]) .planCard {
+  border-color: var(--cd-panel-border);
+  box-shadow: var(--cd-embed-shadow, none);
+  backdrop-filter: var(--cd-overlay-blur, none);
+  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
+}

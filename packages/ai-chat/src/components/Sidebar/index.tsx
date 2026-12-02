@@ -46,8 +46,8 @@ import { SidebarOverlays } from './SidebarOverlays';
 import { SidebarRail } from './SidebarRail';
 import { SidebarThreads } from './SidebarThreads';
 import type { Meta } from './types';
-import { useActiveBackend } from './useActiveBackend';
 import { useFloatingPanel } from './useFloatingPanel';
+import { useRowBackends } from './useRowBackends';
 import { useSessionActions } from './useSessionActions';
 import { useModeRedirect } from './useSidebarEndpoints';
 import { useSidebarHistory } from './useSidebarHistory';
@@ -257,10 +257,8 @@ const SidebarImpl: React.FC<SidebarProps> = ({
       ? list.find((x) => x.tabId === activeTabId)?.id
       : current;
   const rowActiveId = pageOpen ? undefined : highlightId;
-  // 当前会话实际使用的 agent 底座（Nomi 对话可能被托管成 Claude Code / Codex…）：标题左边的图标
+  // 每一行实际使用的 agent 底座（Nomi 对话可能被托管成 Claude Code / Codex…）：行标题左边常驻的图标
   const store = ipc?.conversationStore?.();
-  const activeMeta = highlightId ? list.find((x) => x.id === highlightId) : undefined;
-  const activeBackend = useActiveBackend(activeMeta?.id, activeMeta?.backend, store);
   const float = useFloatingPanel(collapsed);
   const resize = useSidebarResize(!collapsed);
   // 会话面板收起时先放完收回动画再卸载，同时记住收起前是停靠还是浮层
@@ -297,6 +295,8 @@ const SidebarImpl: React.FC<SidebarProps> = ({
 
   // 置顶不单独成组：置顶的会话排在所在项目（或「其他对话」、平铺列表）的最前面
   const ordered = useMemo(() => pinnedFirst(visible), [visible]);
+  // 行标题左侧常驻的底座图标：整张列表一次算好，行组件只读自己那一条
+  const backends = useRowBackends(ordered, store);
   const wsGroups = useProjectGrouping(
     ordered,
     projects,
@@ -536,8 +536,7 @@ const SidebarImpl: React.FC<SidebarProps> = ({
       onMore: openMore,
       onPeek: handleSessionPeek,
       onDragPointerDown,
-      showIcon: isDev,
-      activeBackend,
+      backends,
     }),
     [
       ordered,
@@ -554,8 +553,7 @@ const SidebarImpl: React.FC<SidebarProps> = ({
       openMore,
       handleSessionPeek,
       onDragPointerDown,
-      isDev,
-      activeBackend,
+      backends,
     ],
   );
   // 收起退场动画（panelP.closing）期间，停靠面板保持宽位放推拉退场；浮层始终保持 rail 52px 宽度
@@ -651,7 +649,6 @@ const SidebarImpl: React.FC<SidebarProps> = ({
               doneIds={doneIds}
               outcomes={outcomes}
               renamingId={renamingId}
-              showIcon={isDev}
               histVisible={histVisible}
               histItems={histItems}
               histScanning={histScanning}

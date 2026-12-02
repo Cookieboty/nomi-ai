@@ -81,6 +81,13 @@ export const CHAT_COL_RATIO_COVERED = 0;
 /** 拖动时落到这个比例以内就吸附成「覆盖」 */
 export const CHAT_COL_RATIO_COVER_SNAP = 0.06;
 
+/**
+ * 拖到离左边缘这么近（px）才把文件区铺满全屏。
+ * 以前用「对话列最小宽度」当触发线（clamp 后至少 20% 宽），分隔条才刚压到最小宽度就全屏，手还没拉到底；
+ * 现在改成按真实距离：指针要拖到距左边缘 96px 以内才触发，更贴近左边的会话栏。
+ */
+export const CHAT_COL_MAXIMIZE_NEAR_EDGE_PX = 96;
+
 export function clampChatColumnRatio(n: number): number {
   const clamped = Math.min(CHAT_COL_RATIO_MAX, Math.max(CHAT_COL_RATIO_MIN, n));
   return Math.round(clamped * 10000) / 10000;

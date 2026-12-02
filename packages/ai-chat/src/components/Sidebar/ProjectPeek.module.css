@@ -12,6 +12,12 @@
   display: flex;
   flex-direction: column;
 }
+/* 自定义背景图：与模型浮层、会话小卡、文件浏览正文同底（二级档 --cd-overlay-surface，不透明度 70%） */
+:global(html[data-chat-bg]) .card {
+  background: var(--cd-overlay-surface);
+  backdrop-filter: var(--cd-overlay-blur);
+  -webkit-backdrop-filter: var(--cd-overlay-blur);
+}
 .header {
   display: flex;
   align-items: center;

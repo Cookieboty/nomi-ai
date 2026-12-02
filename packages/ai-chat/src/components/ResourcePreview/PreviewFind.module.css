@@ -182,3 +182,12 @@
   background-color: var(--cd-color-accent-strong);
   color: var(--cd-color-text-on-accent);
 }
+
+/* 自定义背景图：预览内查找条是浮在文档上的浮层，与其它内嵌实体同一套
+   （45% 底 + 3px 毛玻璃 + 描边 + 投影），否则它会看起来像贴在文字上的一块半透片。 */
+:global(html[data-chat-bg]) .bar {
+  background: var(--cd-panel-surface-sunken);
+  backdrop-filter: var(--cd-overlay-blur, none);
+  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
+  box-shadow: var(--cd-embed-shadow, none);
+}

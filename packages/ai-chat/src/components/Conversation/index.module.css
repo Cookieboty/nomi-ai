@@ -1000,6 +1000,64 @@
   color: var(--cd-color-text-subtle);
   transition: transform var(--cd-duration-fast) var(--cd-ease);
 }
+/* 自定义背景图：「已处理 N · M 步」折叠条与文件浏览正文同底（一级档 --cd-panel-surface-sunken，不透明度 45%），
+   透出底图纹理又不至于透字。悬停只换文字色，底不变，避免整条在图上忽明忽暗。 */
+/* 自定义背景图：用户气泡与模型列表那类浮层同一套「悬浮」观感——
+   1px `--cd-panel-border` 描边 + `--cd-embed-shadow` 投影 + 45% 底 + 3px 毛玻璃。
+   （base 里没有 border，所以这里是完整声明；全局 * { box-sizing: border-box }，不会撑大气泡。） */
+:global(html[data-chat-bg]) .userBubble {
+  border: 1px solid var(--cd-panel-border);
+  box-shadow: var(--cd-embed-shadow, none);
+  backdrop-filter: var(--cd-overlay-blur, none);
+  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
+}
+
+:global(html[data-chat-bg]) .minimalHeader,
+:global(html[data-chat-bg]) .minimalHeader:has(> .minimalToggle:hover) {
+  background: var(--cd-panel-surface-sunken);
+  backdrop-filter: var(--cd-overlay-blur, none);
+  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
+  /* 描边 + 投影要写在同一个 box-shadow 里（后者会覆盖前者）：
+     inset 那条是 1px 描边（它只有 min-height，真加 border 会凭空高 2px 让行高跳），
+     外面那条是 --cd-embed-shadow，跟模型列表浮层同一份值。 */
+  box-shadow:
+    inset 0 0 0 1px var(--cd-panel-border),
+    var(--cd-embed-shadow, 0 0 #0000);
+}
+
+/* 自定义背景图：展开后**整体**作为一张卡片（header + body 一体），而不是“头一个圆角框、身体啥也没有”。
+   否则展开后那整片正文与工具行就直接压在底图上，透字、与折叠头也不同族。
+   四件套与浮层一致：45% 底 + 3px 毛玻璃 + 1px 描边 + --cd-embed-shadow。
+   注意：glass 放在 .minimalSteps（非滚动容器）而不是 .minimalBody（滚动容器）上，
+   避开了在滚动容器上做 backdrop-filter 时滚动过程中的重绘与闪烁。 */
+:global(html[data-chat-bg]) .minimalSteps[data-open='true'] {
+  border-radius: var(--cd-radius-md);
+  background: var(--cd-panel-surface-sunken);
+  backdrop-filter: var(--cd-overlay-blur, none);
+  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
+  box-shadow:
+    inset 0 0 0 1px var(--cd-panel-border),
+    var(--cd-embed-shadow, 0 0 #0000);
+  /* 底部留一点，让最后一行不贴着圆角 */
+  padding-bottom: var(--cd-space-1);
+}
+/* 展开时折叠头不再自铺一层底（父级已经铺了，两层叠起来会变成 ~70% 的实色块），
+   hover 改用轻蒙版，保留反馈又不叠实。 */
+:global(html[data-chat-bg]) .minimalSteps[data-open='true'] .minimalHeader {
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+:global(html[data-chat-bg])
+  .minimalSteps[data-open='true']
+  .minimalHeader:has(> .minimalToggle:hover) {
+  background: var(--cd-chat-hover-overlay);
+}
+/* 展开后的内容区：左侧那条缩进竖线跟随半透明边框令牌（基础是实色的 --cd-color-border） */
+:global(html[data-chat-bg]) .minimalSteps[data-open='true'] .minimalBody {
+  border-left-color: var(--cd-panel-border);
+}
 .minimalSteps[data-open='true'] .minimalChevron {
   transform: rotate(90deg);
 }
@@ -1047,4 +1105,57 @@
   content: '·';
   margin-left: var(--cd-space-2);
   color: var(--cd-color-border-strong);
+}
+
+/* 自定义背景图：对话区里的内嵌块（权限摘要 / 提示条 / 编辑框 / 手接管与后台任务条 / 回到底部）
+   统一成与「文件改动浮窗」同一套：45% 底 + 3px 毛玻璃 + 1px 描边。
+   悬停用 --cd-chat-hover-bg / --cd-chat-hover-overlay，避免在透明块上盖出不透明方块。 */
+:global(html[data-chat-bg]) .permSource,
+:global(html[data-chat-bg]) .noticeBar,
+:global(html[data-chat-bg]) .bgList {
+  border: 1px solid var(--cd-panel-border);
+  background: var(--cd-panel-surface-sunken);
+  box-shadow: var(--cd-embed-shadow, none);
+  backdrop-filter: var(--cd-overlay-blur, none);
+  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
+}
+
+:global(html[data-chat-bg]) .permSummaryWrap,
+:global(html[data-chat-bg]) .editArea {
+  border: 1px solid var(--cd-panel-border);
+  background: var(--cd-panel-surface-sunken);
+  box-shadow: var(--cd-embed-shadow, none);
+  backdrop-filter: var(--cd-overlay-blur, none);
+  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
+}
+
+:global(html[data-chat-bg]) .permSummaryFade {
+  background: linear-gradient(to bottom, transparent, var(--cd-panel-surface-sunken));
+}
+
+:global(html[data-chat-bg]) .jump {
+  border-color: var(--cd-panel-border);
+  background: var(--cd-chat-popover-bg);
+  backdrop-filter: var(--cd-overlay-blur, none);
+  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
+  box-shadow: var(--cd-shadow-md);
+}
+
+:global(html[data-chat-bg]) .jump:hover {
+  background: var(--cd-chat-hover-bg);
+}
+
+:global(html[data-chat-bg]) .handoffBtn,
+:global(html[data-chat-bg]) .bgToggle {
+  border: 1px solid var(--cd-panel-border);
+  background: var(--cd-panel-surface);
+  backdrop-filter: var(--cd-overlay-blur, none);
+  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
+  box-shadow: var(--cd-shadow-sm, none);
+}
+
+:global(html[data-chat-bg]) .handoffBtn:hover:not(:disabled),
+:global(html[data-chat-bg]) .bgToggle:hover {
+  border-color: var(--cd-color-accent-strong);
+  background: var(--cd-chat-hover-bg);
 }

@@ -452,7 +452,9 @@ export function useSideWorkspaceKeys(model: SideWorkspaceModel) {
 /**
  * 标签区主体：子任务面板（都挂着，只显示当前的）+ 文件预览（隐藏时不接管 Esc）。
  * 没有标签时退回原来的中栏挂载点（右栏的未提交 / 磁盘文件预览 portal 进来）。
- * showStrip：分栏时标签栏进桌面标题栏的中栏槽位（没有标题栏时在这一栏顶上）；铺满时由 App 画在整个对话区顶上。
+ * showStrip：标签栏就在本栏顶上一行（会话标题下方，二级栏目）；铺满时由 App 画在整个对话区顶上。
+ * 标签栏不再进桌面标题栏的中栏槽位：一眼就能坐在会话标题那一行上会与右侧的文件栏开关 / 会话工具互相挤，
+ * 窄窗下更是直接压在一起；下来自成一行就永远不会重叠。
  * 里面的面板不画自己的头（名字 / 状态在标签上），会话顶和输入框底与左边主对话对齐。
  */
 export const SideWorkspace: React.FC<{
@@ -515,7 +517,7 @@ export const SideWorkspace: React.FC<{
       data-closing={closing || undefined}
       hidden={(!model.open && !closing) || undefined}
     >
-      {showStrip && <SideTabStrip model={model} columnMessages={messages} inTitlebar />}
+      {showStrip && <SideTabStrip model={model} columnMessages={messages} />}
       <InTabStripProvider>
         <div className={styles.body} data-tab-motion={tabMotion}>
           <SubagentPane columnMessages={messages} actions={actions} tabbed />

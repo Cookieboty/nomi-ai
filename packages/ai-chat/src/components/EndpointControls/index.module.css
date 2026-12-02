@@ -97,3 +97,21 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* 自定义背景图：输入框上方那条「项目 / 分支」上下文栏（截图里「不使用项目」所在的面板）
+   与其它内嵌实体同一套——45% 底 + 3px 毛玻璃 + 1px 描边 + --cd-embed-shadow。
+   原来用 --cd-color-bg-subtle 实色，图片主题下是块不透的板。
+   描边用 inset 而不是 border：它靠负 margin 压在输入框上方，加 border 会让接缝错位 2px。
+   只画上+左右（底部被输入框压住，画了也看不到）。 */
+:global(html[data-chat-bg]) .contextBar {
+  background: var(--cd-panel-surface-sunken);
+  backdrop-filter: var(--cd-overlay-blur, none);
+  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
+  box-shadow:
+    inset 0 1px 0 var(--cd-panel-border),
+    inset 1px 0 0 var(--cd-panel-border),
+    inset -1px 0 0 var(--cd-panel-border),
+    var(--cd-embed-shadow, 0 0 #0000);
+}
+/* 条上的 ghost 项目选择器 / 分支切换：它们已经在玻璃面上，
+   自身不再叠一层底（叠了就是父子两层 45% ≈ 70% 的实色块）。 */

@@ -166,7 +166,7 @@
   "ui.session-workspace.now": "Now: {0}",
   "ui.session-workspace.open-browser": "Browser",
   "ui.session-workspace.open-file-empty": "Choose a file from the workspace",
-  "ui.session-workspace.open-file-to-the-side": "Open file to the side",
+  "ui.session-workspace.open-file-to-the-side": "Open file",
   "ui.session-workspace.open-side-chat": "Side chat",
   "ui.session-workspace.partly-staged": " (partly staged)",
   "ui.session-workspace.path-outside-workspace-read-denied": "Path outside workspace — read denied",

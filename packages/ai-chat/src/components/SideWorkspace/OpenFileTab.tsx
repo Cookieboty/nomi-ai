@@ -53,6 +53,11 @@ export const OpenFileTab: React.FC<{
   const showTree = treeOpen || !preview;
   const treeP = usePresence(showTree, 190);
   const treeRendered = !!treeP.value;
+  // 拖到底收起后再展开时把目录栏宽度回到收起前的值（收起过程中不还原，避开「先弹回全宽再滑走」）
+  const restoreRail = railSplit.restore;
+  React.useEffect(() => {
+    if (showTree) restoreRail?.();
+  }, [showTree, restoreRail]);
   // 仅在用户收起目录后再次点展开时播滑入推拉，避免首次进入打开文件页时右栏无谓跳动
   const [wasTreeHidden, setWasTreeHidden] = React.useState(!showTree);
   if (!showTree && !wasTreeHidden) setWasTreeHidden(true);
@@ -76,7 +81,7 @@ export const OpenFileTab: React.FC<{
         aria-valuenow={railSplit.width}
         aria-valuemin={FILES_RAIL_W_MIN}
         aria-valuemax={FILES_RAIL_W_MAX}
-        onPointerDown={railSplit.onPointerDown}
+        onPointerDown={(e) => railSplit.onPointerDown(e, onToggleTree)}
         onDoubleClick={railSplit.onDoubleClick}
         title={t('ui.session-workspace.drag-to-resize-chat-vs-workspace-double-click')}
       />

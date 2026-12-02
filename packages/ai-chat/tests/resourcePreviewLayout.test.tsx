@@ -78,6 +78,29 @@ const width = () =>
 const compact = () => !!screen.getByTestId('chat-input').closest('[data-compact="true"]');
 
 describe('Codex-style preview layout', () => {
+  it('非全屏默认不展开文档目录；工具栏的「文档目录」按钮可开可合，收起后整块不留窄条', async () => {
+    await openPreview();
+    const toggle = () => screen.getByTestId('resource-preview-toggle-outline');
+    expect(toggle().getAttribute('aria-pressed')).toBe('false');
+    expect(screen.queryByTestId('preview-outline')).toBeNull();
+    // 从操作区开
+    fireEvent.click(toggle());
+    expect(screen.getByTestId('preview-outline')).not.toBeNull();
+    expect(toggle().getAttribute('aria-pressed')).toBe('true');
+    // 目录自己的收起按钮：完全隐藏，连那条只带按钮的窄条也不剩
+    fireEvent.click(screen.getByTestId('preview-outline-toggle'));
+    expect(screen.queryByTestId('preview-outline-pane')).toBeNull();
+    expect(toggle().getAttribute('aria-pressed')).toBe('false');
+  });
+  it('全屏时仍默认展开文档目录', async () => {
+    await openPreview();
+    expect(screen.queryByTestId('preview-outline')).toBeNull();
+    fireEvent.keyDown(screen.getByRole('separator'), { key: 'End' });
+    expect(screen.getByTestId('preview-outline')).not.toBeNull();
+    expect(screen.getByTestId('resource-preview-toggle-outline').getAttribute('aria-pressed')).toBe(
+      'true',
+    );
+  });
   it('defaults to half-width side view with normal composer; expanding preserves draft and input node', async () => {
     await openPreview();
     const input = screen.getByTestId('chat-input') as HTMLTextAreaElement;

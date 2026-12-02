@@ -737,9 +737,8 @@
 :global(html[data-chat-bg]) .sidebar {
   background: transparent;
 }
-:global(html[data-chat-bg]) .rail {
-  background: var(--cd-panel-bg-subtle);
-}
+/* 自定义背景图：52px 图标栏不设任何自己的底色/模糊，完全 follow 全局
+   （基础样式本来就没有背景，图片主题下全局底色是 transparent → 直接看到底图）。 */
 
 /* Codex 式紧凑行（侧栏会话列表）：32 高，标题直接起头；状态点压在行首内边距里，不占一列 */
 .thread[data-layout] {
@@ -1117,3 +1116,16 @@
 .panel[hidden] {
   display: none;
 }
+
+/* 自定义背景图：侧栏的浮层 / 菜单 / 搜索弹窗与「文件浏览正文」同底
+   （二级档 --cd-overlay-surface，不透明度 70%），不再用色板层的不透明灰卡。 */
+:global(html[data-chat-bg]) .panelFloating,
+:global(html[data-chat-bg]) .orgMenu,
+:global(html[data-chat-bg]) .searchDialog {
+  background: var(--cd-overlay-surface);
+  backdrop-filter: var(--cd-overlay-blur);
+  -webkit-backdrop-filter: var(--cd-overlay-blur);
+}
+
+/* 自定义背景图：会话列表面板（含项目树）不给自己的底色、也不给自己的毛玻璃——完全 follow 全局。
+   （基础样式用 --cd-workspace-bg，图片主题下即 transparent；所以这里不需要任何覆盖。） */

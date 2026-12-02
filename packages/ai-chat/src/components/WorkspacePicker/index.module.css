@@ -125,3 +125,10 @@
   display: inline-flex;
   color: var(--cd-color-text);
 }
+
+/* 自定义背景图：目录选择浮层与「文件浏览正文」同底（二级档 --cd-overlay-surface，不透明度 70%） */
+:global(html[data-chat-bg]) .menu {
+  background: var(--cd-overlay-surface);
+  backdrop-filter: var(--cd-overlay-blur);
+  -webkit-backdrop-filter: var(--cd-overlay-blur);
+}

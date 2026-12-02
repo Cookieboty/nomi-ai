@@ -101,3 +101,10 @@
 .item[data-disabled='true'] > svg {
   opacity: 0.55;
 }
+
+/* 自定义背景图：斜杠命令浮层与「文件浏览正文」同底（二级档 --cd-overlay-surface，不透明度 70%） */
+:global(html[data-chat-bg]) .menu {
+  background: var(--cd-overlay-surface);
+  backdrop-filter: var(--cd-overlay-blur);
+  -webkit-backdrop-filter: var(--cd-overlay-blur);
+}

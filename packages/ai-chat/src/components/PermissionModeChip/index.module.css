@@ -223,3 +223,10 @@
     transition: none;
   }
 }
+
+/* 自定义背景图：权限模式下拉浮在输入区之上，用二级（浮层）档，避免透出下层文字。 */
+:global(html[data-chat-bg]) .menu {
+  background: var(--cd-overlay-surface);
+  backdrop-filter: var(--cd-overlay-blur);
+  -webkit-backdrop-filter: var(--cd-overlay-blur);
+}

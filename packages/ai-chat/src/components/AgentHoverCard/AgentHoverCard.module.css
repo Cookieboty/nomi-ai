@@ -19,6 +19,8 @@
   border: 1px solid var(--cd-color-border-subtle);
   border-radius: var(--cd-radius-lg);
   background: var(--cd-chat-popover-bg);
+  backdrop-filter: var(--cd-overlay-blur, none);
+  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
   box-shadow: var(--cd-shadow-popover), var(--cd-highlight-inset);
   color: var(--cd-color-text);
   font-size: var(--cd-font-size-sm);

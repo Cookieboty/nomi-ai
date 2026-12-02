@@ -549,3 +549,20 @@
 .compact:has([data-composer-references]) .slashHint {
   grid-row: 3;
 }
+
+/* 自定义背景图：输入框上的命令 / @ 浮层与拖入提示同底（二级档 --cd-overlay-surface，不透明度 70%） */
+:global(html[data-chat-bg]) .menu,
+:global(html[data-chat-bg]) .pathDropHint {
+  background: var(--cd-overlay-surface);
+  backdrop-filter: var(--cd-overlay-blur);
+  -webkit-backdrop-filter: var(--cd-overlay-blur);
+}
+
+/* 自定义背景图：输入框本体也是正文里的实体，与模型列表浮层同一套——
+   45% 底（--cd-chat-input-bg 已指向它） + 3px 毛玻璃 + `--cd-panel-border` 边 + `--cd-embed-shadow` 投影。 */
+:global(html[data-chat-bg]) .inputWrapper {
+  border-color: var(--cd-panel-border);
+  box-shadow: var(--cd-embed-shadow, none);
+  backdrop-filter: var(--cd-overlay-blur, none);
+  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
+}

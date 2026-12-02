@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 /**
- * 侧栏当前会话标题左侧的底座图标：Nomi 对话被托管成 CLI 时显示那个 agent，
- * 改回 Nomi 自己的 API 时回到 Nomi 图标；接管 / 切底座时 runtimeChanged 或会话变更都会让它跟着换。
+ * 侧栏每一行的底座图标：常驻在行标题左侧（不再只给当前会话画）。
+ * Nomi 对话被托管成 CLI 时显示那个 agent，改回 Nomi 自己的 API 时回到 Nomi 图标；
+ * 接管 / 切底座时 runtimeChanged 或会话变更都会让它跟着换。
  */
 import { act, cleanup, render, waitFor } from '@testing-library/react';
 import React from 'react';
@@ -107,33 +108,24 @@ afterEach(() => {
   resetFakeApi();
 });
 
-describe('sidebar active session backend icon', () => {
-  it('shows Nomi own mark for a plain Nomi conversation and leaves other rows unmarked', async () => {
+describe('sidebar row backend icons', () => {
+  it('keeps the backend mark on every row, not only the active one', async () => {
     const r = mount();
     await waitFor(() => r.getAllByTestId('conversation-row'));
-    const active = activeRow(r);
-    await waitFor(() =>
+    // 每一行都在标题左侧常驻底座图标：普通 Nomi 对话就是 Nomi 自己的图标
+    const rows = r.getAllByTestId('conversation-row');
+    expect(rows.length).toBeGreaterThan(1);
+    for (const row of rows) {
+      const item = row.querySelector('[data-testid="history-item"]')!;
+      expect(item.getAttribute('data-layout')).toBe('icon');
       expect(
-        active.querySelector(
-          '[data-testid="thread-active-backend"] [data-testid="endpoint-icon-nomi"]',
-        ),
-      ).toBeTruthy(),
-    );
-    expect(active.getAttribute('data-layout')).toBe('icon');
-    // 可访问名说明这是当前会话的底座
-    expect(
-      active.querySelector('[data-testid="thread-active-backend"]')!.getAttribute('aria-label'),
-    ).toContain('Nomi');
-    // 非当前会话不画图标，保持 Codex 式标题左对齐
-    const others = r
-      .getAllByTestId('conversation-row')
-      .filter((x) => !x.hasAttribute('data-active'));
-    for (const row of others) {
-      expect(row.querySelector('[data-testid="thread-active-backend"]')).toBeNull();
-      expect(row.querySelector('[data-testid="history-item"]')!.getAttribute('data-layout')).toBe(
-        'plain',
-      );
+        item.querySelector('[data-testid="thread-backend"] [data-testid="endpoint-icon-nomi"]'),
+      ).toBeTruthy();
     }
+    // 可访问名说明这是这一行的底座
+    expect(
+      activeRow(r).querySelector('[data-testid="thread-backend"]')!.getAttribute('aria-label'),
+    ).toContain('Nomi');
   });
 
   it('switches the icon to the adopted CLI and back to Nomi when the runtime changes', async () => {

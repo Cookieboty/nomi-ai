@@ -73,3 +73,24 @@
     transition: none;
   }
 }
+
+/* 自定义背景图：欢迎页的示例问题卡（「打个招呼」「写一段代码」…）
+   与其它内嵌实体同一套——45% 底 + 3px 毛玻璃 + 1px 描边 + --cd-embed-shadow。
+   原来 background: transparent，是裸在底图上的幽灵按钮，与输入框那一族完全不同调。 */
+:global(html[data-chat-bg]) .prompt {
+  background: var(--cd-panel-surface-sunken);
+  border-color: var(--cd-panel-border);
+  color: var(--cd-color-text);
+  box-shadow: var(--cd-embed-shadow, none);
+  backdrop-filter: var(--cd-overlay-blur, none);
+  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
+}
+/* hover 用轻蒙版，不再换完白色；否则在玻璃面上会突然变成一块实色。 */
+:global(html[data-chat-bg]) .prompt:hover {
+  background: var(--cd-chat-hover-bg);
+  border-color: var(--cd-color-accent-strong);
+  color: var(--cd-color-text);
+}
+:global(html[data-chat-bg]) .prompt:active {
+  background: var(--cd-control-active-bg);
+}

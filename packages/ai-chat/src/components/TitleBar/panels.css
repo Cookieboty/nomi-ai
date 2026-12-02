@@ -183,6 +183,7 @@ html[data-platform]:not([data-platform='darwin']) .app-titlebar-files {
 /*
  * 中栏（标签区的标签栏）右边缘和窗口右边缘重合时，给文件栏开关（Windows / Linux 还有窗口按钮）让位：
  * 让出的宽度 = 开关左边到窗口右边的距离 − 中栏右边到窗口右边的距离，至少常规的 space-2。
+ * 现在标签栏不在顶栏（排在会话标题下方自成一行），这段规则只在将来又把标签栏放回中栏槽位时生效。
  */
 .app-titlebar[data-center]:not([data-files]) .app-titlebar-center {
   padding-inline-end: max(

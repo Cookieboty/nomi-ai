@@ -521,3 +521,33 @@
   color: var(--cd-color-text-muted);
   line-height: 1.4;
 }
+
+/* 自定义背景图：模型浮层与其它组件底一样，统一用图片主题下的半透明底色。
+   取 «文件浏览正文» 那一档（二级档 --cd-overlay-surface，不透明度 70%）：底图透得出来、文字也不至于读不清。
+   悬停仍压 --cd-chat-hover-overlay。 */
+:global(html[data-chat-bg]) .menu {
+  border-color: var(--cd-panel-border);
+  background: var(--cd-overlay-surface);
+  backdrop-filter: var(--cd-overlay-blur);
+  -webkit-backdrop-filter: var(--cd-overlay-blur);
+}
+:global(html[data-chat-bg]) .search,
+:global(html[data-chat-bg]) .searchInput {
+  background: var(--cd-chat-hover-overlay);
+  border-color: var(--cd-panel-border);
+}
+:global(html[data-chat-bg]) .modelRow:hover:not(:disabled),
+:global(html[data-chat-bg]) .modelRow:focus-visible:not(:disabled),
+:global(html[data-chat-bg]) .presetPill:hover {
+  background: var(--cd-chat-hover-overlay);
+}
+:global(html[data-chat-bg]) .runtimeInlineBar {
+  border-color: var(--cd-panel-border);
+  background: var(--cd-overlay-surface);
+  backdrop-filter: var(--cd-overlay-blur);
+  -webkit-backdrop-filter: var(--cd-overlay-blur);
+} /* 滑杆上的圆点 / 滑块原本借浮层的实色做底，浮层透明后改成图片主题的实色面 */
+:global(html[data-chat-bg]) .sliderStop,
+:global(html[data-chat-bg]) .sliderThumb {
+  background: var(--cd-panel-surface-raised);
+}

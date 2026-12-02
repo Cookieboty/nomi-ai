@@ -784,21 +784,80 @@ html[data-chat-bg] {
   --cd-workspace-bg: transparent;
   --cd-color-nav-bg: color-mix(in srgb, var(--cd-color-bg-subtle) 28%, transparent);
   --cd-color-nav-pressed: color-mix(in srgb, var(--cd-color-bg-subtle) 40%, transparent);
-  --cd-panel-bg: color-mix(in srgb, var(--cd-color-bg) 55%, transparent);
-  --cd-panel-bg-subtle: color-mix(in srgb, var(--cd-color-bg-subtle) 55%, transparent);
-  --cd-panel-surface: color-mix(in srgb, var(--cd-color-surface) 55%, transparent);
-  --cd-panel-surface-raised: color-mix(in srgb, var(--cd-color-surface-raised) 55%, transparent);
-  --cd-panel-surface-sunken: color-mix(in srgb, var(--cd-color-surface-sunken) 55%, transparent);
+  /*
+   * ── 图片主题背景色：按图层分两档 ──
+   *
+   * 一级（不盖在其它元素上，底下就是底图）：不透明度 45%  —— --cd-color-surface 及指向它的令牌
+   * 二级（盖在其它元素之上）        ：不透明度 70%  —— --cd-overlay-surface
+   *   （对话框 / 菜单 / 弹出层 / hover 卡 / tip / toast。它们底下已有文字或卡片，45% 会透字。）
+   *
+   * 【45% / 70% 到底是啥】color-mix(A p%, transparent) 里的 p = 「A 这个颜色占多少」，
+   * 即 **不透明度 p**，等价于 rgba(A, p/100)。底图透出 (100-p)%。它不是「透明度 p」（意思反了）。
+   *   两种写法的端点：
+   *     - rgba(r,g,b,al)                al = 0 → 完全透明；al = 1 → 完全不透明
+   *     - color-mix(A p%, transparent)  p = 0% → 完全透明；p = 100% → 完全不透明
+   *   所以想「更透」是把数调小，不是调大。
+   *
+   * 关键：这里改的是**基础色板层**（--cd-color-surface*），不是只改语义层。
+   * 之前只改语义层（panel-surface / component-surface），任何直接写 var(--cd-color-surface)
+   * 的组件在图片主题下就还是实心灰板（API 密钥卡、终端页、TraceDrawer、ProjectDialog 等 20+ 处），
+   * 改色板层才能让它们全部自动跟随，不用逐个组件打补丁。
+   * 要整体调节：只改下面这个 45%（一级）与 --cd-overlay-surface 的 70%（二级）。
+   * 改完必须重建 ui 包 + **重启 dev**（dist 的变更不会 HMR）。
+   */
+  --cd-color-surface: color-mix(in srgb, var(--cd-color-bg-subtle) 45%, transparent);
+  --cd-color-surface-raised: var(--cd-color-surface);
+  --cd-color-surface-sunken: var(--cd-color-surface);
+  /* 面板 / 内嵌块全部指回一级值（不再各自写一遍 alpha，避免双重混合后变得过度透底） */
+  --cd-panel-bg: var(--cd-color-surface);
+  --cd-panel-bg-subtle: var(--cd-color-surface);
+  --cd-panel-surface: var(--cd-color-surface);
+  --cd-panel-surface-sunken: var(--cd-color-surface);
   --cd-panel-blur: none;
-  --cd-panel-border: color-mix(in srgb, var(--cd-color-border) 55%, transparent);
-  --cd-modal-bg: color-mix(in srgb, var(--cd-color-bg-subtle) 94%, transparent);
-  --cd-chat-popover-bg: color-mix(in srgb, var(--cd-color-bg-subtle) 92%, transparent);
+  /*
+   * 【正文内嵌实体的“悬浮”观感】
+   * 与模型列表那类浮层完全一致：同样 1px `--cd-panel-border` 描边 + 同样的投影
+   * （= --cd-shadow-popover，也就是 --cd-shadow-md）。
+   * 用在：用户气泡 / 变更卡 / 折叠条 / 工具卡 / 输入框 / 文件改动胶囊 / 权限摘要。
+   * 小控件（手接管按钮 / 背景切换 / 内层折叠开关）用 --cd-shadow-sm，不用这个。
+   */
+  --cd-embed-shadow: var(--cd-shadow-popover);
+  /*
+   * 【正文内嵌块】用户气泡 / 变更卡 / 折叠条 / 权限摘要 等压在正文里的实体：
+   * 不单开令牌，直接用二级的 --cd-overlay-blur（3px）。
+   * 注意：**不要**给整个对话列（.chat-column）加模糊——面积太大，糊了发虚又耗性能；
+   * 只作用于一个个内嵌块。
+   */
+  /*
+   * 侧边栏（52px 图标栏 / 项目树 / 会话列表）与工作区页（含「变更」页）：
+   * **完全 follow 全局** —— 不设自己的底色、也不给毛玻璃。全局底色是 transparent，
+   * 所以这些区域直接透出底图，与对话区连成一片（要改也改全局，别在这些区域上叠一层）。
+   * 注：需要“玻璃质感又有东西要挡”的只有二级浮层，用 --cd-overlay-blur。
+   */
+  --cd-panel-border: color-mix(in srgb, var(--cd-color-border) 45%, transparent);
+  /*
+   * 【二级（浮层）】会盖在其它元素之上的：对话框 / 菜单 / 弹出层 / hover 卡 / tip / toast。
+   *
+   * 底色与一级同档（45%），靠**毛玻璃**挡字，强度只要 2-3px：
+   *   底色只负责“压一层色、不刺眼”；blur() 把下层字形抺成色块就够了。
+   * 不加 brightness()：之前 brightness(0.55) 会把整块压成深色，跟“透出底图”的初衷相反。
+   * 单靠不透明度不行：70% 仍有 30% 亮度（字形可辨），要真挡住得 >92%（那底图也就没了）。
+   */
+  --cd-overlay-surface: var(--cd-color-surface);
+  /* 二级毛玻璃：3px 刚好把下层文字糊成色块，底图纹理基本不受影响。 */
+  --cd-overlay-blur: blur(3px) saturate(115%);
+  --cd-modal-bg: var(--cd-overlay-surface);
+  /* 图片主题下「组件底色」的唯一出口（一级：直接压在底图上的内嵌块 / 卡片 / 工具条 / 输入框） */
+  --cd-component-surface: var(--cd-color-surface);
+  --cd-panel-surface-raised: var(--cd-component-surface);
+  /* 浮层专用：所有菜单 / 弹出层 / 悬浮卡都走这一档 */
+  --cd-chat-popover-bg: var(--cd-overlay-surface);
+  --cd-chat-input-bg: var(--cd-panel-bg-subtle);
   --cd-chat-header-bg: var(--cd-panel-bg-subtle);
   --cd-chat-user-bg: var(--cd-panel-bg-subtle);
   --cd-chat-tool-detail-bg: var(--cd-panel-bg-subtle);
   --cd-chat-markdown-bg: var(--cd-panel-bg-subtle);
   --cd-chat-tab-bg: var(--cd-panel-bg-subtle);
-  --cd-chat-input-bg: var(--cd-panel-bg-subtle);
   --cd-chat-files-bg: var(--cd-panel-bg-subtle);
   --cd-chat-hover-bg: color-mix(in srgb, var(--cd-color-bg-subtle) 70%, transparent);
   --cd-chat-hover-overlay: color-mix(in srgb, var(--cd-color-bg-subtle) 18%, transparent);

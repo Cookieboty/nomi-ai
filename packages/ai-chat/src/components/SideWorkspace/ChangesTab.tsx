@@ -55,6 +55,11 @@ export const ChangesTab: React.FC<{
   const showTree = treeOpen || !preview;
   const treeP = usePresence(showTree, 190);
   const treeRendered = !!treeP.value;
+  // 拖到底收起后再展开时把目录栏宽度回到收起前的值（收起过程中不还原，避开「先弹回全宽再滑走」）
+  const restoreRail = railSplit.restore;
+  React.useEffect(() => {
+    if (showTree) restoreRail?.();
+  }, [showTree, restoreRail]);
   const [wasTreeHidden, setWasTreeHidden] = React.useState(!showTree);
   if (!showTree && !wasTreeHidden) setWasTreeHidden(true);
   return (
@@ -80,7 +85,7 @@ export const ChangesTab: React.FC<{
         aria-valuenow={railSplit.width}
         aria-valuemin={FILES_RAIL_W_MIN}
         aria-valuemax={FILES_RAIL_W_MAX}
-        onPointerDown={railSplit.onPointerDown}
+        onPointerDown={(e) => railSplit.onPointerDown(e, onToggleTree)}
         onDoubleClick={railSplit.onDoubleClick}
         title={t('ui.session-workspace.drag-to-resize-chat-vs-workspace-double-click')}
       />

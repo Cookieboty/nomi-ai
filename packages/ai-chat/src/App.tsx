@@ -117,7 +117,9 @@ const selectSettledNomi = (s: AiChatState) => settledNomiMessages(s.messages, se
  * 由 NomiConversation（app/ChatBody）自己订阅，App 与其余部分不跟着重渲染。
  */
 const AiChatContent: React.FC = () => {
-  const split = useSplitWidths();
+  // 分栏拖到最左：把文件区切全屏（旧行为是把对话列压成浮窗盖住主会话）
+  const maximizeSideRef = useRef<() => void>(() => undefined);
+  const split = useSplitWidths({ onSideMaximize: () => maximizeSideRef.current() });
   const { composerFill, workbench, closeWorkbench, closeDetail } = useChangesUi();
   const { actions } = useAiChatActions();
   const isLoading = useAiChatSelector(selectIsLoading);
@@ -231,6 +233,8 @@ const AiChatContent: React.FC = () => {
     closeEntries: resourcePreview.closeEntries,
     railSplit: split.filesRail,
   });
+  // 分割线拖到最左 → 文件区全屏（全屏里有「缩小」按钮回到侧边）
+  maximizeSideRef.current = () => side.setExpanded(true);
   useSideWorkspaceKeys(side);
   const selectionActions = useSelectionActions(side);
   // 选区菜单「问助手」往输入框里填引用：铺满时先切到主会话标签
@@ -460,8 +464,14 @@ const AiChatContent: React.FC = () => {
   const centerP = usePresence(centerOpen, 205);
   const centerRendered = !!centerP.value;
   const sideMax = centerOpen && side.maximized;
-  // 文件区拖到最左（比例 0）：对话列脱离文档流、变成可移动的浮窗，文件区铺满整个主区
-  const centerCovered = centerRendered && !sideMax && split.chatColumn.ratio <= 0;
+  // 铺满时向右拆分：左主会话、右当前标签，中间分割线
+  const sideSplit = sideMax && side.split;
+  const mainShown = !sideMax || sideSplit || side.active === MAIN_SIDE_TAB;
+  // 对话列脱离文档流、变成可移动的浮窗（文件区吃满主区）：
+  // - 文件区拖到最左（比例 0）；
+  // - 或者文件区已铺满、当前标签不是主会话（主会话被收起）——这时同样要给一个右下角的极简浮窗，
+  //   否则全屏看文件时根本没法继续对话。
+  const centerCovered = centerRendered && (sideMax ? !mainShown : split.chatColumn.ratio <= 0);
   // 浮窗里带了预览区、用户在它的下拉里换了会话：切到那个会话（与预览区「回到原会话」同一条路）
   const floatChatSelected = useCallback(
     (scope: { id: string }) => {
@@ -472,9 +482,6 @@ const AiChatContent: React.FC = () => {
   );
   // 浮窗收成右下角按钮（文档全屏时默认如此），点按钮 / 选区菜单「问助手」展开；Esc 逐级收起
   const floatChat = usePreviewChatWindow(centerCovered && !!rail.cwd, floatChatSelected, rail.cwd);
-  // 铺满时向右拆分：左主会话、右当前标签，中间分割线
-  const sideSplit = sideMax && side.split;
-  const mainShown = !sideMax || sideSplit || side.active === MAIN_SIDE_TAB;
   const sessionTools = (
     <SessionTools
       messages={rail.messages}
@@ -535,8 +542,10 @@ const AiChatContent: React.FC = () => {
           <StartupReady />
           <AppTitleBar
             sidebarCollapsed={panels.sidebarCollapsed}
-            filesOpen={!panels.settings && !mainHidden && rail.open}
-            centerOpen={!panels.settings && !mainHidden && centerOpen && !sideMax}
+            /* 顶栏只留会话标题与右侧的工具：标签栏（文件栏）排在会话标题下方自成一行（二级栏目），
+               右栏工具在面板自己头上；两者都不再 portal 进顶栏，顶栏也就不会和水话标题挤在一起。 */
+            filesOpen={false}
+            centerOpen={false}
             layoutKey={`${panels.settings}:${openPage}:${sideMax}:${sideSplit}:${details?.visible}:${paneLayout.split}`}
             onToggleSidebar={panels.toggleSidebar}
             title={
@@ -661,7 +670,7 @@ const AiChatContent: React.FC = () => {
                     ) : focused ? (
                       <ActiveChatColumn
                         key="chat-column"
-                        hidden={!mainShown}
+                        hidden={!mainShown && !centerCovered}
                         withSidePane={paneLayout.withSidePane}
                         splitPanes={paneLayout.split}
                         mainShown={mainShown}

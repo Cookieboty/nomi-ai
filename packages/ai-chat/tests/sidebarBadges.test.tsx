@@ -120,22 +120,30 @@ describe('Sidebar rows', () => {
     expect(floatOut).not.toMatch(/margin-right|clip-path/);
   });
 
-  it('「全部」里只给 agent 的会话在行尾标一个灰色端点图标；Nomi 不标；标题前没有图标', async () => {
+  it('每行标题前常驻自己的底座图标（Nomi / 接管的 CLI），行尾不再重复标', async () => {
     const r = render(
       <Sidebar collapsed={false} onToggle={() => undefined} onNewChat={() => undefined} />,
     );
     await waitFor(() => expect(r.getAllByTestId('history-item')).toHaveLength(3));
     const rows = r.getAllByTestId('history-item');
-    const codex = rows.find((x) => x.getAttribute('data-backend') === 'codex')!;
-    const nomi = rows.find((x) => x.getAttribute('data-backend') === 'nomi')!;
-    const mark = codex.querySelector('[data-testid="thread-endpoint"]')!;
-    expect(mark.querySelector('[data-testid="endpoint-icon-codex"]')).toBeTruthy();
-    // 图标在标题之后（行尾）
+    const byBackend = (b: string) => rows.find((x) => x.getAttribute('data-backend') === b)!;
+    const codex = byBackend('codex');
+    const nomi = byBackend('nomi');
+    const claude = byBackend('claude');
+    const lead = (row: HTMLElement) => row.querySelector('[data-testid="thread-backend"]')!;
+    // 常驻：每一行都有，而且是自己那一行的底座
+    expect(lead(codex).querySelector('[data-testid="endpoint-icon-codex"]')).toBeTruthy();
+    expect(lead(nomi).querySelector('[data-testid="endpoint-icon-nomi"]')).toBeTruthy();
+    expect(lead(claude).querySelector('[data-testid="endpoint-icon-claude"]')).toBeTruthy();
+    // 图标在标题之前（行首）
     const title = Array.from(codex.querySelectorAll('span')).find(
       (x) => x.textContent === '修复登录',
     )!;
-    expect(title.compareDocumentPosition(mark) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(nomi.querySelector('[data-testid="thread-endpoint"]')).toBeNull();
+    expect(
+      title.compareDocumentPosition(lead(codex)) & Node.DOCUMENT_POSITION_PRECEDING,
+    ).toBeTruthy();
+    // 行尾不再重复标一次端点
+    for (const row of rows) expect(row.querySelector('[data-testid="thread-endpoint"]')).toBeNull();
     // 去掉 svg 后，行内文本只有标题，没有文字徽标
     for (const row of rows) {
       const c = row.cloneNode(true) as HTMLElement;

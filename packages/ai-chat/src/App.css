@@ -123,7 +123,7 @@ html[data-chat-bg] .workspace-card {
   align-items: stretch;
   /* 主区自己的最小宽度 = 对话列 + 中栏 + 分割线：窗口再窄时先把右栏（flex-shrink: 1）压到它的最小宽度，
      而不是让主区缩到 0、子栏溢出压到右栏上。窄窗仍保持横排，只压缩列宽（不要默认堆成单列）。 */
-  min-width: calc(var(--cd-chat-col-min) + var(--cd-center-pane-min) + 5px);
+  min-width: calc(var(--cd-chat-col-min) + var(--cd-center-pane-min) + 1px);
 }
 
 .chat-column {
@@ -155,26 +155,35 @@ html[data-chat-bg] .workspace-card {
 }
 
 .center-changes-splitter {
-  width: 5px;
-  margin: 0 -2px;
+  /* 对话列与旁列之间不留缝：分隔条本身只占 1px（原来是 5px + 负边距，会漏出底色的一小段空缝），
+   * 拖拽热区用绝对定位的 ::before 往两侧各扩 3px，不占布局。 */
+  width: 1px;
+  margin: 0;
   flex-shrink: 0;
   cursor: col-resize;
   position: relative;
   z-index: 3;
-  background: transparent;
+  background: var(--cd-color-pane-divider);
+  border: 0;
+  padding: 0;
   touch-action: none;
   align-self: stretch;
 }
-.center-changes-splitter::after {
+.center-changes-splitter::before {
   content: '';
   position: absolute;
-  inset: 0 2px;
-  background: var(--cd-color-pane-divider);
+  inset: 0 -3px;
 }
-.center-changes-splitter:hover::after,
-.center-changes-splitter:active::after {
+.center-changes-splitter:hover,
+.center-changes-splitter:active {
   background: var(--cd-color-pane-divider-hover);
-  inset: 0 2px;
+}
+/* 已经拉到对话列最小宽度、再往左就要铺满全屏：分隔条亮起来给个预告，
+   否则「拖到底」那一段指针在动、界面不动，看着像卡住了。
+   分隔条本身只有 1px，用 box-shadow 向两侧各扩 1px，变亮时才看得出来。 */
+.main-content--with-changes[data-cover-armed] > .center-changes-splitter {
+  background: var(--cd-color-accent-strong);
+  box-shadow: 0 0 0 1px var(--cd-color-accent-strong);
 }
 
 /* 旁列：按比例与对话列分栏（默认各占一半），最小宽度兜底防过窄 */
@@ -663,6 +672,10 @@ html[data-chat-bg] .center-changes-splitter:active::after,
 html[data-chat-bg] .files-rail-splitter:hover::after,
 html[data-chat-bg] .files-rail-splitter:active::after {
   background: color-mix(in srgb, var(--cd-color-accent-strong) 55%, transparent);
+}
+/* 图片主题下同样是「再往左就全屏」的预告色 */
+html[data-chat-bg] .main-content--with-changes[data-cover-armed] > .center-changes-splitter::after {
+  background: var(--cd-color-accent-strong);
 }
 html[data-chat-bg] .main-content--with-changes [data-testid='center-changes-pane'],
 html[data-chat-bg] .main-content--with-changes [data-testid='center-preview-pane'] {

@@ -39,7 +39,6 @@ interface SidebarThreadsProps {
   /** Nomi 会话最近一轮结束状态 */
   outcomes?: Readonly<Record<string, ConvoOutcome>>;
   renamingId: string | null;
-  showIcon: boolean;
   histVisible: boolean;
   histItems: HistorySession[];
   histScanning: boolean;
@@ -76,7 +75,6 @@ export const SidebarThreads: React.FC<SidebarThreadsProps> = ({
   doneIds,
   outcomes,
   renamingId,
-  showIcon,
   histVisible,
   histItems,
   histScanning,
@@ -138,8 +136,7 @@ export const SidebarThreads: React.FC<SidebarThreadsProps> = ({
             onMore={rows.onMore}
             onPeek={rows.onPeek}
             onDragPointerDown={rows.onDragPointerDown}
-            showIcon={showIcon}
-            activeBackend={rows.activeBackend}
+            backend={rows.backends?.get(c.id)}
           />
         ))}
       {!grouped && listOpen && ordered.length > 100 && (

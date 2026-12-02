@@ -332,8 +332,17 @@
   color: var(--cd-color-text);
   font-family: var(--cd-font-sans);
 }
-.cd-modal:not(.cd-modal--inline):not(.cd-modal--drawer) {
+.cd-modal:not(.cd-modal--inline) {
   background: var(--cd-modal-bg);
+  backdrop-filter: var(--cd-overlay-blur, none);
+  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
+}
+/* 抽屉（如「端详情 / 用量」）也算浮层：它会盖在对话之上，同样要深毛玻璃。
+   以前这里把 --drawer 排除了，导致抽屉一直用一级底色，跟对话分不开。 */
+.cd-modal--drawer {
+  background: var(--cd-modal-bg);
+  backdrop-filter: var(--cd-overlay-blur, none);
+  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
 }
 .cd-modal--lg {
   width: min(820px, 100%);
@@ -561,6 +570,8 @@
   border: 1px solid var(--cd-panel-border);
   border-radius: var(--cd-radius-sm);
   background: var(--cd-chat-popover-bg);
+  backdrop-filter: var(--cd-overlay-blur, none);
+  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
   box-shadow: var(--cd-shadow-md);
   color: var(--cd-color-text);
   font-size: var(--cd-font-size-xs);
@@ -616,6 +627,8 @@
   border: 1px solid var(--cd-panel-border);
   border-radius: var(--cd-radius-sm);
   background: var(--cd-chat-popover-bg);
+  backdrop-filter: var(--cd-overlay-blur, none);
+  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
   box-shadow: var(--cd-shadow-md);
   color: var(--cd-color-text);
   font: var(--cd-text-caption);
@@ -709,6 +722,8 @@
   border-left: 3px solid var(--cd-color-accent);
   border-radius: var(--cd-radius-md);
   background: var(--cd-chat-popover-bg);
+  backdrop-filter: var(--cd-overlay-blur, none);
+  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
   box-shadow: var(--cd-shadow-lg);
   color: var(--cd-color-text);
   font-size: var(--cd-font-size-sm);

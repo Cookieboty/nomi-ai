@@ -12,6 +12,14 @@
   display: flex;
   flex-direction: column;
 }
+/* 自定义背景图：右键菜单与模型浮层、悬停小卡、文件浏览正文同底
+   （二级档 --cd-overlay-surface，不透明度 70%），透出底图但不透字。 */
+:global(html[data-chat-bg]) .menu {
+  background: var(--cd-overlay-surface);
+  backdrop-filter: var(--cd-overlay-blur);
+  -webkit-backdrop-filter: var(--cd-overlay-blur);
+  border-color: var(--cd-panel-border);
+}
 .item {
   display: flex;
   align-items: center;
