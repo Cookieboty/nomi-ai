@@ -23,10 +23,10 @@ describe('memo 边界随语言更新', () => {
   it('中文 → English → 中文：已挂载消息的操作按钮文案即时切换', () => {
     applyLocale('zh-CN');
     render(<Static />);
-    const zh = t('ui.usage-tools.edit-and-resend');
+    const zh = t('ui.foundation.edit');
     expect(screen.getByLabelText(zh)).toBeTruthy();
     act(() => applyLocale('en'));
-    expect(screen.getByLabelText('Edit and resend')).toBeTruthy();
+    expect(screen.getByLabelText('Edit')).toBeTruthy();
     expect(screen.queryByLabelText(zh)).toBeNull();
     act(() => applyLocale('zh-CN'));
     expect(screen.getByLabelText(zh)).toBeTruthy();

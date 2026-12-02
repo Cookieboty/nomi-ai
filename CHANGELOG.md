@@ -8,6 +8,7 @@ All notable changes to Nomi. Generated from [changesets](.changeset/) by
 ### Fixes
 
 - **chat:** 托管 Claude 运行时不再把前台长命令的任务事件判为后台工作 (`@nomi-ai/desktop-go` patch)
+- **chat:** 消息操作图标悬停时显示功能气泡 (`@nomi-ai/ai-chat` patch)
 
 ### Maintenance
 
