@@ -225,10 +225,10 @@ describe('shell · 过程表', () => {
 
 describe('shell · schema', () => {
   it('主题 / 语言：已知值通过，未知值拒绝；旧 id 交给主进程归一', () => {
-    expect(S.ThemeState.safeParse({ pref: 'system', resolved: 'graphite' }).success).toBe(true);
-    expect(S.ThemeState.safeParse({ pref: 'paper', resolved: 'cream' }).success).toBe(false);
+    expect(S.ThemeState.safeParse({ pref: 'system', resolved: 'obsidian' }).success).toBe(true);
+    expect(S.ThemeState.safeParse({ pref: 'paper', resolved: 'alabaster' }).success).toBe(false);
     expect(S.ThemeSetInput.safeParse({ pref: 'paper' }).success).toBe(true);
-    expect(S.ThemeSetInput.safeParse('ink').success).toBe(false);
+    expect(S.ThemeSetInput.safeParse('charcoal').success).toBe(false);
     expect(S.LocaleState.safeParse({ pref: 'system', locale: 'en' }).success).toBe(true);
     expect(S.LocaleState.safeParse({ pref: 'fr', locale: 'fr' }).success).toBe(false);
   });
@@ -362,7 +362,7 @@ describe('shell · 端到端（strict 序列化）', () => {
       {
         'theme.set': ({ pref }) => {
           seen.push(pref);
-          return { pref: 'ink', resolved: 'ink' };
+          return { pref: 'charcoal', resolved: 'charcoal' };
         },
         'startup.get': () => ({
           defaultView: 'main',
@@ -382,7 +382,10 @@ describe('shell · 端到端（strict 序列化）', () => {
       { caller: { surface: 'chat', trusted: true } },
     );
     try {
-      expect(await api.theme.set({ pref: 'ink' })).toEqual({ pref: 'ink', resolved: 'ink' });
+      expect(await api.theme.set({ pref: 'charcoal' })).toEqual({
+        pref: 'charcoal',
+        resolved: 'charcoal',
+      });
       expect(await api.startup.get()).toEqual({
         defaultView: 'main',
         closeMain: 'hide',
@@ -392,7 +395,7 @@ describe('shell · 端到端（strict 序列化）', () => {
       await api.gateway.setAssignment({ client: 'nomi', patch: { models: { main: null } } });
       expect(await api.usage.quotaRefresh({})).toEqual({ entries: [], tools: {} });
       expect(await api.locale.dict()).toEqual({ 'ui.a': 'A' });
-      expect(seen).toEqual(['ink', { client: 'nomi', patch: { models: { main: null } } }, {}]);
+      expect(seen).toEqual(['charcoal', { client: 'nomi', patch: { models: { main: null } } }, {}]);
     } finally {
       close();
     }

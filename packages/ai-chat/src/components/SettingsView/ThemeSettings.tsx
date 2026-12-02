@@ -68,8 +68,8 @@ import { CustomThemeEditor } from './CustomThemeEditor';
 import styles from './index.module.css';
 import { ThemeImportDialog } from './ThemeImportDialog';
 
-/** 默认只显示 5 个，其余点「更多主题」展开 */
-export const THEMES_FIRST_ROW = 5;
+/** 默认只显示 6 个，其余点「更多主题」展开 */
+export const THEMES_FIRST_ROW = 6;
 
 export type ThemeItem =
   | { kind: 'builtin'; id: ThemePref; info: ThemeInfo }
@@ -96,8 +96,11 @@ export function orderThemes(pref: ThemePref, customs: CustomThemeDef[] = []): Th
 }
 
 const resolvedBaseLabel = (resolved: ThemeState['resolved']): string => {
-  if (resolved === 'cream') return tr('ui.mascot-theme.cream-short');
-  if (resolved === 'graphite') return tr('ui.chat-settings.graphite');
+  if (resolved === 'alabaster') return tr('ui.mascot-theme.theme-alabaster');
+  if (resolved === 'obsidian') return tr('ui.mascot-theme.theme-obsidian');
+  if (resolved === 'charcoal') return tr('ui.mascot-theme.theme-charcoal');
+  if (resolved === 'crystal') return tr('ui.mascot-theme.theme-crystal');
+  if (resolved === 'sunset') return tr('ui.mascot-theme.sunset-orange-default');
   if (resolved === 'light') return tr('ui.mascot-theme.theme-light');
   return tr('ui.mascot-theme.theme-dark');
 };

@@ -50,9 +50,10 @@
   mask-composite: exclude;
   pointer-events: none;
   z-index: 2;
-  opacity: 0.88;
-  transition: opacity var(--cd-duration-fast) var(--cd-ease);
+  opacity: 0.22;
+  transition: opacity var(--cd-duration-smooth) var(--cd-ease-out);
   animation: cdComposerPrismSlide 8s linear infinite;
+  animation-play-state: paused;
 }
 
 @supports (background: conic-gradient(from 0deg, red, blue)) {
@@ -70,13 +71,21 @@
     );
     background-size: auto;
     animation: cdComposerPrismFlow 8s linear infinite;
+    animation-play-state: paused;
   }
 }
 
 .inputWrapper:hover::before,
 .inputWrapper:focus-within::before {
-  opacity: 1;
-  animation-duration: 5s;
+  opacity: 0.88;
+  animation-play-state: running;
+  animation-duration: 6s;
+}
+
+.inputWrapper[data-active='true']::before {
+  opacity: 0.96;
+  animation-play-state: running;
+  animation-duration: 4.2s;
 }
 
 .inputWrapper.floating::before {
@@ -103,11 +112,17 @@
     animation: none;
     transition: none;
   }
+  .sendButton {
+    transition: none;
+  }
+  .sendButton:active:not(:disabled) {
+    transform: none;
+  }
 }
 
 .inputWrapper:focus-within {
   border-color: var(--cd-color-border-strong);
-  box-shadow: var(--cd-focus-ring), var(--cd-shadow-sm);
+  box-shadow: var(--cd-input-ring), var(--cd-shadow-md), var(--cd-facet-highlight);
 }
 
 .inputWrapper:hover {
@@ -160,13 +175,16 @@
   background: var(--cd-color-accent);
   color: var(--cd-color-text-on-accent);
   cursor: pointer;
-  transition: filter var(--cd-duration-fast) var(--cd-ease);
+  transition:
+    filter var(--cd-duration-fast) var(--cd-ease),
+    transform var(--cd-duration-press) var(--cd-ease-spring);
 }
 .sendButton:hover:not(:disabled) {
   filter: brightness(0.94);
 }
 .sendButton:active:not(:disabled) {
   filter: brightness(0.88);
+  transform: scale(0.94);
 }
 .sendButton:disabled {
   background: var(--cd-color-active);

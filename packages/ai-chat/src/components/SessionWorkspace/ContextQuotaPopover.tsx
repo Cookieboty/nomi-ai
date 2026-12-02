@@ -417,12 +417,13 @@ export const ContextQuotaPopover: React.FC<ContextQuotaPopoverProps> = ({
                   <path ref={frontWaveClipRef} d={initialWave.frontD} />
                 </clipPath>
 
-                {/* 内腔玻璃深邃纵深渐变 */}
+                {/* 内腔玻璃深邃纵深渐变（增强空管玻璃壁冷白折光） */}
                 <linearGradient id={innerBgId} x1="0%" y1="0%" x2="100%" y2="0%">
-                  <stop offset="0%" stopColor="rgba(15, 23, 42, 0.36)" />
-                  <stop offset="32%" stopColor="rgba(148, 163, 184, 0.08)" />
-                  <stop offset="72%" stopColor="rgba(15, 23, 42, 0.14)" />
-                  <stop offset="100%" stopColor="rgba(148, 163, 184, 0.22)" />
+                  <stop offset="0%" stopColor="rgba(148, 163, 184, 0.14)" />
+                  <stop offset="16%" stopColor="rgba(226, 232, 240, 0.16)" />
+                  <stop offset="48%" stopColor="rgba(15, 23, 42, 0.16)" />
+                  <stop offset="84%" stopColor="rgba(15, 23, 42, 0.26)" />
+                  <stop offset="100%" stopColor="rgba(203, 213, 225, 0.28)" />
                 </linearGradient>
 
                 {/* 垂直电离液柱渐变 */}
@@ -514,7 +515,20 @@ export const ContextQuotaPopover: React.FC<ContextQuotaPopoverProps> = ({
 
               {/* Layer 2：顶部与底部玻璃拱顶折射光晕 */}
               <ellipse cx={25} cy={17} rx={12} ry={8} fill={`url(#${capHighlightId})`} />
-              <ellipse cx={25} cy={159} rx={10} ry={4.5} fill="rgba(255, 255, 255, 0.12)" />
+              <ellipse
+                cx={25}
+                cy={158.5}
+                rx={11}
+                ry={5}
+                fill={
+                  level === 'high'
+                    ? 'rgba(251, 113, 133, 0.2)'
+                    : level === 'mid'
+                      ? 'rgba(251, 191, 36, 0.2)'
+                      : 'rgba(56, 189, 248, 0.22)'
+                }
+              />
+              <ellipse cx={25} cy={160} rx={9} ry={3.2} fill="rgba(255, 255, 255, 0.18)" />
 
               {/* Layer 3：严格裁剪在胶囊内腔中的浅水波双层液柱 + 焦散光纹 + 微气泡 + 弯月高光丝带 */}
               <g clipPath={`url(#${cavityClipId})`}>
@@ -613,11 +627,11 @@ export const ContextQuotaPopover: React.FC<ContextQuotaPopoverProps> = ({
               />
               <rect
                 x={36.8}
-                y={22}
-                width={1}
-                height={131}
-                rx={0.5}
-                fill="rgba(255, 255, 255, 0.14)"
+                y={20}
+                width={1.15}
+                height={134}
+                rx={0.55}
+                fill="rgba(255, 255, 255, 0.24)"
               />
 
               {/* Layer 5：右侧主次双级联动标尺（随液位点亮已淹没或临近刻度） */}
