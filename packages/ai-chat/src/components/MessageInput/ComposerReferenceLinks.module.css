@@ -6,6 +6,27 @@
   min-width: 0;
   font-size: var(--cd-font-size-md);
 }
+.stream {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  gap: var(--cd-space-1-5);
+  max-height: 180px;
+  overflow-y: auto;
+  padding-right: var(--cd-space-0-5);
+}
+.block {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--cd-space-1);
+  min-width: 0;
+}
+.referenceRow {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
 .reference {
   display: inline-flex;
   align-items: center;
@@ -34,8 +55,12 @@
   color: var(--cd-color-text-muted);
   cursor: pointer;
 }
-.reference button:hover {
+.reference button:hover:not(:disabled) {
   background: var(--cd-color-hover);
+}
+.reference button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
 }
 .reference a:focus-visible,
 .reference button:focus-visible {
@@ -46,13 +71,59 @@
   display: inline-flex;
   align-items: center;
   gap: var(--cd-space-1);
+  max-width: 100%;
   min-width: 0;
   padding: 0 var(--cd-space-1-5);
   border: 1px solid var(--cd-color-border);
   border-radius: var(--cd-radius-sm);
   background: var(--cd-color-bg-subtle);
   color: var(--cd-color-text-muted);
+  font-size: var(--cd-font-size-sm);
+  line-height: var(--cd-line-height-md);
+}
+.quote svg {
+  flex: none;
+}
+.quoteLabel {
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.commentWrap {
+  display: flex;
+  min-width: 0;
+  padding-left: var(--cd-space-2);
+  border-left: 2px solid var(--cd-color-border-subtle);
+  transition: border-color 0.15s ease;
+}
+.commentWrap:focus-within {
+  border-left-color: var(--cd-color-accent);
+}
+.commentInput {
+  width: 100%;
+  min-width: 0;
+  flex: none;
+  border: none;
+  outline: none;
+  background: transparent;
+  resize: none;
+  font-family: inherit;
+  font-size: var(--cd-font-size-md);
+  line-height: 1.5;
+  min-height: 22px;
+  max-height: 120px;
+  overflow-y: auto;
+  color: var(--cd-color-text);
+  padding: 0;
+}
+.commentInput::placeholder {
+  color: var(--cd-color-text-subtle);
+  opacity: 0.7;
+}
+.commentInput:disabled {
+  color: var(--cd-color-text-subtle);
+  cursor: not-allowed;
+  opacity: 0.5;
 }

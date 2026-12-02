@@ -176,6 +176,14 @@ func Transport(id string) string {
 	return ""
 }
 
+// ModelSwitch：清单里的模型切换方式（inplace | restart | gateway）。
+func ModelSwitch(id string) string {
+	if m := Manifest(id); m != nil {
+		return util.Str(m.Get("modelSwitch"))
+	}
+	return ""
+}
+
 // FallbackTransport：清单的退路传输（如 grok 的 exec）；没有返回空
 func FallbackTransport(id string) string {
 	if m := Manifest(id); m != nil {

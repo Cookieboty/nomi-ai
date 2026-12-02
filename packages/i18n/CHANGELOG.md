@@ -1,5 +1,11 @@
 # @nomi-ai/i18n
 
+## 0.3.11
+
+### Patch Changes
+
+- fix(i18n): 补充引用评论占位与模型列表加载文案
+
 ## 0.3.10
 
 ### Patch Changes

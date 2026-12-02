@@ -416,13 +416,13 @@ describe('ModelControls', () => {
     const r = render(<ModelControls tab={current} />);
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('gateway.state'));
     await act(async () => {});
-    // 按钮和 Nomi 对话一样显示「模型 · 档位」：没选过 = 模型的默认档（第二档 low，off 不算）
-    await waitFor(() => expect(r.getByTestId('model-chip').textContent).toContain('轻度'));
+    // 按钮和 Nomi 对话一样显示「模型 · 档位」：没选过 = 最高档降一档（medium，off 不算）
+    await waitFor(() => expect(r.getByTestId('model-chip').textContent).toContain('中'));
     fireEvent.click(r.getByTestId('model-chip'));
     // 先停在档位页，模型入口在里面
     const slider = await r.findByTestId('effort-slider');
-    expect(slider.getAttribute('aria-valuetext')).toBe('轻度');
-    expect(slider.getAttribute('aria-valuenow')).toBe('0');
+    expect(slider.getAttribute('aria-valuetext')).toBe('中');
+    expect(slider.getAttribute('aria-valuenow')).toBe('1');
     expect(r.getByTestId('model-open').textContent).toContain('deepseek-v4.1-flash');
     fireEvent.keyDown(slider, { key: 'End' });
     await waitFor(() =>

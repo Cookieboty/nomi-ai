@@ -37,11 +37,12 @@ var (
 
 // LocalAuthDeps configures LocalAuthService for local-only CLIs that delegate sign-in/logout to the CLI itself.
 type LocalAuthDeps struct {
-	ResolveBin func(kind string) string
-	Emit       func(e *util.Obj)
-	OnChanged  func(kind string)
-	TimeoutMs  int
-	ProbeMs    int
+	ResolveBin       func(kind string) string
+	Emit             func(e *util.Obj)
+	OnChanged        func(kind string)
+	OnSessionCatalog func(kind string, catalog *util.Obj)
+	TimeoutMs        int
+	ProbeMs          int
 }
 
 type localAuthSession struct {
@@ -139,11 +140,15 @@ func (s *LocalAuthService) emit(e *util.Obj) {
 	}
 }
 
-func (s *LocalAuthService) emitChanged(kind string) {
+func (s *LocalAuthService) isDisposed() bool {
 	s.mu.Lock()
 	disposed := s.disposed
 	s.mu.Unlock()
-	if !disposed && s.d.OnChanged != nil {
+	return disposed
+}
+
+func (s *LocalAuthService) emitChanged(kind string) {
+	if !s.isDisposed() && s.d.OnChanged != nil {
 		s.d.OnChanged(kind)
 	}
 }
@@ -313,17 +318,24 @@ func (s *LocalAuthService) Status(kind string, probe bool) (*util.Obj, error) {
 	prevEffective := DetectLocalLogin(kind, "")
 	cachedVal, hadCached := CachedLocalAuth(kind)
 
-	loggedIn, probeErr := s.probeACP(kind, bin)
+	probeRes, probeErr := s.probeACP(kind, bin)
 	if probeErr == nil {
 		if s.getGen(kind) == gen {
-			SetLocalAuthCache(kind, loggedIn)
-			if prevEffective != loggedIn {
+			SetLocalAuthCache(kind, probeRes.loggedIn)
+			if probeRes.loggedIn && probeRes.session != nil && s.d.OnSessionCatalog != nil && !s.isDisposed() {
+				if cat := ParseAcpSessionCatalog(kind, probeRes.session); cat != nil {
+					if models, _ := cat.Get("models").([]any); len(models) > 0 {
+						s.d.OnSessionCatalog(kind, cat)
+					}
+				}
+			}
+			if prevEffective != probeRes.loggedIn {
 				s.emitChanged(kind)
 			}
 		}
 		out = util.NewObj(
 			"kind", kind,
-			"loggedIn", loggedIn,
+			"loggedIn", probeRes.loggedIn,
 			"canLogin", true,
 			"canLogout", true,
 		)
@@ -388,9 +400,14 @@ func supportsAcpLogout(initResult any) bool {
 	return authObj.Get("logout") != nil
 }
 
-func (s *LocalAuthService) probeACP(kind, bin string) (bool, error) {
+type acpProbeResult struct {
+	loggedIn bool
+	session  *util.Obj
+}
+
+func (s *LocalAuthService) probeACP(kind, bin string) (acpProbeResult, error) {
 	probeMs := s.probeMs()
-	return localAuthRunWithTimeout[bool](s, bin, localAuthAcpArgs(kind), os.TempDir(), probeMs, func(child *nodeproc.Child, done func(bool), fail func(error)) {
+	return localAuthRunWithTimeout[acpProbeResult](s, bin, localAuthAcpArgs(kind), os.TempDir(), probeMs, func(child *nodeproc.Child, done func(acpProbeResult), fail func(error)) {
 		var tailMu sync.Mutex
 		tail := ""
 		child.OnStderr(func(c string) {
@@ -421,7 +438,7 @@ func (s *LocalAuthService) probeACP(kind, bin string) (bool, error) {
 				return
 			}
 			if drivers.IsInteractiveOnlyAcpAuth(initV) {
-				done(false)
+				done(acpProbeResult{loggedIn: false})
 				return
 			}
 			if err := drivers.AuthenticateSilent(conn, initV, opts); err != nil {
@@ -438,7 +455,7 @@ func (s *LocalAuthService) probeACP(kind, bin string) (bool, error) {
 				closeMs := 1_500
 				_, _ = conn.Request("session/close", util.NewObj("sessionId", sid), rpc.RequestOptions{TimeoutMs: &closeMs}).Wait()
 			}
-			done(true)
+			done(acpProbeResult{loggedIn: true, session: session})
 		}()
 	})
 }

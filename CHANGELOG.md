@@ -7,6 +7,26 @@ All notable changes to Nomi. Generated from [changesets](.changeset/) by
 
 ### Maintenance
 
+- **release:** empty changeset after archiving 2.5.11
+
+## 2.5.11 — 2026-12-02
+
+### Features
+
+- **chat:** 托管 ACP 支持原地 session/set_model 热切换（复用热进程） (`@nomi-ai/desktop-go` patch)
+- **ui:** 优化权限胶囊交互与模型列表加载占位 (`@nomi-ai/ai-chat` patch)
+- **ui:** 优化模型选择器、调度器厂商图标与下拉样式 (`@nomi-ai/ui` patch)
+
+### Fixes
+
+- **chat:** 多条引用与评论改为按文档顺序内联排列，输入期即可一一对应（#466） (`@nomi-ai/ai-chat` patch)
+- **chat:** 思考深度默认改为最高有效档降一档，并在切模型时就近钳制（#465） (`@nomi-ai/desktop-go` patch)
+- **chat:** 思考深度默认改为最高有效档降一档；同窗切模型就近钳制并记住偏好，新窗继承上次 API 模型/档位（#465） (`@nomi-ai/ai-chat` patch)
+- **cli:** 修复 Antigravity/本机 CLI 模型目录预热与登录探针、托管握手回填；非鉴权错误保留 TTL 内有效旧缓存 (`@nomi-ai/desktop-go` patch)
+- **i18n:** 补充引用评论占位与模型列表加载文案 (`@nomi-ai/i18n` patch)
+
+### Maintenance
+
 - **release:** empty changeset after archiving 2.5.10
 
 ## 2.5.10 — 2026-12-02

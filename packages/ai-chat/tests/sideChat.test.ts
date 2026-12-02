@@ -3,9 +3,18 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { selectionFill } from '../src/app/useSelectionActions';
 import {
   joinReferenceDraft,
+  parseReferenceDraft,
+  serializeReferenceDraft,
   splitReferenceDraft,
 } from '../src/components/MessageInput/useReferenceDraft';
-import { sideChatRequestMessages } from '../src/services/sideChat';
+import {
+  addSideChatQuote,
+  createSideChat,
+  resetSideChats,
+  sideChatDraftKey,
+  sideChatDrafts,
+  sideChatRequestMessages,
+} from '../src/services/sideChat';
 import {
   normalizeQuoteText,
   QUOTE_MAX_CHARS,
@@ -84,6 +93,23 @@ describe('composer quote chips (添加到对话)', () => {
   it('does not treat quote markers inside code fences as chips', () => {
     const draft = '```\n> [!quote] s\n> a\n```\n';
     expect(splitReferenceDraft(draft).references).toHaveLength(0);
+  });
+
+  it('preserves multiple Quote + Comment ordering in side-chat drafts when unmounted', () => {
+    resetSideChats();
+    const id = createSideChat('main', { quote: { text: '引用 A', source: '主会话' } });
+    const key = sideChatDraftKey(id);
+    const cur = sideChatDrafts.read(key);
+    sideChatDrafts.write(key, { ...cur, text: `${cur.text}评论 A` });
+    addSideChatQuote(id, { text: '引用 B', source: '主会话' });
+    const after = sideChatDrafts.read(key);
+    const stream = parseReferenceDraft(`${after.text}评论 B`);
+    expect(stream.references).toHaveLength(2);
+    expect(stream.segments).toEqual(['', '评论 A', '评论 B']);
+    expect(serializeReferenceDraft(stream)).toBe(
+      '> [!quote] 主会话\n> 引用 A\n\n评论 A\n\n> [!quote] 主会话\n> 引用 B\n\n评论 B',
+    );
+    resetSideChats();
   });
 });
 

@@ -35,6 +35,7 @@ interface KeyboardHandlerContext {
   setAtClosed: (msg: string) => void;
   pickAtPath: (o: AtPathOption) => void;
   message: string;
+  hasReferences?: boolean;
   busy: boolean;
   queue?: { onFlush?: () => void; pending?: number };
   handleSend: (mode?: 'steer' | 'queue') => void | Promise<void>;
@@ -176,7 +177,7 @@ export function createKeyDownHandler(ctx: KeyboardHandlerContext) {
     }
 
     // ↑ 空输入框找回上一条
-    if (e.key === 'ArrowUp' && !ctx.message) {
+    if (e.key === 'ArrowUp' && !ctx.message && !ctx.hasReferences) {
       const last = [...ctx.getChatMessages()].reverse().find((m) => m.role === 'user');
       if (last) {
         e.preventDefault();

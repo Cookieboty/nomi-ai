@@ -36,18 +36,22 @@ func (o *Orchestrator) SetTabModel(id, model, expectSource string) *util.Obj {
 	}()
 
 	var gwModels []ports.GatewayModel
-	gwAllows := false
-	if name != "" && isGW && o.d.Gateway != nil {
-		gwModels = o.d.Gateway.Models()
-		found := false
-		for _, m := range gwModels {
-			if m.Ref == name {
-				found = true
-				break
+	var defTPModel *string
+	if isGW && o.d.Gateway != nil {
+		if name != "" {
+			gwModels = o.d.Gateway.Models()
+			found := false
+			for _, m := range gwModels {
+				if m.Ref == name {
+					found = true
+					break
+				}
 			}
-		}
-		if !found {
-			throw(i18n.T("electron.common.isn-t-among-the-third-party-models-enable", name))
+			if !found {
+				throw(i18n.T("electron.common.isn-t-among-the-third-party-models-enable", name))
+			}
+		} else {
+			defTPModel = o.defaultThirdPartyModel(backend)
 		}
 	}
 
@@ -66,10 +70,38 @@ func (o *Orchestrator) SetTabModel(id, model, expectSource string) *util.Obj {
 			throw(i18n.T("electron.common.this-tab-s-model-source-has-changed-pick"))
 		}
 		scope := o.adoptScopeLocked(tab)
+		if e, _ := tab.Get("reasoningEffort").(string); e != "" {
+			if isGatewayScope(scope) {
+				needThirdPartyEffortCheck = true
+				checkEffort = e
+			}
+		}
+	}()
+	var clampedEffort string
+	if needThirdPartyEffortCheck {
+		if name != "" {
+			clampedEffort = o.thirdPartyClampEffort(name, checkEffort)
+		} else if defTPModel != nil && *defTPModel != "" {
+			clampedEffort = o.thirdPartyClampEffort(*defTPModel, checkEffort)
+		}
+	}
+	o.mu.Lock()
+	func() {
+		defer o.mu.Unlock()
+		tab := o.requireTabLocked(id)
+		scope := o.adoptScopeLocked(tab)
 		if name == "" {
-			if truthy(tab.Get("modelOverride")) || truthy(tab.Get("reasoningEffort")) {
+			var nextEffort any
+			if isGatewayScope(scope) {
+				if clampedEffort != "" {
+					nextEffort = clampedEffort
+				}
+			} else if e := clisdk.SanitizeEffort(o.cachedCatalogForLocked(backend, scope), nil, tab.Get("reasoningEffort")); e != "" {
+				nextEffort = e
+			}
+			if truthy(tab.Get("modelOverride")) || !eqStrP(strP(tab, "reasoningEffort"), strPtrOrNil(nextEffort)) {
 				tab.Set("modelOverride", nil)
-				tab.Set("reasoningEffort", nil)
+				tab.Set("reasoningEffort", nextEffort)
 				o.rememberSettingsLocked(tab)
 				var td teardownActions
 				o.collectRecycleLiveForOverrideLocked(tab, &td, sbxStatus)
@@ -80,47 +112,30 @@ func (o *Orchestrator) SetTabModel(id, model, expectSource string) *util.Obj {
 			res = tab.Clone()
 			return
 		}
-		if isGatewayScope(scope) {
-			if e, _ := tab.Get("reasoningEffort").(string); e != "" {
-				needThirdPartyEffortCheck = true
-				checkEffort = e
-			}
-		}
-	}()
-	if needThirdPartyEffortCheck {
-		gwAllows = o.thirdPartyAllows(name, checkEffort)
-	}
-	if name != "" {
-		o.mu.Lock()
-		func() {
-			defer o.mu.Unlock()
-			tab := o.requireTabLocked(id)
-			scope := o.adoptScopeLocked(tab)
-			if tab.Get("modelOverride") != name {
-				tab.Set("modelOverride", name)
-				tab.Set("modelScope", anyOf(scope))
-				if isGatewayScope(scope) {
-					// 第三方：选过的档位换了模型还在新模型的档位里就留着（与 Nomi 对话一致），否则回到新模型的默认档
-					if gwAllows {
-						tab.Set("reasoningEffort", checkEffort)
-					} else {
-						tab.Set("reasoningEffort", nil)
-					}
-				} else if e := clisdk.SanitizeEffort(o.cachedCatalogForLocked(backend, scope), &name, tab.Get("reasoningEffort")); e != "" {
-					tab.Set("reasoningEffort", e)
+		if tab.Get("modelOverride") != name {
+			tab.Set("modelOverride", name)
+			tab.Set("modelScope", anyOf(scope))
+			if isGatewayScope(scope) {
+				// 第三方：选过的档位换了模型按目标模型档位就近保留/钳制，不支持则清空
+				if clampedEffort != "" {
+					tab.Set("reasoningEffort", clampedEffort)
 				} else {
 					tab.Set("reasoningEffort", nil)
 				}
-				o.rememberSettingsLocked(tab)
-				var td teardownActions
-				o.collectRecycleLiveForOverrideLocked(tab, &td, sbxStatus)
-				batch.addTeardown(td)
-				o.recordChangedLocked(&batch.changed, sbxStatus)
-				changed = true
+			} else if e := clisdk.SanitizeEffort(o.cachedCatalogForLocked(backend, scope), &name, tab.Get("reasoningEffort")); e != "" {
+				tab.Set("reasoningEffort", e)
+			} else {
+				tab.Set("reasoningEffort", nil)
 			}
-			res = tab.Clone()
-		}()
-	}
+			o.rememberSettingsLocked(tab)
+			var td teardownActions
+			o.collectRecycleLiveForOverrideLocked(tab, &td, sbxStatus)
+			batch.addTeardown(td)
+			o.recordChangedLocked(&batch.changed, sbxStatus)
+			changed = true
+		}
+		res = tab.Clone()
+	}()
 
 	if changed {
 		batch.run(o)
@@ -529,13 +544,27 @@ func (o *Orchestrator) thirdPartyThinking(ref string) *ports.GatewayThinking {
 		if len(levels) < 2 {
 			return nil
 		}
-		def := m.Thinking.Default
-		if !containsString(levels, def) {
-			def = levels[1]
-		}
+		def := models.DefaultLevelFor(levels)
 		return &ports.GatewayThinking{Levels: levels, Default: def}
 	}
 	return nil
+}
+
+// thirdPartyClampEffort：将已选档位按目标第三方模型的可选档位就近钳制，不支持返回空串
+func (o *Orchestrator) thirdPartyClampEffort(ref, level string) string {
+	th := o.thirdPartyThinking(ref)
+	if th == nil || level == "" {
+		return ""
+	}
+	return models.ClampLevel(level, th.Levels)
+}
+
+func strPtrOrNil(v any) *string {
+	s, ok := v.(string)
+	if !ok || s == "" {
+		return nil
+	}
+	return &s
 }
 
 // thirdPartyAllows：这个档位在第三方模型的可选档位里
@@ -560,7 +589,7 @@ func (o *Orchestrator) isNativeThirdPartyModel(backend, ref string) bool {
 	return models.NativeClientOf(ref, nil) == backend
 }
 
-// thirdPartyLevel：第三方标签这一轮发出的档位 = 选过且还有效的档位；未选时同协议原生模型返回 nil（透传 CLI 默认），
+// thirdPartyLevel：第三方标签这一轮发出的档位 = 选过并按模型能力钳制后的档位；未选时同协议原生模型返回 nil（透传 CLI 默认），
 // 跨家族模型返回模型默认档；模型不能调 = nil。
 func (o *Orchestrator) thirdPartyLevel(backend string, model, stored *string) *string {
 	if model == nil || *model == "" {
@@ -570,9 +599,10 @@ func (o *Orchestrator) thirdPartyLevel(backend string, model, stored *string) *s
 	if th == nil {
 		return nil
 	}
-	if stored != nil && containsString(th.Levels, *stored) {
-		v := *stored
-		return &v
+	if stored != nil && *stored != "" {
+		if clamped := models.ClampLevel(*stored, th.Levels); clamped != "" {
+			return &clamped
+		}
 	}
 	if o.isNativeThirdPartyModel(backend, *model) {
 		return nil

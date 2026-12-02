@@ -78,7 +78,11 @@ import { useComposing } from './useComposing';
 import { useDragDrop } from './useDragDrop';
 import { useFilePathDrop } from './useFilePathDrop';
 import { useKnowledgeMode } from './useKnowledgeMode';
-import { useReferenceDraft } from './useReferenceDraft';
+import {
+  useReferenceDraft,
+  type DraftInsertCursor,
+  type DraftInsertFocus,
+} from './useReferenceDraft';
 import { useUncontrolledValue } from './useUncontrolledValue';
 
 /** 发文框随内容长高（Codex 式）：空着时两行高（14px × 1.6 行高，一行字 + 留白），超过 COMPOSER_MAX 后框内滚动。 */
@@ -156,10 +160,22 @@ const MessageInputImpl: React.FC<MessageInputProps> = ({
   const [atClosed, setAtClosed] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
+  const segmentRefs = useRef<Map<number, HTMLTextAreaElement>>(new Map());
+  const activeCursorRef = useRef<DraftInsertCursor | null>(null);
+  const pendingFocusRef = useRef<DraftInsertFocus | null>(null);
+  const [focusTick, setFocusTick] = useState(0);
+  const refCountRef = useRef(linkedDraft.references.length);
+  useLayoutEffect(() => {
+    refCountRef.current = linkedDraft.references.length;
+  }, [linkedDraft.references.length]);
   const userCaretTouchedRef = useRef(false);
   useEffect(() => {
     userCaretTouchedRef.current = false;
+    activeCursorRef.current = null;
   }, [activeDraftKey]);
+  useEffect(() => {
+    if (!rawDraft) activeCursorRef.current = null;
+  }, [rawDraft]);
   const multiline = useCompactComposerLayout(textareaRef, message, compact && floating);
 
   // 组字状态（IME）：组字期间不写文本、不量高度；漏 compositionend 时能自愈。
@@ -174,7 +190,14 @@ const MessageInputImpl: React.FC<MessageInputProps> = ({
     isComposing,
   } = useComposing(textareaRef, (el) => {
     setMessage(el.value);
-    setCaret(el.selectionStart ?? el.value.length);
+    const start = el.selectionStart ?? el.value.length;
+    const end = el.selectionEnd ?? start;
+    setCaret(start);
+    activeCursorRef.current = {
+      segmentIndex: refCountRef.current,
+      start,
+      end,
+    };
   });
 
   // 输入框是非受控的：DOM 自己持有文本，React 只在外部改值且不在组字时写回。
@@ -202,18 +225,45 @@ const MessageInputImpl: React.FC<MessageInputProps> = ({
     if (!fill || fill.nonce === seenFill.current) return;
     seenFill.current = fill.nonce;
     if (fill.text) {
-      linkedDraft.append(fill.text);
+      const cursor = userCaretTouchedRef.current ? activeCursorRef.current : null;
+      linkedDraft.insert(fill.text, cursor, (focus) => {
+        pendingFocusRef.current = focus;
+      });
       userCaretTouchedRef.current = true;
+    } else {
+      pendingFocusRef.current = {
+        segmentIndex: refCountRef.current,
+        caret: textareaRef.current?.value.length ?? message.length,
+      };
     }
     if (fill.images?.length) addImages(fill.images);
-    requestAnimationFrame(() => {
-      const el = textareaRef.current;
-      if (!el) return;
-      el.focus();
-      el.setSelectionRange(el.value.length, el.value.length);
-      el.scrollTop = el.scrollHeight;
-    });
+    setFocusTick((n) => n + 1);
   }, [fillNonce]); // eslint-disable-line react-hooks/exhaustive-deps -- 只按 nonce 触发
+
+  useLayoutEffect(() => {
+    const pending = pendingFocusRef.current;
+    if (!pending) return;
+    pendingFocusRef.current = null;
+    const applyFocus = () => {
+      const target =
+        pending.segmentIndex >= refCountRef.current
+          ? textareaRef.current
+          : (segmentRefs.current.get(pending.segmentIndex) ?? textareaRef.current);
+      if (!target) return;
+      const pos = Math.max(0, Math.min(pending.caret, target.value.length));
+      target.focus();
+      target.setSelectionRange(pos, pos);
+      if (pos === target.value.length) target.scrollTop = target.scrollHeight;
+      activeCursorRef.current = {
+        segmentIndex: pending.segmentIndex,
+        start: pos,
+        end: pos,
+      };
+      if (target === textareaRef.current) setCaret(pos);
+    };
+    applyFocus();
+    requestAnimationFrame(applyFocus);
+  }, [rawDraft, linkedDraft.references.length, focusTick]);
   // slices only: streamed frames (message content) do not rerender the composer
   const { dispatch, actions, store: chatStore } = useAiChatActions();
   // 只看当前展示的会话：别的会话在回复时，这里照常可以发送，也不显示停止键
@@ -311,8 +361,21 @@ const MessageInputImpl: React.FC<MessageInputProps> = ({
 
   const syncCaret = () => {
     const el = textareaRef.current;
-    if (el != null) setCaret(el.selectionStart);
+    if (el == null) return;
+    const start = el.selectionStart ?? el.value.length;
+    const end = el.selectionEnd ?? start;
+    setCaret(start);
+    activeCursorRef.current = {
+      segmentIndex: refCountRef.current,
+      start,
+      end,
+    };
   };
+
+  const handleSegmentCursor = useCallback((cursor: DraftInsertCursor) => {
+    userCaretTouchedRef.current = true;
+    activeCursorRef.current = cursor;
+  }, []);
 
   const handleChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     // 组字中途不把文本写进 React：一写就会覆盖半截的组字内容，高度测量也会把候选条带走。
@@ -324,8 +387,15 @@ const MessageInputImpl: React.FC<MessageInputProps> = ({
     // 确认不是组字：标记还挂着（漏了 compositionend）就顺手清掉，输入框不会一直哑着。
     clearComposing(e.target);
     userCaretTouchedRef.current = true;
+    const start = e.target.selectionStart ?? e.target.value.length;
+    const end = e.target.selectionEnd ?? start;
     setMessage(e.target.value);
-    setCaret(e.target.selectionStart ?? e.target.value.length);
+    setCaret(start);
+    activeCursorRef.current = {
+      segmentIndex: refCountRef.current,
+      start,
+      end,
+    };
     setSlashIdx(0);
     setAgentIdx(0);
     setAtIdx(0);
@@ -463,7 +533,7 @@ const MessageInputImpl: React.FC<MessageInputProps> = ({
   function getRegistry() {
     return buildCommandRegistry([...uiSlash, ...managedSlash], slash);
   }
-  const inSlash = message.startsWith('/');
+  const inSlash = !linkedDraft.references.length && message.startsWith('/');
   const registry = inSlash ? getRegistry() : [];
   const slashQuery = paletteQuery(message);
   const slashGroups = slashQuery === null ? [] : searchCommands(registry, slashQuery);
@@ -625,6 +695,7 @@ const MessageInputImpl: React.FC<MessageInputProps> = ({
     setAtClosed,
     pickAtPath,
     message,
+    hasReferences: linkedDraft.references.length > 0,
     busy,
     queue,
     handleSend,
@@ -699,7 +770,16 @@ const MessageInputImpl: React.FC<MessageInputProps> = ({
             onRemoveFile={(id) => setFiles((c) => c.filter((x) => x.id !== id))}
           />
         )}
-        <ComposerReferenceLinks draft={linkedDraft} />
+        <ComposerReferenceLinks
+          draft={linkedDraft}
+          disabled={isDisabled}
+          busy={busy}
+          queue={queue}
+          onSend={handleSend}
+          onPasteFiles={(dropped) => takeFiles(dropped)}
+          segmentRefs={segmentRefs}
+          onSegmentCursor={handleSegmentCursor}
+        />
         <textarea
           ref={textareaRef}
           // 非受控：见上方同步 effect。受控 value 在组字期间回写会吞掉刚打的字。

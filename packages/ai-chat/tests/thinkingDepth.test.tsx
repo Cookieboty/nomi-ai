@@ -4,11 +4,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { EndpointControls } from '../src/components/EndpointControls';
 import { HarnessTabsProvider } from '../src/contexts/HarnessTabsContext';
-import { setChatMode } from '../src/services/chatPrefs';
+import {
+  clearManagedDefaultRuntime,
+  getManagedDefaultRuntime,
+  setChatMode,
+} from '../src/services/chatPrefs';
 import type { HarnessTabsState } from '../src/services/harnessClient';
 import { openModelMenu } from '../src/services/modelMenu';
 import type { ProviderState } from '../src/services/providerClient';
 import {
+  clampThinkingLevel,
+  defaultThinkingLevel,
   isNativeThirdPartyModel,
   resolveThinkingLevel,
   type ThinkingProfile,
@@ -70,22 +76,30 @@ vi.mock('../src/contexts/AiChatContext', () => ({
 const profile = (levels: string[]): ThinkingProfile => ({
   control: 'effort',
   levels,
-  default: levels[1] ?? levels[0] ?? '',
+  default: defaultThinkingLevel(levels) ?? '',
 });
 
 describe('resolveThinkingLevel', () => {
-  it('uses the second tier when the conversation has not chosen one', () => {
+  it('defaults to one tier below the highest level when the conversation has not chosen one', () => {
     expect(resolveThinkingLevel(undefined, profile(['low', 'medium', 'high']))).toBe('medium');
     expect(resolveThinkingLevel(undefined, profile(['minimal', 'low', 'medium', 'high']))).toBe(
-      'low',
+      'medium',
     );
+    expect(resolveThinkingLevel(undefined, profile(['low', 'medium', 'high', 'xhigh']))).toBe(
+      'high',
+    );
+    expect(resolveThinkingLevel(undefined, profile(['low', 'high']))).toBe('low');
     expect(resolveThinkingLevel(undefined, profile(['off', 'on']))).toBe('on');
   });
 
-  it('keeps a stored tier that this model still offers, and drops one it does not', () => {
+  it('keeps a supported tier and clamps unsupported tiers to the nearest supported tier', () => {
     const p = profile(['low', 'medium', 'high']);
+    expect(resolveThinkingLevel('medium', p)).toBe('medium');
     expect(resolveThinkingLevel('high', p)).toBe('high');
-    expect(resolveThinkingLevel('xhigh', p)).toBe('medium');
+    expect(resolveThinkingLevel('xhigh', p)).toBe('high');
+    expect(resolveThinkingLevel('minimal', p)).toBe('low');
+    expect(resolveThinkingLevel('unknown', p)).toBe('medium');
+    expect(clampThinkingLevel('xhigh', ['low', 'medium', 'high'])).toBe('high');
     expect(resolveThinkingLevel(undefined, null)).toBeUndefined();
   });
 });
@@ -251,6 +265,7 @@ function setup(
 const modelOption = (ref: string) => document.querySelector<HTMLElement>(`[data-value="${ref}"]`)!;
 
 beforeEach(() => {
+  clearManagedDefaultRuntime();
   setChatMode('dev');
   session.setManaged(false);
   session.convo.reasoningEffort = undefined;
@@ -259,6 +274,7 @@ beforeEach(() => {
   session.refreshManaged.mockClear();
 });
 afterEach(() => {
+  clearManagedDefaultRuntime();
   cleanup();
   resetFakeApi();
 });
@@ -473,5 +489,67 @@ describe('Nomi model chip', () => {
     );
     expect(session.updateMeta).not.toHaveBeenCalled();
     expect(r.queryByTestId('nomi-model-chip-long')).toBeNull();
+  });
+
+  it('同窗口切换模型时：保持当前思考深度、超限就近钳制，并记住偏好', async () => {
+    const gw4 = gateway('amux/gpt-5');
+    (gw4.providers[0]!.models[0]!.effective as Record<string, unknown>).thinking = {
+      control: 'effort',
+      levels: ['low', 'medium', 'high', 'xhigh'],
+      default: 'high',
+    };
+    const r = setup('amux/gpt-5', { gatewayState: gw4 });
+    await r.open();
+    // 4 档（低/中/高/极高）默认降一档为「高」
+    expect(r.chip().textContent).toBe('gpt-5 · 高');
+
+    // 先手动调到「极高」（xhigh）
+    fireEvent.keyDown(r.getByTestId('effort-slider'), { key: 'End' });
+    await waitFor(() => expect(r.chip().textContent).toBe('gpt-5 · 极高'));
+    expect(getManagedDefaultRuntime()).toEqual({
+      backend: 'api',
+      perBackend: { api: { model: 'amux/gpt-5', effort: 'xhigh' } },
+    });
+
+    // 切换到 3 档（low/medium/high）模型 deep/ds-v4：xhigh 就近钳制到 high
+    fireEvent.click(r.getByTestId('nomi-model-open'));
+    fireEvent.click(r.getByTestId('model-picker-tab-deep'));
+    fireEvent.click(modelOption('deep/ds-v4'));
+    await waitFor(() => expect(r.chip().textContent).toBe('ds-v4 · 高'));
+    expect(session.updateMeta).toHaveBeenCalledWith('c1', { reasoningEffort: 'high' });
+    expect(getManagedDefaultRuntime()).toEqual({
+      backend: 'api',
+      perBackend: { api: { model: 'deep/ds-v4', effort: 'high' } },
+    });
+
+    // 选成「中」（medium）再切回 4 档模型：思考深度保持「中」不变
+    fireEvent.keyDown(r.getByTestId('effort-slider'), { key: 'ArrowLeft' });
+    await waitFor(() => expect(r.chip().textContent).toBe('ds-v4 · 中'));
+    fireEvent.click(r.getByTestId('nomi-model-open'));
+    fireEvent.click(r.getByTestId('model-picker-tab-amux'));
+    fireEvent.click(modelOption('amux/gpt-5'));
+    await waitFor(() => expect(r.chip().textContent).toBe('gpt-5 · 中'));
+    expect(getManagedDefaultRuntime()).toEqual({
+      backend: 'api',
+      perBackend: { api: { model: 'amux/gpt-5', effort: 'medium' } },
+    });
+  });
+
+  it('4 档默认「高」未手动调节时切到 3 档模型，仍保持当前思考深度「高」', async () => {
+    const gw4 = gateway('amux/gpt-5');
+    (gw4.providers[0]!.models[0]!.effective as Record<string, unknown>).thinking = {
+      control: 'effort',
+      levels: ['low', 'medium', 'high', 'xhigh'],
+      default: 'high',
+    };
+    const r = setup('amux/gpt-5', { gatewayState: gw4 });
+    await r.open();
+    expect(r.chip().textContent).toBe('gpt-5 · 高');
+
+    fireEvent.click(r.getByTestId('nomi-model-open'));
+    fireEvent.click(r.getByTestId('model-picker-tab-deep'));
+    fireEvent.click(modelOption('deep/ds-v4'));
+    await waitFor(() => expect(r.chip().textContent).toBe('ds-v4 · 高'));
+    expect(session.updateMeta).toHaveBeenCalledWith('c1', { reasoningEffort: 'high' });
   });
 });

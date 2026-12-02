@@ -17,6 +17,7 @@ import { selectIpcClient, useOptionalAiChatSelector } from '../../contexts/aiCha
 import { useManagedRuntime } from '../../contexts/ManagedRuntimeContext';
 import { useNomiProject } from '../../hooks/useNomiProject';
 import { api, hasTransport } from '../../services/api';
+import { saveManagedDefaultRuntime } from '../../services/chatPrefs';
 import {
   CONVERSATIONS_CHANGED_EVENT,
   notifyConversationsChanged,
@@ -43,7 +44,11 @@ import {
   providerClientAvailable,
   type ProviderState,
 } from '../../services/providerClient';
-import { resolveThinkingLevel, thinkingProfileOf } from '../../services/thinkingDepth';
+import {
+  clampThinkingLevel,
+  resolveThinkingLevel,
+  thinkingProfileOf,
+} from '../../services/thinkingDepth';
 import type { IPCClient } from '../../types/ipc';
 import { EndpointIcon } from '../EndpointIcon';
 import { thinkingLevelLabel } from '../ModelControls/effortLabel';
@@ -268,12 +273,34 @@ export const NomiModelSwitch: React.FC<{ binding?: NomiModelBinding }> = ({ bind
     parts && state ? modelBrandOf(parts.model, providerBrand(state, parts.provider)) : undefined;
 
   const pickModel = (ref: string): 'effort' | 'close' => {
-    if (binding) binding.onModel(ref);
-    else {
+    const nextProfile = state ? thinkingProfileOf(state, ref) : null;
+    let nextEffortToSave: string | undefined;
+    let shouldUpdateEffort = false;
+    if (ref !== activeRef) {
+      if (nextProfile && level) {
+        const clamped = clampThinkingLevel(level, nextProfile.levels);
+        if (clamped && (stored !== undefined || clamped !== nextProfile.default)) {
+          nextEffortToSave = clamped;
+          shouldUpdateEffort = clamped !== stored;
+        }
+      } else if (!nextProfile && stored !== undefined) {
+        shouldUpdateEffort = true;
+      }
+    }
+    if (binding) {
+      binding.onModel(ref);
+      if (shouldUpdateEffort) binding.onEffort(nextEffortToSave);
+    } else {
       setPick({ ref, base: current });
       if (ref !== current) void setNomiModel(ref).catch(() => undefined);
+      if (shouldUpdateEffort) save(nextEffortToSave);
+      saveManagedDefaultRuntime({
+        backend: 'api',
+        model: ref,
+        effort: nextEffortToSave ?? (shouldUpdateEffort ? 'default' : (stored ?? 'default')),
+      });
     }
-    return state && thinkingProfileOf(state, ref) ? 'effort' : 'close';
+    return nextProfile ? 'effort' : 'close';
   };
 
   const pickLong = (nextTokens: number | null) => {
@@ -331,10 +358,26 @@ export const NomiModelSwitch: React.FC<{ binding?: NomiModelBinding }> = ({ bind
       explicit: !!stored,
       defaultUnknownNote: null,
       onCommit: (next) => {
-        if (next && next !== level) save(next);
+        if (next && next !== level) {
+          save(next);
+          if (!binding) {
+            saveManagedDefaultRuntime({
+              backend: 'api',
+              ...(activeRef ? { model: activeRef } : {}),
+              effort: next,
+            });
+          }
+        }
       },
       onRestore: () => {
         if (stored) save(undefined);
+        if (!binding) {
+          saveManagedDefaultRuntime({
+            backend: 'api',
+            ...(activeRef ? { model: activeRef } : {}),
+            effort: 'default',
+          });
+        }
       },
     },
     model: {

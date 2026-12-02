@@ -1,7 +1,7 @@
 import type { GatewayState } from './gatewayClient';
 import { gatewayStateSnapshot, nomiMainRef, splitRef } from './nomiModel';
 
-/** 一个模型在输入栏里可调的思考深度。default 是 levels 的第二档。 */
+/** 一个模型在输入栏里可调的思考深度。default 是最高档降一档。 */
 export interface ThinkingProfile {
   control: string;
   levels: string[];
@@ -13,6 +13,63 @@ export interface ThinkingProfile {
  * 网关仍会按模型能力给出它，这里直接滤掉。
  */
 const HIDDEN_LEVELS = new Set(['off', 'none']);
+
+const LEVEL_RANK: Record<string, number> = {
+  off: 0,
+  none: 0,
+  on: 1,
+  minimal: 2,
+  low: 3,
+  medium: 4,
+  high: 5,
+  xhigh: 6,
+  max: 7,
+  ultra: 8,
+};
+
+/** 模型支持思考深度时，初始化默认比最高档降一档（开关型 ['off','on'] 仅剩 'on' 时返回 'on'）。 */
+export function defaultThinkingLevel(levels: readonly string[]): string | undefined {
+  const active = levels.filter((x) => !HIDDEN_LEVELS.has(x.toLowerCase()));
+  if (active.length === 0) return undefined;
+  if (active.length === 1) return active[0];
+  return active[active.length - 2];
+}
+
+/**
+ * 将已选档位按目标模型支持的档位列表就近钳制：
+ * - 支持原档位时原样保留；
+ * - 超出最高档时钳制到目标支持的最高档（如 xhigh -> high）；
+ * - 低于最低档时钳制到目标支持的最低有效档。
+ */
+export function clampThinkingLevel(
+  stored: string | null | undefined,
+  levels: readonly string[],
+): string | undefined {
+  if (!stored || levels.length === 0) return undefined;
+  const want = stored.trim().toLowerCase();
+  if (!want) return undefined;
+  const exact = levels.find((x) => x.toLowerCase() === want);
+  if (exact) return exact;
+
+  const wantRank = LEVEL_RANK[want];
+  if (wantRank === undefined) return undefined;
+  const active = levels.filter((x) => !HIDDEN_LEVELS.has(x.toLowerCase()));
+  if (active.length === 0) return undefined;
+
+  let bestUnder: { level: string; rank: number } | null = null;
+  let lowest: { level: string; rank: number } | null = null;
+  for (const level of active) {
+    const rank = LEVEL_RANK[level.toLowerCase()];
+    if (rank === undefined) continue;
+    if (!lowest || rank < lowest.rank) {
+      lowest = { level, rank };
+    }
+    if (rank <= wantRank && (!bestUnder || rank > bestUnder.rank)) {
+      bestUnder = { level, rank };
+    }
+  }
+  return bestUnder?.level ?? lowest?.level ?? active[0];
+}
 
 /** 网关状态里这个模型的思考深度；不支持或少于两档时没有选择器。 */
 export function thinkingProfileOf(
@@ -30,14 +87,13 @@ export function thinkingProfileOf(
     .filter((x): x is string => typeof x === 'string' && x.length > 0)
     .filter((x) => !HIDDEN_LEVELS.has(x.toLowerCase()));
   if (levels.length < 2) return null;
-  const fallback = levels[1] ?? levels[0];
-  const def = typeof th.default === 'string' && levels.includes(th.default) ? th.default : fallback;
+  const def = defaultThinkingLevel(levels);
   if (!def) return null;
   return { control: th.control, levels, default: def };
 }
 
 /**
- * 会话里存的档位还在这个模型的列表里就用它，否则用第二档。
+ * 会话里存的档位经就近钳制后落在目标模型的列表里就用它，否则用默认档（最高档降一档）。
  * 模型不支持思考深度时返回 undefined（请求不带参数）。
  */
 export function resolveThinkingLevel(
@@ -45,8 +101,7 @@ export function resolveThinkingLevel(
   profile: ThinkingProfile | null,
 ): string | undefined {
   if (!profile) return undefined;
-  if (stored && profile.levels.includes(stored)) return stored;
-  return profile.default;
+  return clampThinkingLevel(stored, profile.levels) ?? profile.default;
 }
 
 const GPT_NATIVE_RE = /^(?:gpt(?:[-.]|$)|chatgpt(?:[-.]|$)|o[134](?:[-.]|$)|codex(?:[-.]|$))/;

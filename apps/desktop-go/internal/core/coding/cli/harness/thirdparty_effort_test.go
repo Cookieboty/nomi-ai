@@ -83,6 +83,8 @@ func effortTestOrch(t *testing.T) (*Orchestrator, *effortGateway) {
 				Thinking: &ports.GatewayThinking{Levels: []string{"off", "low", "medium", "high"}, Default: "low"}},
 			{Ref: "maas/grok-4.7", Provider: "MAAS", Label: "grok-4.7",
 				Thinking: &ports.GatewayThinking{Levels: []string{"low", "medium", "high"}, Default: "medium"}},
+			{Ref: "maas/grok-4.8", Provider: "MAAS", Label: "grok-4.8",
+				Thinking: &ports.GatewayThinking{Levels: []string{"low", "medium", "high", "xhigh"}, Default: "high"}},
 			// 只有开 / 关的模型：去掉 off 后不到两档 = 不能调
 			{Ref: "maas/glm-5.3", Provider: "MAAS", Label: "glm-5.3",
 				Thinking: &ports.GatewayThinking{Levels: []string{"off", "on"}, Default: "on"}},
@@ -125,9 +127,9 @@ func TestThirdPartyTabEffortFollowsGatewayCapabilities(t *testing.T) {
 		t.Fatalf("source=%s", s)
 	}
 	o.SetTabModel(id, "maas/deepseek-v4.1-flash", "thirdParty")
-	// 没选过：发模型的默认档（界面上显示的也是它）
-	if got := bindEffortOf(o, id); got != "low" {
-		t.Fatalf("default bind effort=%q want low", got)
+	// 没选过：发模型默认降一档（medium）
+	if got := bindEffortOf(o, id); got != "medium" {
+		t.Fatalf("default bind effort=%q want medium", got)
 	}
 	o.SetTabReasoningEffort(id, "high")
 	if got := str(o.tab(id), "reasoningEffort"); got != "high" {
@@ -182,6 +184,45 @@ func TestThirdPartyTabEffortFollowsGatewayCapabilities(t *testing.T) {
 	updates = gw.waitUpdates(t, 2)
 	if last := updates[len(updates)-1]; !strings.HasSuffix(last, "|medium") {
 		t.Fatalf("restore default: last update %q want medium", last)
+	}
+}
+
+func TestThirdPartyEffortClampedOnModelSwitchAndInheritedOnNewTab(t *testing.T) {
+	o, _ := effortTestOrch(t)
+	defer o.Dispose()
+
+	tab := o.CreateTab(util.NewObj("backend", "codex", "source", "thirdParty"))
+	id := str(tab, "id")
+	o.SetTabModel(id, "maas/grok-4.8", "thirdParty")
+	o.SetTabReasoningEffort(id, "xhigh")
+
+	// 4 档（xhigh）切到 3 档（low,medium,high）时就近钳制到 high
+	o.SetTabModel(id, "maas/grok-4.7", "thirdParty")
+	if got := str(o.tab(id), "reasoningEffort"); got != "high" {
+		t.Fatalf("clamped stored effort=%q want high", got)
+	}
+	if got := bindEffortOf(o, id); got != "high" {
+		t.Fatalf("clamped bind effort=%q want high", got)
+	}
+
+	// 在 4 档模型选 medium，切回 3 档仍保持 medium
+	o.SetTabModel(id, "maas/grok-4.8", "thirdParty")
+	o.SetTabReasoningEffort(id, "medium")
+	o.SetTabModel(id, "maas/grok-4.7", "thirdParty")
+	if got := str(o.tab(id), "reasoningEffort"); got != "medium" {
+		t.Fatalf("preserved stored effort=%q want medium", got)
+	}
+
+	// 选定 4 档模型的 xhigh 后，新建同后端第三方标签会继承模型与思考深度
+	o.SetTabModel(id, "maas/grok-4.8", "thirdParty")
+	o.SetTabReasoningEffort(id, "xhigh")
+	tab2 := o.CreateTab(util.NewObj("backend", "codex", "source", "thirdParty"))
+	id2 := str(tab2, "id")
+	if got := str(o.tab(id2), "modelOverride"); got != "maas/grok-4.8" {
+		t.Fatalf("inherited model=%q want maas/grok-4.8", got)
+	}
+	if got := str(o.tab(id2), "reasoningEffort"); got != "xhigh" {
+		t.Fatalf("inherited effort=%q want xhigh", got)
 	}
 }
 

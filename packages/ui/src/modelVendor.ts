@@ -49,10 +49,13 @@ const PREFIX_ALIAS: Record<string, string> = {
   mistralai: 'mistral',
 };
 
+const ORCHESTRATOR_RE = /(?:^|[-_/\s(])orchestrator(?:$|[-_/\s)])|^auto$/i;
+
 const match = (s: string) => VENDORS.find(([re]) => re.test(s))?.[1];
 
-/** 先认模型名本身（最后一段），再认 `厂商/` 前缀 */
+/** 先认模型名本身（最后一段），再认 `厂商/` 前缀；调度器不归入具体模型厂商 */
 export function modelVendorOf(modelId: string): ModelVendor | undefined {
+  if (ORCHESTRATOR_RE.test(modelId.trim())) return undefined;
   const parts = modelId.toLowerCase().split('/');
   const name = parts[parts.length - 1];
   const found = match(name);
@@ -80,11 +83,22 @@ export function modelVendorRank(id: string): number {
 }
 
 /**
- * 模型按钮 / 模型行上的图标：先认模型厂商（kimi-k3 → Kimi），认不出再用供应商的品牌（预设 id），都没有返回 undefined
+ * 模型按钮 / 模型行上的图标：先认模型厂商（kimi-k3 → Kimi），认不出或属于调度器时再用供应商/底座品牌（预设 id），都没有返回 undefined
  * （调用方显示通用图标）
  */
-export function modelBrandOf(modelId: string, providerBrand?: string): string | undefined {
-  const b = modelVendorOf(modelId)?.brand;
+export function modelBrandOf(
+  modelId: string,
+  providerBrand?: string,
+  modelLabel?: string,
+): string | undefined {
+  if (
+    ORCHESTRATOR_RE.test(modelId.trim()) ||
+    (modelLabel && ORCHESTRATOR_RE.test(modelLabel.trim()))
+  ) {
+    return hasBrandIcon(providerBrand) ? providerBrand : undefined;
+  }
+  const b =
+    modelVendorOf(modelId)?.brand ?? (modelLabel ? modelVendorOf(modelLabel)?.brand : undefined);
   if (hasBrandIcon(b)) return b;
   return hasBrandIcon(providerBrand) ? providerBrand : undefined;
 }

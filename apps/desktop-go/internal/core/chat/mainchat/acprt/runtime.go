@@ -124,8 +124,26 @@ func (t *turn) drainStream() (text, thinking string, thinkingActive, ok bool) {
 	return text, thinking, thinkingActive, true
 }
 
+func (r *Runtime) emitSessionCatalog(drv *drivers.AcpDriver) {
+	if r == nil || drv == nil || drv.SessionRaw == nil || r.config.Source == "thirdParty" || r.config.OnModelCatalog == nil {
+		return
+	}
+	if cat := cli.ParseAcpSessionCatalog(r.config.BackendID, drv.SessionRaw); cat != nil {
+		if ms, ok := cat.Get("models").([]any); ok && len(ms) > 0 {
+			go r.config.OnModelCatalog(r.config.BackendID, r.config.Source, cat)
+		}
+	}
+}
+
 func (r *Runtime) setEffort(effort string) {
 	r.mu.Lock()
+	r.config.Effort = effort
+	r.mu.Unlock()
+}
+
+func (r *Runtime) setModelAndEffort(model, effort string) {
+	r.mu.Lock()
+	r.config.Model = model
 	r.config.Effort = effort
 	r.mu.Unlock()
 }
@@ -265,9 +283,15 @@ func (r *Runtime) NativeSessionMeta() (sessionID, configDir string) {
 
 func (r *Runtime) target() cr.Target {
 	r.mu.Lock()
+	model := r.config.Model
 	effort := r.config.Effort
+	inplace := supportsInplaceModelSwitch(r.config)
 	r.mu.Unlock()
-	return cr.Target{Runtime: r, Identity: r.identity, Env: r.env, Effort: effort}
+	targetModel := ""
+	if inplace && model != "" {
+		targetModel = model
+	}
+	return cr.Target{Runtime: r, Identity: r.identity, Env: r.env, Model: targetModel, Effort: effort}
 }
 
 func (r *Runtime) Capabilities() cr.Capabilities {
@@ -588,6 +612,7 @@ func (r *Runtime) loadExisting(ctx context.Context, w *worker, previous string) 
 	if cli.LocalAuthSupported(r.config.BackendID) {
 		cli.SetLocalAuthCache(r.config.BackendID, true)
 	}
+	r.emitSessionCatalog(drv)
 	if initTitle != "" {
 		r.emitTitle(initTitle)
 	}
@@ -653,6 +678,7 @@ func (r *Runtime) resumeExisting(ctx context.Context, w *worker, previous string
 	if cli.LocalAuthSupported(r.config.BackendID) {
 		cli.SetLocalAuthCache(r.config.BackendID, true)
 	}
+	r.emitSessionCatalog(drv)
 	if initTitle != "" {
 		r.emitTitle(initTitle)
 	}
@@ -716,6 +742,7 @@ func (r *Runtime) startNewSession(ctx context.Context, w *worker) (string, error
 	if cli.LocalAuthSupported(r.config.BackendID) {
 		cli.SetLocalAuthCache(r.config.BackendID, true)
 	}
+	r.emitSessionCatalog(drv)
 	if initTitle != "" {
 		r.emitTitle(initTitle)
 	}
@@ -869,6 +896,7 @@ func (r *Runtime) applySessionSettings(ctx context.Context, w *worker) error {
 
 	w.mu.Lock()
 	drv := w.driver
+	prevAppliedModel := w.appliedModel
 	w.mu.Unlock()
 
 	if r.config.Source == "thirdParty" {
@@ -886,8 +914,11 @@ func (r *Runtime) applySessionSettings(ctx context.Context, w *worker) error {
 	if model == "cli-default" {
 		model = ""
 	}
+	if prevAppliedModel == "cli-default" {
+		prevAppliedModel = ""
+	}
 	effort := cfgEffort
-	if model == "" && effort == "" {
+	if model == "" && effort == "" && prevAppliedModel == "" {
 		eff := currentSessionModel(drv)
 		if eff == "" && drv != nil && drv.SessionRaw != nil {
 			eff = catalogDefaultModel(cli.ParseAcpSessionCatalog(r.config.BackendID, drv.SessionRaw))
@@ -919,13 +950,21 @@ func (r *Runtime) applySessionSettings(ctx context.Context, w *worker) error {
 			}
 		}
 	}
-	ov, hasCustom := cli.ResolveAcpOverride(r.config.BackendID, parsedCatalog, model, effort)
+	resolveModel := model
+	resettingToDefault := resolveModel == "" && prevAppliedModel != ""
+	if resettingToDefault {
+		resolveModel = catalogDefaultModel(parsedCatalog)
+	}
+	ov, hasCustom := cli.ResolveAcpOverride(r.config.BackendID, parsedCatalog, resolveModel, effort)
 	if !hasCustom && effort == "" {
 		// 标准 ACP 未显式指定 effort 时不额外触发 session/set_config_option
 		ov.Effort = ""
 	}
-	if ov.ModelID == "" && model != "" {
-		ov.ModelID = model
+	if ov.ModelID == "" && resolveModel != "" {
+		ov.ModelID = resolveModel
+	}
+	if resettingToDefault && ov.ModelID == "" {
+		return errors.New("cannot reset model to cli-default on warm ACP session without catalog default")
 	}
 	fallbackEff := currentSessionModel(drv)
 	if fallbackEff == "" {

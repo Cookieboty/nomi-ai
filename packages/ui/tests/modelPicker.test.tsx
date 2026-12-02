@@ -179,12 +179,50 @@ describe('ModelPicker', () => {
   });
 });
 
-describe('品牌图标只画在按钮上', () => {
-  it('按钮带所选模型的厂商图标，列表行不带', () => {
+describe('品牌图标展示与底座继承', () => {
+  it('按钮与列表行均带品牌图标，且不污染 option.textContent', () => {
     render(<Harness />);
     const trigger = screen.getByRole('combobox');
     expect(trigger.querySelector('.cd-brand')).not.toBeNull();
     fireEvent.click(trigger);
-    for (const o of screen.getAllByRole('option')) expect(o.querySelector('.cd-brand')).toBeNull();
+    const options = screen.getAllByRole('option');
+    for (const o of options) {
+      expect(o.querySelector('.cd-brand')).not.toBeNull();
+    }
+    expect(optionTexts()).toEqual([
+      'deepseek-v4-pro',
+      'deepseek-embed',
+      'vendor/model-x',
+      'mystery',
+    ]);
+  });
+
+  it('官方多厂商目录（如 Antigravity）按模型显示 Gemini/Claude，调度器继承底座图标', () => {
+    const official: PickerProvider[] = [
+      {
+        id: '__cli',
+        name: 'Antigravity',
+        brand: 'antigravity',
+        vendors: false,
+        models: [
+          { id: 'gemini-4-neon', label: 'Gemini 4 Neon' },
+          { id: 'claude-opus-5-5', label: 'Claude Opus 5.5' },
+          { id: 'gemini-pro-orchestrator-neon', label: 'Orchestrator (Neon)' },
+          { id: 'auto', label: 'Auto' },
+        ],
+      },
+    ];
+    render(<Harness providers={official} value="__cli/gemini-4-neon" browse />);
+    fireEvent.click(screen.getByRole('combobox'));
+    const brandOf = (text: string) =>
+      screen
+        .getAllByRole('option')
+        .find((o) => o.textContent?.includes(text))
+        ?.querySelector('.cd-brand')
+        ?.getAttribute('data-brand');
+    expect(brandOf('Gemini 4 Neon')).toBe('gemini');
+    expect(brandOf('Claude Opus 5.5')).toBe('claude');
+    expect(brandOf('Orchestrator (Neon)')).toBe('antigravity');
+    expect(brandOf('Auto')).toBe('antigravity');
   });
 });

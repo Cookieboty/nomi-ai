@@ -57,12 +57,79 @@ var levelRank = map[string]int{
 }
 
 // Profile 是一个模型在界面上可调的思考深度。Levels 为空表示不支持，选择器隐藏、请求不带参数。
-// Default 是 Levels 的第二档（只有一档时用那一档）。
+// Default 为最高档降一档（只有一档时用那一档）。
 type Profile struct {
 	Control     string
 	ToggleStyle string
 	Levels      []string
 	Default     string
+}
+
+// DefaultLevelFor 返回模型支持思考深度时的默认档位：比最高有效档位降低一档；
+// 过滤 off/none 后若只剩一档（如开关型 ["off","on"]），返回该档；为空时返回空串。
+func DefaultLevelFor(levels []string) string {
+	active := make([]string, 0, len(levels))
+	for _, l := range levels {
+		lower := strings.ToLower(strings.TrimSpace(l))
+		if lower == "" || lower == "off" || lower == "none" {
+			continue
+		}
+		active = append(active, l)
+	}
+	if len(active) == 0 {
+		return ""
+	}
+	if len(active) == 1 {
+		return active[0]
+	}
+	return active[len(active)-2]
+}
+
+// ClampLevel 将请求的思考深度按目标模型支持的 levels 就近钳制：
+// 精确支持则原样返回；否则选不高于 requested 的最高有效档；若均高于 requested 则选最低有效档。
+func ClampLevel(requested string, levels []string) string {
+	want := strings.ToLower(strings.TrimSpace(requested))
+	if want == "" || len(levels) == 0 {
+		return ""
+	}
+	for _, l := range levels {
+		if strings.ToLower(strings.TrimSpace(l)) == want {
+			return l
+		}
+	}
+	wantRank, ok := levelRank[want]
+	if !ok {
+		return ""
+	}
+	bestUnder := ""
+	bestUnderRank := -1
+	lowest := ""
+	lowestRank := -1
+	for _, l := range levels {
+		lower := strings.ToLower(strings.TrimSpace(l))
+		if lower == "" {
+			continue
+		}
+		if (lower == "off" || lower == "none") && want != "off" && want != "none" {
+			continue
+		}
+		rank, ok := levelRank[lower]
+		if !ok {
+			continue
+		}
+		if lowest == "" || rank < lowestRank {
+			lowest = l
+			lowestRank = rank
+		}
+		if rank <= wantRank && rank > bestUnderRank {
+			bestUnder = l
+			bestUnderRank = rank
+		}
+	}
+	if bestUnder != "" {
+		return bestUnder
+	}
+	return lowest
 }
 
 // Obj 给网关状态用。没有可调档位时返回 nil。
@@ -102,13 +169,13 @@ func ProfileOf(modelID string, stored *u.Obj) Profile {
 	if len(p.Levels) < 2 {
 		return Profile{}
 	}
-	p.Default = p.Levels[1]
+	p.Default = DefaultLevelFor(p.Levels)
 	return p
 }
 
 // ResolveRequestLevel 把这一轮带来的档位收成该模型真正支持的一档。
 // 空字符串表示调用方没选（后台任务等），不替它发明一档。
-// 模型不支持、或档位不在列表里时：不支持则返回空（不发参数）；档位无效则落到默认的第二档。
+// 模型不支持则返回空（不发参数）；档位不精确匹配时按就近钳制，无法识别则落到默认档。
 func ResolveRequestLevel(modelID, requested string) string {
 	p := ProfileOf(modelID, nil)
 	if len(p.Levels) < 2 {
@@ -118,10 +185,8 @@ func ResolveRequestLevel(modelID, requested string) string {
 	if requested == "" {
 		return ""
 	}
-	for _, l := range p.Levels {
-		if l == requested {
-			return l
-		}
+	if clamped := ClampLevel(requested, p.Levels); clamped != "" {
+		return clamped
 	}
 	return p.Default
 }

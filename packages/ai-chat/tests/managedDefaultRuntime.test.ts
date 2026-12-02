@@ -12,6 +12,7 @@ import {
   buildManagedRuntimeInitFromPref,
   defaultManagedPermissionMode,
 } from '../src/services/managedDefaultRuntime';
+import { createSideChat, resetSideChats, sideChatState } from '../src/services/sideChat';
 
 import { installFakeApi, resetFakeApi } from './helpers/fakeApi';
 
@@ -500,5 +501,78 @@ describe('managed default runtime preference and new conversation adoption', () 
     });
     expect(switchedOut).toBe(true);
     expect(fake2.inputs('conversations.runtimeSwitch')).toHaveLength(1);
+  });
+
+  it('persists api model and effort across backend switches and applies them to new empty conversations', async () => {
+    saveManagedDefaultRuntime({ backend: 'api', model: 'amux/gpt-5', effort: 'high' });
+    saveManagedDefaultRuntime({
+      backend: 'claude',
+      source: 'local',
+      model: 'opus',
+      effort: 'xhigh',
+    });
+    saveManagedDefaultRuntime({ backend: 'api' });
+
+    expect(getManagedDefaultRuntime()).toEqual({
+      backend: 'api',
+      perBackend: {
+        api: { model: 'amux/gpt-5', effort: 'high' },
+        claude: { source: 'local', model: 'opus', effort: 'xhigh' },
+      },
+    });
+
+    const fake = installFakeApi((name) => {
+      if (name === 'conversations.runtimeCapabilities') {
+        return { supported: true, backends: ['api', 'claude'], detail: '', choices: [] };
+      }
+      if (name === 'gateway.state') {
+        return {
+          status: { state: 'running', port: 1, url: 'http://127.0.0.1:1' },
+          providers: [
+            {
+              id: 'amux',
+              name: 'Amux',
+              enabled: true,
+              models: [
+                {
+                  id: 'gpt-5',
+                  enabled: true,
+                  effective: {
+                    ctx: 1,
+                    maxOutput: 1,
+                    thinking: {
+                      control: 'effort',
+                      levels: ['low', 'medium', 'high'],
+                      default: 'medium',
+                    },
+                  },
+                },
+              ],
+            },
+          ],
+          clients: { nomi: { models: { main: 'amux/gpt-5' } } },
+        };
+      }
+      return {};
+    });
+
+    const updateMeta = vi.fn();
+    const ok = await applyManagedDefaultToConversation('c_api_new', {
+      flush: vi.fn(async () => undefined),
+      hasMessages: () => false,
+      isManaged: () => false,
+      refreshManaged: vi.fn(async () => undefined),
+      get: () => undefined,
+      updateMeta,
+    });
+
+    expect(ok).toBe(true);
+    expect(updateMeta).toHaveBeenCalledWith('c_api_new', { reasoningEffort: 'high' });
+    expect(fake.inputs('conversations.runtimeSwitch')).toHaveLength(0);
+
+    resetSideChats();
+    const scId = createSideChat('main');
+    expect(sideChatState(scId)?.effort).toBe('high');
+    resetSideChats();
   });
 });

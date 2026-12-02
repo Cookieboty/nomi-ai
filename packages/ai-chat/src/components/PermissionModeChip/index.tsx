@@ -20,6 +20,7 @@ import {
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
+import { usePrismRim } from '../../hooks/usePrismRim';
 import {
   harnessClient,
   type HarnessBackend,
@@ -178,10 +179,14 @@ export const PermissionModeChip: React.FC<{
   const menuP = usePresence(open);
   /** 提示只显示在产生它的标签上（异步结果回来时用户可能已切到别的标签） */
   const [note, setNote] = useState<{ tabId: string; text: string } | null>(null);
-  const [cliModes, setCliModes] = useState<PermissionMode[] | null>(null);
+  const [cliModesState, setCliModesState] = useState<{
+    key: string;
+    modes: PermissionMode[] | null;
+  } | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  const { onPointerMove: onRimMove, onPointerLeave: onRimLeave } = usePrismRim<HTMLDivElement>();
   const [pos, setPos] = useState<React.CSSProperties>({});
 
   // 菜单挂到 body、fixed 定位、向上弹出：输入栏左侧容器是 overflow: hidden，挂在里面会被裁掉
@@ -195,26 +200,29 @@ export const PermissionModeChip: React.FC<{
   const managedMode = managedOverride ? toUiPermissionMode(managedOverride.mode) : undefined;
   const mode: PermissionMode = managedMode ?? tab.permissionMode ?? 'acceptEdits';
   const managedDisabled = Boolean(managedOverride?.disabled);
+  const catalogKey = !managedOverride && backend !== 'nomi' ? `${backend}|${tab.source ?? ''}` : '';
   useEffect(() => {
+    if (!catalogKey) return;
     let alive = true;
-    if (managedOverride || backend === 'nomi') {
-      setCliModes(null);
-      return;
-    }
     const opts =
       tab.source === 'local' || tab.source === 'thirdParty' ? { source: tab.source } : {};
     void harnessClient
       .modelCatalog(backend as HarnessBackend, opts)
       .then((catalog) => {
-        if (alive) setCliModes(nativePermissionModes(catalog?.permissionModes, backend));
+        if (alive)
+          setCliModesState({
+            key: catalogKey,
+            modes: nativePermissionModes(catalog?.permissionModes, backend),
+          });
       })
       .catch(() => {
-        if (alive) setCliModes(null);
+        if (alive) setCliModesState({ key: catalogKey, modes: null });
       });
     return () => {
       alive = false;
     };
-  }, [backend, managedOverride, tab.source]);
+  }, [backend, catalogKey, tab.source]);
+  const cliModes = catalogKey && cliModesState?.key === catalogKey ? cliModesState.modes : null;
   const supported = managedOverride
     ? mapManagedSupportedModes(managedOverride.modes)
     : (cliModes ?? supportedModes(backend));
@@ -276,22 +284,24 @@ export const PermissionModeChip: React.FC<{
   // 若跟着档位 / 标签重注册，标签状态刷新的那次渲染与被动 effect 之间会有没有监听的窗口，
   // 此时按下的 Shift+Tab 无人处理（慢机器上稳定复现）。
   const cycleRef = useRef<() => boolean>(() => false);
-  cycleRef.current = () => {
-    if (managedOverride) {
-      if (managedDisabled) return false;
-      const ring = supported.filter((m) => m !== 'bypass');
-      if (ring.length <= 1) return false;
-      const i = ring.indexOf(mode === 'bypass' ? ring[0]! : mode);
-      const next = ring[(i + 1) % ring.length];
-      if (!next || next === mode) return false;
+  useLayoutEffect(() => {
+    cycleRef.current = () => {
+      if (managedOverride) {
+        if (managedDisabled) return false;
+        const ring = supported.filter((m) => m !== 'bypass');
+        if (ring.length <= 1) return false;
+        const i = ring.indexOf(mode === 'bypass' ? ring[0]! : mode);
+        const next = ring[(i + 1) % ring.length];
+        if (!next || next === mode) return false;
+        void apply(next);
+        return true;
+      }
+      const next = nextMode(backend, mode === 'bypass' ? 'acceptEdits' : mode);
+      if (!next) return false;
       void apply(next);
       return true;
-    }
-    const next = nextMode(backend, mode === 'bypass' ? 'acceptEdits' : mode);
-    if (!next) return false;
-    void apply(next);
-    return true;
-  };
+    };
+  });
   useLayoutEffect(() => {
     const onCycle = (e: Event) => {
       const detail = (e as CustomEvent<CyclePermissionDetail>).detail;
@@ -364,35 +374,41 @@ export const PermissionModeChip: React.FC<{
             role="menu"
             aria-label={t('ui.chat-settings.permission-mode-label')}
             data-testid="permission-mode-menu"
+            onPointerMove={onRimMove}
+            onPointerLeave={onRimLeave}
           >
-            {PERMISSION_MODES.filter((m) => supported.includes(m)).map((m) => (
-              <button
-                key={m}
-                type="button"
-                role="menuitemradio"
-                aria-checked={mode === m}
-                className={`${styles.item} ${m === 'bypass' ? styles.itemDanger : ''}`}
-                data-testid={`permission-mode-${m}`}
-                onClick={() => pick(m)}
-              >
-                <span className={styles.itemIcon}>
-                  <Icon icon={ICON[m]} size={15} />
-                </span>
-                <span className={styles.itemText}>
-                  <span className={styles.itemLabel}>{modeLabel(m, hintBackend)}</span>
-                  <span className={styles.itemHint}>{modeHint(m, hintBackend)}</span>
-                </span>
-                {mode === m && (
-                  <span className={styles.itemCheck}>
-                    <Icon icon={Check} size={14} />
-                  </span>
+            {PERMISSION_MODES.filter((m) => supported.includes(m)).map((m, idx) => (
+              <React.Fragment key={m}>
+                {m === 'bypass' && idx > 0 && (
+                  <div className={styles.divider} role="separator" aria-hidden="true" />
                 )}
-              </button>
+                <button
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={mode === m}
+                  className={`${styles.item} ${m === 'bypass' ? styles.itemDanger : ''}`}
+                  data-testid={`permission-mode-${m}`}
+                  onClick={() => pick(m)}
+                >
+                  <span className={styles.itemIcon}>
+                    <Icon icon={ICON[m]} size={15} />
+                  </span>
+                  <span className={styles.itemText}>
+                    <span className={styles.itemLabel}>{modeLabel(m, hintBackend)}</span>
+                    <span className={styles.itemHint}>{modeHint(m, hintBackend)}</span>
+                  </span>
+                  {mode === m && (
+                    <span className={styles.itemCheck}>
+                      <Icon icon={Check} size={14} />
+                    </span>
+                  )}
+                </button>
+              </React.Fragment>
             ))}
             <div className={styles.foot}>
-              <span>
-                <kbd className={styles.kbd}>Shift+Tab</kbd>{' '}
-                {t('ui.chat-settings.to-switch-in-the-input-box')}
+              <span className={styles.footHint}>
+                <kbd className={styles.kbd}>Shift+Tab</kbd>
+                <span>{t('ui.chat-settings.to-switch-in-the-input-box')}</span>
               </span>
               {/* 「新标签默认」只对 agent 标签有意义：Nomi 只有一个主对话 */}
               {!managedOverride &&

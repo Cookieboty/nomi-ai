@@ -75,7 +75,7 @@ func TestHelperAcpProcess(t *testing.T) {
 		case "session/load":
 			sid, _ := req.Params["sessionId"].(string)
 			switch mode {
-			case "ok", "approval_allow", "approval_deny", "trace", "cancel_hang":
+			case "ok", "approval_allow", "approval_deny", "trace", "cancel_hang", "stream_agy":
 				send(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{"sessionId": sid, "modes": map[string]any{"currentModeId": "default", "availableModes": []any{map[string]any{"id": "default"}}}}})
 			case "missing":
 				send(map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": map[string]any{"code": -32602, "message": "session not found"}})
