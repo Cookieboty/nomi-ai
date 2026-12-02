@@ -801,24 +801,24 @@
 /* 黑曜冷黑 Obsidian Dark：深邃冷黑曜切面 + 钴蓝光学强调 */
 [data-theme='obsidian'] {
   color-scheme: dark;
-  --cd-color-bg: #0d0f14;
-  --cd-color-bg-gradient: #0d0f14;
-  --cd-color-bg-subtle: #13161d;
-  --cd-color-surface: #161a23;
-  --cd-color-surface-raised: #1d222e;
-  --cd-color-surface-sunken: #101319;
-  --cd-color-hover: #232a38;
-  --cd-color-active: #25314b;
-  --cd-color-selected-bg: #25314b;
+  --cd-color-bg: #080a0f;
+  --cd-color-bg-gradient: #080a0f;
+  --cd-color-bg-subtle: #0c0f16;
+  --cd-color-surface: #10131c;
+  --cd-color-surface-raised: #161b27;
+  --cd-color-surface-sunken: #0b0e15;
+  --cd-color-hover: #1d2434;
+  --cd-color-active: #1e2b45;
+  --cd-color-selected-bg: #1e2b45;
   --cd-color-selected-text: #9cc4ff;
-  --cd-color-user-msg: #1c2331;
-  --cd-color-text: #eef2f8;
-  --cd-color-text-muted: #c3cbd9;
-  --cd-color-text-subtle: #8f9bad;
+  --cd-color-user-msg: #171e2d;
+  --cd-color-text: #e2e7f0;
+  --cd-color-text-muted: #b2bdcf;
+  --cd-color-text-subtle: #8b96aa;
   --cd-color-text-on-accent: #091326;
-  --cd-color-border: #262e3d;
-  --cd-color-border-subtle: #1d232f;
-  --cd-color-border-strong: #3e4a61;
+  --cd-color-border: #1f2636;
+  --cd-color-border-subtle: #161b26;
+  --cd-color-border-strong: #344058;
   --cd-color-border-focus: #68a2ff;
   --cd-accent-rgb: 104, 162, 255;
   --cd-accent-2-rgb: 139, 184, 255;
@@ -831,14 +831,14 @@
   --cd-color-accent-3: #b4d1ff;
   --cd-color-accent-strong: #8bb8ff;
   --cd-color-accent-soft: rgba(104, 162, 255, 0.14);
-  --cd-color-btn-secondary-bg: #1d222e;
-  --cd-color-btn-secondary-border: #323c50;
-  --cd-color-btn-secondary-text: #eef2f8;
-  --cd-color-disabled-bg: #1e232e;
-  --cd-color-disabled-text: #657185;
-  --cd-color-switch-off: #353f52;
+  --cd-color-btn-secondary-bg: #161b27;
+  --cd-color-btn-secondary-border: #293245;
+  --cd-color-btn-secondary-text: #e2e7f0;
+  --cd-color-disabled-bg: #181d28;
+  --cd-color-disabled-text: #5d687b;
+  --cd-color-switch-off: #2c3547;
   --cd-color-switch-thumb: #ffffff;
-  --cd-color-input-bg: #131720;
+  --cd-color-input-bg: #0f131b;
   --cd-color-success: #6cc59a;
   --cd-color-success-soft: rgba(108, 197, 154, 0.14);
   --cd-color-success-border: rgba(108, 197, 154, 0.36);
@@ -868,47 +868,47 @@
   --cd-viz-2: #d95926;
   --cd-viz-3: #199e70;
   --cd-viz-4: #c98500;
-  --cd-color-overlay: rgba(0, 0, 0, 0.62);
+  --cd-color-overlay: rgba(0, 0, 0, 0.68);
   --cd-title-fill: none;
   --cd-title-color: var(--cd-color-text);
   --cd-app-glow:
-    radial-gradient(ellipse 85% 45% at 18% -8%, rgba(86, 146, 255, 0.13), transparent 62%),
-    radial-gradient(ellipse 75% 42% at 86% 6%, rgba(139, 92, 246, 0.1), transparent 60%);
-  --cd-highlight-inset: inset 0 1px 0 rgba(238, 242, 248, 0.08);
-  --cd-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.34), 0 0 0 1px rgba(238, 242, 248, 0.04);
-  --cd-shadow-md: 0 4px 12px rgba(0, 0, 0, 0.36), 0 12px 32px -4px rgba(0, 0, 0, 0.48);
-  --cd-shadow-lg: 0 8px 20px rgba(0, 0, 0, 0.42), 0 24px 60px -12px rgba(0, 0, 0, 0.56);
-  --cd-shadow-glow: 0 0 0 1px rgba(238, 242, 248, 0.08);
+    radial-gradient(ellipse 85% 45% at 18% -8%, rgba(96, 165, 250, 0.14), transparent 62%),
+    radial-gradient(ellipse 75% 42% at 86% 6%, rgba(139, 92, 246, 0.11), transparent 60%);
+  --cd-highlight-inset: inset 0 1px 0 rgba(255, 255, 255, 0.065);
+  --cd-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.38), 0 0 0 1px rgba(255, 255, 255, 0.04);
+  --cd-shadow-md: 0 4px 12px rgba(0, 0, 0, 0.42), 0 12px 32px -4px rgba(0, 0, 0, 0.54);
+  --cd-shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.48), 0 24px 64px -12px rgba(0, 0, 0, 0.62);
+  --cd-shadow-glow: 0 0 0 1px rgba(255, 255, 255, 0.08);
   --cd-focus-ring: 0 0 0 2px rgba(104, 162, 255, 1);
   --cd-input-ring: 0 0 0 2px rgba(104, 162, 255, 0.32);
-  --cd-bubble-bg: rgba(22, 26, 35, 0.96);
-  --cd-bubble-border: rgba(238, 242, 248, 0.12);
-  --cd-bubble-text: #eef2f8;
+  --cd-bubble-bg: rgba(16, 19, 28, 0.96);
+  --cd-bubble-border: rgba(255, 255, 255, 0.1);
+  --cd-bubble-text: #e2e7f0;
   --cd-bubble-link: #9cc4ff;
-  --cd-bubble-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --cd-bubble-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
 }
 
 /* 暖炭黑 Warm Charcoal：深焙玄武岩切面 + 暖琥珀光晕 */
 [data-theme='charcoal'] {
   color-scheme: dark;
-  --cd-color-bg: #131110;
-  --cd-color-bg-gradient: #131110;
-  --cd-color-bg-subtle: #191614;
-  --cd-color-surface: #1f1c19;
-  --cd-color-surface-raised: #28231f;
-  --cd-color-surface-sunken: #171412;
-  --cd-color-hover: #302a25;
-  --cd-color-active: #3d2f23;
-  --cd-color-selected-bg: #3d2f23;
+  --cd-color-bg: #0e0c0b;
+  --cd-color-bg-gradient: #0e0c0b;
+  --cd-color-bg-subtle: #131110;
+  --cd-color-surface: #171412;
+  --cd-color-surface-raised: #1f1b18;
+  --cd-color-surface-sunken: #12100e;
+  --cd-color-hover: #27221e;
+  --cd-color-active: #35291e;
+  --cd-color-selected-bg: #35291e;
   --cd-color-selected-text: #f6c478;
-  --cd-color-user-msg: #28231f;
-  --cd-color-text: #f4efe8;
-  --cd-color-text-muted: #d3c8bc;
-  --cd-color-text-subtle: #a5988c;
+  --cd-color-user-msg: #211d19;
+  --cd-color-text: #ece5dc;
+  --cd-color-text-muted: #c3b7a9;
+  --cd-color-text-subtle: #9e9183;
   --cd-color-text-on-accent: #1e1406;
-  --cd-color-border: #342d27;
-  --cd-color-border-subtle: #26211d;
-  --cd-color-border-strong: #54473d;
+  --cd-color-border: #29231e;
+  --cd-color-border-subtle: #1e1a16;
+  --cd-color-border-strong: #473c33;
   --cd-color-border-focus: #eba84d;
   --cd-accent-rgb: 235, 168, 77;
   --cd-accent-2-rgb: 245, 188, 110;
@@ -921,14 +921,14 @@
   --cd-color-accent-3: #fad49d;
   --cd-color-accent-strong: #f5bc6e;
   --cd-color-accent-soft: rgba(235, 168, 77, 0.14);
-  --cd-color-btn-secondary-bg: #28231f;
-  --cd-color-btn-secondary-border: #483e35;
-  --cd-color-btn-secondary-text: #f4efe8;
-  --cd-color-disabled-bg: #26221e;
-  --cd-color-disabled-text: #7b6f64;
-  --cd-color-switch-off: #443b33;
+  --cd-color-btn-secondary-bg: #1f1b18;
+  --cd-color-btn-secondary-border: #3a3129;
+  --cd-color-btn-secondary-text: #ece5dc;
+  --cd-color-disabled-bg: #201c18;
+  --cd-color-disabled-text: #73675c;
+  --cd-color-switch-off: #3a322b;
   --cd-color-switch-thumb: #ffffff;
-  --cd-color-input-bg: #1a1715;
+  --cd-color-input-bg: #151311;
   --cd-color-success: #6cc59a;
   --cd-color-success-soft: rgba(108, 197, 154, 0.14);
   --cd-color-success-border: rgba(108, 197, 154, 0.36);
@@ -958,24 +958,24 @@
   --cd-viz-2: #d95926;
   --cd-viz-3: #199e70;
   --cd-viz-4: #c98500;
-  --cd-color-overlay: rgba(0, 0, 0, 0.58);
+  --cd-color-overlay: rgba(0, 0, 0, 0.64);
   --cd-title-fill: none;
   --cd-title-color: var(--cd-color-text);
   --cd-app-glow:
-    radial-gradient(ellipse 85% 45% at 20% -8%, rgba(235, 168, 77, 0.11), transparent 62%),
+    radial-gradient(ellipse 85% 45% at 20% -8%, rgba(235, 168, 77, 0.12), transparent 62%),
     radial-gradient(ellipse 70% 40% at 85% 5%, rgba(217, 119, 6, 0.08), transparent 60%);
-  --cd-highlight-inset: inset 0 1px 0 rgba(244, 239, 232, 0.07);
-  --cd-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3), 0 0 0 1px rgba(244, 239, 232, 0.03);
-  --cd-shadow-md: 0 4px 12px rgba(0, 0, 0, 0.32), 0 12px 32px -4px rgba(0, 0, 0, 0.42);
-  --cd-shadow-lg: 0 8px 20px rgba(0, 0, 0, 0.38), 0 24px 60px -12px rgba(0, 0, 0, 0.52);
-  --cd-shadow-glow: 0 0 0 1px rgba(244, 239, 232, 0.07);
+  --cd-highlight-inset: inset 0 1px 0 rgba(255, 248, 238, 0.06);
+  --cd-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.34), 0 0 0 1px rgba(255, 248, 238, 0.03);
+  --cd-shadow-md: 0 4px 12px rgba(0, 0, 0, 0.38), 0 12px 32px -4px rgba(0, 0, 0, 0.48);
+  --cd-shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.44), 0 24px 64px -12px rgba(0, 0, 0, 0.56);
+  --cd-shadow-glow: 0 0 0 1px rgba(255, 248, 238, 0.07);
   --cd-focus-ring: 0 0 0 2px rgba(235, 168, 77, 1);
   --cd-input-ring: 0 0 0 2px rgba(235, 168, 77, 0.32);
-  --cd-bubble-bg: rgba(31, 28, 25, 0.96);
-  --cd-bubble-border: rgba(244, 239, 232, 0.1);
-  --cd-bubble-text: #f4efe8;
+  --cd-bubble-bg: rgba(23, 20, 18, 0.96);
+  --cd-bubble-border: rgba(255, 248, 238, 0.1);
+  --cd-bubble-text: #ece5dc;
   --cd-bubble-link: #f6c478;
-  --cd-bubble-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+  --cd-bubble-shadow: 0 8px 24px rgba(0, 0, 0, 0.46);
 }
 
 /* 日光晶白 Daylight Crystal：清透石英晶体 + 钴蓝光学强调 */

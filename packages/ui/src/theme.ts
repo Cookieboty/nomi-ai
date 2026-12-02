@@ -90,13 +90,13 @@ export const THEMES: ThemeInfo[] = [
     id: 'obsidian',
     name: 'ui.mascot-theme.theme-obsidian',
     desc: 'ui.mascot-theme.theme-obsidian-desc',
-    swatch: ['#0d0f14', '#161a23', '#eef2f8', '#68a2ff'],
+    swatch: ['#080a0f', '#10131c', '#e2e7f0', '#68a2ff'],
   },
   {
     id: 'charcoal',
     name: 'ui.mascot-theme.theme-charcoal',
     desc: 'ui.mascot-theme.theme-charcoal-desc',
-    swatch: ['#131110', '#1f1c19', '#f4efe8', '#eba84d'],
+    swatch: ['#0e0c0b', '#171412', '#ece5dc', '#eba84d'],
   },
   {
     id: 'crystal',

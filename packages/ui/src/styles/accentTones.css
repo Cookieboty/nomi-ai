@@ -45,6 +45,12 @@
     rgba(255, 255, 255, 0.72)
   );
   --cd-prism-sheen-color: rgba(255, 255, 255, 0.62);
+  --cd-prism-glass-bg: color-mix(in srgb, var(--cd-color-surface-raised) 88%, transparent);
+  --cd-prism-glass-blur: blur(22px) saturate(155%);
+  --cd-prism-well-bg: color-mix(in srgb, var(--cd-color-surface-sunken) 78%, transparent);
+  --cd-prism-table-border: color-mix(in srgb, var(--cd-color-border) 68%, transparent);
+  --cd-prism-keycap-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.88), 0 1px 2px rgba(15, 23, 42, 0.06);
   --cd-prism-aura-active:
     radial-gradient(
       ellipse 90% 48% at 24% -6%,
@@ -84,6 +90,11 @@
   --cd-prism-crystal-edge: rgba(255, 255, 255, 0.28);
   --cd-prism-rim-color: color-mix(in srgb, var(--cd-prism-flow-1) 66%, rgba(255, 255, 255, 0.85));
   --cd-prism-sheen-color: rgba(255, 255, 255, 0.72);
+  --cd-facet-border: rgba(255, 255, 255, 0.075);
+  --cd-prism-glass-bg: color-mix(in srgb, var(--cd-color-surface-raised) 82%, rgba(6, 9, 15, 0.48));
+  --cd-prism-well-bg: rgba(7, 10, 16, 0.44);
+  --cd-prism-table-border: rgba(255, 255, 255, 0.065);
+  --cd-prism-keycap-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 1px 2px rgba(0, 0, 0, 0.34);
   --cd-prism-aura-active:
     radial-gradient(
       ellipse 90% 50% at 24% -6%,

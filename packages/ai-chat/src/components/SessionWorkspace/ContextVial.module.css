@@ -17,14 +17,15 @@
   border: 1px solid var(--cd-facet-border);
   border-radius: var(--cd-radius-full);
   background: var(--cd-color-surface);
-  box-shadow: var(--cd-facet-highlight);
+  box-shadow: var(--cd-prism-keycap-shadow);
   color: var(--cd-color-text-muted);
   cursor: pointer;
   transition:
     background var(--cd-duration-fast) var(--cd-ease),
     border-color var(--cd-duration-fast) var(--cd-ease),
     color var(--cd-duration-fast) var(--cd-ease),
-    box-shadow var(--cd-duration-fast) var(--cd-ease);
+    box-shadow var(--cd-duration-fast) var(--cd-ease),
+    transform var(--cd-duration-press) var(--cd-ease-spring);
 }
 
 .vialBtn:hover,
@@ -32,6 +33,10 @@
   background: var(--cd-color-hover);
   border-color: var(--cd-color-border-strong);
   color: var(--cd-color-text);
+}
+
+.vialBtn:active {
+  transform: scale(0.97);
 }
 
 .vialBtn:focus-visible {
@@ -149,9 +154,11 @@
   overflow-y: auto;
   padding: 14px;
   border-radius: var(--cd-radius-lg);
-  background: var(--cd-color-surface-raised);
+  background: var(--cd-prism-glass-bg);
+  backdrop-filter: var(--cd-prism-glass-blur);
+  -webkit-backdrop-filter: var(--cd-prism-glass-blur);
   border: 1px solid var(--cd-facet-border);
-  box-shadow: var(--cd-shadow-popover), var(--cd-facet-highlight);
+  box-shadow: var(--cd-shadow-lg), var(--cd-facet-highlight);
   color: var(--cd-color-text);
   font-size: var(--cd-font-size-xs);
   line-height: 1.45;
@@ -218,7 +225,7 @@
   justify-content: space-between;
   align-items: center;
   padding-right: 12px;
-  border-right: 1px solid var(--cd-color-border-subtle);
+  border-right: 1px solid var(--cd-facet-border);
 }
 
 .vialMeterHead {
@@ -241,11 +248,13 @@
 
 .vialCapText {
   font-size: 11px;
+  font-family: var(--cd-font-mono);
   color: var(--cd-color-text-muted);
 }
 
 .vialPctText {
   font-size: var(--cd-font-size-xs);
+  font-family: var(--cd-font-mono);
   font-weight: var(--cd-font-weight-bold);
   color: var(--cd-color-text);
 }
@@ -265,11 +274,11 @@
 
 .vialOuterRim {
   fill: none;
-  stroke: color-mix(in srgb, var(--cd-color-border-strong) 72%, rgba(255, 255, 255, 0.35));
+  stroke: color-mix(in srgb, var(--cd-color-border-strong) 56%, rgba(226, 232, 240, 0.5));
 }
 
 .vialInnerBg {
-  stroke: color-mix(in srgb, var(--cd-color-border) 55%, rgba(255, 255, 255, 0.16));
+  stroke: color-mix(in srgb, var(--cd-color-border) 42%, rgba(255, 255, 255, 0.24));
 }
 
 .vialMinorTick {
@@ -338,7 +347,7 @@
 .detailCol {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -347,11 +356,11 @@
   display: flex;
   flex-direction: column;
   gap: var(--cd-space-1-5);
-}
-
-.sectionQuota {
-  padding-top: 10px;
-  border-top: 1px solid var(--cd-color-border-subtle);
+  padding: 10px 11px;
+  border-radius: var(--cd-radius-md);
+  background: var(--cd-prism-well-bg);
+  border: 1px solid var(--cd-facet-border);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
 }
 
 .sectionHeader {
@@ -395,6 +404,7 @@
   background: var(--cd-color-surface-sunken);
   border: 1px solid var(--cd-facet-border);
   color: var(--cd-color-text-muted);
+  font-family: var(--cd-font-mono);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
@@ -429,6 +439,7 @@
 }
 
 .ctxValue {
+  font-family: var(--cd-font-mono);
   font-variant-numeric: tabular-nums;
   color: var(--cd-color-text);
   font-weight: var(--cd-font-weight-medium);
@@ -540,19 +551,21 @@
 }
 
 .quotaPctVal {
+  font-family: var(--cd-font-mono);
   font-size: var(--cd-font-size-xs);
   font-weight: var(--cd-font-weight-bold);
   color: var(--cd-color-text);
 }
 
 .quotaResetDim {
+  font-family: var(--cd-font-mono);
   font-size: 11px;
   color: var(--cd-color-text-subtle);
 }
 
 .quotaTrack {
   position: relative;
-  height: 5px;
+  height: 4px;
   border-radius: var(--cd-radius-full);
   background: var(--cd-prism-capsule-bg);
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.28);
@@ -621,5 +634,8 @@
   .vialBubbleAlt,
   .spin {
     animation: none;
+  }
+  .vialBtn:active {
+    transform: none;
   }
 }
