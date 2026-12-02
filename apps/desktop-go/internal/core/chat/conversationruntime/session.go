@@ -219,7 +219,7 @@ func (c *Session) State() SessionState {
 		Capabilities:   c.caps.clone(),
 		Work:           c.work,
 		Queued:         len(c.queue),
-		Model:          c.target.Env.Model,
+		Model:          c.target.EffectiveModel(),
 		AccountID:      c.target.Identity.AccountID,
 		PermissionMode: c.target.Env.PermissionMode,
 		Effort:         c.target.Effort,

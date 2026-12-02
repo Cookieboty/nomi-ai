@@ -40,8 +40,9 @@ type Config struct {
 	LaunchSig                             string
 	OnRelease                             func()
 	McpServers                            []McpServerConfig
-	OnQuestion                            func(id string, params *util.Obj, reply func(body *util.Obj, cancel bool))
-	OnQuestionsCleared                    func()
+	OnQuestion         func(id string, params *util.Obj, reply func(body *util.Obj, cancel bool))
+	OnQuestionsCleared func()
+	OnModelCatalog     func(backend, source string, catalog *util.Obj)
 }
 
 // PermissionModes 返回指定 ACP 底座支持的产品侧权限模式列表。
@@ -210,6 +211,12 @@ func (f *Factory) Target(id string) (cr.Target, error) {
 	return r.target(), nil
 }
 
+func supportsInplaceModelSwitch(cfg Config) bool {
+	return cfg.Source != "thirdParty" &&
+		builtin.ModelSwitch(cfg.BackendID) == "inplace" &&
+		cli.SupportsModelOverride(cfg.BackendID)
+}
+
 func (f *Factory) runtime(id string) (*Runtime, error) {
 	if f.resolve == nil {
 		return nil, errors.New("ACP binding resolver unavailable")
@@ -254,10 +261,12 @@ func (f *Factory) runtime(id string) (*Runtime, error) {
 	}
 	cfg.PermissionMode = permMode
 	identity := identityFor(cfg, bin, dir)
-	env := cr.CompatibilityKey{Model: cfg.Model, PermissionMode: permMode}
-	if env.Model == "" {
-		env.Model = "cli-default"
+	inplace := supportsInplaceModelSwitch(cfg)
+	envModel := cfg.Model
+	if inplace || envModel == "" {
+		envModel = "cli-default"
 	}
+	env := cr.CompatibilityKey{Model: envModel, PermissionMode: permMode}
 	key := identity.Key(env)
 	f.mu.Lock()
 	if f.instances[id] == nil {
@@ -271,7 +280,11 @@ func (f *Factory) runtime(id string) (*Runtime, error) {
 	}
 	f.mu.Unlock()
 	if isCached {
-		r.setEffort(cfg.Effort)
+		if inplace {
+			r.setModelAndEffort(cfg.Model, cfg.Effort)
+		} else {
+			r.setEffort(cfg.Effort)
+		}
 	}
 	return r, nil
 }

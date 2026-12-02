@@ -41,6 +41,7 @@ type Deps struct {
 	AskBroker           *askuser.Broker
 	ContextMcp          func(convID, label string, readOnly bool) *McpServerSpec
 	ContextBridgeStatus func() (memEnabled, kbEnabled bool)
+	OnModelCatalog      func(backend, source string, catalog *util.Obj)
 }
 
 type cachedTabLaunch struct {
@@ -727,6 +728,7 @@ func acpConfigFor(s *convstore.Store, p *projects.Store, base acprt.Config, pref
 	cfg.ModelInConfig = res.ModelInConfig
 	cfg.LaunchSig = res.LaunchSig
 	cfg.OnRelease = res.OnRelease
+	cfg.OnModelCatalog = deps.OnModelCatalog
 	if spec := contextMcpFor(deps, id, base.BackendID, cfg.PermissionMode); spec != nil {
 		cfg.McpServers = append(append([]acprt.McpServerConfig(nil), cfg.McpServers...), acprt.McpServerConfig{
 			Name: spec.Name, Command: spec.Command, Args: spec.Args,

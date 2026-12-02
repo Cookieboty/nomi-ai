@@ -593,6 +593,7 @@
   "ui.chat-settings.your-own-secrets": "Your own secrets",
   "ui.chat-settings.always-allow-command-prefix": "Don't ask again for commands starting with:",
   "ui.chat-settings.boot-loading-history": "Loading your chats…",
+  "ui.chat-settings.loading-model-list": "Loading models from {0}...",
   "ui.chat-settings.boot-importing-history": "Importing your earlier chats ({0}/{1})…",
   "ui.chat-settings.boot-history-unavailable": "Couldn't load your chats",
   "ui.chat-settings.boot-history-unavailable-detail": "Your chats are still there. Try again in a moment, or restart the app if it keeps failing.",

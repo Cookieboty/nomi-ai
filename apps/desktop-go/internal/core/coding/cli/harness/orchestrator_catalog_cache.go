@@ -51,3 +51,18 @@ func (o *Orchestrator) cacheOfficialClaudeModels(id, tabSource string, effortEnv
 		o.saveModelCatalogsLocked()
 	}
 }
+
+// CacheOfficialModelCatalog 将官方/本机 ACP 会话握手拿到的模型目录回填进内存与磁盘缓存。
+func (o *Orchestrator) CacheOfficialModelCatalog(backend, source string, cat *util.Obj) {
+	if o == nil || cat == nil || source == "thirdParty" || !cli.SupportsModelOverride(backend) {
+		return
+	}
+	if models, _ := cat.Get("models").([]any); len(models) == 0 {
+		return
+	}
+	cacheKey := modelCatalogCacheKey(backend, source)
+	o.mu.Lock()
+	o.modelCatalogs[cacheKey] = catalogEntry{at: nowMs(), catalog: cat}
+	o.saveModelCatalogsLocked()
+	o.mu.Unlock()
+}

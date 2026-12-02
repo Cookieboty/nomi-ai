@@ -46,6 +46,7 @@
   "ui.session-workspace.composer-preview-other-conversation": "正在看的文件属于另一个会话，暂时不能在这里发送。回到原会话，或关掉预览。",
   "ui.session-workspace.composer-preview-return": "回到原会话",
   "ui.session-workspace.composer-preview-send-blocked": "文件预览和当前工作区对不上，暂时不能发送。关掉预览后就能继续。",
+  "ui.session-workspace.composer-quote-comment-placeholder": "针对这段引用添加评论…",
   "ui.session-workspace.confirm-discard": "确认丢弃",
   "ui.session-workspace.confirm-undo": "确认撤销",
   "ui.session-workspace.could-not-read-git-status": "无法读取 git 状态",

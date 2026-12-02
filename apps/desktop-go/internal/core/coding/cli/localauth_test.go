@@ -86,7 +86,16 @@ if (args.includes('--login')) {
       if (!st.loggedIn) {
         fail(-32000, 'Authentication required');
       } else {
-        reply({ sessionId: 's-local-1' });
+        reply({
+          sessionId: 's-local-1',
+          models: {
+            currentModelId: 'gemini-4-neon-medium',
+            availableModels: [
+              { modelId: 'gemini-4-neon-medium', name: 'Gemini 4 Neon (Medium)' },
+              { modelId: 'gemini-4-neon-high', name: 'Gemini 4 Neon (High)' },
+            ],
+          },
+        });
       }
     } else if (msg.method === 'session/close') {
       reply({});
@@ -401,5 +410,55 @@ func TestLocalAuthServiceSingleflightAndPrewarm(t *testing.T) {
 	evMu.Unlock()
 	if !slices.Contains(gotChanged, "antigravity") {
 		t.Fatalf("OnChanged after Prewarm = %v, want antigravity", gotChanged)
+	}
+}
+
+func TestLocalAuthServicePopulatesSessionCatalogOnProbe(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell mock required")
+	}
+	ClearLocalAuthCache("")
+	t.Cleanup(func() { ClearLocalAuthCache("") })
+
+	binPath, stateFile, _ := writeMockAgyBinary(t)
+	t.Setenv("MOCK_AGY_STATE", stateFile)
+	_ = os.WriteFile(stateFile, []byte(`{"loggedIn":true,"loginMode":"ok"}`), 0o600)
+
+	var (
+		mu      sync.Mutex
+		gotKind string
+		gotCat  *util.Obj
+	)
+	svc := NewLocalAuthService(LocalAuthDeps{
+		ResolveBin: func(kind string) string {
+			if kind == "antigravity" {
+				return binPath
+			}
+			return ""
+		},
+		OnSessionCatalog: func(kind string, cat *util.Obj) {
+			mu.Lock()
+			gotKind = kind
+			gotCat = cat
+			mu.Unlock()
+		},
+		TimeoutMs: 5_000,
+		ProbeMs:   5_000,
+	})
+	defer svc.Dispose()
+
+	res, err := svc.Status("antigravity", true)
+	if err != nil || res == nil || res.Get("loggedIn") != true {
+		t.Fatalf("Status = (%v, %v), want loggedIn=true", res, err)
+	}
+	mu.Lock()
+	kindCopy, catCopy := gotKind, gotCat
+	mu.Unlock()
+	if kindCopy != "antigravity" || catCopy == nil {
+		t.Fatalf("expected OnSessionCatalog for antigravity, got kind=%q cat=%v", kindCopy, catCopy)
+	}
+	str := util.Stringify(catCopy)
+	if !strings.Contains(str, `"gemini-4-neon"`) || !strings.Contains(str, `"high"`) {
+		t.Fatalf("expected aggregated antigravity model catalog, got %s", str)
 	}
 }

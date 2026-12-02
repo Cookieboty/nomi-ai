@@ -528,8 +528,20 @@ func (o *Orchestrator) inheritSettingsLocked(tab *util.Obj, explicitMode bool) {
 			tab.Set("modelOverride", s.ModelOverride)
 		}
 	}
-	if s.ReasoningEffort != "" && !isGatewayScope(strP(tab, "modelScope")) {
-		tab.Set("reasoningEffort", s.ReasoningEffort)
+	if s.ReasoningEffort != "" {
+		if !isGatewayScope(strP(tab, "modelScope")) {
+			tab.Set("reasoningEffort", s.ReasoningEffort)
+		} else if modelRef := trimOrNil(tab.Get("modelOverride")); modelRef != nil {
+			if clamped := o.thirdPartyClampEffort(*modelRef, s.ReasoningEffort); clamped != "" {
+				tab.Set("reasoningEffort", clamped)
+			}
+		} else if defTP := o.defaultThirdPartyModel(str(tab, "backend")); defTP != nil {
+			if clamped := o.thirdPartyClampEffort(*defTP, s.ReasoningEffort); clamped != "" {
+				tab.Set("reasoningEffort", clamped)
+			}
+		} else {
+			tab.Set("reasoningEffort", s.ReasoningEffort)
+		}
 	}
 }
 

@@ -123,7 +123,56 @@ func EffortsForModel(catalog Catalog, model *string) ([]any, int) {
 	return out, 2
 }
 
-// SanitizeEffort：模型不支持的推理强度清掉（"" = null）。
+// ClampEffort 将已选推理强度按模型支持列表就近钳制（支持则原样保留，超上限取最高档，低于下限取最低档）。
+func ClampEffort(levels []any, effort string) string {
+	wantIdx := -1
+	for i, e := range ReasoningEfforts {
+		if e == effort {
+			wantIdx = i
+			break
+		}
+	}
+	if wantIdx < 0 || len(levels) == 0 {
+		return ""
+	}
+	bestUnder := ""
+	bestUnderIdx := -1
+	lowest := ""
+	lowestIdx := len(ReasoningEfforts)
+	for _, raw := range levels {
+		s, ok := raw.(string)
+		if !ok {
+			continue
+		}
+		if s == effort {
+			return s
+		}
+		idx := -1
+		for i, e := range ReasoningEfforts {
+			if e == s {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			continue
+		}
+		if idx < lowestIdx {
+			lowest = s
+			lowestIdx = idx
+		}
+		if idx <= wantIdx && idx > bestUnderIdx {
+			bestUnder = s
+			bestUnderIdx = idx
+		}
+	}
+	if bestUnder != "" {
+		return bestUnder
+	}
+	return lowest
+}
+
+// SanitizeEffort：模型不支持的推理强度清掉（"" = null）；部分支持时就近钳制。
 func SanitizeEffort(catalog Catalog, model *string, effort any) string {
 	if !IsReasoningEffort(effort) {
 		return ""
@@ -133,12 +182,7 @@ func SanitizeEffort(catalog Catalog, model *string, effort any) string {
 		return ""
 	}
 	if st == 2 {
-		for _, l := range levels {
-			if l == effort {
-				return effort.(string)
-			}
-		}
-		return ""
+		return ClampEffort(levels, effort.(string))
 	}
 	return effort.(string)
 }

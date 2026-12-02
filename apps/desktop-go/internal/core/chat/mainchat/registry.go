@@ -413,7 +413,7 @@ func (r *Registry) get(id string) (*actor, error) {
 			if src != "official" || accID == "local" || accID == "thirdParty" || accID == "default" || strings.HasPrefix(accID, "config-source:") {
 				accID = ""
 			}
-			model := cp.Selected.Env.Model
+			model := cp.Selected.EffectiveModel()
 			if model == "cli-default" {
 				model = ""
 			}
@@ -628,7 +628,7 @@ func mergeRuntimeConfig(prev RuntimeConfig, opts SwitchOptions) RuntimeConfig {
 }
 
 func applyConfigToTarget(t *cr.Target, cfg RuntimeConfig) {
-	if t.Env.Model == "" && cfg.Model != "" {
+	if t.Model == "" && t.Env.Model == "" && cfg.Model != "" {
 		t.Env.Model = cfg.Model
 	}
 	if t.Env.PermissionMode == "" && cfg.PermissionMode != "" {

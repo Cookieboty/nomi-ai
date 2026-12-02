@@ -12,8 +12,17 @@ const CheckpointVersion = 1
 type TargetState struct {
 	Identity     NativeIdentity
 	Env          CompatibilityKey
+	Model        string `json:"model,omitempty"`
 	Effort       string `json:"effort,omitempty"`
 	Capabilities Capabilities
+}
+
+// EffectiveModel returns the stored active model, preferring TargetState.Model for inplace-switchable runtimes.
+func (t TargetState) EffectiveModel() string {
+	if t.Model != "" {
+		return t.Model
+	}
+	return t.Env.Model
 }
 type AttemptState struct {
 	Token           AttemptToken
@@ -95,7 +104,7 @@ type Committer interface{ Commit(Checkpoint) error }
 func (c *Session) snapshotLocked() Checkpoint {
 	out := Checkpoint{Version: CheckpointVersion, ConversationID: c.id, Generation: c.generation,
 		Bindings: c.bindings.All(), Preferred: map[string]string{}, Receipts: map[string]string{}, Completed: map[string]int{}, Attempted: map[string]bool{}, Work: c.work,
-		Selected: TargetState{Identity: c.target.Identity, Env: c.target.Env, Effort: c.target.Effort, Capabilities: c.caps.clone()}}
+		Selected: TargetState{Identity: c.target.Identity, Env: c.target.Env, Model: c.target.Model, Effort: c.target.Effort, Capabilities: c.caps.clone()}}
 	out.PendingSwitch = cloneSwitchState(c.pendingSwitch)
 	out.LastSwitch = cloneLastSwitch(c.lastSwitch)
 	c.ledger.mu.Lock()
@@ -192,7 +201,7 @@ func restoreCheckpoint(in Checkpoint, restart bool) (*Session, error) {
 	if c.held == nil {
 		c.held = map[string]bool{}
 	}
-	c.target.Identity, c.target.Env, c.target.Effort = cp.Selected.Identity, cp.Selected.Env, cp.Selected.Effort
+	c.target.Identity, c.target.Env, c.target.Model, c.target.Effort = cp.Selected.Identity, cp.Selected.Env, cp.Selected.Model, cp.Selected.Effort
 	c.caps = cp.Selected.Capabilities.clone()
 	for _, e := range cp.History {
 		c.ledger.put(e)

@@ -40,8 +40,8 @@ func (c *Session) Switch(ctx context.Context, target Target, expected *uint64) (
 		// separate from) the source. Preparing/tearing it down would risk source.
 		return SwitchOutcome{}, ErrBadEdit
 	}
-	fromState := TargetState{Identity: source.Identity, Env: source.Env, Effort: source.Effort, Capabilities: c.caps.clone()}
-	toState := TargetState{Identity: target.Identity, Env: target.Env, Effort: target.Effort, Capabilities: caps.clone()}
+	fromState := TargetState{Identity: source.Identity, Env: source.Env, Model: source.Model, Effort: source.Effort, Capabilities: c.caps.clone()}
+	toState := TargetState{Identity: target.Identity, Env: target.Env, Model: target.Model, Effort: target.Effort, Capabilities: caps.clone()}
 	sw := &SwitchState{Phase: "saved-source", From: fromState, To: toState}
 	c.pendingSwitch = sw
 	// This process-local lease also covers unlocked target cleanup. Explicit
@@ -206,10 +206,13 @@ func (c *Session) Switch(ctx context.Context, target Target, expected *uint64) (
 		ResumableBinding: resumable.ID,
 		CommittedAt:      time.Now().UnixMilli(),
 	}
+	sameCompatKey := !distinctOwner && source.Identity.Key(source.Env) == target.Identity.Key(target.Env)
 	c.target = target
 	c.caps = caps
-	c.commands = nil
-	c.liveMode = ""
+	if !sameCompatKey {
+		c.commands = nil
+		c.liveMode = ""
+	}
 	c.liveModel = ""
 	c.liveEffort = ""
 	c.lastSwitch = &summary
@@ -259,6 +262,7 @@ func (c *Session) restoreTargetLocked(from TargetState) {
 	}
 	c.target.Identity = from.Identity
 	c.target.Env = from.Env
+	c.target.Model = from.Model
 	c.target.Effort = from.Effort
 	c.caps = from.Capabilities.clone()
 }

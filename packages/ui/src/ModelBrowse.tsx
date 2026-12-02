@@ -2,7 +2,11 @@
  * 模型列表的浏览控件：顶部按供应商分标签、右侧按厂商（OpenAI、Anthropic …）快速筛选。
  * ModelPicker（browse）与 agent 的模型按钮共用，外观与交互一致。
  */
-import { IconDots as Ellipsis, IconLayoutGrid as LayoutGrid } from '@tabler/icons-react';
+import {
+  IconDots as Ellipsis,
+  IconLayoutGrid as LayoutGrid,
+  IconSparkles as Sparkles,
+} from '@tabler/icons-react';
 import React from 'react';
 
 import { BrandIcon } from './BrandIcon';
@@ -89,7 +93,7 @@ export const ModelProviderTabs: React.FC<{
 );
 
 /**
- * 左侧厂商筛选栏，只显示图标（名字在 aria-label 里）；
+ * 搜索框下方的横向厂商筛选微筹码条；
  * value null = 全部厂商，再点一次已选的厂商也回到全部
  */
 export const ModelVendorFilter: React.FC<{
@@ -102,7 +106,15 @@ export const ModelVendorFilter: React.FC<{
     role="group"
     aria-label={t('ui.models.filter-by-vendor')}
   >
-    {[{ id: null, name: t('ui.models.all-vendors'), brand: undefined }, ...vendors].map((v) => {
+    {[
+      {
+        id: null,
+        name: t('ui.models.all-vendors'),
+        shortLabel: t('ui.providers-schedule.all'),
+        brand: undefined,
+      },
+      ...vendors.map((v) => ({ ...v, shortLabel: v.name })),
+    ].map((v) => {
       const on = value === v.id;
       return (
         <button
@@ -116,16 +128,17 @@ export const ModelVendorFilter: React.FC<{
           data-testid={`model-picker-vendor-${v.id ?? 'all'}`}
         >
           {v.id === null ? (
-            <Icon icon={LayoutGrid} size={16} />
+            <Icon icon={LayoutGrid} size={13} />
           ) : (
             <BrandIcon
               brand={v.brand}
               name={v.name}
-              size={16}
+              size={14}
               inline
-              fallbackIcon={v.id === OTHER_VENDOR ? Ellipsis : undefined}
+              fallbackIcon={v.id === OTHER_VENDOR ? Ellipsis : Sparkles}
             />
           )}
+          <span className="cd-model-picker__vendor-label">{v.shortLabel}</span>
         </button>
       );
     })}
