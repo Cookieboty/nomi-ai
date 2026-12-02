@@ -64,13 +64,7 @@
     );
 }
 
-:is(
-  [data-theme='dark'],
-  [data-theme='ink'],
-  [data-theme='graphite'],
-  [data-theme='obsidian'],
-  [data-theme='charcoal']
-) {
+:is([data-theme='dark'], [data-theme='obsidian'], [data-theme='charcoal']) {
   --cd-prism-flow-1: color-mix(in srgb, var(--cd-color-accent-strong) 78%, #ffffff);
   --cd-prism-flow-2: color-mix(in srgb, var(--cd-color-brand) 62%, #7dd3fc);
   --cd-prism-flow-3: color-mix(in srgb, var(--cd-color-accent-2) 65%, #d8b4fe);
@@ -112,8 +106,6 @@
 html[data-accent-tone='cobalt']:is(
     [data-theme='light'],
     [data-theme='sunset'],
-    [data-theme='cream'],
-    [data-theme='mist'],
     [data-theme='crystal'],
     [data-theme='alabaster']
   ) {
@@ -134,8 +126,6 @@ html[data-accent-tone='cobalt']:is(
 }
 html[data-accent-tone='cobalt']:is(
     [data-theme='dark'],
-    [data-theme='ink'],
-    [data-theme='graphite'],
     [data-theme='obsidian'],
     [data-theme='charcoal']
   ) {
@@ -160,8 +150,6 @@ html[data-accent-tone='cobalt']:is(
 html[data-accent-tone='iris']:is(
     [data-theme='light'],
     [data-theme='sunset'],
-    [data-theme='cream'],
-    [data-theme='mist'],
     [data-theme='crystal'],
     [data-theme='alabaster']
   ) {
@@ -182,8 +170,6 @@ html[data-accent-tone='iris']:is(
 }
 html[data-accent-tone='iris']:is(
     [data-theme='dark'],
-    [data-theme='ink'],
-    [data-theme='graphite'],
     [data-theme='obsidian'],
     [data-theme='charcoal']
   ) {
@@ -208,8 +194,6 @@ html[data-accent-tone='iris']:is(
 html[data-accent-tone='amber']:is(
     [data-theme='light'],
     [data-theme='sunset'],
-    [data-theme='cream'],
-    [data-theme='mist'],
     [data-theme='crystal'],
     [data-theme='alabaster']
   ) {
@@ -230,8 +214,6 @@ html[data-accent-tone='amber']:is(
 }
 html[data-accent-tone='amber']:is(
     [data-theme='dark'],
-    [data-theme='ink'],
-    [data-theme='graphite'],
     [data-theme='obsidian'],
     [data-theme='charcoal']
   ) {
@@ -256,8 +238,6 @@ html[data-accent-tone='amber']:is(
 html[data-accent-tone='mono']:is(
     [data-theme='light'],
     [data-theme='sunset'],
-    [data-theme='cream'],
-    [data-theme='mist'],
     [data-theme='crystal'],
     [data-theme='alabaster']
   ) {
@@ -278,8 +258,6 @@ html[data-accent-tone='mono']:is(
 }
 html[data-accent-tone='mono']:is(
     [data-theme='dark'],
-    [data-theme='ink'],
-    [data-theme='graphite'],
     [data-theme='obsidian'],
     [data-theme='charcoal']
   ) {
@@ -307,8 +285,6 @@ html[data-accent-tone='follow-model']:is(
   ):is(
     [data-theme='light'],
     [data-theme='sunset'],
-    [data-theme='cream'],
-    [data-theme='mist'],
     [data-theme='crystal'],
     [data-theme='alabaster']
   ) {
@@ -327,13 +303,7 @@ html[data-accent-tone='follow-model']:is(
 html[data-accent-tone='follow-model']:is(
     [data-model-camp='claude'],
     [data-model-camp='minimax']
-  ):is(
-    [data-theme='dark'],
-    [data-theme='ink'],
-    [data-theme='graphite'],
-    [data-theme='obsidian'],
-    [data-theme='charcoal']
-  ) {
+  ):is([data-theme='dark'], [data-theme='obsidian'], [data-theme='charcoal']) {
   --cd-accent-rgb: 240, 146, 102;
   --cd-color-accent: #f09266;
   --cd-color-brand: #f09266;
@@ -350,8 +320,6 @@ html[data-accent-tone='follow-model']:is(
 html[data-accent-tone='follow-model'][data-model-camp='openai']:is(
     [data-theme='light'],
     [data-theme='sunset'],
-    [data-theme='cream'],
-    [data-theme='mist'],
     [data-theme='crystal'],
     [data-theme='alabaster']
   ) {
@@ -369,8 +337,6 @@ html[data-accent-tone='follow-model'][data-model-camp='openai']:is(
 }
 html[data-accent-tone='follow-model'][data-model-camp='openai']:is(
     [data-theme='dark'],
-    [data-theme='ink'],
-    [data-theme='graphite'],
     [data-theme='obsidian'],
     [data-theme='charcoal']
   ) {
@@ -390,8 +356,6 @@ html[data-accent-tone='follow-model'][data-model-camp='openai']:is(
 html[data-accent-tone='follow-model'][data-model-camp='gemini']:is(
     [data-theme='light'],
     [data-theme='sunset'],
-    [data-theme='cream'],
-    [data-theme='mist'],
     [data-theme='crystal'],
     [data-theme='alabaster']
   ) {
@@ -409,8 +373,6 @@ html[data-accent-tone='follow-model'][data-model-camp='gemini']:is(
 }
 html[data-accent-tone='follow-model'][data-model-camp='gemini']:is(
     [data-theme='dark'],
-    [data-theme='ink'],
-    [data-theme='graphite'],
     [data-theme='obsidian'],
     [data-theme='charcoal']
   ) {
@@ -430,8 +392,6 @@ html[data-accent-tone='follow-model'][data-model-camp='gemini']:is(
 html[data-accent-tone='follow-model'][data-model-camp='grok']:is(
     [data-theme='light'],
     [data-theme='sunset'],
-    [data-theme='cream'],
-    [data-theme='mist'],
     [data-theme='crystal'],
     [data-theme='alabaster']
   ) {
@@ -449,8 +409,6 @@ html[data-accent-tone='follow-model'][data-model-camp='grok']:is(
 }
 html[data-accent-tone='follow-model'][data-model-camp='grok']:is(
     [data-theme='dark'],
-    [data-theme='ink'],
-    [data-theme='graphite'],
     [data-theme='obsidian'],
     [data-theme='charcoal']
   ) {
@@ -470,8 +428,6 @@ html[data-accent-tone='follow-model'][data-model-camp='grok']:is(
 html[data-accent-tone='follow-model']:is([data-model-camp='kimi'], [data-model-camp='deepseek']):is(
     [data-theme='light'],
     [data-theme='sunset'],
-    [data-theme='cream'],
-    [data-theme='mist'],
     [data-theme='crystal'],
     [data-theme='alabaster']
   ) {
@@ -489,8 +445,6 @@ html[data-accent-tone='follow-model']:is([data-model-camp='kimi'], [data-model-c
 }
 html[data-accent-tone='follow-model']:is([data-model-camp='kimi'], [data-model-camp='deepseek']):is(
     [data-theme='dark'],
-    [data-theme='ink'],
-    [data-theme='graphite'],
     [data-theme='obsidian'],
     [data-theme='charcoal']
   ) {

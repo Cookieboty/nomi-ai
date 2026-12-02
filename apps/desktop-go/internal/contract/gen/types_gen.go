@@ -41917,16 +41917,12 @@ func (x ThemeCustomSaveOutput) MarshalJSON() ([]byte, error) {
 	return json.Marshal(m)
 }
 
-// ThemeGetOutputResolved 枚举：light | dark | mist | graphite | ink | cream | sunset | obsidian | charcoal | crystal | alabaster
+// ThemeGetOutputResolved 枚举：light | dark | sunset | obsidian | charcoal | crystal | alabaster
 type ThemeGetOutputResolved = string
 
 const (
 	ThemeGetOutputResolvedLight     ThemeGetOutputResolved = "light"
 	ThemeGetOutputResolvedDark      ThemeGetOutputResolved = "dark"
-	ThemeGetOutputResolvedMist      ThemeGetOutputResolved = "mist"
-	ThemeGetOutputResolvedGraphite  ThemeGetOutputResolved = "graphite"
-	ThemeGetOutputResolvedInk       ThemeGetOutputResolved = "ink"
-	ThemeGetOutputResolvedCream     ThemeGetOutputResolved = "cream"
 	ThemeGetOutputResolvedSunset    ThemeGetOutputResolved = "sunset"
 	ThemeGetOutputResolvedObsidian  ThemeGetOutputResolved = "obsidian"
 	ThemeGetOutputResolvedCharcoal  ThemeGetOutputResolved = "charcoal"
@@ -42163,16 +42159,12 @@ type ThemeSetInput struct {
 	Pref string `json:"pref"`
 }
 
-// ThemeSetOutputResolved 枚举：light | dark | mist | graphite | ink | cream | sunset | obsidian | charcoal | crystal | alabaster
+// ThemeSetOutputResolved 枚举：light | dark | sunset | obsidian | charcoal | crystal | alabaster
 type ThemeSetOutputResolved = string
 
 const (
 	ThemeSetOutputResolvedLight     ThemeSetOutputResolved = "light"
 	ThemeSetOutputResolvedDark      ThemeSetOutputResolved = "dark"
-	ThemeSetOutputResolvedMist      ThemeSetOutputResolved = "mist"
-	ThemeSetOutputResolvedGraphite  ThemeSetOutputResolved = "graphite"
-	ThemeSetOutputResolvedInk       ThemeSetOutputResolved = "ink"
-	ThemeSetOutputResolvedCream     ThemeSetOutputResolved = "cream"
 	ThemeSetOutputResolvedSunset    ThemeSetOutputResolved = "sunset"
 	ThemeSetOutputResolvedObsidian  ThemeSetOutputResolved = "obsidian"
 	ThemeSetOutputResolvedCharcoal  ThemeSetOutputResolved = "charcoal"
@@ -51851,16 +51843,12 @@ type EventTasksLive struct {
 	Event     EventTasksLiveEvent `json:"event"`
 }
 
-// EventThemeChangedResolved 枚举：light | dark | mist | graphite | ink | cream | sunset | obsidian | charcoal | crystal | alabaster
+// EventThemeChangedResolved 枚举：light | dark | sunset | obsidian | charcoal | crystal | alabaster
 type EventThemeChangedResolved = string
 
 const (
 	EventThemeChangedResolvedLight     EventThemeChangedResolved = "light"
 	EventThemeChangedResolvedDark      EventThemeChangedResolved = "dark"
-	EventThemeChangedResolvedMist      EventThemeChangedResolved = "mist"
-	EventThemeChangedResolvedGraphite  EventThemeChangedResolved = "graphite"
-	EventThemeChangedResolvedInk       EventThemeChangedResolved = "ink"
-	EventThemeChangedResolvedCream     EventThemeChangedResolved = "cream"
 	EventThemeChangedResolvedSunset    EventThemeChangedResolved = "sunset"
 	EventThemeChangedResolvedObsidian  EventThemeChangedResolved = "obsidian"
 	EventThemeChangedResolvedCharcoal  EventThemeChangedResolved = "charcoal"
