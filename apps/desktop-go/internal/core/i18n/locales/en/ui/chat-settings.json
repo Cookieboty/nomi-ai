@@ -861,15 +861,5 @@
   "ui.chat-settings.accent-tone-cobalt": "Cobalt",
   "ui.chat-settings.accent-tone-iris": "Iris",
   "ui.chat-settings.accent-tone-amber": "Amber",
-  "ui.chat-settings.accent-tone-mono": "Graphite mono",
-  "ui.chat-settings.about-credits-title": "Open-source credits & inspirations",
-  "ui.chat-settings.about-credits-desc": "Independently implemented with original components and design tokens; visual & interaction concepts inspired by:",
-  "ui.chat-settings.about-credit-obsidian-prism": "Smoked Obsidian palettes, shallow-water context vial, damped springs, and semantic aura concepts (GPL-3.0-only)",
-  "ui.chat-settings.about-credit-periodic-console": "Periodic console & tactile keycap visual language (All Rights Reserved; design inspiration only, no code or assets copied)",
-  "ui.chat-settings.about-credit-agy-claude-style": "Foundational optical palette structure & damped-spring motion concepts (MIT)",
-  "ui.chat-settings.about-credit-antigrative-dashboard": "Cache hit rate, dual-window quota telemetry & context breakdown concepts (MIT)",
-  "ui.chat-settings.about-credit-claude-style": "Studio editorial typography, clean composer framing, and warm surface aesthetics (MIT for plugin/workbench code, with additional non-MIT components; GitHub SPDX: NOASSERTION)",
-  "ui.chat-settings.about-credit-effort-slider": "Starfield track & hysteresis detent slider ergonomics (MIT)",
-  "ui.chat-settings.about-credit-optical-slider": "Optical capsule slider geometry, crystal auto-lock bar & luminous orb visual concept (MIT)",
-  "ui.chat-settings.about-credit-perf-slider": "Performance & reasoning tier capsule bezel interaction metaphors (MIT)"
+  "ui.chat-settings.accent-tone-mono": "Graphite mono"
 }

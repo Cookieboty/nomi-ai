@@ -98,7 +98,8 @@ function useCurrentSession(): CurrentSession | null {
 
 export const SessionTitle: React.FC<{
   onFork?: (id: string) => void;
-}> = ({ onFork }) => {
+  onExport?: (id: string) => void;
+}> = ({ onFork, onExport }) => {
   const s = useCurrentSession();
   const tabs = useHarnessTabs();
   const ipc = useAiChatSelector(selectIpcClient) as IPCClient | undefined;
@@ -227,6 +228,7 @@ export const SessionTitle: React.FC<{
               ? () => onFork(s.id!)
               : undefined
           }
+          onExport={s.id && onExport ? () => onExport(s.id!) : undefined}
           onClose={s.tabId ? () => void closeTab() : undefined}
           // 单面板时在右侧开一个空面板（不把当前会话左右复制成两份）；已拆分且在左面板时移到右面板
           onOpenToSide={(() => {
@@ -301,9 +303,10 @@ const PAGE_TITLE = {
 export const TitleBarTitle: React.FC<{
   page: keyof typeof PAGE_TITLE | null;
   onFork?: (id: string) => void;
-}> = ({ page, onFork }) => {
+  onExport?: (id: string) => void;
+}> = ({ page, onFork, onExport }) => {
   useLocale();
-  if (!page) return <SessionTitle onFork={onFork} />;
+  if (!page) return <SessionTitle onFork={onFork} onExport={onExport} />;
   return (
     <span className="app-titlebar-session" data-testid="titlebar-page">
       {t(PAGE_TITLE[page])}

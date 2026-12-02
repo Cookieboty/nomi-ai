@@ -17,20 +17,23 @@
   /* 不拉伸、按内容定宽：文字长的占宽，短的占窄 */
   flex: 0 1 auto;
   min-width: 0;
-  min-height: var(--cd-control-h-lg);
-  padding: var(--cd-space-2) var(--cd-space-3);
-  border: 1px solid var(--cd-color-border);
-  border-radius: var(--cd-radius-lg);
-  background: transparent;
+  min-height: var(--cd-control-h-md);
+  padding: 0 var(--cd-space-3) 0 14px;
+  border: 1px solid var(--cd-prism-well-border);
+  border-radius: var(--cd-radius-full);
+  background: var(--cd-prism-row-bg);
+  box-shadow: var(--cd-prism-keycap-shadow);
   color: var(--cd-color-text-muted);
   font: inherit;
   font-size: var(--cd-font-size-sm);
   text-align: left;
   cursor: pointer;
   transition:
-    background var(--cd-duration-fast),
-    color var(--cd-duration-fast),
-    border-color var(--cd-duration-fast);
+    background var(--cd-duration-fast) var(--cd-ease),
+    color var(--cd-duration-fast) var(--cd-ease),
+    border-color var(--cd-duration-fast) var(--cd-ease),
+    box-shadow var(--cd-duration-fast) var(--cd-ease),
+    transform var(--cd-duration-fast) var(--cd-ease-spring);
 }
 .prompt > svg {
   flex: none;
@@ -45,14 +48,23 @@
 .promptArrow {
   flex: none;
   color: var(--cd-color-text-subtle);
+  transition:
+    transform var(--cd-duration-fast) var(--cd-ease-spring),
+    color var(--cd-duration-fast) var(--cd-ease);
 }
 .prompt:hover {
   color: var(--cd-color-text);
   border-color: var(--cd-color-border-strong);
-  background: var(--cd-color-hover);
+  background: var(--cd-prism-row-hover);
+  transform: translateY(-1px);
+}
+.prompt:hover .promptArrow {
+  color: var(--cd-color-accent-strong);
+  transform: translate(1.5px, -1.5px);
 }
 .prompt:active {
   background: var(--cd-color-nav-pressed);
+  transform: translateY(0) scale(0.98);
 }
 .prompt:focus-visible {
   outline: 2px solid var(--cd-color-accent-strong);
@@ -69,7 +81,13 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .prompt {
+  .prompt,
+  .promptArrow {
     transition: none;
+  }
+  .prompt:hover,
+  .prompt:hover .promptArrow,
+  .prompt:active {
+    transform: none;
   }
 }

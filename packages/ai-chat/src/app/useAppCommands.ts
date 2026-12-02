@@ -15,6 +15,7 @@ import { useChatMode } from '../hooks/useChatMode';
 import { useDispatchNomi } from '../hooks/useDispatchNomi';
 import { api, hasTransport } from '../services/api';
 import { notifyConversationsChanged } from '../services/conversationStore';
+import { exportConversation, type ExportOptions } from '../services/exportConversation';
 import { forkCrossBackend, forkSameBackend } from '../services/forkConversation';
 import { openProjectTerminal } from '../services/openProjectTerminal';
 import {
@@ -66,6 +67,11 @@ export function useAppCommands(opts: {
   const closePalette = useCallback(() => setPalette(false), []);
   const [forkTarget, setForkTarget] = useState<ForkTarget | null>(null);
   const closeFork = useCallback(() => setForkTarget(null), []);
+  const [exportTarget, setExportTarget] = useState<{ id: string; title: string } | null>(null);
+  const [exportBusy, setExportBusy] = useState(false);
+  const closeExport = useCallback(() => {
+    if (!exportBusy) setExportTarget(null);
+  }, [exportBusy]);
   // 切到普通模式时关掉分叉弹窗（目标端可能已不可选；渲染期根据 isDev 变化重置，避免 effect 内 setState 级联渲染）
   const [prevIsDev, setPrevIsDev] = useState(isDev);
   if (prevIsDev !== isDev) {
@@ -174,6 +180,45 @@ export function useAppCommands(opts: {
       if (id) onForkRequest(id, { upto: messageId });
     },
     [ipcClient, isDev, tabs, onForkRequest],
+  );
+  const onExportRequest = useCallback(
+    (id: string) => {
+      const store = ipcClient.conversationStore?.();
+      const meta = store?.get(id);
+      if (!meta) return;
+      const tab = meta.tabId && tabs.activeTab?.id === meta.tabId ? tabs.activeTab : undefined;
+      const title =
+        (tab?.title && tab.title.trim()) ||
+        (meta.name ? t(meta.name) : t('ui.chat-settings.new-chat'));
+      setExportTarget({ id, title });
+    },
+    [ipcClient, tabs.activeTab],
+  );
+  const confirmExport = useCallback(
+    async (opts: ExportOptions) => {
+      if (!exportTarget || exportBusy) return;
+      const store = ipcClient.conversationStore?.();
+      if (!store) return;
+      setExportBusy(true);
+      try {
+        const res = await exportConversation(store, exportTarget.id, opts);
+        setExportTarget(null);
+        if (res.ok) {
+          setToast(
+            res.path
+              ? t('ui.cli-monitor.conversation-exported-to', res.path)
+              : t('ui.knowledge-local.exported', res.fileName),
+          );
+        }
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        const emptyMsg = t('ui.cli-monitor.export-conversation-empty');
+        setToast(msg === emptyMsg ? msg : t('ui.knowledge-local.export-failed', msg));
+      } finally {
+        setExportBusy(false);
+      }
+    },
+    [exportTarget, exportBusy, ipcClient, setToast],
   );
   const shortcutActions = useMemo<Partial<Record<ShortcutId, () => void>>>(
     () => ({
@@ -343,6 +388,11 @@ export function useAppCommands(opts: {
     pickFork,
     onForkRequest,
     forkFromMessage,
+    exportTarget,
+    exportBusy,
+    onExportRequest,
+    closeExport,
+    confirmExport,
     isDev,
   };
 }

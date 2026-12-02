@@ -22,7 +22,7 @@ export const CrystalAutoBar: React.FC = () => {
     >
       <svg
         className={styles.crystalSvg}
-        viewBox="0 0 260 26"
+        viewBox="0 0 260 22"
         preserveAspectRatio="none"
         focusable="false"
       >
@@ -48,19 +48,19 @@ export const CrystalAutoBar: React.FC = () => {
           </linearGradient>
         </defs>
 
-        <rect x="0" y="0" width="260" height="26" fill={`url(#${gradMain})`} />
+        <rect x="0" y="0" width="260" height="22" fill={`url(#${gradMain})`} />
         {/* 多边形斜切碎晶折射面 */}
-        <polygon points="0,0 44,0 26,26 0,26" fill={`url(#${gradFacetB})`} />
-        <polygon points="44,0 92,0 64,26 26,26" fill={`url(#${gradFacetA})`} />
-        <polygon points="92,0 146,0 120,26 64,26" fill={`url(#${gradFacetB})`} opacity="0.72" />
-        <polygon points="146,0 198,0 176,26 120,26" fill={`url(#${gradFacetA})`} opacity="0.92" />
-        <polygon points="198,0 260,0 260,26 176,26" fill={`url(#${gradFacetB})`} opacity="0.65" />
-        <polygon points="122,0 168,14 214,0" fill="rgba(255, 255, 255, 0.35)" />
-        <polygon points="34,26 84,12 114,26" fill="rgba(15, 23, 42, 0.28)" />
+        <polygon points="0,0 44,0 26,22 0,22" fill={`url(#${gradFacetB})`} />
+        <polygon points="44,0 92,0 64,22 26,22" fill={`url(#${gradFacetA})`} />
+        <polygon points="92,0 146,0 120,22 64,22" fill={`url(#${gradFacetB})`} opacity="0.72" />
+        <polygon points="146,0 198,0 176,22 120,22" fill={`url(#${gradFacetA})`} opacity="0.92" />
+        <polygon points="198,0 260,0 260,22 176,22" fill={`url(#${gradFacetB})`} opacity="0.65" />
+        <polygon points="122,0 168,12 214,0" fill="rgba(255, 255, 255, 0.35)" />
+        <polygon points="34,22 84,10 114,22" fill="rgba(15, 23, 42, 0.28)" />
         {/* 顶部镜面耀斑与棱线微裂纹 */}
-        <rect x="0" y="0" width="260" height="10" fill={`url(#${gradSheen})`} opacity="0.7" />
+        <rect x="0" y="0" width="260" height="8.5" fill={`url(#${gradSheen})`} opacity="0.7" />
         <path
-          d="M44 0 L26 26 M92 0 L64 26 M146 0 L120 26 M198 0 L176 26 M10 15 L62 8 L108 18 L174 7 L238 15"
+          d="M44 0 L26 22 M92 0 L64 22 M146 0 L120 22 M198 0 L176 22 M10 13 L62 7 L108 15 L174 6 L238 13"
           stroke="rgba(255, 255, 255, 0.54)"
           strokeWidth="0.9"
           fill="none"
@@ -101,34 +101,46 @@ export const CrystalAutoBar: React.FC = () => {
 export const StarfieldSparkles: React.FC = () => (
   <svg
     className={styles.starfieldSvg}
-    viewBox="0 0 240 26"
-    preserveAspectRatio="none"
+    viewBox="0 0 260 22"
+    preserveAspectRatio="xMinYMid slice"
     aria-hidden="true"
     focusable="false"
   >
     {/* 四角星芒 */}
     <path
       className={styles.starFlare}
-      d="M44 6 L45.1 9.4 L48.5 10.5 L45.1 11.6 L44 15 L42.9 11.6 L39.5 10.5 L42.9 9.4 Z"
+      d="M46 5 L47.1 8 L50.1 9.1 L47.1 10.2 L46 13.2 L44.9 10.2 L41.9 9.1 L44.9 8 Z"
       fill="#ffffff"
     />
     <path
       className={styles.starFlareAlt}
-      d="M142 10 L143 12.8 L145.8 13.8 L143 14.8 L142 17.6 L141 14.8 L138.2 13.8 L141 12.8 Z"
+      d="M148 8.5 L149 11 L151.5 12 L149 13 L148 15.5 L147 13 L144.5 12 L147 11 Z"
       fill="#ffffff"
     />
     <path
       className={styles.starFlare}
-      d="M196 5 L196.9 7.5 L199.4 8.4 L196.9 9.3 L196 11.8 L195.1 9.3 L192.6 8.4 L195.1 7.5 Z"
+      d="M210 4.5 L210.9 6.8 L213.2 7.7 L210.9 8.6 L210 10.9 L209.1 8.6 L206.8 7.7 L209.1 6.8 Z"
       fill="#ffffff"
     />
     {/* 散落星尘微粒 */}
-    <circle className={styles.starDustA} cx="22" cy="15" r="1.1" fill="rgba(255,255,255,0.72)" />
-    <circle className={styles.starDustB} cx="68" cy="18" r="1.4" fill="rgba(255,255,255,0.85)" />
-    <circle className={styles.starDustC} cx="88" cy="7" r="1" fill="rgba(255,255,255,0.62)" />
-    <circle className={styles.starDustA} cx="114" cy="19" r="1.2" fill="rgba(255,255,255,0.78)" />
-    <circle className={styles.starDustB} cx="164" cy="7" r="1.3" fill="rgba(255,255,255,0.88)" />
-    <circle className={styles.starDustC} cx="176" cy="20" r="0.9" fill="rgba(255,255,255,0.66)" />
-    <circle className={styles.starDustA} cx="218" cy="16" r="1.1" fill="rgba(255,255,255,0.82)" />
+    <circle className={styles.starDustA} cx="24" cy="12.5" r="1.05" fill="rgba(255,255,255,0.72)" />
+    <circle className={styles.starDustB} cx="74" cy="15.5" r="1.25" fill="rgba(255,255,255,0.85)" />
+    <circle className={styles.starDustC} cx="96" cy="6" r="0.95" fill="rgba(255,255,255,0.62)" />
+    <circle className={styles.starDustA} cx="122" cy="16" r="1.1" fill="rgba(255,255,255,0.78)" />
+    <circle className={styles.starDustB} cx="176" cy="6" r="1.2" fill="rgba(255,255,255,0.88)" />
+    <circle
+      className={styles.starDustC}
+      cx="188"
+      cy="16.5"
+      r="0.85"
+      fill="rgba(255,255,255,0.66)"
+    />
+    <circle
+      className={styles.starDustA}
+      cx="236"
+      cy="13.5"
+      r="1.05"
+      fill="rgba(255,255,255,0.82)"
+    />
   </svg>
 );

@@ -5438,6 +5438,72 @@ type ConversationsDeleteInput struct {
 	Id     string  `json:"id"`
 }
 
+// ConversationsExportFileInputFormat 枚举：md | json
+type ConversationsExportFileInputFormat = string
+
+const (
+	ConversationsExportFileInputFormatMd   ConversationsExportFileInputFormat = "md"
+	ConversationsExportFileInputFormatJson ConversationsExportFileInputFormat = "json"
+)
+
+type ConversationsExportFileInput struct {
+	DefaultName string                             `json:"defaultName"`
+	Format      ConversationsExportFileInputFormat `json:"format"`
+	Content     string                             `json:"content"`
+}
+
+type ConversationsExportFileOutput struct {
+	Ok    bool                       `json:"ok"`
+	Path  *string                    `json:"path,omitempty"`
+	Extra map[string]json.RawMessage `json:"-"`
+}
+
+func (x *ConversationsExportFileOutput) UnmarshalJSON(data []byte) error {
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		return nil
+	}
+	type plain ConversationsExportFileOutput
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err == nil {
+		for k := range raw {
+			switch k {
+			case "ok", "path":
+				delete(raw, k)
+			}
+		}
+		if len(raw) > 0 {
+			p.Extra = raw
+		}
+	}
+	*x = ConversationsExportFileOutput(p)
+	return nil
+}
+
+func (x ConversationsExportFileOutput) MarshalJSON() ([]byte, error) {
+	type plain ConversationsExportFileOutput
+	b, err := json.Marshal(plain(x))
+	if err != nil || len(x.Extra) == 0 {
+		return b, err
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, err
+	}
+	if m == nil {
+		m = make(map[string]json.RawMessage, len(x.Extra))
+	}
+	for k, v := range x.Extra {
+		if _, exists := m[k]; !exists {
+			m[k] = v
+		}
+	}
+	return json.Marshal(m)
+}
+
 type ConversationsImportInputMeta struct {
 	Id    string                     `json:"id"`
 	Extra map[string]json.RawMessage `json:"-"`
@@ -52889,6 +52955,10 @@ type ConversationsAppendOutputT = any
 // ConversationsDeleteInputT 是 conversations.delete 的入参
 type ConversationsDeleteInputT = ConversationsDeleteInput
 type ConversationsDeleteOutputT = any
+
+// ConversationsExportFileInputT 是 conversations.exportFile 的入参
+type ConversationsExportFileInputT = ConversationsExportFileInput
+type ConversationsExportFileOutputT = ConversationsExportFileOutput
 
 // ConversationsImportInputT 是 conversations.import 的入参
 type ConversationsImportInputT = ConversationsImportInput

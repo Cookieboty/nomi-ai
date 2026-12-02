@@ -189,11 +189,23 @@ const ContextBar: React.FC<{
   const branch = useGitBranch(cwd || null);
   return (
     <div className={styles.contextBar} data-testid="new-chat-context">
-      {picker}
-      {/* 主文件夹的当前分支：点开可以搜索、切换或新建分支（与右栏「改动」顶部同一个切换器） */}
-      {branch && cwd && (
-        <BranchPicker cwd={cwd} branch={branch} size="sm" up testId="new-chat-branch" />
-      )}
+      <div className={styles.contextCapsule}>
+        {picker}
+        {/* 主文件夹的当前分支：点开可以搜索、切换或新建分支（与右栏「改动」顶部同一个切换器） */}
+        {branch && cwd && (
+          <>
+            <span className={styles.contextSep} aria-hidden="true" />
+            <BranchPicker
+              cwd={cwd}
+              branch={branch}
+              size="sm"
+              up
+              className={styles.contextItem}
+              testId="new-chat-branch"
+            />
+          </>
+        )}
+      </div>
     </div>
   );
 };
@@ -228,6 +240,7 @@ const NomiContextBar: React.FC = () => {
           size="sm"
           variant="ghost"
           up
+          className={styles.contextItem}
           testId="nomi-project"
         />
       }
@@ -256,6 +269,7 @@ const NewChatContextImpl: React.FC = () => {
           size="sm"
           variant="ghost"
           up
+          className={styles.contextItem}
           testId="cli-project"
         />
       }

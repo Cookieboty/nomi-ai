@@ -115,51 +115,6 @@
   flex: none;
   gap: var(--cd-space-2);
 }
-.creditsHead {
-  padding: var(--cd-space-4) var(--cd-space-5) var(--cd-space-2);
-}
-.creditsTitle {
-  margin: 0;
-  font-size: var(--cd-font-size-md);
-  font-weight: var(--cd-font-weight-bold);
-  color: var(--cd-color-text);
-}
-.creditsDesc {
-  margin: var(--cd-space-1) 0 0;
-  font-size: var(--cd-font-size-xs);
-  color: var(--cd-color-text-muted);
-}
-.creditsList {
-  list-style: none;
-  margin: 0;
-  padding: var(--cd-space-2) var(--cd-space-5) var(--cd-space-4);
-  display: flex;
-  flex-direction: column;
-  gap: var(--cd-space-2);
-  border-top: 1px solid var(--cd-panel-border);
-}
-.creditItem {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.creditLink {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--cd-space-1);
-  align-self: flex-start;
-  font-size: var(--cd-font-size-sm);
-  font-weight: var(--cd-font-weight-medium);
-  color: var(--cd-color-accent-strong);
-  text-decoration: none;
-}
-.creditLink:hover {
-  text-decoration: underline;
-}
-.creditDesc {
-  font-size: var(--cd-font-size-xs);
-  color: var(--cd-color-text-muted);
-}
 @media (prefers-reduced-motion: reduce) {
   .barFill {
     transition: none;

@@ -55,7 +55,8 @@ const SplitTitleBarPane: React.FC<{
   tabOf: PaneTabLookup;
   workspace?: SplitTitleBarWorkspace | null;
   onFork?: (id: string) => void;
-}> = ({ pane, index, panes, tabOf, workspace, onFork }) => {
+  onExport?: (id: string) => void;
+}> = ({ pane, index, panes, tabOf, workspace, onFork, onExport }) => {
   useLocale();
   const tabs = useHarnessTabs();
   const ipc = useAiChatSelector(selectIpcClient) as IPCClient | undefined;
@@ -320,6 +321,7 @@ const SplitTitleBarPane: React.FC<{
               ? () => onFork(convoId)
               : undefined
           }
+          onExport={convoId && onExport ? () => onExport(convoId) : undefined}
           onClose={tab ? () => void closeTab() : undefined}
           onOpenToSide={
             index === 0 && pane.sessionKey && panes.panes[1]?.sessionKey !== pane.sessionKey
@@ -338,7 +340,8 @@ export const SplitTitleBarPanes: React.FC<{
   tabOf: PaneTabLookup;
   workspace?: SplitTitleBarWorkspace | null;
   onFork?: (id: string) => void;
-}> = ({ tabOf, workspace, onFork }) => {
+  onExport?: (id: string) => void;
+}> = ({ tabOf, workspace, onFork, onExport }) => {
   const panes = useSessionPanes();
   if (!panes || !panes.isSplit) return null;
   return (
@@ -352,6 +355,7 @@ export const SplitTitleBarPanes: React.FC<{
           tabOf={tabOf}
           workspace={workspace}
           onFork={onFork}
+          onExport={onExport}
         />
       ))}
     </>

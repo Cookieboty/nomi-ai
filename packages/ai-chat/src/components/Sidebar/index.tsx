@@ -65,6 +65,8 @@ interface SidebarProps {
   onNewChat: (opts?: { projectId?: string | null }) => void | Promise<void>;
   /** 打开分叉弹窗（新会话或其他端在弹窗里选） */
   onForkRequest?: (id: string) => void;
+  /** 打开导出弹窗 */
+  onExportRequest?: (id: string) => void;
   /** 打开历史会话失败 / 有提示时 */
   onNotice?: (message: string) => void;
   /** 跳到设置的某个分区 / 标签：「按端」信息卡、「开始使用」清单 */
@@ -106,6 +108,7 @@ const SidebarImpl: React.FC<SidebarProps> = ({
   onToggle,
   onNewChat,
   onForkRequest,
+  onExportRequest,
   onNotice,
   onOpenSettings,
   footer,
@@ -747,6 +750,7 @@ const SidebarImpl: React.FC<SidebarProps> = ({
         doneIds={doneIds}
         outcomes={outcomes}
         onForkRequest={onForkRequest}
+        onExportRequest={onExportRequest}
         startRename={startRename}
         togglePin={togglePin}
         closeItem={(m) => void closeItem(m)}

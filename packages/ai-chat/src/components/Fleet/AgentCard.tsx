@@ -4,10 +4,10 @@ import {
   IconAlertTriangle as AlertTriangle,
   IconAlertCircle as CircleAlert,
   IconCornerDownRight as CornerDownRight,
-  IconCpu as Cpu,
+  IconGauge as CpuGauge,
   IconFolder as Folder,
   IconHourglass as Hourglass,
-  IconDeviceSdCard as MemoryStick,
+  IconStack2 as MemoryLayers,
   IconDots as MoreHorizontal,
   IconPlayerPause as Pause,
   IconPlayerPause as PauseCircle,
@@ -118,11 +118,11 @@ const CardUsage: React.FC<{ a: FleetAgent }> = ({ a }) => {
   return (
     <span className={board.usage}>
       <span className={board.usageItem}>
-        <Icon icon={Cpu} size={12} />
+        <Icon icon={CpuGauge} size={13} />
         {t('ui.cli-monitor.fleet-cpu', formatCpu(a.usage.cpuPercent))}
       </span>
       <span className={board.usageItem}>
-        <Icon icon={MemoryStick} size={12} />
+        <Icon icon={MemoryLayers} size={13} />
         {t('ui.cli-monitor.fleet-memory', formatBytes(a.usage.rssBytes))}
       </span>
       {a.usage.processes > 1 && (

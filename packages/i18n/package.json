@@ -1,6 +1,6 @@
 {
   "name": "@nomi-ai/i18n",
-  "version": "0.3.9",
+  "version": "0.3.10",
   "private": true,
   "description": "Nomi unified localization catalog and runtime",
   "type": "module",

@@ -420,6 +420,10 @@ func wireCoding(router *contract.Router, userData string, plugins *cli.CliPlugin
 	if o != nil {
 		go o.PrewarmModelCatalogs()
 	}
+	go func() {
+		cli.WaitForShellPath(0)
+		localAuth.Prewarm()
+	}()
 	return localAuth.Dispose
 }
 

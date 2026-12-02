@@ -7,7 +7,7 @@ import styles from './index.module.css';
 import { CrystalAutoBar, StarfieldSparkles } from './OpticalCapsuleTrack';
 
 /** 光学胶囊轨道高 & 内嵌拇指槽宽 */
-const CAPSULE_H = 26;
+const CAPSULE_H = 22;
 
 /**
  * 分档光学胶囊滑杆：

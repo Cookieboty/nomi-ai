@@ -71,16 +71,35 @@
 .contextBar {
   display: flex;
   align-items: center;
-  gap: var(--cd-space-1);
   min-width: 0;
-  /* 与输入框同一列（--cd-chat-content-w，居中），左右各收进一点，像压在输入框后面的一张卡片 */
   box-sizing: border-box;
-  width: calc(100% - 2 * var(--cd-space-3));
-  max-width: calc(var(--cd-chat-content-w) - 2 * var(--cd-space-3));
-  margin: 0 auto calc(-1 * var(--cd-space-3));
-  padding: var(--cd-space-0-5) var(--cd-space-1-5) var(--cd-space-3);
-  border-radius: var(--cd-radius-lg) var(--cd-radius-lg) 0 0;
-  background: var(--cd-color-bg-subtle);
+  width: 100%;
+  max-width: var(--cd-chat-content-w);
+  margin: 0 auto var(--cd-space-2);
+  padding: 0 var(--cd-space-0-5);
+}
+.contextCapsule {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 2px 3px;
+  border: 1px solid var(--cd-prism-well-border);
+  border-radius: var(--cd-radius-full);
+  background: var(--cd-prism-row-bg);
+  box-shadow: var(--cd-prism-keycap-shadow);
+}
+.contextSep {
+  flex: none;
+  width: 1px;
+  height: 12px;
+  margin: 0 2px;
+  background: var(--cd-prism-divider-subtle);
+}
+.contextItem > button {
+  height: var(--cd-control-h-xs);
+  border-radius: var(--cd-radius-full);
 }
 .contextChip {
   display: inline-flex;

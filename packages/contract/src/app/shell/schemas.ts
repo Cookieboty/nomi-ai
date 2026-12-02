@@ -728,6 +728,16 @@ export const ConversationsImportInput = z.object({
 });
 export const ConversationsImportResult = loose({ imported: z.boolean() });
 export const ConversationsMarkMigratedInput = z.object({ count: z.number().int().nonnegative() });
+export const ConversationExportFormat = z.enum(['md', 'json']);
+export const ConversationsExportFileInput = z.object({
+  defaultName: z.string().min(1).max(200),
+  format: ConversationExportFormat,
+  content: z.string().max(12 * 1024 * 1024),
+});
+export const ConversationsExportFileResult = loose({
+  ok: z.boolean(),
+  path: z.string().optional(),
+});
 export const ConversationsChanged = loose({
   source: z.string().optional(),
   /** 消息或元信息变了的会话 */

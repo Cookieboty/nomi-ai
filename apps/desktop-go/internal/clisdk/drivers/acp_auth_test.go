@@ -73,6 +73,37 @@ func TestSelectSilentAcpAuthMethodAndInteractiveCheck(t *testing.T) {
 			wantMethod:      "",
 			wantInteractive: true,
 		},
+		{
+			name: "null defaultAuthMethodId with interactive method",
+			init: O(
+				"authMethods", []any{O("id", "grok.com")},
+				"_meta", O("defaultAuthMethodId", nil),
+			),
+			wantMethod:      "",
+			wantInteractive: true,
+		},
+		{
+			name: "null defaultAuthMethodId even with cached_token",
+			init: O(
+				"authMethods", []any{O("id", "cached_token"), O("id", "grok.com")},
+				"_meta", O("defaultAuthMethodId", nil),
+			),
+			wantMethod:      "",
+			wantInteractive: true,
+		},
+		{
+			name: "antigravity 1.5.21 static authMethods allow session/new probe without silent authenticate",
+			init: O(
+				"authMethods", []any{
+					O("id", "oauth-personal", "name", "Log in with Google"),
+					O("id", "oauth-business", "name", "Log in with Gemini Enterprise"),
+					O("id", "gemini-api-key", "name", "Gemini API key"),
+					O("id", "agent-platform", "name", "Gemini Enterprise Agent Platform"),
+				},
+			),
+			wantMethod:      "",
+			wantInteractive: false,
+		},
 	}
 
 	for _, tc := range cases {

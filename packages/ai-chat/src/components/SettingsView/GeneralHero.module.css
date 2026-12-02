@@ -1,10 +1,10 @@
 /* 速览卡：一条三栏卡片（与日程页统计卡同一种样式） */
 .hero {
   overflow: hidden;
-  border: 1px solid var(--cd-panel-border);
+  border: 1px solid var(--cd-facet-border);
   border-radius: var(--cd-radius-lg);
   background: var(--cd-panel-surface-raised);
-  box-shadow: var(--cd-shadow-sm);
+  box-shadow: var(--cd-prism-keycap-shadow);
 }
 .strip {
   display: grid;
@@ -23,9 +23,10 @@
   font: inherit;
   text-align: left;
   cursor: pointer;
+  transition: background-color var(--cd-duration-fast) var(--cd-ease);
 }
 .cell + .cell {
-  border-left: 1px solid var(--cd-panel-border);
+  border-left: 1px solid var(--cd-prism-divider-subtle);
 }
 .cell:hover {
   background: var(--cd-control-hover-bg);
@@ -43,8 +44,10 @@
 }
 .value {
   max-width: 100%;
+  font-family: var(--cd-font-mono);
   font-size: var(--cd-font-size-lg);
   font-weight: var(--cd-font-weight-bold);
+  letter-spacing: -0.01em;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   overflow: hidden;
@@ -86,6 +89,11 @@
   }
   .cell + .cell {
     border-left: 0;
-    border-top: 1px solid var(--cd-panel-border);
+    border-top: 1px solid var(--cd-prism-divider-subtle);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cell {
+    transition: none;
   }
 }

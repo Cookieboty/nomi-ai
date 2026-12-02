@@ -6,6 +6,7 @@ import { ModalHostContext } from '@nomi-ai/ui';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 
 import { CommandPalette } from '../components/CommandPalette';
+import { ExportConversationDialog } from '../components/ExportConversationDialog';
 import { ForkDialog } from '../components/ForkMenu';
 import { HubDrawer } from '../components/HubDrawer';
 import { DesktopPanel, ExtensionsPanel } from '../components/lazyPanels';
@@ -109,6 +110,13 @@ export const AppOverlays: React.FC<{
       project={c.forkTarget?.projectId}
       onClose={c.closeFork}
       onPick={c.pickFork}
+    />
+    <ExportConversationDialog
+      open={!!c.exportTarget}
+      title={c.exportTarget?.title ?? ''}
+      busy={c.exportBusy}
+      onClose={c.closeExport}
+      onConfirm={(opts) => void c.confirmExport(opts)}
     />
     {toast && (
       <div

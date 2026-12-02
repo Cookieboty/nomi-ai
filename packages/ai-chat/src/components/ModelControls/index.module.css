@@ -15,7 +15,7 @@
   padding: 0 var(--cd-space-2);
   /* 无边框（Codex 式输入栏工具行）：hover 才出底色 */
   border: 1px solid transparent;
-  border-radius: var(--cd-radius-md);
+  border-radius: var(--cd-radius-full);
   background: transparent;
   color: var(--cd-color-text);
   font: inherit;
@@ -33,6 +33,12 @@
 }
 .chip > svg {
   flex: none;
+}
+.chip > svg:last-child {
+  transition: transform var(--cd-duration-fast) var(--cd-ease-spring);
+}
+.chip[aria-expanded='true'] > svg:last-child {
+  transform: rotate(180deg);
 }
 .chipSep {
   flex: none;
@@ -58,10 +64,12 @@
 .chip:disabled {
   cursor: default;
 }
-.chip:hover:not(:disabled) {
+.chip:hover:not(:disabled),
+.chip[aria-expanded='true']:not(:disabled) {
   background: var(--cd-color-hover);
   border-color: var(--cd-facet-border);
   box-shadow: var(--cd-prism-keycap-shadow);
+  color: var(--cd-color-text);
 }
 .chip:active:not(:disabled) {
   transform: scale(0.98);
@@ -74,12 +82,12 @@
 .menu {
   position: fixed;
   z-index: var(--cd-z-tooltip);
-  padding: var(--cd-space-1-5);
+  padding: var(--cd-space-2);
   display: flex;
   flex-direction: column;
   gap: var(--cd-space-0-5);
   border: 1px solid var(--cd-facet-border);
-  border-radius: var(--cd-radius-lg);
+  border-radius: 18px;
   background: var(--cd-prism-glass-bg);
   backdrop-filter: var(--cd-prism-glass-blur);
   -webkit-backdrop-filter: var(--cd-prism-glass-blur);
@@ -121,23 +129,23 @@
     transform: translateY(0) scale(1);
   }
 }
-/* 默认页：内嵌切面光学暗盒 → 26px 光学胶囊滑杆 → 模型行 */
+/* 默认页：内嵌切面光学暗盒 → 22px 光学胶囊滑杆 → 组合切面模型行 */
 .effortView {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: var(--cd-space-1-5) var(--cd-space-2) var(--cd-space-0-5);
+  gap: var(--cd-space-2);
+  padding: 0;
 }
 .opticalBox {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 8px 10px;
+  gap: var(--cd-space-2);
+  padding: 10px var(--cd-space-3);
   border-radius: var(--cd-radius-md);
-  border: 1px solid var(--cd-facet-border);
+  border: 1px solid var(--cd-prism-well-border);
   background: var(--cd-prism-well-bg);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  box-shadow: var(--cd-prism-well-shadow);
 }
 .opticalBox::before {
   content: '';
@@ -176,21 +184,31 @@
   gap: var(--cd-space-1-5);
   min-width: 0;
 }
-.opticalStateActive {
-  font-size: var(--cd-font-size-xs);
+.opticalStateActive,
+.opticalStateAmber,
+.opticalStateAuto {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--cd-radius-xs);
+  font-family: var(--cd-font-mono);
+  font-size: 11px;
   font-weight: var(--cd-font-weight-bold);
-  color: var(--cd-color-accent-strong);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.opticalStateActive {
+  color: var(--cd-color-accent-strong);
+  background: var(--cd-color-accent-soft);
 }
 .opticalStateAmber {
   color: var(--cd-color-warning);
-  font-weight: var(--cd-font-weight-bold);
+  background: var(--cd-color-warning-soft);
 }
 .opticalStateAuto {
-  font-size: var(--cd-font-size-xs);
-  font-weight: var(--cd-font-weight-bold);
   color: var(--cd-color-text-muted);
-  font-variant-numeric: tabular-nums;
+  background: var(--cd-color-neutral-soft);
 }
 .effortNote {
   font-size: 11px;
@@ -203,9 +221,10 @@
   font-size: var(--cd-font-size-xs);
   font-weight: var(--cd-font-weight-bold);
   color: var(--cd-color-text);
+  letter-spacing: 0.01em;
   flex-shrink: 0;
 }
-/* 26px 光学胶囊舱滑杆：Auto 为碎晶柱+微锁；手动档为星河渐变填充+纯白高光圆球 */
+/* 22px 光学胶囊舱滑杆：Auto 为碎晶柱+微锁；手动档为星河渐变填充+纯白高光圆球 */
 .sliderWrap {
   display: flex;
   flex-direction: column;
@@ -213,7 +232,7 @@
   padding: 2px 0;
 }
 .slider {
-  --thumb: 26px;
+  --thumb: 22px;
   position: relative;
   height: var(--thumb);
   cursor: pointer;
@@ -222,11 +241,9 @@
 }
 .capsuleSlider {
   overflow: hidden;
-  border: 1px solid var(--cd-facet-border);
+  border: 1px solid var(--cd-prism-well-border);
   background: var(--cd-prism-capsule-bg);
-  box-shadow:
-    inset 0 2px 5px rgba(0, 0, 0, 0.24),
-    0 1px 0 rgba(255, 255, 255, 0.04);
+  box-shadow: var(--cd-prism-capsule-shadow);
 }
 .slider:focus-visible {
   outline: 2px solid var(--cd-color-accent-strong);
@@ -245,18 +262,14 @@
   left: 0;
   border-radius: var(--cd-radius-full);
   background: var(--cd-prism-nebula-fill);
-  box-shadow:
-    0 0 14px color-mix(in srgb, var(--cd-color-brand) 48%, transparent),
-    inset 0 1px 1px rgba(255, 255, 255, 0.35);
+  box-shadow: var(--cd-prism-fill-shadow);
   overflow: hidden;
   transition: width 0.2s var(--cd-ease-spring);
   pointer-events: none;
 }
 .capsuleFillLong {
   background: var(--cd-prism-amber-fill);
-  box-shadow:
-    0 0 14px color-mix(in srgb, var(--cd-color-warning) 52%, transparent),
-    inset 0 1px 1px rgba(255, 255, 255, 0.38);
+  box-shadow: var(--cd-prism-fill-long-shadow);
 }
 .capsuleAutoCrystal {
   position: absolute;
@@ -312,7 +325,7 @@
   right: 8px;
   top: 50%;
   transform: translateY(-50%);
-  color: rgba(15, 23, 42, 0.72);
+  color: var(--cd-color-text-muted);
   pointer-events: none;
 }
 .starfieldSvg {
@@ -320,6 +333,7 @@
   inset: 0;
   width: 100%;
   height: 100%;
+  opacity: var(--cd-prism-star-opacity);
   pointer-events: none;
 }
 .starFlare {
@@ -352,7 +366,7 @@
   width: 4px;
   height: 4px;
   border-radius: 50%;
-  background: rgba(255, 255, 255, 0.24);
+  background: var(--cd-prism-stop-idle);
   transform: translate(-50%, -50%);
   pointer-events: none;
   z-index: 1;
@@ -367,14 +381,11 @@
 .capsuleThumb {
   position: absolute;
   top: 50%;
-  width: 20px;
-  height: 20px;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
   background: #ffffff;
-  box-shadow:
-    0 0 10px 2px rgba(255, 255, 255, 0.82),
-    0 0 16px color-mix(in srgb, var(--cd-color-brand) 65%, transparent),
-    0 1px 3px rgba(0, 0, 0, 0.28);
+  box-shadow: var(--cd-prism-thumb-shadow);
   transform: translateY(-50%);
   transition:
     left 0.2s var(--cd-ease-spring),
@@ -384,29 +395,27 @@
   z-index: 2;
 }
 .capsuleSlider[data-dragging='true'] .capsuleThumb {
-  transform: translateY(-50%) scale(1.12);
-  box-shadow:
-    0 0 14px 3px rgba(255, 255, 255, 0.95),
-    0 0 22px color-mix(in srgb, var(--cd-color-brand) 82%, transparent),
-    0 2px 5px rgba(0, 0, 0, 0.34);
+  transform: translateY(-50%) scale(1.1);
+  box-shadow: var(--cd-prism-thumb-shadow-active);
 }
 .capsuleThumbLong {
-  box-shadow:
-    0 0 10px 2px rgba(255, 255, 255, 0.88),
-    0 0 16px color-mix(in srgb, var(--cd-color-warning) 70%, transparent),
-    0 1px 3px rgba(0, 0, 0, 0.28);
+  box-shadow: var(--cd-prism-thumb-long-shadow);
 }
 .sliderLabels {
-  --thumb: 26px;
+  --thumb: 22px;
   position: relative;
-  height: 15px;
+  height: 16px;
+  margin-top: 1px;
 }
 .sliderLabel {
   position: absolute;
   top: 0;
   transform: translateX(-50%);
-  font-size: 11px;
-  line-height: 15px;
+  font-family: var(--cd-font-mono);
+  font-size: 10.5px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
   white-space: nowrap;
   color: var(--cd-color-text-muted);
   cursor: pointer;
@@ -418,44 +427,58 @@
   color: var(--cd-color-accent-strong);
   font-weight: var(--cd-font-weight-bold);
 }
-/* 模型行：与列表项同一套样式，点开进模型页 */
+/* 模型行：组合式微浮起切面键帽行，与 .opticalBox 同宽对齐 */
 .modelRow {
   display: flex;
   align-items: center;
   gap: var(--cd-space-2);
-  width: calc(100% + 16px);
-  margin: 0 -8px;
-  padding: 9px var(--cd-space-2);
-  border: none;
-  border-top: 1px solid var(--cd-color-border);
-  border-radius: 0 0 var(--cd-radius-sm) var(--cd-radius-sm);
-  background: transparent;
+  width: 100%;
+  margin: 0;
+  padding: 9px var(--cd-space-3);
+  border: 1px solid var(--cd-prism-well-border);
+  border-radius: 0;
+  background: var(--cd-prism-row-bg);
+  box-shadow: var(--cd-facet-highlight);
   color: var(--cd-color-text);
   font: inherit;
-  font-size: var(--cd-font-size-sm);
+  font-size: var(--cd-font-size-xs);
   text-align: left;
   cursor: pointer;
+  transition:
+    background var(--cd-duration-fast) var(--cd-ease),
+    border-color var(--cd-duration-fast) var(--cd-ease);
+}
+.effortView > .modelRow:not(.modelRow + .modelRow) {
+  border-top-left-radius: var(--cd-radius-md);
+  border-top-right-radius: var(--cd-radius-md);
+}
+.effortView > .modelRow:not(:has(+ .modelRow)) {
+  border-bottom-left-radius: var(--cd-radius-md);
+  border-bottom-right-radius: var(--cd-radius-md);
+}
+.effortView > .modelRow + .modelRow {
+  margin-top: calc(-1 * var(--cd-space-2));
+  border-top-color: var(--cd-prism-divider-subtle);
+  box-shadow: none;
 }
 .modelRow:hover:not(:disabled),
 .modelRow:focus-visible:not(:disabled) {
-  background: var(--cd-color-hover);
+  background: var(--cd-prism-row-hover);
 }
 .modelRow:disabled {
   opacity: 0.55;
   cursor: not-allowed;
 }
-.effortView > .modelRow:first-child,
-.effortView > .longContextRow:first-child {
-  border-top: none;
-  margin-top: calc(-1 * var(--cd-space-2));
-}
-.managedSourceBar + .modelRow,
-.managedSourceBar + .longContextRow {
-  border-top: none;
-}
 .modelRow > svg {
   flex: none;
   color: var(--cd-color-text-muted);
+  transition:
+    transform var(--cd-duration-fast) var(--cd-ease-spring),
+    color var(--cd-duration-fast) var(--cd-ease);
+}
+.modelRow:hover:not(:disabled) > svg {
+  transform: translateX(1.5px);
+  color: var(--cd-color-text);
 }
 .modelRowLabel {
   flex: none;
@@ -474,11 +497,12 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--cd-color-text);
 }
 .modelRowLabel,
 .modelLinkText {
-  font-size: var(--cd-font-size-sm);
-  font-weight: var(--cd-font-weight-regular);
+  font-size: var(--cd-font-size-xs);
+  font-weight: var(--cd-font-weight-medium);
 }
 .modelHead {
   display: flex;
@@ -533,13 +557,22 @@
   display: inline-flex;
   align-items: center;
   gap: var(--cd-space-1);
+  height: 18px;
+  padding: 0 5px;
   border: none;
+  border-radius: var(--cd-radius-xs);
   background: transparent;
-  color: var(--cd-color-accent-strong);
+  color: var(--cd-color-text-muted);
   font: inherit;
-  font-size: var(--cd-font-size-xs);
+  font-size: 11px;
   cursor: pointer;
-  padding: 0;
+  transition:
+    background var(--cd-duration-fast) var(--cd-ease),
+    color var(--cd-duration-fast) var(--cd-ease);
+}
+.link:hover:not(:disabled) {
+  background: var(--cd-color-hover);
+  color: var(--cd-color-text);
 }
 .link:disabled {
   opacity: 0.5;
@@ -621,12 +654,18 @@
 }
 .longBadge {
   flex: none;
-  padding: 0 var(--cd-space-1);
-  border-radius: var(--cd-radius-sm);
-  background: var(--cd-color-selected-bg);
-  color: var(--cd-color-selected-text);
-  font-size: var(--cd-font-size-xs);
-  line-height: 1.5;
+  display: inline-flex;
+  align-items: center;
+  height: 17px;
+  padding: 0 5px;
+  border-radius: var(--cd-radius-full);
+  border: 1px solid color-mix(in srgb, var(--cd-color-warning) 38%, transparent);
+  background: color-mix(in srgb, var(--cd-color-warning) 13%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  color: var(--cd-color-warning);
+  font-size: 10.5px;
+  font-weight: var(--cd-font-weight-bold);
+  line-height: 1;
 }
 .longContextRow {
   display: flex;
@@ -651,10 +690,19 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.longContextNote {
+.longContextHead .modelRowLabel {
   font-size: var(--cd-font-size-xs);
-  color: var(--cd-color-text-muted);
-  line-height: 1.35;
+  font-weight: var(--cd-font-weight-bold);
+  color: var(--cd-color-text);
+  letter-spacing: 0.01em;
+}
+.longContextNote {
+  margin-top: var(--cd-space-0-5);
+  padding-top: var(--cd-space-1-5);
+  border-top: 1px solid var(--cd-prism-divider-subtle);
+  font-size: 11px;
+  color: var(--cd-color-text-subtle);
+  line-height: 1.4;
 }
 
 .topBar {
@@ -765,16 +813,24 @@
   color: var(--cd-color-text-muted);
 }
 .ctxRestoreBtn {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 5px;
   border: none;
+  border-radius: var(--cd-radius-xs);
   background: transparent;
-  color: var(--cd-color-accent-strong);
+  color: var(--cd-color-text-muted);
   font: inherit;
-  font-size: var(--cd-font-size-xs);
+  font-size: 11px;
   cursor: pointer;
-  padding: 0;
+  transition:
+    background var(--cd-duration-fast) var(--cd-ease),
+    color var(--cd-duration-fast) var(--cd-ease);
 }
 .ctxRestoreBtn:hover {
-  text-decoration: underline;
+  background: var(--cd-color-hover);
+  color: var(--cd-color-text);
 }
 .runtimeInlineBar {
   display: flex;
@@ -805,6 +861,9 @@
   .menu::before,
   .opticalBox::before,
   .chip,
+  .chip > svg:last-child,
+  .modelRow,
+  .modelRow > svg,
   .capsuleFill,
   .capsuleThumb {
     transition: none;
