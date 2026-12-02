@@ -5,10 +5,27 @@ All notable changes to Nomi. Generated from [changesets](.changeset/) by
 
 ## Unreleased
 
+### Maintenance
+
+- **release:** empty changeset after archiving 2.5.10
+
+## 2.5.10 — 2026-12-02
+
+### Features
+
+- **chat:** 搜索空态支持方向键选择新对话与最近会话 (`@nomi-ai/ai-chat` patch)
+- **chat:** 新增会话导出（Markdown / JSON；思考与工具轨迹默认关闭，勾选后可能含工具入参出参；桌面端系统保存框，内容上限 12MB） (`@nomi-ai/contract` patch, `@nomi-ai/i18n` patch)
+- **cli:** 本机鉴权预热与 ACP 默认鉴权方法判断变化（含 Antigravity 1.5.21、null defaultAuthMethodId 视为已声明默认、不再静默选用 cached_token） (`@nomi-ai/desktop-go` patch)
+- **ui:** 优化光学界面视觉与交互细节 (`@nomi-ai/ui` patch)
+
 ### Fixes
 
 - **chat:** 托管 Claude 运行时不再把前台长命令的任务事件判为后台工作 (`@nomi-ai/desktop-go` patch)
 - **chat:** 消息操作图标悬停时显示功能气泡 (`@nomi-ai/ai-chat` patch)
+
+### Documentation
+
+- **credits:** 开源致谢从设置「关于」迁到 README / CREDITS.md (`@nomi-ai/i18n` patch)
 
 ### Maintenance
 
