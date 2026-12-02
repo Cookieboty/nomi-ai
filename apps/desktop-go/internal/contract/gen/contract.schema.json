@@ -26154,9 +26154,6 @@
      "maxRequestBodyBytes": {
       "type": "number"
      },
-     "contextTier": {
-      "type": "number"
-     },
      "helperModel": {
       "type": [
        "string",

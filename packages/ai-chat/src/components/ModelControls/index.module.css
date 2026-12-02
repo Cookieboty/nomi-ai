@@ -764,17 +764,6 @@
 .sliderLabelDisabled:hover {
   color: var(--cd-color-text-muted);
 }
-.ctxSliderGlobal {
-  width: 100%;
-  max-width: 480px;
-  display: flex;
-  flex-direction: column;
-  gap: var(--cd-space-1-5);
-  padding: var(--cd-space-2) var(--cd-space-3);
-  border: 1px solid var(--cd-facet-border);
-  border-radius: var(--cd-radius-md);
-  background: var(--cd-color-surface-sunken);
-}
 .ctxRestoreBtn {
   border: none;
   background: transparent;

@@ -18,30 +18,7 @@ const (
 	NomiMaxMessages = 1000
 )
 
-// 用户上下文档位（设置里的硬上限）。0 = 不额外封顶，按模型标准窗口 / 长上下文。
-const (
-	ContextTier64k   = 65_536
-	ContextTier128k  = 128_000
-	ContextTier128Ki = 131_072
-	ContextTier200k  = 200_000
-	ContextTier256k  = DefaultCtx
-	ContextTier512k  = 524_288
-	ContextTier1M    = 1_000_000
-	ContextTier1Mi   = 1_048_576
-	ContextTier2M    = 2_000_000
-	ContextTier2Mi   = 2_097_152
-	minCustomContext = 16_384
-)
-
-// AllowedContextTier：设置里可选的档位。0 表示「跟模型」（不额外封顶）。
-func AllowedContextTier(n float64) bool {
-	switch n {
-	case ContextTier64k, ContextTier128k, ContextTier128Ki, ContextTier200k, ContextTier256k,
-		ContextTier512k, ContextTier1M, ContextTier1Mi, ContextTier2M, ContextTier2Mi:
-		return true
-	}
-	return false
-}
+const minCustomContext = 16_384
 
 // ClampContextTokens：把用户滑杆选定的 token 数限制在 [16K, modelMax] 之间。
 func ClampContextTokens(tokens, fullCtx float64) float64 {
@@ -56,14 +33,6 @@ func ClampContextTokens(tokens, fullCtx float64) float64 {
 	return v
 }
 
-// ApplyContextTier：有效窗口 = min(模型生效窗口, 用户档位)。档位无效或为 0 时不封顶。
-func ApplyContextTier(window, tier float64) float64 {
-	if AllowedContextTier(tier) && tier > 0 && tier < window {
-		return tier
-	}
-	return window
-}
-
 // NomiContextBudget = nomiContextBudget({ ctx, maxOutput })：window / outputReserve / budget / compactAt
 func NomiContextBudget(ctx, maxOutput float64) (window, outputReserve, budget, compactAt float64) {
 	window = math.Max(1, math.Floor(ctx))
@@ -76,18 +45,6 @@ func NomiContextBudget(ctx, maxOutput float64) (window, outputReserve, budget, c
 	return window, outputReserve, budget, math.Floor(budget * CompactRatio)
 }
 
-// ContextTier：用户设的上下文档位；0 = 不额外封顶。
-func (s *Service) ContextTier() float64 {
-	if s == nil || s.Store == nil {
-		return 0
-	}
-	f, _ := s.Store.View().Snapshot().Get("contextTier").(float64)
-	if !AllowedContextTier(f) {
-		return 0
-	}
-	return f
-}
-
 // NomiContext = GatewayService.nomiContext(role)：没配模型时 nil
 func (s *Service) NomiContext(role string) *u.Obj { return s.NomiContextWith(role, nil) }
 
@@ -96,7 +53,7 @@ func (s *Service) NomiContextWith(role string, longContext *bool) *u.Obj {
 	return s.NomiContextWithTokens(role, longContext, nil)
 }
 
-// NomiContextWithTokens：支持会话级精确上下文窗口（优先于 longContext 布尔值，受模型物理上限与全局 contextTier 约束）。
+// NomiContextWithTokens：支持会话级精确上下文窗口（优先于 longContext 布尔值，受模型物理上限约束）。
 func (s *Service) NomiContextWithTokens(role string, longContext *bool, contextTokens *float64) *u.Obj {
 	picked := s.nomiPick(role)
 	if picked == nil {
@@ -114,7 +71,6 @@ func (s *Service) NomiContextWithTokens(role string, longContext *bool, contextT
 		}
 		ctx = ClampContextTokens(*contextTokens, maxFull)
 	}
-	ctx = ApplyContextTier(ctx, s.ContextTier())
 	w, r, b, c := NomiContextBudget(ctx, maxOut)
 	return u.NewObj("model", picked.PublicModel, "window", w, "outputReserve", r, "budget", b, "compactAt", c, "source", src)
 }

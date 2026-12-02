@@ -74,12 +74,4 @@ describe('ContextWindowSlider', () => {
     expect(screen.getByTestId('context-window-group').textContent).not.toContain('Auto');
     expect(screen.getByTestId('context-window-value').textContent).toBe('200K');
   });
-
-  it('renders global mode with unlimited max stop = 0', () => {
-    const onChange = vi.fn();
-    render(<ContextWindowSlider mode="global" value={200_000} onChange={onChange} />);
-    const slider = screen.getByTestId('models-context-tier-slider');
-    fireEvent.keyDown(slider, { key: 'End' });
-    expect(onChange).toHaveBeenCalledWith(0);
-  });
 });

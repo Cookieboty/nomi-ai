@@ -173,16 +173,13 @@ export function injectedWindowForRef(
   explicitTokens?: number,
 ): number | null {
   if (!gateway || !ref) return null;
-  const cap = gateway.contextTier;
-  const apply = (n: number) => (cap && cap > 0 && cap < n ? cap : n);
   const long = longContextForRef(ref, choice, gateway, explicitTokens);
-  if (long) return apply(long.tokens);
+  if (long) return long.tokens;
   const r = splitRef(ref);
   const m = r
     ? gateway.providers.find((p) => p.id === r.provider)?.models.find((x) => x.id === r.model)
     : undefined;
-  const ctx = m?.effective?.ctx;
-  return ctx == null ? null : apply(ctx);
+  return m?.effective?.ctx ?? null;
 }
 
 /**
