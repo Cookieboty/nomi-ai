@@ -64,6 +64,7 @@ describe('关于页', () => {
     localStorage.removeItem('ai-chat:about:starDismissed');
     mount(base, base);
     expect(screen.getByTestId('about-star').textContent).toContain('Star');
+    expect(screen.queryByTestId('about-credits')).toBeNull();
     expect(screen.queryByTestId('updates-auto-check')).toBeNull();
     fireEvent.click(screen.getByTestId('updates-open-prefs'));
     expect(await screen.findByTestId('updates-auto-check')).toBeTruthy();

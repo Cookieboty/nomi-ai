@@ -143,6 +143,7 @@ describe('shell · 过程表', () => {
       'conversations.setPointers': 'mutation surfaces=chat',
       'conversations.import': 'mutation surfaces=chat',
       'conversations.markMigrated': 'mutation surfaces=chat',
+      'conversations.exportFile': 'mutation surfaces=chat',
       'chatWindow.detachTab': 'mutation surfaces=chat',
       'chatWindow.detachedTabs': 'query surfaces=chat',
       'chatWindow.registerHost': 'mutation surfaces=chat',

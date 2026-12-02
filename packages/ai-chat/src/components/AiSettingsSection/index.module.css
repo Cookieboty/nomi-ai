@@ -6,26 +6,104 @@
 
 .presetGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(232px, 1fr));
   gap: var(--cd-space-3);
-  padding: var(--cd-space-3) var(--cd-space-4);
+  padding: var(--cd-space-2) 0 var(--cd-space-1);
 }
 
 .presetCard {
+  position: relative;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
-  gap: var(--cd-space-2);
-  padding: var(--cd-space-3);
-  border: 1px solid var(--cd-panel-border);
-  border-radius: var(--cd-radius-md);
-  background: var(--cd-panel-surface-sunken);
+  gap: 10px;
+  padding: 13px 14px;
+  border: 1px solid var(--cd-facet-border);
+  border-radius: var(--cd-radius-lg);
+  background: var(--cd-panel-surface-raised);
+  box-shadow: var(--cd-prism-keycap-shadow);
+  transition:
+    border-color var(--cd-duration-fast) var(--cd-ease),
+    box-shadow var(--cd-duration-fast) var(--cd-ease);
+}
+
+.presetCard::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 54px;
+  pointer-events: none;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--cd-color-accent-2) 10%, transparent) 0%,
+    transparent 100%
+  );
+}
+
+.presetCard[data-tier='high']::before {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--cd-color-warning) 13%, transparent) 0%,
+    transparent 100%
+  );
+}
+
+.presetCard[data-tier='balanced']::before {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--cd-color-brand) 11%, transparent) 0%,
+    transparent 100%
+  );
+}
+
+.presetCard[data-tier='low']::before {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--cd-color-success) 11%, transparent) 0%,
+    transparent 100%
+  );
+}
+
+.presetCard:hover {
+  border-color: var(--cd-color-border-strong);
+  box-shadow: var(--cd-shadow-sm), var(--cd-prism-keycap-shadow);
 }
 
 .presetHead {
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--cd-space-2);
   min-width: 0;
+}
+
+.presetIconBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  border-radius: var(--cd-radius-sm);
+  border: 1px solid var(--cd-facet-border);
+  background: var(--cd-prism-well-bg);
+  box-shadow: var(--cd-prism-keycap-shadow);
+  color: var(--cd-color-accent-strong);
+}
+
+.presetIconBadge[data-tier='high'] {
+  color: var(--cd-color-warning);
+  border-color: color-mix(in srgb, var(--cd-color-warning) 30%, var(--cd-facet-border));
+}
+
+.presetIconBadge[data-tier='balanced'] {
+  color: var(--cd-color-brand);
+  border-color: color-mix(in srgb, var(--cd-color-brand) 30%, var(--cd-facet-border));
+}
+
+.presetIconBadge[data-tier='low'] {
+  color: var(--cd-color-success);
+  border-color: color-mix(in srgb, var(--cd-color-success) 30%, var(--cd-facet-border));
 }
 
 .presetTitle {
@@ -44,23 +122,40 @@
   min-width: 0;
 }
 
+.presetSpecWell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: var(--cd-radius-md);
+  background: var(--cd-prism-well-bg);
+  border: 1px solid var(--cd-prism-well-border);
+  box-shadow: var(--cd-prism-well-shadow);
+  min-width: 0;
+}
+
 .presetMeta {
   display: flex;
   align-items: center;
   gap: var(--cd-space-1-5);
   font-size: var(--cd-font-size-sm);
+  font-weight: var(--cd-font-weight-medium);
   color: var(--cd-color-text);
 }
 
 .presetSub {
-  font-size: var(--cd-font-size-xs);
-  color: var(--cd-color-text-subtle);
+  font-family: var(--cd-font-mono);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--cd-color-text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .presetFoot {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -70,8 +165,16 @@
 }
 
 .presetBadge {
-  font-size: var(--cd-font-size-xs);
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--cd-radius-full);
+  background: var(--cd-panel-surface-sunken);
+  border: 1px solid var(--cd-facet-border);
+  font-size: 11.5px;
   color: var(--cd-color-text-muted);
+  white-space: nowrap;
 }
 
 .presetActions {
@@ -80,10 +183,99 @@
   gap: var(--cd-space-1);
 }
 
+.masterSwitchWell {
+  padding: 2px 14px;
+  margin-bottom: var(--cd-space-2);
+  border-radius: var(--cd-radius-md);
+  background: var(--cd-prism-well-bg);
+  border: 1px solid var(--cd-prism-well-border);
+  box-shadow: var(--cd-prism-well-shadow);
+}
+
+.taskRowTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.taskIconBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border-radius: var(--cd-radius-xs);
+  border: 1px solid var(--cd-facet-border);
+  background: var(--cd-prism-well-bg);
+  box-shadow: var(--cd-prism-keycap-shadow);
+  color: var(--cd-color-text-muted);
+}
+
 .routeControl {
   display: flex;
   align-items: center;
   gap: var(--cd-space-2);
+}
+
+.routeSelect {
+  min-width: 268px;
+  max-width: 360px;
+}
+
+.routeValueWrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.routeTierPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: var(--cd-radius-full);
+  border: 1px solid var(--cd-facet-border);
+  background: var(--cd-panel-surface-sunken);
+  color: var(--cd-color-text);
+  font-size: 11.5px;
+  font-weight: var(--cd-font-weight-medium);
+  line-height: 1;
+}
+
+.routeTierDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--cd-color-accent-2);
+}
+
+.routeTierPill[data-tier='high'] .routeTierDot {
+  background: var(--cd-color-warning);
+}
+
+.routeTierPill[data-tier='balanced'] .routeTierDot {
+  background: var(--cd-color-brand);
+}
+
+.routeTierPill[data-tier='low'] .routeTierDot {
+  background: var(--cd-color-success);
+}
+
+.routeModelMono {
+  font-family: var(--cd-font-mono);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--cd-color-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .routeOff {
@@ -103,7 +295,7 @@
 }
 
 .defaultAgentBox {
-  padding: var(--cd-space-3) var(--cd-space-4);
+  padding: var(--cd-space-2) 0 var(--cd-space-1);
 }
 
 .defaultAgentDesc {
@@ -111,4 +303,10 @@
   font-size: var(--cd-font-size-xs);
   color: var(--cd-color-text-subtle);
   line-height: 1.5;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .presetCard {
+    transition: none;
+  }
 }

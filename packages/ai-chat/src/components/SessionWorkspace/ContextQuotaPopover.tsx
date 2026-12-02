@@ -183,14 +183,23 @@ export const ContextQuotaPopover: React.FC<ContextQuotaPopoverProps> = ({
       ? 'rgba(254, 205, 211, 0.96)'
       : level === 'mid'
         ? 'rgba(254, 240, 138, 0.96)'
-        : 'rgba(147, 224, 255, 0.96)';
+        : 'var(--cd-prism-vial-meniscus)';
 
   const backWaveColor =
     level === 'high'
       ? 'rgba(159, 18, 57, 0.58)'
       : level === 'mid'
         ? 'rgba(180, 83, 9, 0.58)'
-        : 'rgba(29, 78, 216, 0.58)';
+        : 'var(--cd-prism-vial-wave-back)';
+
+  const totalCatTokens = useMemo(
+    () => categories.reduce((sum, item) => sum + Math.max(0, item.tokens), 0),
+    [categories],
+  );
+  const tipParts = useMemo(() => {
+    const m = tip.match(/^(.+?\s)(\d[\d.,]*[KMB]?)(\s*\/\s*\d[\d.,]*[KMB]?.*)$/i);
+    return m ? { label: m[1]!, used: m[2]!, total: m[3]! } : null;
+  }, [tip]);
 
   const updatedLabel =
     entry?.status === 'ok' && entry.updatedAt ? updatedAgoText(entry.updatedAt, now) : null;
@@ -377,17 +386,21 @@ export const ContextQuotaPopover: React.FC<ContextQuotaPopoverProps> = ({
       role={role}
       aria-label={role === 'dialog' ? t('ui.usage-tools.context-vial-label') : undefined}
       data-testid="context-usage-detail"
+      data-single={!visibleQuota ? 'true' : undefined}
       onPointerMove={rim.onPointerMove}
       onPointerLeave={rim.onPointerLeave}
     >
-      <div className={styles.dashboardGrid}>
+      <div className={styles.topContextDeck}>
         {/* 左栏：5 层立体封闭硼硅玻璃胶囊液位管 + 右侧双级联动刻度标尺 */}
         <div className={styles.vialMeterCol} data-testid="context-popover-vial">
           <div className={styles.vialMeterHead}>
-            <span className={styles.vialCapText}>{formatContext(windowSize)}</span>
             <span className={styles.vialPctText} data-level={level}>
               {pct}%
             </span>
+            <span className={styles.vialHeadSep} aria-hidden="true">
+              ·
+            </span>
+            <span className={styles.vialCapText}>{formatContext(windowSize)}</span>
           </div>
 
           <div
@@ -417,13 +430,13 @@ export const ContextQuotaPopover: React.FC<ContextQuotaPopoverProps> = ({
                   <path ref={frontWaveClipRef} d={initialWave.frontD} />
                 </clipPath>
 
-                {/* 内腔玻璃深邃纵深渐变（增强空管玻璃壁冷白折光） */}
+                {/* 内腔玻璃深邃纵深渐变（双态自适应硼硅玻璃腔体折光） */}
                 <linearGradient id={innerBgId} x1="0%" y1="0%" x2="100%" y2="0%">
-                  <stop offset="0%" stopColor="rgba(148, 163, 184, 0.14)" />
-                  <stop offset="16%" stopColor="rgba(226, 232, 240, 0.16)" />
-                  <stop offset="48%" stopColor="rgba(15, 23, 42, 0.16)" />
-                  <stop offset="84%" stopColor="rgba(15, 23, 42, 0.26)" />
-                  <stop offset="100%" stopColor="rgba(203, 213, 225, 0.28)" />
+                  <stop offset="0%" stopColor="var(--cd-prism-vial-cavity-0)" />
+                  <stop offset="16%" stopColor="var(--cd-prism-vial-cavity-1)" />
+                  <stop offset="48%" stopColor="var(--cd-prism-vial-cavity-2)" />
+                  <stop offset="84%" stopColor="var(--cd-prism-vial-cavity-3)" />
+                  <stop offset="100%" stopColor="var(--cd-prism-vial-cavity-4)" />
                 </linearGradient>
 
                 {/* 垂直电离液柱渐变 */}
@@ -432,33 +445,33 @@ export const ContextQuotaPopover: React.FC<ContextQuotaPopoverProps> = ({
                     <>
                       <stop offset="0%" stopColor="#fb7185" />
                       <stop offset="35%" stopColor="#e11d48" />
-                      <stop offset="75%" stopColor="#9f1239" />
-                      <stop offset="100%" stopColor="#4c0519" />
+                      <stop offset="75%" stopColor="#be123c" />
+                      <stop offset="100%" stopColor="#881337" />
                     </>
                   ) : level === 'mid' ? (
                     <>
                       <stop offset="0%" stopColor="#fde047" />
                       <stop offset="36%" stopColor="#f59e0b" />
-                      <stop offset="76%" stopColor="#b45309" />
-                      <stop offset="100%" stopColor="#451a03" />
+                      <stop offset="76%" stopColor="#d97706" />
+                      <stop offset="100%" stopColor="#92400e" />
                     </>
                   ) : (
                     <>
-                      <stop offset="0%" stopColor="#38bdf8" />
-                      <stop offset="32%" stopColor="#2563eb" />
-                      <stop offset="74%" stopColor="#1d4ed8" />
-                      <stop offset="100%" stopColor="#0f172a" />
+                      <stop offset="0%" stopColor="var(--cd-prism-vial-liq-top)" />
+                      <stop offset="32%" stopColor="var(--cd-prism-vial-liq-upper)" />
+                      <stop offset="74%" stopColor="var(--cd-prism-vial-liq-lower)" />
+                      <stop offset="100%" stopColor="var(--cd-prism-vial-liq-bottom)" />
                     </>
                   )}
                 </linearGradient>
 
                 {/* 3D 圆柱横向立体光影 */}
                 <linearGradient id={cylShadeId} x1="0%" y1="0%" x2="100%" y2="0%">
-                  <stop offset="0%" stopColor="rgba(0, 0, 0, 0.42)" />
-                  <stop offset="22%" stopColor="rgba(255, 255, 255, 0.22)" />
-                  <stop offset="48%" stopColor="rgba(255, 255, 255, 0.05)" />
-                  <stop offset="86%" stopColor="rgba(0, 0, 0, 0.34)" />
-                  <stop offset="100%" stopColor="rgba(255, 255, 255, 0.16)" />
+                  <stop offset="0%" stopColor="var(--cd-prism-vial-cyl-edge)" />
+                  <stop offset="22%" stopColor="var(--cd-prism-vial-cyl-spec)" />
+                  <stop offset="48%" stopColor="var(--cd-prism-vial-cyl-mid)" />
+                  <stop offset="86%" stopColor="var(--cd-prism-vial-cyl-shade)" />
+                  <stop offset="100%" stopColor="var(--cd-prism-vial-cyl-spec)" />
                 </linearGradient>
 
                 {/* 液面下方电离扩散辉光 */}
@@ -470,10 +483,10 @@ export const ContextQuotaPopover: React.FC<ContextQuotaPopoverProps> = ({
                         ? 'rgba(254, 205, 211, 0.56)'
                         : level === 'mid'
                           ? 'rgba(254, 240, 138, 0.54)'
-                          : 'rgba(125, 211, 252, 0.62)'
+                          : 'var(--cd-prism-vial-meniscus-glow)'
                     }
                   />
-                  <stop offset="100%" stopColor="rgba(56, 189, 248, 0)" />
+                  <stop offset="100%" stopColor="transparent" />
                 </linearGradient>
 
                 {/* 顶部拱顶反光渐变 */}
@@ -525,7 +538,7 @@ export const ContextQuotaPopover: React.FC<ContextQuotaPopoverProps> = ({
                     ? 'rgba(251, 113, 133, 0.2)'
                     : level === 'mid'
                       ? 'rgba(251, 191, 36, 0.2)'
-                      : 'rgba(56, 189, 248, 0.22)'
+                      : 'var(--cd-prism-vial-base-glow)'
                 }
               />
               <ellipse cx={25} cy={160} rx={9} ry={3.2} fill="rgba(255, 255, 255, 0.18)" />
@@ -677,179 +690,215 @@ export const ContextQuotaPopover: React.FC<ContextQuotaPopoverProps> = ({
           </div>
         </div>
 
-        {/* 右栏：上下文明细 + （仅非三方支持订阅额度的底座）当前底座模型额度 */}
-        <div className={styles.detailCol}>
-          <div className={styles.sectionCtx}>
-            <div className={styles.sectionHeader}>
-              <span className={styles.sectionTitle}>{tip}</span>
-              {cacheHitPct !== null && (
-                <span className={styles.cacheTag} data-testid="context-cache-hit-rate">
-                  {t('ui.usage-tools.cache-hit-rate-short')} {cacheHitPct}%
-                </span>
+        {/* 右上：当前会话上下文构成明细（与左栏玻璃管等高对齐） */}
+        <div className={styles.sectionCtx}>
+          <div className={styles.sectionHeader}>
+            <span className={styles.sectionTitle}>
+              {tipParts ? (
+                <>
+                  <span className={styles.sectionTitleLabel}>{tipParts.label}</span>
+                  <span className={styles.sectionTitleMetric}>
+                    <span className={styles.sectionTitleUsed}>{tipParts.used}</span>
+                    <span className={styles.sectionTitleTotal}>{tipParts.total}</span>
+                  </span>
+                </>
+              ) : (
+                tip
               )}
-            </div>
-
-            <div className={styles.ctxRows}>
-              {basisRows.map((row) => (
-                <div key={row} className={styles.ctxRow}>
-                  <span>{row}</span>
-                </div>
-              ))}
-              {categories.map((c) => {
-                const color = CAT_DOT_COLORS[c.key] ?? 'var(--cd-color-brand)';
-                return (
-                  <div key={c.key} className={styles.ctxRow}>
-                    <span className={styles.ctxLabelWithDot}>
-                      <span
-                        className={styles.catDot}
-                        style={{
-                          background: color,
-                          boxShadow: `0 0 6px color-mix(in srgb, ${color} 55%, transparent)`,
-                        }}
-                        aria-hidden="true"
-                      />
-                      <span>{c.label}</span>
-                    </span>
-                    <span className={styles.ctxValue}>{formatTokens(c.tokens)}</span>
-                  </div>
-                );
-              })}
-            </div>
-
-            {offerLong && activeLong ? (
-              <div className={styles.offerBox} data-testid="long-context-offer">
-                <div>{t('ui.session-workspace.near-the-standard-window-cli-will-compact')}</div>
-                <button
-                  type="button"
-                  className={styles.offerBtn}
-                  data-testid="long-context-enable"
-                  onClick={onEnableLong}
-                >
-                  {t('ui.models.enable-long-context', formatContext(activeLong.full))}
-                </button>
-                {activeLong.priceNote ? (
-                  <div className={styles.noteDim}>{activeLong.priceNote}</div>
-                ) : null}
-                {longError ? (
-                  <div className={styles.offerErr} role="alert">
-                    {longError}
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
+            </span>
+            {cacheHitPct !== null && (
+              <span className={styles.cacheTag} data-testid="context-cache-hit-rate">
+                {t('ui.usage-tools.cache-hit-rate-short')} {cacheHitPct}%
+              </span>
+            )}
           </div>
 
-          {visibleQuota && (
-            <div className={styles.sectionQuota} data-testid="vial-quota-section">
-              <div className={styles.sectionHeader}>
-                <span className={styles.quotaBackendTitle} data-testid="vial-quota-backend">
-                  <EndpointIcon backend={activeBackend} size={13} decorative />
-                  <span className={styles.sectionTitle}>{backendName}</span>
-                  {entry?.plan && <Badge tone="neutral">{entry.plan}</Badge>}
-                  {hasExhausted && (
-                    <Badge tone="danger" data-testid="vial-quota-exhausted">
-                      {t('ui.usage-tools.model-quota-exhausted')}
-                    </Badge>
-                  )}
-                </span>
-                <div className={styles.headerActions}>
-                  {updatedLabel && (
-                    <span className={styles.quotaUpdatedText} data-testid="vial-quota-updated">
-                      {updatedLabel}
-                    </span>
-                  )}
-                  <IconButton
-                    size="sm"
-                    disabled={refreshingOne}
-                    label={t('ui.usage-tools.refresh-quota', backendName)}
-                    data-testid="vial-quota-refresh"
-                    onClick={() => void refreshTool(activeBackend)}
-                    icon={
-                      <RefreshCw size={12} className={refreshingOne ? styles.spin : undefined} />
-                    }
-                  />
-                </div>
-              </div>
-
-              {activeWindows.length > 0 && (
-                <ul
-                  className={styles.quotaList}
-                  aria-label={t('ui.usage-tools.endpoint-model-quota')}
-                  data-testid="usage-quota-windows"
-                >
-                  {activeWindows.map((w) => {
-                    const usedPct = Math.round(w.usedPercent);
-                    const remainingPct = quotaRemainingPct(w.usedPercent);
-                    const label = quotaWindowShort(w.id, w.windowMinutes);
-                    const tone = poolToneFor(w, usedPct);
-                    return (
-                      <li key={w.id} className={styles.quotaItem} data-testid="usage-quota-window">
-                        <div className={styles.quotaRowHead}>
-                          <span className={styles.quotaNameWrap}>
-                            <span
-                              className={styles.quotaPoolDot}
-                              data-tone={tone}
-                              aria-hidden="true"
-                            />
-                            <span className={styles.quotaRowName}>{label}</span>
-                          </span>
-                          <span className={styles.quotaRowMeta}>
-                            {w.expired ? (
-                              <span className={styles.quotaResetDim}>
-                                {t('ui.usage-tools.window-reset-updates-after-next-use')}
-                              </span>
-                            ) : (
-                              <>
-                                <span className={styles.quotaPctVal}>
-                                  {t('ui.usage-tools.remaining', remainingPct)}
-                                </span>
-                                {w.resetAt ? (
-                                  <span className={styles.quotaResetDim}>
-                                    {'· '}
-                                    {compactResetCountdown(w.resetAt, now)}
-                                  </span>
-                                ) : null}
-                              </>
-                            )}
-                          </span>
-                        </div>
-                        {!w.expired && (
-                          <div
-                            className={styles.quotaTrack}
-                            role="progressbar"
-                            aria-valuemin={0}
-                            aria-valuemax={100}
-                            aria-valuenow={remainingPct}
-                            aria-label={label}
-                          >
-                            <i
-                              className={styles.quotaBarFill}
-                              data-tone={tone}
-                              style={{
-                                width: remainingPct <= 0 ? '0%' : `${Math.max(4, remainingPct)}%`,
-                              }}
-                            />
-                          </div>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-
-              {entry && activeWindows.length === 0 && (
-                <div className={styles.noteDim} data-testid="vial-quota-empty">
-                  {t('ui.usage-tools.no-usable-quota-returned-yet')}
-                </div>
-              )}
-
-              {cardState?.note?.tone === 'err' && (
-                <div className={styles.noteErr}>{cardState.note.text}</div>
-              )}
+          {totalCatTokens > 0 && (
+            <div className={styles.ctxSpectrumTrack} aria-hidden="true">
+              {categories
+                .filter((c) => c.tokens > 0)
+                .map((c) => {
+                  const color = CAT_DOT_COLORS[c.key] ?? 'var(--cd-color-brand)';
+                  const share = Math.max(2.5, (c.tokens / totalCatTokens) * 100);
+                  return (
+                    <span
+                      key={c.key}
+                      className={styles.ctxSpectrumSeg}
+                      style={{ flexGrow: share, background: color }}
+                    />
+                  );
+                })}
             </div>
           )}
+
+          <div className={styles.ctxRows}>
+            {categories.map((c) => {
+              const color = CAT_DOT_COLORS[c.key] ?? 'var(--cd-color-brand)';
+              return (
+                <div key={c.key} className={styles.ctxRow}>
+                  <span className={styles.ctxLabelWithDot}>
+                    <span
+                      className={styles.catDot}
+                      style={{
+                        background: color,
+                        boxShadow: `0 0 6px color-mix(in srgb, ${color} 55%, transparent)`,
+                      }}
+                      aria-hidden="true"
+                    />
+                    <span>{c.label}</span>
+                  </span>
+                  <span className={styles.ctxRowLeader} aria-hidden="true" />
+                  <span className={styles.ctxValue}>{formatTokens(c.tokens)}</span>
+                </div>
+              );
+            })}
+          </div>
+
+          {basisRows.length > 0 && (
+            <div className={styles.ctxBasisFoot}>
+              {basisRows.map((row) => (
+                <div key={row}>{row}</div>
+              ))}
+            </div>
+          )}
+
+          {offerLong && activeLong ? (
+            <div className={styles.offerBox} data-testid="long-context-offer">
+              <div>{t('ui.session-workspace.near-the-standard-window-cli-will-compact')}</div>
+              <button
+                type="button"
+                className={styles.offerBtn}
+                data-testid="long-context-enable"
+                onClick={onEnableLong}
+              >
+                {t('ui.models.enable-long-context', formatContext(activeLong.full))}
+              </button>
+              {activeLong.priceNote ? (
+                <div className={styles.noteDim}>{activeLong.priceNote}</div>
+              ) : null}
+              {longError ? (
+                <div className={styles.offerErr} role="alert">
+                  {longError}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       </div>
+
+      {/* 下半舱：横跨全宽展示当前底座分模型池配额矩阵 */}
+      {visibleQuota && (
+        <div className={styles.sectionQuota} data-testid="vial-quota-section">
+          <div className={styles.sectionHeader}>
+            <span className={styles.quotaBackendTitle} data-testid="vial-quota-backend">
+              <EndpointIcon backend={activeBackend} size={13} decorative />
+              <span className={styles.sectionTitle}>{backendName}</span>
+              {entry?.plan && <Badge tone="neutral">{entry.plan}</Badge>}
+              {hasExhausted && (
+                <Badge tone="danger" data-testid="vial-quota-exhausted">
+                  {t('ui.usage-tools.model-quota-exhausted')}
+                </Badge>
+              )}
+            </span>
+            <div className={styles.headerActions}>
+              {updatedLabel && (
+                <span className={styles.quotaUpdatedText} data-testid="vial-quota-updated">
+                  {updatedLabel}
+                </span>
+              )}
+              <IconButton
+                size="sm"
+                disabled={refreshingOne}
+                label={t('ui.usage-tools.refresh-quota', backendName)}
+                data-testid="vial-quota-refresh"
+                onClick={() => void refreshTool(activeBackend)}
+                icon={<RefreshCw size={12} className={refreshingOne ? styles.spin : undefined} />}
+              />
+            </div>
+          </div>
+
+          {activeWindows.length > 0 && (
+            <ul
+              className={styles.quotaList}
+              data-grid={activeWindows.length >= 2 ? 'true' : undefined}
+              aria-label={t('ui.usage-tools.endpoint-model-quota')}
+              data-testid="usage-quota-windows"
+            >
+              {activeWindows.map((w) => {
+                const usedPct = Math.round(w.usedPercent);
+                const remainingPct = quotaRemainingPct(w.usedPercent);
+                const label = quotaWindowShort(w.id, w.windowMinutes);
+                const tone = poolToneFor(w, usedPct);
+                const remainingText = t('ui.usage-tools.remaining', remainingPct);
+                const remMatch = remainingText.match(/^(.*?)(\d+%.*)$/);
+                return (
+                  <li key={w.id} className={styles.quotaItem} data-testid="usage-quota-window">
+                    <div className={styles.quotaRowHead}>
+                      <span className={styles.quotaNameWrap}>
+                        <span className={styles.quotaPoolDot} data-tone={tone} aria-hidden="true" />
+                        <span className={styles.quotaRowName}>{label}</span>
+                      </span>
+                      {!w.expired && (
+                        <span className={styles.quotaRowMeta}>
+                          <span className={styles.quotaPctVal}>
+                            {remMatch ? (
+                              <>
+                                <span className={styles.quotaRemPrefix}>{remMatch[1]}</span>
+                                <span>{remMatch[2]}</span>
+                              </>
+                            ) : (
+                              remainingText
+                            )}
+                          </span>
+                        </span>
+                      )}
+                    </div>
+                    {w.expired ? (
+                      <div className={styles.quotaResetDim}>
+                        {t('ui.usage-tools.window-reset-updates-after-next-use')}
+                      </div>
+                    ) : (
+                      <div className={styles.quotaProgressRow}>
+                        <div
+                          className={styles.quotaTrack}
+                          role="progressbar"
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                          aria-valuenow={remainingPct}
+                          aria-label={label}
+                        >
+                          <i
+                            className={styles.quotaBarFill}
+                            data-tone={tone}
+                            style={{
+                              width: remainingPct <= 0 ? '0%' : `${Math.max(4, remainingPct)}%`,
+                            }}
+                          />
+                        </div>
+                        {w.resetAt ? (
+                          <span className={styles.quotaResetDim}>
+                            {compactResetCountdown(w.resetAt, now)}
+                          </span>
+                        ) : null}
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+
+          {entry && activeWindows.length === 0 && (
+            <div className={styles.noteDim} data-testid="vial-quota-empty">
+              {t('ui.usage-tools.no-usable-quota-returned-yet')}
+            </div>
+          )}
+
+          {cardState?.note?.tone === 'err' && (
+            <div className={styles.noteErr}>{cardState.note.text}</div>
+          )}
+        </div>
+      )}
     </div>
   );
 };

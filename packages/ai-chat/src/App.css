@@ -166,7 +166,12 @@ html[data-platform] .workspace-card {
 [data-panel='open'] + .workspace-card {
   border-top-left-radius: 0;
   border-bottom-left-radius: 0;
-  box-shadow: var(--cd-shadow-workspace-top);
+  box-shadow:
+    var(--cd-shadow-workspace-top),
+    var(--cd-facet-highlight),
+    inset -1px 0 0 0 var(--cd-facet-border),
+    inset 0 1px 0 0 var(--cd-facet-border),
+    inset 0 -1px 0 0 var(--cd-facet-border);
 }
 /* 自定义背景：卡片透明，让底图透出来（与原来对话区的处理一致） */
 html[data-chat-bg] .workspace-card {
@@ -499,8 +504,7 @@ html[data-platform='darwin'] .app-titlebar {
 html[data-platform='darwin'] .app-titlebar-toggle {
   left: 78px;
 }
-.app-titlebar-toggle:hover,
-.app-titlebar-toggle[aria-pressed='true'] {
+.app-titlebar-toggle:hover {
   background: var(--cd-color-nav-bg);
   color: var(--cd-color-text);
 }

@@ -121,6 +121,7 @@
   "electron.common.execute-this-plan-switch-to-auto-edit-and": "按此方案执行：切到自动改文件并继续实施",
   "electron.common.exit-code": "{0} 退出码 {1}",
   "electron.common.export-all-local-data": "导出全部本地数据",
+  "electron.common.export-conversation": "导出对话",
   "electron.common.export-csv": "导出 CSV",
   "electron.common.export-diagnostics-bundle": "导出诊断包",
   "electron.common.export-memories": "导出记忆",

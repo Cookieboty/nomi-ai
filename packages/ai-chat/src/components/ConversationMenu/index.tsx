@@ -24,6 +24,7 @@ export interface ConversationMenuProps {
   onPin?: () => void;
   pinned?: boolean;
   onFork?: () => void;
+  onExport?: () => void;
   onClose?: () => void;
   onCloseLeft?: () => void;
   onCloseRight?: () => void;
@@ -50,6 +51,7 @@ export const ConversationMenu: React.FC<ConversationMenuProps> = ({
   onPin,
   pinned,
   onFork,
+  onExport,
   onClose,
   onCloseLeft,
   onCloseRight,
@@ -119,13 +121,14 @@ export const ConversationMenu: React.FC<ConversationMenuProps> = ({
 
   // 贴边时往里收一点，避免菜单被窗口裁掉
   const left = Math.max(4, Math.min(x, window.innerWidth - 210));
-  const menuHeight = sessionKey
+  const baseMenuHeight = sessionKey
     ? 470
     : onCloseLeft || onCloseRight
       ? 360
       : onOpenToSide
         ? 300
         : 260;
+  const menuHeight = baseMenuHeight + (onExport ? 36 : 0);
   const top = Math.max(4, Math.min(y, window.innerHeight - menuHeight));
 
   return (
@@ -193,6 +196,17 @@ export const ConversationMenu: React.FC<ConversationMenuProps> = ({
           data-testid="fork-same"
         >
           {t('ui.cli-monitor.fork-dialog-title')}
+        </button>
+      )}
+      {onExport && (
+        <button
+          type="button"
+          role="menuitem"
+          className={styles.item}
+          onClick={act(onExport)}
+          data-testid="conversation-export"
+        >
+          {t('ui.cli-monitor.export-conversation')}
         </button>
       )}
       {sessionKey && (

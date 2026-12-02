@@ -14,11 +14,11 @@
   display: flex;
   flex-direction: column;
   gap: var(--cd-space-2);
-  padding: var(--cd-space-3);
-  border-radius: var(--cd-radius-lg);
-  border: 1px solid var(--cd-color-border-strong);
-  background: var(--cd-color-surface);
-  box-shadow: var(--cd-shadow-sm);
+  padding: 14px 16px;
+  border-radius: 16px;
+  border: 1px solid var(--cd-facet-border);
+  background: var(--cd-panel-surface-raised);
+  box-shadow: var(--cd-shadow-md), var(--cd-facet-highlight);
   outline: none;
 }
 
@@ -113,7 +113,8 @@
 
 .optionOn {
   background: var(--cd-color-accent-soft);
-  border-color: var(--cd-color-accent);
+  border-color: color-mix(in srgb, var(--cd-color-accent-strong) 38%, transparent);
+  box-shadow: var(--cd-prism-keycap-shadow);
 }
 
 .letter {
@@ -124,9 +125,10 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: var(--cd-radius-sm);
-  background: var(--cd-color-surface-sunken);
-  border: 1px solid var(--cd-color-border);
+  border-radius: var(--cd-radius-xs);
+  background: var(--cd-prism-well-bg);
+  border: 1px solid var(--cd-facet-border);
+  box-shadow: var(--cd-prism-keycap-shadow);
   font-family: var(--cd-font-mono);
   font-size: var(--cd-font-size-xs);
   font-weight: var(--cd-font-weight-bold);
@@ -135,7 +137,7 @@
 
 .optionOn .letter {
   color: var(--cd-color-accent-strong);
-  border-color: var(--cd-color-accent);
+  border-color: color-mix(in srgb, var(--cd-color-accent-strong) 42%, transparent);
 }
 
 .optionBody {
@@ -183,9 +185,16 @@
 }
 
 .kbd {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 5px;
   margin-left: var(--cd-space-2);
+  border-radius: var(--cd-radius-xs);
+  background: var(--cd-prism-well-bg);
+  border: 1px solid var(--cd-facet-border);
   font-family: var(--cd-font-mono);
-  font-size: var(--cd-font-size-xs);
+  font-size: 11px;
   color: var(--cd-color-text-subtle);
 }
 
@@ -194,9 +203,10 @@
   box-sizing: border-box;
   height: var(--cd-control-h-ms);
   padding: 0 var(--cd-space-3);
-  border-radius: var(--cd-radius-lg);
-  border: 1px solid var(--cd-color-border);
-  background: var(--cd-color-surface);
+  border-radius: var(--cd-radius-md);
+  border: 1px solid var(--cd-prism-well-border);
+  background: var(--cd-prism-well-bg);
+  box-shadow: var(--cd-prism-well-shadow);
   color: var(--cd-color-text);
   font: inherit;
   font-size: var(--cd-font-size-sm);

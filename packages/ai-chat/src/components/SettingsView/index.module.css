@@ -19,7 +19,7 @@
   overflow-y: auto;
 }
 .navItem {
-  border: none;
+  border: 1px solid transparent;
   background: transparent;
   color: var(--cd-color-text-muted);
   font: inherit;
@@ -54,9 +54,13 @@
 }
 .navItem.navActive {
   background: var(--cd-color-nav-bg);
+  border-color: var(--cd-facet-border);
   color: var(--cd-color-text);
   font-weight: var(--cd-font-weight-bold);
-  box-shadow: none;
+  box-shadow: var(--cd-prism-keycap-shadow);
+}
+.navItem.navActive .navIcon {
+  color: var(--cd-color-accent-strong);
 }
 .navItem.navActive:active {
   background: var(--cd-color-nav-pressed);
@@ -385,18 +389,21 @@
   flex: none;
   display: flex;
   align-items: center;
-  gap: var(--cd-space-4);
-  margin: 0 0 var(--cd-space-5);
+  gap: var(--cd-space-3);
+  margin: 0 0 var(--cd-space-4);
 }
-/* 页头图标直接展示，不加背景徽章。 */
 .pageBadge {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: var(--cd-control-h-ms);
-  height: var(--cd-control-h-ms);
+  width: 38px;
+  height: 38px;
   flex: none;
-  color: var(--cd-color-text-muted);
+  border-radius: var(--cd-radius-md);
+  border: 1px solid var(--cd-facet-border);
+  background: var(--cd-panel-surface-raised);
+  box-shadow: var(--cd-prism-keycap-shadow);
+  color: var(--cd-color-accent-strong);
 }
 .pageHeadText {
   flex: 1;
@@ -444,7 +451,7 @@
 .pageTitle {
   font: var(--cd-text-display);
   color: var(--cd-color-text);
-  margin: 0 0 var(--cd-space-1-5);
+  margin: 0 0 2px;
 }
 .pageIntro {
   margin: 0;
@@ -541,7 +548,7 @@
   flex-direction: column;
   min-height: 0;
   min-width: 0;
-  max-width: 960px;
+  max-width: 1020px;
   overflow-y: auto;
   overflow-x: hidden;
 }
@@ -550,24 +557,27 @@
   max-width: none;
 }
 .help {
-  width: var(--sidebar-panel-w, 260px);
+  width: 224px;
   max-height: 100%;
   overflow-y: auto;
   flex: none;
-  padding: var(--cd-space-4);
-  border: 1px solid var(--cd-panel-border);
+  padding: 14px 16px;
+  border: 1px solid var(--cd-facet-border);
   border-radius: var(--cd-radius-lg);
-  background: var(--cd-settings-card-bg);
-  box-shadow: var(--cd-shadow-sm);
+  background: var(--cd-panel-bg-subtle);
+  box-shadow: var(--cd-highlight-inset);
 }
 .helpTitle {
   display: flex;
   align-items: center;
-  gap: var(--cd-space-2);
-  margin: 0 0 var(--cd-space-3);
-  font-size: var(--cd-font-size-md);
+  gap: 6px;
+  margin: 0 0 10px;
+  padding-bottom: var(--cd-space-2);
+  border-bottom: 1px solid var(--cd-prism-divider-subtle);
+  font-size: var(--cd-font-size-xs);
   font-weight: var(--cd-font-weight-bold);
-  color: var(--cd-color-text);
+  letter-spacing: 0.03em;
+  color: var(--cd-color-text-muted);
 }
 .helpList {
   list-style: none;
@@ -575,7 +585,7 @@
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 11px;
 }
 .helpItem {
   display: flex;
@@ -585,13 +595,21 @@
 }
 .helpIcon {
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
   margin-top: 1px;
+  border-radius: var(--cd-radius-xs);
+  background: var(--cd-panel-surface-sunken);
+  border: 1px solid var(--cd-facet-border);
+  flex: none;
   color: var(--cd-color-accent-strong);
 }
 .helpItemTitle {
   display: block;
-  font-size: var(--cd-font-size-sm);
-  font-weight: var(--cd-font-weight-medium);
+  font-size: var(--cd-font-size-xs);
+  font-weight: var(--cd-font-weight-bold);
   color: var(--cd-color-text);
 }
 .helpDesc {

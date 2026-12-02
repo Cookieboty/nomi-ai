@@ -242,6 +242,19 @@ The group QR is valid for 7 days (before 8 Dec 2026); if it has expired, add the
 
 Nomi is built on Go, Wails, React, Vite, Vercel AI SDK, MCP, whisper.cpp / llama.cpp, Rive, and other open-source projects; design credits are in [CREDITS.md](CREDITS.md).
 
+### Open-source credits & design inspirations
+
+Independently implemented with original components and design tokens, with no third-party code or assets copied. Visual and interaction concepts were inspired by the following projects (see [CREDITS.md](CREDITS.md) for full details):
+
+- **[RMvdesi/obsidian-prism](https://github.com/RMvdesi/obsidian-prism)** (`GPL-3.0-only`) — Smoked Obsidian palettes, shallow-water context vial, damped springs, and semantic aura concepts
+- **[RMvdesi/prism-periodic-console](https://github.com/RMvdesi/prism-periodic-console)** (All Rights Reserved; design inspiration only, no code or assets copied) — Periodic console & tactile keycap visual language
+- **[0DNANCY/agy-claude-style](https://github.com/0DNANCY/agy-claude-style)** (`MIT`) — Foundational optical palette structure & damped-spring motion concepts
+- **[ATtacK030130/antigrative-dashboard](https://github.com/ATtacK030130/antigrative-dashboard)** (`MIT`) — Cache hit rate, dual-window quota telemetry & context breakdown concepts
+- **[Nwflower/dsh-claude-style](https://github.com/Nwflower/dsh-claude-style)** (`MIT` for plugin/workbench code, with additional non-MIT components; GitHub SPDX: `NOASSERTION`) — Studio editorial typography, clean composer framing, and warm surface aesthetics
+- **[Microqian2th/dsh-codex-effort-slider](https://github.com/Microqian2th/dsh-codex-effort-slider)** (`MIT`) — Starfield track & hysteresis detent slider ergonomics
+- **[LLYSH-HANNARI/antigravity-Codex-Claude-effort-slider](https://github.com/LLYSH-HANNARI/antigravity-Codex-Claude-effort-slider)** (`MIT`) — Optical capsule slider geometry, crystal auto-lock bar & luminous orb visual concept
+- **[mobius/dsh-performance-slider](https://github.com/mobius/dsh-performance-slider)** (`MIT`) — Performance & reasoning tier capsule bezel interaction metaphors
+
 ## License
 
 [MIT](LICENSE). Third-party components are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

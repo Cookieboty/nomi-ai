@@ -16,7 +16,7 @@
   font-weight: var(--cd-font-weight-medium);
   white-space: nowrap;
   cursor: pointer;
-  box-shadow: var(--cd-shadow-sm), var(--cd-highlight-inset);
+  box-shadow: var(--cd-prism-keycap-shadow);
   transition:
     background-color var(--cd-duration-press) var(--cd-ease-out),
     border-color var(--cd-duration-press) var(--cd-ease-out),
@@ -142,6 +142,7 @@
   border: 1px solid var(--cd-panel-border);
   border-radius: var(--cd-radius-md);
   background: var(--cd-color-input-bg);
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.045);
   color: var(--cd-color-text);
   font: inherit;
   font-size: var(--cd-font-size-sm);
@@ -177,6 +178,7 @@
 .cd-textarea:disabled {
   border-color: var(--cd-color-border-subtle);
   background: var(--cd-panel-surface-sunken);
+  box-shadow: none;
   color: var(--cd-color-disabled-text);
   cursor: not-allowed;
 }
@@ -206,9 +208,9 @@
   height: 18px;
   flex: none;
   border-radius: var(--cd-radius-full);
-  border: 1px solid transparent;
+  border: 1px solid var(--cd-facet-border);
   background: var(--cd-color-switch-off);
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.1);
+  box-shadow: var(--cd-prism-capsule-shadow);
   transition:
     background-color var(--cd-duration-fast) var(--cd-ease-out),
     box-shadow var(--cd-duration-fast) var(--cd-ease-out);
@@ -222,7 +224,9 @@
   border-radius: var(--cd-radius-full);
   /* 滑块始终白色，开 / 关靠轨道明暗区分（规范） */
   background: var(--cd-color-switch-thumb);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+  box-shadow:
+    0 1px 2.5px rgba(0, 0, 0, 0.24),
+    inset 0 1px 0 #ffffff;
   transition:
     left var(--cd-duration-fast) var(--cd-ease-out),
     width var(--cd-duration-press) var(--cd-ease-out);
@@ -325,8 +329,8 @@
   flex-direction: column;
   width: min(560px, 100%);
   max-height: 100%;
-  border: 1px solid var(--cd-panel-border);
-  border-radius: var(--cd-radius-xl);
+  border: 1px solid var(--cd-facet-border);
+  border-radius: 18px;
   background: var(--cd-panel-surface-raised);
   box-shadow: var(--cd-shadow-lg), var(--cd-shadow-glow), var(--cd-highlight-inset);
   color: var(--cd-color-text);
@@ -376,12 +380,12 @@
   position: relative;
   isolation: isolate;
   display: flex;
-  gap: var(--cd-space-0-5);
-  padding: var(--cd-space-0-5);
-  border-radius: var(--cd-radius-md);
-  background: var(--cd-panel-bg-subtle);
+  gap: 2px;
+  padding: 3px;
+  border-radius: calc(var(--cd-radius-md) + 3px);
+  background: var(--cd-panel-surface-sunken);
   border: 1px solid var(--cd-panel-border);
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.04);
+  box-shadow: var(--cd-prism-well-shadow);
   width: fit-content;
 }
 .cd-tabs__indicator {
@@ -391,10 +395,10 @@
   z-index: 0;
   pointer-events: none;
   box-sizing: border-box;
-  border-radius: var(--cd-radius-sm);
-  background: var(--cd-panel-surface);
-  border: 1px solid var(--cd-panel-border);
-  box-shadow: var(--cd-shadow-sm), var(--cd-highlight-inset);
+  border-radius: var(--cd-radius-md);
+  background: var(--cd-panel-surface-raised);
+  border: 1px solid var(--cd-facet-border);
+  box-shadow: var(--cd-prism-keycap-shadow);
 }
 .cd-tabs__indicator[data-animate='true'] {
   transition:
@@ -408,7 +412,7 @@
   height: var(--cd-control-h-sm);
   padding: 0 var(--cd-space-3);
   border: 1px solid transparent;
-  border-radius: var(--cd-radius-sm);
+  border-radius: var(--cd-radius-md);
   background: transparent;
   color: var(--cd-color-text-muted);
   font: inherit;
@@ -429,13 +433,14 @@
   background: var(--cd-control-hover-bg);
   color: var(--cd-color-text);
 }
-/* 选中态：selected-bg 填充 + selected-text 文字（对比度 ≥ 4.5:1，见 tests/theme-contrast.test.ts） */
+/* 选中态：立体切面键帽（对比度 ≥ 4.5:1，见 tests/theme-contrast.test.ts） */
 .cd-tab[aria-selected='true'],
 .cd-tab[aria-checked='true'] {
-  background: var(--cd-panel-surface);
+  background: var(--cd-panel-surface-raised);
   color: var(--cd-color-text);
-  border-color: var(--cd-panel-border);
-  box-shadow: var(--cd-shadow-sm), var(--cd-highlight-inset);
+  border-color: var(--cd-facet-border);
+  box-shadow: var(--cd-prism-keycap-shadow);
+  font-weight: var(--cd-font-weight-bold);
 }
 /* 滑块激活时由 .cd-tabs__indicator 承载底板与阴影，按钮自身只保留文字色与悬停 */
 .cd-tabs[data-sliding='true'] .cd-tab[aria-selected='true'],
@@ -509,9 +514,9 @@
   display: inline-flex;
   align-items: center;
   gap: 2px;
-  height: 18px;
-  padding: 0 var(--cd-space-2);
-  border-radius: var(--cd-radius-xs);
+  height: 19px;
+  padding: 0 7px;
+  border-radius: var(--cd-radius-full);
   font-size: var(--cd-font-size-xs);
   font-weight: var(--cd-font-weight-medium);
   line-height: 1;
@@ -519,7 +524,7 @@
   white-space: nowrap;
   background: var(--cd-color-accent-soft);
   color: var(--cd-color-accent-strong);
-  border: 1px solid transparent;
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
 }
 .cd-badge__icon {
   flex: none;
@@ -952,10 +957,10 @@
   flex-direction: column;
   gap: var(--cd-space-2);
   padding: var(--cd-space-4) var(--cd-space-5);
-  border: 1px solid var(--cd-panel-border);
+  border: 1px solid var(--cd-facet-border);
   border-radius: var(--cd-radius-lg);
   background: var(--cd-settings-card-bg);
-  box-shadow: var(--cd-shadow-sm), var(--cd-highlight-inset);
+  box-shadow: var(--cd-prism-keycap-shadow);
   color: var(--cd-color-text);
 }
 .cd-sgroup__head {

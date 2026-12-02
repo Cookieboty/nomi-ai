@@ -24,6 +24,7 @@
   border: 1px solid var(--cd-panel-border);
   border-radius: var(--cd-radius-md);
   background: var(--cd-color-input-bg);
+  box-shadow: var(--cd-prism-keycap-shadow);
   color: var(--cd-color-text);
   font: var(--cd-text-body);
   font-size: var(--cd-font-size-sm);
@@ -45,6 +46,7 @@
 /* 透明底：与同一行的透明按钮 / chip 一致（hover 才出底色） */
 .cd-dropdown--ghost .cd-dropdown__trigger {
   background: transparent;
+  box-shadow: none;
 }
 .cd-dropdown--ghost .cd-dropdown__trigger:hover:not(:disabled) {
   border-color: var(--cd-panel-border);
@@ -56,6 +58,7 @@
   padding: 0 var(--cd-space-2) 0 var(--cd-space-3);
   border-radius: var(--cd-radius-full);
   background: transparent;
+  box-shadow: none;
   font-size: var(--cd-font-size-sm);
 }
 .cd-dropdown--chip .cd-dropdown__trigger:hover:not(:disabled) {
@@ -69,6 +72,7 @@
   border-color: transparent;
   border-radius: var(--cd-radius-md);
   background: transparent;
+  box-shadow: none;
   font-size: var(--cd-font-size-sm);
 }
 .cd-dropdown--bare .cd-dropdown__trigger:hover:not(:disabled) {
@@ -93,6 +97,7 @@
 .cd-dropdown__trigger:disabled {
   border-color: var(--cd-color-border-subtle);
   background: var(--cd-panel-surface-sunken);
+  box-shadow: none;
   color: var(--cd-color-disabled-text);
   cursor: not-allowed;
 }
@@ -115,11 +120,11 @@
   z-index: var(--cd-z-tooltip);
   display: flex;
   flex-direction: column;
-  padding: var(--cd-space-1-5);
-  border: 1px solid var(--cd-panel-border);
-  border-radius: var(--cd-radius-lg);
+  padding: 6px;
+  border: 1px solid var(--cd-facet-border);
+  border-radius: 16px;
   background: var(--cd-chat-popover-bg);
-  box-shadow: var(--cd-shadow-popover);
+  box-shadow: var(--cd-shadow-lg), var(--cd-facet-highlight);
   color: var(--cd-color-text);
   outline: none;
 }
@@ -153,7 +158,7 @@
   gap: var(--cd-space-2);
   min-height: 32px;
   padding: 0 var(--cd-space-2);
-  border-radius: var(--cd-radius-sm);
+  border-radius: var(--cd-radius-md);
   font-size: var(--cd-font-size-sm);
   line-height: var(--cd-line-height-sm);
   cursor: pointer;

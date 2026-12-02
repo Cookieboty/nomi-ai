@@ -216,16 +216,23 @@
   }
 }
 
-/* 权限请求：醒目卡片 */
+/* 权限请求：顶部微光光学切面审批舱 */
 .perm {
+  position: relative;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   gap: var(--cd-space-2);
-  padding: var(--cd-space-3) 14px;
-  border-radius: var(--cd-radius-lg);
-  border: 1px solid var(--cd-color-warning);
-  background: var(--cd-color-warning-soft);
-  box-shadow: var(--cd-shadow-sm);
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--cd-color-warning) 38%, var(--cd-facet-border));
+  background-color: var(--cd-panel-surface-raised);
+  background-image: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--cd-color-warning) 10%, transparent) 0%,
+    transparent 52px
+  );
+  box-shadow: var(--cd-shadow-sm), var(--cd-facet-highlight);
 }
 .permHead {
   display: flex;
@@ -234,7 +241,7 @@
   color: var(--cd-color-warning);
 }
 .permTitle {
-  font-size: var(--cd-font-size-lg);
+  font-size: var(--cd-font-size-md);
   font-weight: var(--cd-font-weight-bold);
   color: var(--cd-color-text);
 }
@@ -242,13 +249,14 @@
 .permSource {
   padding: 1px var(--cd-space-2);
   border-radius: var(--cd-radius-full);
-  background: var(--cd-color-surface-sunken);
-  border: 1px solid var(--cd-color-border);
+  background: var(--cd-prism-well-bg);
+  border: 1px solid var(--cd-facet-border);
   font-size: var(--conv-meta);
   color: var(--cd-color-text-muted);
 }
 .permTimer {
   margin-left: auto;
+  font-family: var(--cd-font-mono);
   font-size: var(--conv-meta);
   font-variant-numeric: tabular-nums;
   color: var(--cd-color-text-subtle);
@@ -270,9 +278,10 @@
 }
 .permSummaryWrap {
   position: relative;
-  border-radius: var(--cd-radius-sm);
-  background: var(--cd-color-surface-sunken);
-  border: 1px solid var(--cd-color-border);
+  border-radius: var(--cd-radius-md);
+  background: var(--cd-prism-well-bg);
+  border: 1px solid var(--cd-prism-well-border);
+  box-shadow: var(--cd-prism-well-shadow);
 }
 .permSummaryCollapsed {
   max-height: 68px;
@@ -298,7 +307,7 @@
   bottom: 0;
   height: 20px;
   pointer-events: none;
-  background: linear-gradient(to bottom, transparent, var(--cd-color-surface-sunken));
+  background: linear-gradient(to bottom, transparent, var(--cd-prism-well-bg));
 }
 .permActions {
   display: flex;
@@ -328,10 +337,12 @@
 .permDeny {
   min-width: 72px;
   padding: 5px 14px;
-  border-radius: var(--cd-radius-sm);
-  border: 1px solid var(--cd-color-border-strong);
+  border-radius: var(--cd-radius-md);
+  border: 1px solid var(--cd-facet-border);
+  box-shadow: var(--cd-prism-keycap-shadow);
   font: inherit;
   font-size: var(--conv-ui);
+  font-weight: var(--cd-font-weight-medium);
   cursor: pointer;
 }
 .permAllow {
@@ -343,7 +354,7 @@
   background: var(--cd-color-accent-hover);
 }
 .permDeny {
-  background: transparent;
+  background: var(--cd-panel-surface);
   color: var(--cd-color-text);
 }
 .permDeny:hover {
@@ -375,10 +386,10 @@
   width: 32px;
   height: 32px;
   border-radius: 50%;
-  border: 1px solid var(--cd-color-border-strong);
+  border: 1px solid var(--cd-facet-border);
   background: var(--cd-color-surface-raised);
   color: var(--cd-color-text);
-  box-shadow: var(--cd-shadow-md);
+  box-shadow: var(--cd-shadow-md), var(--cd-prism-keycap-shadow);
   cursor: pointer;
 }
 .jump:hover {
@@ -394,9 +405,10 @@
   gap: var(--cd-space-1-5);
   align-self: center;
   padding: var(--cd-space-1) var(--cd-space-3);
-  border: 1px solid var(--cd-color-border);
+  border: 1px solid var(--cd-facet-border);
   border-radius: var(--cd-radius-full);
-  background: transparent;
+  background: var(--cd-prism-well-bg);
+  box-shadow: var(--cd-prism-keycap-shadow);
   color: var(--cd-color-text-subtle);
   font: inherit;
   font-size: var(--conv-meta);

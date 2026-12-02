@@ -13,20 +13,22 @@
 :root {
   --cd-flow-angle: 0deg;
   --cd-prism-flow-1: var(--cd-color-accent-strong);
-  --cd-prism-flow-2: color-mix(in srgb, var(--cd-color-brand) 68%, #38bdf8);
-  --cd-prism-flow-3: color-mix(in srgb, var(--cd-color-accent-2) 60%, #c084fc);
+  --cd-prism-flow-2: var(--cd-color-brand);
+  --cd-prism-flow-3: var(--cd-color-accent-2);
   --cd-prism-capsule-bg: color-mix(
     in srgb,
-    var(--cd-color-surface-sunken) 88%,
+    var(--cd-color-surface-sunken) 76%,
     var(--cd-color-border)
   );
+  --cd-prism-capsule-shadow:
+    inset 0 1px 2.5px rgba(15, 23, 42, 0.09), 0 1px 0 rgba(255, 255, 255, 0.78);
   --cd-prism-nebula-fill: linear-gradient(
     90deg,
-    color-mix(in srgb, var(--cd-color-accent) 72%, #312e81) 0%,
-    var(--cd-color-accent) 46%,
-    color-mix(in srgb, var(--cd-color-brand) 64%, #c084fc) 100%
+    var(--cd-color-accent-strong) 0%,
+    var(--cd-color-brand) 52%,
+    var(--cd-color-accent-2) 100%
   );
-  --cd-prism-amber-fill: linear-gradient(90deg, #92400e 0%, #d97706 48%, #fbbf24 100%);
+  --cd-prism-amber-fill: linear-gradient(90deg, #9a4212 0%, #d97706 52%, #f59e0b 100%);
   --cd-prism-crystal-base: linear-gradient(
     180deg,
     rgba(255, 255, 255, 0.72) 0%,
@@ -45,12 +47,97 @@
     rgba(255, 255, 255, 0.72)
   );
   --cd-prism-sheen-color: rgba(255, 255, 255, 0.62);
-  --cd-prism-glass-bg: color-mix(in srgb, var(--cd-color-surface-raised) 88%, transparent);
-  --cd-prism-glass-blur: blur(22px) saturate(155%);
-  --cd-prism-well-bg: color-mix(in srgb, var(--cd-color-surface-sunken) 78%, transparent);
+  --cd-prism-glass-bg: color-mix(
+    in srgb,
+    var(--cd-color-surface-raised) 92%,
+    rgba(255, 255, 255, 0.72)
+  );
+  --cd-prism-glass-blur: blur(24px) saturate(140%);
+  --cd-prism-well-bg: color-mix(
+    in srgb,
+    var(--cd-color-surface-sunken) 74%,
+    var(--cd-color-bg-subtle)
+  );
+  --cd-prism-well-border: color-mix(
+    in srgb,
+    var(--cd-color-border-strong) 34%,
+    var(--cd-color-border)
+  );
+  --cd-prism-well-shadow:
+    inset 0 1px 2px rgba(15, 23, 42, 0.045), 0 1px 0 rgba(255, 255, 255, 0.82);
+  --cd-prism-row-bg: color-mix(
+    in srgb,
+    var(--cd-color-surface-raised) 86%,
+    var(--cd-color-surface)
+  );
+  --cd-prism-row-hover: var(--cd-color-hover);
+  --cd-prism-divider-subtle: color-mix(in srgb, var(--cd-color-border) 65%, transparent);
+  --cd-prism-fill-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.44), inset 0 -1px 1px rgba(0, 0, 0, 0.08);
+  --cd-prism-fill-long-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.48), inset 0 -1px 1px rgba(0, 0, 0, 0.1);
+  --cd-prism-thumb-shadow:
+    0 1px 3px rgba(15, 23, 42, 0.22), 0 0 0 1px rgba(15, 23, 42, 0.06), inset 0 1px 0 #ffffff;
+  --cd-prism-thumb-shadow-active:
+    0 2px 6px rgba(15, 23, 42, 0.26),
+    0 0 0 2px color-mix(in srgb, var(--cd-color-brand) 30%, transparent);
+  --cd-prism-thumb-long-shadow:
+    0 1px 3px rgba(15, 23, 42, 0.22),
+    0 0 0 1.5px color-mix(in srgb, var(--cd-color-warning) 55%, transparent), inset 0 1px 0 #ffffff;
+  --cd-prism-stop-idle: color-mix(in srgb, var(--cd-color-text-muted) 34%, transparent);
+  --cd-prism-star-opacity: 0.58;
   --cd-prism-table-border: color-mix(in srgb, var(--cd-color-border) 68%, transparent);
   --cd-prism-keycap-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.88), 0 1px 2px rgba(15, 23, 42, 0.06);
+  --cd-prism-composer-shadow:
+    0 2px 6px rgba(15, 23, 42, 0.035), 0 10px 28px -6px rgba(15, 23, 42, 0.075),
+    var(--cd-facet-highlight);
+  --cd-prism-composer-shadow-focus:
+    var(--cd-input-ring), 0 4px 12px rgba(15, 23, 42, 0.05), 0 14px 34px -6px rgba(15, 23, 42, 0.1),
+    var(--cd-facet-highlight);
+  --cd-prism-vial-glass-stroke: color-mix(
+    in srgb,
+    var(--cd-color-text-muted) 68%,
+    var(--cd-color-border-strong)
+  );
+  --cd-prism-vial-glass-fill: color-mix(
+    in srgb,
+    var(--cd-color-surface-sunken) 62%,
+    rgba(255, 255, 255, 0.78)
+  );
+  --cd-prism-vial-sheen: rgba(255, 255, 255, 0.92);
+  --cd-prism-vial-cavity-0: rgba(148, 163, 184, 0.14);
+  --cd-prism-vial-cavity-1: rgba(255, 255, 255, 0.72);
+  --cd-prism-vial-cavity-2: color-mix(
+    in srgb,
+    var(--cd-color-surface-sunken) 54%,
+    rgba(255, 255, 255, 0.48)
+  );
+  --cd-prism-vial-cavity-3: color-mix(
+    in srgb,
+    var(--cd-color-border-strong) 24%,
+    rgba(255, 255, 255, 0.3)
+  );
+  --cd-prism-vial-cavity-4: rgba(255, 255, 255, 0.78);
+  --cd-prism-vial-cyl-edge: rgba(15, 23, 42, 0.13);
+  --cd-prism-vial-cyl-spec: rgba(255, 255, 255, 0.36);
+  --cd-prism-vial-cyl-mid: rgba(255, 255, 255, 0.08);
+  --cd-prism-vial-cyl-shade: rgba(15, 23, 42, 0.11);
+  --cd-prism-vial-outer-stroke: color-mix(
+    in srgb,
+    var(--cd-color-border-strong) 76%,
+    var(--cd-color-text-subtle)
+  );
+  --cd-prism-vial-inner-stroke: rgba(255, 255, 255, 0.82);
+  --cd-prism-vial-liq-top: #67e8f9;
+  --cd-prism-vial-liq-upper: #38bdf8;
+  --cd-prism-vial-liq-lower: #2563eb;
+  --cd-prism-vial-liq-bottom: #1d4ed8;
+  --cd-prism-vial-wave-back: rgba(37, 99, 235, 0.46);
+  --cd-prism-vial-meniscus: rgba(186, 230, 253, 0.96);
+  --cd-prism-vial-meniscus-glow: rgba(125, 211, 252, 0.58);
+  --cd-prism-vial-base-glow: rgba(56, 189, 248, 0.22);
+  --cd-prism-vial-tick-lit: #0284c7;
   --cd-prism-aura-active:
     radial-gradient(
       ellipse 90% 48% at 24% -6%,
@@ -65,16 +152,19 @@
 }
 
 :is([data-theme='dark'], [data-theme='obsidian'], [data-theme='charcoal']) {
-  --cd-prism-flow-1: color-mix(in srgb, var(--cd-color-accent-strong) 78%, #ffffff);
-  --cd-prism-flow-2: color-mix(in srgb, var(--cd-color-brand) 62%, #7dd3fc);
-  --cd-prism-flow-3: color-mix(in srgb, var(--cd-color-accent-2) 65%, #d8b4fe);
-  --cd-prism-capsule-bg: color-mix(in srgb, #07090f 78%, var(--cd-color-surface-sunken));
+  --cd-prism-flow-1: color-mix(in srgb, var(--cd-color-accent-strong) 82%, #ffffff);
+  --cd-prism-flow-2: var(--cd-color-brand);
+  --cd-prism-flow-3: var(--cd-color-accent-3);
+  --cd-prism-capsule-bg: color-mix(in srgb, #05070c 72%, var(--cd-color-surface-sunken));
+  --cd-prism-capsule-shadow:
+    inset 0 2px 4px rgba(0, 0, 0, 0.48), 0 1px 0 rgba(255, 255, 255, 0.045);
   --cd-prism-nebula-fill: linear-gradient(
     90deg,
-    color-mix(in srgb, var(--cd-color-accent) 68%, #311b92) 0%,
-    color-mix(in srgb, var(--cd-color-brand) 78%, #7c3aed) 52%,
-    color-mix(in srgb, var(--cd-color-accent-3) 68%, #c084fc) 100%
+    color-mix(in srgb, var(--cd-color-accent) 76%, #0b0f19) 0%,
+    var(--cd-color-brand) 52%,
+    var(--cd-color-accent-2) 100%
   );
+  --cd-prism-amber-fill: linear-gradient(90deg, #92400e 0%, #d97706 48%, #fbbf24 100%);
   --cd-prism-crystal-base: linear-gradient(
     180deg,
     rgba(241, 245, 249, 0.56) 0%,
@@ -84,11 +174,67 @@
   --cd-prism-crystal-edge: rgba(255, 255, 255, 0.28);
   --cd-prism-rim-color: color-mix(in srgb, var(--cd-prism-flow-1) 66%, rgba(255, 255, 255, 0.85));
   --cd-prism-sheen-color: rgba(255, 255, 255, 0.72);
-  --cd-facet-border: rgba(255, 255, 255, 0.075);
-  --cd-prism-glass-bg: color-mix(in srgb, var(--cd-color-surface-raised) 82%, rgba(6, 9, 15, 0.48));
-  --cd-prism-well-bg: rgba(7, 10, 16, 0.44);
+  --cd-facet-border: rgba(255, 255, 255, 0.085);
+  --cd-prism-glass-bg: color-mix(in srgb, var(--cd-color-surface-raised) 86%, rgba(6, 9, 15, 0.54));
+  --cd-prism-well-bg: color-mix(in srgb, var(--cd-color-surface-sunken) 84%, rgba(0, 0, 0, 0.38));
+  --cd-prism-well-border: rgba(255, 255, 255, 0.075);
+  --cd-prism-well-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.38), 0 1px 0 rgba(255, 255, 255, 0.045);
+  --cd-prism-row-bg: rgba(255, 255, 255, 0.03);
+  --cd-prism-row-hover: var(--cd-color-hover);
+  --cd-prism-divider-subtle: rgba(255, 255, 255, 0.065);
+  --cd-prism-fill-shadow:
+    0 0 12px color-mix(in srgb, var(--cd-color-brand) 42%, transparent),
+    inset 0 1px 1px rgba(255, 255, 255, 0.32);
+  --cd-prism-fill-long-shadow:
+    0 0 12px color-mix(in srgb, var(--cd-color-warning) 46%, transparent),
+    inset 0 1px 1px rgba(255, 255, 255, 0.36);
+  --cd-prism-thumb-shadow:
+    0 0 8px 1px rgba(255, 255, 255, 0.72),
+    0 0 14px color-mix(in srgb, var(--cd-color-brand) 58%, transparent),
+    0 1px 3px rgba(0, 0, 0, 0.36);
+  --cd-prism-thumb-shadow-active:
+    0 0 12px 2px rgba(255, 255, 255, 0.9),
+    0 0 20px color-mix(in srgb, var(--cd-color-brand) 76%, transparent),
+    0 2px 5px rgba(0, 0, 0, 0.42);
+  --cd-prism-thumb-long-shadow:
+    0 0 8px 1px rgba(255, 255, 255, 0.78),
+    0 0 14px color-mix(in srgb, var(--cd-color-warning) 64%, transparent),
+    0 1px 3px rgba(0, 0, 0, 0.36);
+  --cd-prism-stop-idle: rgba(255, 255, 255, 0.24);
+  --cd-prism-star-opacity: 0.92;
   --cd-prism-table-border: rgba(255, 255, 255, 0.065);
   --cd-prism-keycap-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 1px 2px rgba(0, 0, 0, 0.34);
+  --cd-sidebar-panel-bg: color-mix(in srgb, var(--cd-color-bg) 48%, var(--cd-workspace-bg));
+  --cd-prism-composer-shadow:
+    0 4px 14px rgba(0, 0, 0, 0.36), 0 16px 38px -8px rgba(0, 0, 0, 0.48), var(--cd-facet-highlight);
+  --cd-prism-composer-shadow-focus:
+    var(--cd-input-ring), 0 6px 18px rgba(0, 0, 0, 0.42), 0 20px 44px -8px rgba(0, 0, 0, 0.58),
+    var(--cd-facet-highlight);
+  --cd-prism-vial-glass-stroke: color-mix(
+    in srgb,
+    var(--cd-color-text-muted) 62%,
+    rgba(255, 255, 255, 0.28)
+  );
+  --cd-prism-vial-glass-fill: rgba(7, 10, 16, 0.52);
+  --cd-prism-vial-sheen: rgba(255, 255, 255, 0.38);
+  --cd-prism-vial-cavity-0: rgba(148, 163, 184, 0.14);
+  --cd-prism-vial-cavity-1: rgba(226, 232, 240, 0.16);
+  --cd-prism-vial-cavity-2: rgba(10, 15, 28, 0.34);
+  --cd-prism-vial-cavity-3: rgba(8, 12, 22, 0.48);
+  --cd-prism-vial-cavity-4: rgba(203, 213, 225, 0.24);
+  --cd-prism-vial-cyl-edge: rgba(0, 0, 0, 0.38);
+  --cd-prism-vial-cyl-spec: rgba(255, 255, 255, 0.22);
+  --cd-prism-vial-cyl-mid: rgba(255, 255, 255, 0.05);
+  --cd-prism-vial-cyl-shade: rgba(0, 0, 0, 0.32);
+  --cd-prism-vial-outer-stroke: color-mix(
+    in srgb,
+    var(--cd-color-border-strong) 56%,
+    rgba(226, 232, 240, 0.42)
+  );
+  --cd-prism-vial-inner-stroke: rgba(255, 255, 255, 0.14);
+  --cd-prism-vial-liq-bottom: #172554;
+  --cd-prism-vial-wave-back: rgba(29, 78, 216, 0.58);
+  --cd-prism-vial-tick-lit: #38bdf8;
   --cd-prism-aura-active:
     radial-gradient(
       ellipse 90% 50% at 24% -6%,

@@ -121,6 +121,7 @@
   "electron.common.execute-this-plan-switch-to-auto-edit-and": "Execute this plan: switch to auto-edit and continue",
   "electron.common.exit-code": "{0} exit code {1}",
   "electron.common.export-all-local-data": "Export all local data",
+  "electron.common.export-conversation": "Export conversation",
   "electron.common.export-csv": "Export CSV",
   "electron.common.export-diagnostics-bundle": "Export diagnostics bundle",
   "electron.common.export-memories": "Export memories",

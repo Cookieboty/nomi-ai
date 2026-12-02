@@ -51,6 +51,7 @@ export const ModeSwitch: React.FC = () => {
           setUiMode(inAgents ? 'cli' : 'agents');
         }}
       >
+        <span className={styles.modeDot} aria-hidden="true" />
         <span className={styles.label}>{label}</span>
         <Icon icon={ArrowUpRight} size={12} />
         {showBadge && (

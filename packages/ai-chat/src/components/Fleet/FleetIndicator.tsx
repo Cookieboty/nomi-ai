@@ -1,5 +1,5 @@
 import { Button, Icon, t } from '@nomi-ai/ui';
-import { IconActivity as Activity, IconCpu } from '@tabler/icons-react';
+import { IconGauge } from '@tabler/icons-react';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -84,17 +84,27 @@ export const FleetIndicator: React.FC<{
         type="button"
         className={styles.indicator}
         data-level={sum.level}
+        data-running={sum.running > 0 || undefined}
         aria-label={label}
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => setOpenBoth(!open)}
         data-testid="fleet-indicator"
       >
-        <Icon icon={Activity} size={14} />
-        <span className={styles.indicatorText}>
-          {sum.running} · {formatBytes(total)} ·
-          <Icon icon={IconCpu} size={14} />
-          {cpu}
+        <span className={styles.indicatorSeg}>
+          <span className={styles.statusLed} aria-hidden />
+          <span>{sum.running}</span>
+        </span>
+        <span className={styles.indicatorSep} aria-hidden>
+          {' · '}
+        </span>
+        <span className={styles.indicatorSeg}>{formatBytes(total)}</span>
+        <span className={styles.indicatorSep} aria-hidden>
+          {' · '}
+        </span>
+        <span className={styles.indicatorSeg}>
+          <Icon icon={IconGauge} size={13} />
+          <span>{cpu}</span>
         </span>
         {sum.needsYou > 0 && <span className={styles.indicatorDot} aria-hidden />}
       </button>

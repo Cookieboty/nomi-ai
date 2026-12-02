@@ -79,6 +79,7 @@ func Install(d Deps) *Bundle {
 	b.Conversations = convstore.New(d.UserData)
 	b.ConversationRuntime = InstallConversationRuntime(r, b.Conversations)
 	b.ConversationWrites = InstallConversations(r, b.Conversations, b.ConversationRuntime)
+	installConversationExport(r, d.ThemeDialogs)
 
 	contract.CallTyped(r, gen.ProcThemeGet, func(context.Context, contract.Caller, gen.ThemeGetInputT) (gen.ThemeGetOutputT, error) {
 		return contract.Transcode[gen.ThemeGetOutputT](b.Theme.Get())

@@ -438,6 +438,13 @@ export const shellProcedures = {
     output: v,
     surfaces: CHAT,
   },
+  /** 导出单个会话到用户选择的本地文件（系统保存框） */
+  'conversations.exportFile': {
+    kind: 'mutation',
+    input: S.ConversationsExportFileInput,
+    output: S.ConversationsExportFileResult,
+    surfaces: CHAT,
+  },
   // ---- 对话标签弹出到独立窗口（docs/design/side-tabs-workspace.md）----
   /**
    * 把对话旁标签区的一个标签（子任务 / 文件预览）弹到独立的原生窗口；同一个 id 已经弹出去时把那个窗口提到最前

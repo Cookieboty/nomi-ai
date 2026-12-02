@@ -339,7 +339,7 @@ export const ModelEffortChip: React.FC<ModelEffortChipProps> = ({
           onClose={() => setOpenWithNotify(false)}
           label={source.menuLabel}
           testId={`${prefix}-menu`}
-          width={view === 'model' && model.wide ? 380 : 300}
+          width={view === 'model' && model.wide ? 388 : 324}
         >
           {source.topBar}
           {view === 'effort' ? (
