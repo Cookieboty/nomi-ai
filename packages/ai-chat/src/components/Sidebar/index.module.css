@@ -27,8 +27,14 @@
 /*
  * #57：展开时面板内容固定按最终宽度排版，只用裁剪 + 负外边距做滑出动画，
  * 不让「按工作区」分组或筛选在窄宽度下换行再收回、上下跳动。
+ *
+ * 同一套道理也管「往左压到底」的收起手势：宽度会一路低于最小宽度（见
+ * --sb-panel-min-w），这一列里必须 overflow: hidden，否则内容会被挤成一柱字、
+ * 底部端信息卡还会漏到右边的对话区上（拖动时实测）。
  */
 .panel {
+  /* 与 utils/sidebarWidth 的 SIDEBAR_WIDTH_MIN 同步 */
+  --sb-panel-min-w: 200px;
   flex: none;
   width: var(--sidebar-panel-w, 260px);
   min-height: 0;
@@ -37,6 +43,15 @@
   gap: var(--cd-space-1);
   padding: 10px var(--cd-space-2);
   box-sizing: border-box;
+  overflow: hidden;
+}
+/*
+ * 子项按最小宽度排版：宽度小于最小宽度时不去重新折行（184 = 200 − 左右内边距
+ * --cd-space-2 × 2），多出来的部分由上面的 .panel 裁掉，看起来是内容被推出左边。
+ * 正常宽度（≥ 200）时 min-width 不起作用，排版与原来完全一样。
+ */
+.panel > * {
+  min-width: calc(var(--sb-panel-min-w) - var(--cd-space-2) * 2);
 }
 /*
  * Codex 式三层：导航栏直接在窗口底色上；会话面板（浅灰）是对话卡片（白）左边那半张：
@@ -705,12 +720,9 @@
   background: var(--cd-overlay-surface);
   backdrop-filter: var(--cd-overlay-blur, none);
   -webkit-backdrop-filter: var(--cd-overlay-blur, none);
-  /* 顶部与 titlebar 无缝贴合：不画顶边，也不套 --cd-embed-shadow（那串自带
-     `inset 0 1px 0` 顶亮边，在大面板上就是一条“顶部边框”）。
-     右侧不画硬线条，follow titlebar 的阴影边框：把两档柔阴影向右投（同参数，方向转 90°）。 */
-  box-shadow:
-    1px 0 3px color-mix(in srgb, #000 30%, transparent),
-    10px 0 26px -6px color-mix(in srgb, #000 38%, transparent);
+  /* 阴影不画在这里：::after 是面板的后代，面板自己的 overflow: hidden（容错窄态内容）
+     会把伪元素投到面板外的 ink overflow 一并裁掉——表现就是「玻璃没阴影了」。
+     阴影改由面板本体承担（元素自身的 box-shadow 不受自身 overflow 裁剪）。 */
 }
 /* 图片主题：拖动手柄那条 1px 硬分割线不要（那正是侧边栏右边看到的灰边框），
    分隔感交给 .panel::after 的柔阴影；悬停 / 拖动时才用强调色提示可拖。 */
@@ -956,9 +968,13 @@
 }
 /* 图片主题：外层投影全关——main 那条 `box-shadow: var(--cd-shadow-workspace)` 已合进上方主规则，
    它会往上投一道阴影落在 titlebar 下沿，看上去就是「会话列表顶部有条边框 / 条状阴影」，
-   且主规则里的 inset 顶亮边也会在贴合处画一条白线。玻璃与描边由 ::after 统一管。 */
+   且主规则里的 inset 顶亮边也会在贴合处画一条白线。玻璃由 ::after 管。 */
 :global(html[data-chat-bg]) .panel:not(.panelFloating) {
-  box-shadow: none;
+  /* 右侧两档柔阴影：与窗口 titlebar 的阴影边框同一套，把面板与对话区分开。
+     必须写在面板本体上：写在 ::after 上时会被面板自己的 overflow: hidden 裁掉。 */
+  box-shadow:
+    1px 0 3px color-mix(in srgb, #000 30%, transparent),
+    10px 0 26px -6px color-mix(in srgb, #000 38%, transparent);
 }
 
 .threads:has(.virtualList) {
