@@ -309,7 +309,9 @@
 
 .jump {
   position: absolute;
-  right: 24px;
+  /* 放左侧：与左侧快捷导航（QuickNav，left: 12px）左边缘对齐，
+     整块落在 .scroll 给快捷导航让出的 52px 留白带里，不会盖住正文。 */
+  left: 12px;
   bottom: 14px;
   display: inline-flex;
   align-items: center;
@@ -317,10 +319,11 @@
   width: 32px;
   height: 32px;
   border-radius: 50%;
-  border: 1px solid var(--cd-facet-border);
+  /* 描边 / 投影沿用 main 上那一版：清晰可辨，不叠棱镜按钮高光 */
+  border: 1px solid var(--cd-color-border-strong);
   background: var(--cd-color-surface-raised);
   color: var(--cd-color-text);
-  box-shadow: var(--cd-shadow-md), var(--cd-prism-keycap-shadow);
+  box-shadow: var(--cd-shadow-md);
   cursor: pointer;
 }
 .jump:hover {
@@ -989,7 +992,6 @@
     .bgList,
     .permSummaryWrap,
     .editBox,
-    .jump,
     .handoffBtn,
     .bgToggle
   ) {
@@ -1102,11 +1104,8 @@
   background: linear-gradient(to bottom, transparent, var(--cd-panel-surface-sunken));
 }
 
-/* 回到底部 / 手接管 / 背景切换这些浮动小件：同样在 scroll 容器内，玻璃走 ::after */
-
-:global(html[data-chat-bg]) .jump:hover::after {
-  background: var(--cd-chat-hover-bg);
-}
+/* 回到底部 / 手接管 / 背景切换这些浮动小件：同样在 scroll 容器内，玻璃走 ::after
+   （回到底部按钮除外：与 main 保持一致，直接用本体实底 + 描边 + 投影）*/
 
 :global(html[data-chat-bg]) :is(.handoffBtn:hover:not(:disabled), .bgToggle:hover) {
   border-color: var(--cd-color-accent-strong);
@@ -1132,7 +1131,6 @@
     .bgList,
     .permSummaryWrap,
     .editBox,
-    .jump,
     .handoffBtn,
     .bgToggle
   )::after {
@@ -1166,9 +1164,6 @@
 }
 :global(html[data-chat-bg]) .userBubble::after {
   background: var(--cd-chat-user-bg);
-}
-:global(html[data-chat-bg]) .jump::after {
-  background: var(--cd-chat-popover-bg);
 }
 :global(html[data-chat-bg]) :is(.handoffBtn, .bgToggle)::after {
   background: var(--cd-panel-surface);
