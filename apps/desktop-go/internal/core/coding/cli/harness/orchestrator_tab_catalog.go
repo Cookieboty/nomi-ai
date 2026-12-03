@@ -124,6 +124,7 @@ func (o *Orchestrator) ModelCatalogFor(backend string, refresh bool, source stri
 				o.d.Logger.Warn("harness model discovery failed", util.NewObj("backend", backend, "error", e))
 				catalog = util.NewObj("backend", backend, "models", []any{}, "defaultModel", nil, "error", e)
 			}
+			result := catalog
 			o.mu.Lock()
 			if o.modelCatalogGen[cacheKey] == gen {
 				if truthy(catalog.Get("error")) {
@@ -131,11 +132,24 @@ func (o *Orchestrator) ModelCatalogFor(backend string, refresh bool, source stri
 					isAuthErr := strings.Contains(errText, "not authenticated") ||
 						strings.Contains(errText, "authentication") ||
 						strings.Contains(errText, "auth_required") ||
+						strings.Contains(errText, "unauthenticated") ||
+						strings.Contains(errText, "unauthorized") ||
+						strings.Contains(errText, "not logged in") ||
+						strings.Contains(errText, "auth expired") ||
 						strings.Contains(errText, "login")
 					prev, hasPrev := o.modelCatalogs[cacheKey]
-					prevValid := hasPrev && prev.catalog != nil && !truthy(prev.catalog.Get("error")) && nowMs()-prev.at < modelCatalogHardTTLMs
+					var prevModels []any
+					if hasPrev && prev.catalog != nil {
+						prevModels, _ = prev.catalog.Get("models").([]any)
+					}
+					prevValid := hasPrev && prev.catalog != nil && !truthy(prev.catalog.Get("error")) && len(prevModels) > 0 && nowMs()-prev.at < modelCatalogHardTTLMs
 					if !prevValid || isAuthErr {
 						delete(o.modelCatalogs, cacheKey)
+					} else {
+						fallback := prev.catalog.Clone()
+						fallback.Delete("error")
+						fallback.Set("refreshError", str(catalog, "error"))
+						result = fallback
 					}
 				} else {
 					o.modelCatalogs[cacheKey] = catalogEntry{at: nowMs(), catalog: catalog}
@@ -146,7 +160,7 @@ func (o *Orchestrator) ModelCatalogFor(backend string, refresh bool, source stri
 				delete(o.modelCatalogInflight, cacheKey)
 			}
 			o.mu.Unlock()
-			run.Resolve(catalog)
+			run.Resolve(result)
 		}
 		return run, startBg
 	}

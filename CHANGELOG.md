@@ -17,6 +17,10 @@ All notable changes to Nomi. Generated from [changesets](.changeset/) by
 - **mobilecp:** 设置 → 隐私与权限 → 手机新增「让已配对的手机在局域网里找到这台电脑（mDNS）」开关， (`@nomi-ai/i18n` patch)
 - **mobilecp:** 设置页可开关「允许手机连接」、显示配对二维码/链接并撤销已配对设备（默认关闭）。 (`@nomi-ai/contract` patch, `@nomi-ai/i18n` patch)
 
+### Fixes
+
+- **chat:** 完善模型目录刷新失败缓存回退与托管默认底座偏好清理 (`@nomi-ai/ai-chat` patch)
+
 ### Maintenance
 
 - **release:** empty changeset after archiving 2.5.11

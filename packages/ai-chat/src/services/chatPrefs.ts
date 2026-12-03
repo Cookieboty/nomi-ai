@@ -493,7 +493,7 @@ export function getManagedDefaultRuntime(): ManagedDefaultRuntimePref | null {
         if (!key) continue;
         const cleaned = sanitizeManagedBackendPref(v);
         if (key === 'api') {
-          if (cleaned) perBackend[key] = cleaned;
+          if (cleaned?.effort) perBackend[key] = { effort: cleaned.effort };
           continue;
         }
         perBackend[key] = cleaned ?? {};
@@ -518,29 +518,18 @@ export function saveManagedDefaultRuntime(input: {
   const prev = getManagedDefaultRuntime();
   const perBackend: Record<string, ManagedBackendDefaultPref> = { ...(prev?.perBackend ?? {}) };
   if (backend === 'api') {
-    const hasModelField = input.model !== undefined;
     const hasEffortField = input.effort !== undefined;
-    if (hasModelField || hasEffortField) {
-      const merged: Record<string, unknown> = { ...(perBackend.api ?? {}) };
-      if (hasModelField) {
-        const model = typeof input.model === 'string' ? input.model.trim() : '';
-        if (model && model !== 'cli-default' && model !== 'chat-route') {
-          merged.model = model;
-        } else {
-          delete merged.model;
-        }
+    if (hasEffortField) {
+      const effort = typeof input.effort === 'string' ? input.effort.trim() : '';
+      if (effort && effort !== 'default') {
+        perBackend.api = { effort };
+      } else {
+        delete perBackend.api;
       }
-      if (hasEffortField) {
-        const effort = typeof input.effort === 'string' ? input.effort.trim() : '';
-        if (effort && effort !== 'default') {
-          merged.effort = effort;
-        } else {
-          delete merged.effort;
-        }
-      }
-      const cleaned = sanitizeManagedBackendPref(merged);
-      if (cleaned) perBackend.api = cleaned;
-      else delete perBackend.api;
+    } else if (perBackend.api?.effort) {
+      perBackend.api = { effort: perBackend.api.effort };
+    } else {
+      delete perBackend.api;
     }
   } else {
     const cleaned = sanitizeManagedBackendPref(input);

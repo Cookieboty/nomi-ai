@@ -4,10 +4,11 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ModelControls } from '../src/components/ModelControls';
-import type {
-  BackendModelCatalog,
-  HarnessTabMeta,
-  ReasoningEffort,
+import {
+  clearModelCatalogCache,
+  type BackendModelCatalog,
+  type HarnessTabMeta,
+  type ReasoningEffort,
 } from '../src/services/harnessClient';
 import { openModelMenu } from '../src/services/modelMenu';
 import { resetGatewayStateCache } from '../src/services/nomiModel';
@@ -106,6 +107,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  clearModelCatalogCache();
   resetFakeApi();
   resetGatewayStateCache();
 });
@@ -1157,5 +1159,77 @@ describe('ModelControls（会话的供应商分组）', () => {
         }),
       );
     });
+  });
+
+  it('刷新遇非登录临时错误时保留模型列表与当前选中项并显示警告，登录失效时不复用，下次成功刷新恢复', async () => {
+    let mode: 'ok' | 'transient' | 'auth' | 'recovered' = 'ok';
+    const recoveredCatalog: BackendModelCatalog = {
+      ...catalog,
+      models: [
+        ...catalog.models,
+        { id: 'gpt-6-mini', label: 'GPT-6 Mini', reasoning: true, efforts: codexLevels },
+      ],
+    };
+    const invoke = vi.fn(async (ch: string) => {
+      if (ch === 'harness.modelCatalog') {
+        if (mode === 'ok') return catalog;
+        if (mode === 'transient') {
+          return { ...catalog, refreshError: 'temporary network timeout' };
+        }
+        if (mode === 'recovered') return recoveredCatalog;
+        return { backend: 'codex', models: [], defaultModel: null, error: 'not authenticated' };
+      }
+      return {};
+    });
+    installFakeApi(invoke);
+    const tab: HarnessTabMeta = {
+      ...baseTab,
+      modelOverride: 'gpt-5.6-sol',
+      reasoningEffort: 'high',
+    };
+    const r = render(<ModelControls tab={tab} />);
+
+    fireEvent.click(await r.findByTestId('model-chip'));
+    fireEvent.click(r.getByTestId('model-open'));
+    expect(r.getByTestId('model-gpt-5.6-sol').getAttribute('aria-selected')).toBe('true');
+    expect(r.getByTestId('model-gpt-6-pro')).toBeTruthy();
+
+    // 1. 临时错误：保留已有列表与当前选中项，并显示警告
+    mode = 'transient';
+    fireEvent.click(r.getByTestId('model-refresh'));
+    await waitFor(() =>
+      expect(r.getByTestId('model-error').textContent).toContain('temporary network timeout'),
+    );
+    expect(r.getByTestId('model-gpt-5.6-sol').getAttribute('aria-selected')).toBe('true');
+    expect(r.getByTestId('model-gpt-6-pro')).toBeTruthy();
+
+    // 2. 下一次成功刷新：清除警告并展示更新后的模型列表
+    mode = 'recovered';
+    fireEvent.click(r.getByTestId('model-refresh'));
+    await waitFor(() => expect(r.queryByTestId('model-error')).toBeNull());
+    expect(r.getByTestId('model-gpt-6-mini')).toBeTruthy();
+
+    // 3. 登录失效：不复用旧缓存，列表清空且重新渲染不读回旧内存缓存
+    mode = 'auth';
+    fireEvent.click(r.getByTestId('model-refresh'));
+    await waitFor(() =>
+      expect(r.getByTestId('model-error').textContent).toContain('not authenticated'),
+    );
+    expect(r.queryByTestId('model-gpt-6-pro')).toBeNull();
+
+    cleanup();
+    const callCountBeforeReopen = invoke.mock.calls.filter(
+      ([ch]) => ch === 'harness.modelCatalog',
+    ).length;
+    const reopened = render(<ModelControls tab={tab} />);
+    fireEvent.click(await reopened.findByTestId('model-chip'));
+    fireEvent.click(reopened.getByTestId('model-open'));
+    await waitFor(() =>
+      expect(
+        invoke.mock.calls.filter(([ch]) => ch === 'harness.modelCatalog').length,
+      ).toBeGreaterThan(callCountBeforeReopen),
+    );
+    expect(reopened.getByTestId('model-error').textContent).toContain('not authenticated');
+    expect(reopened.queryByTestId('model-gpt-6-pro')).toBeNull();
   });
 });

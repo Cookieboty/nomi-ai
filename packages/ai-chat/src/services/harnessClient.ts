@@ -415,6 +415,8 @@ export interface BackendModelCatalog {
   permissionModes?: string[];
   /** 读取失败的原因（此时 models 为空） */
   error?: string;
+  /** 刷新失败时的警告（此时 models 仍保留后端未过期的有效缓存） */
+  refreshError?: string;
   /** 目录来自第三方（网关的模型，id 是 `供应商/模型`；没有思考深度） */
   provider?: { id: string; name: string };
 }
@@ -487,7 +489,7 @@ function isModelCatalogFresh(backend: HarnessBackend, source?: TabSource): boole
   if (source === 'thirdParty') return false;
   const entry = getModelCatalogStore().entries.get(modelCatalogCacheKey(backend, source));
   if (!entry) return false;
-  if (entry.catalog && entry.catalog.error) return false;
+  if (entry.catalog && (entry.catalog.error || entry.catalog.refreshError)) return false;
   return Date.now() - entry.at < MODEL_CATALOG_FRESH_MS;
 }
 
@@ -502,7 +504,7 @@ function fetchModelCatalogCached(
     if (
       entry &&
       Date.now() - entry.at < MODEL_CATALOG_FRESH_MS &&
-      (!entry.catalog || !entry.catalog.error)
+      (!entry.catalog || (!entry.catalog.error && !entry.catalog.refreshError))
     ) {
       return Promise.resolve(entry.catalog);
     }
@@ -514,7 +516,9 @@ function fetchModelCatalogCached(
   ).then(
     (res) => {
       if (store.inflight.get(key) === req) store.inflight.delete(key);
-      if (!res || !res.error) {
+      if (res && res.error) {
+        store.entries.delete(key);
+      } else if (!res || !res.refreshError) {
         store.entries.set(key, { at: Date.now(), catalog: res ?? null });
       }
       return res ?? null;
