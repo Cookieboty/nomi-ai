@@ -317,7 +317,6 @@ describe('SettingsView 合并后的标签页分区', () => {
     const appearance = r.getByTestId('settings-appearance');
     expect(appearance.querySelector('[data-testid="theme-settings"]')).toBeTruthy();
     expect(appearance.querySelector('[data-testid="settings-chat-bg"]')).toBeNull();
-    fireEvent.click(r.getByTestId('theme-more'));
     expect(appearance.querySelector('[data-testid="theme-image"]')).toBeTruthy();
     // 没有桌面桥时「启动与窗口」只有语言一行，外加并进来的「新手引导」（左右两张卡：启动与窗口 | 桌面 Nomi）
     const g = r.getByTestId('settings-basic-group');

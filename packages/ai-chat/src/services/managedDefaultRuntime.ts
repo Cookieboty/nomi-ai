@@ -3,14 +3,18 @@ import { isInteractiveOnly } from '../utils/cliCaps';
 
 import { api, hasTransport } from './api';
 import { getManagedDefaultRuntime, type ManagedBackendDefaultPref } from './chatPrefs';
-import type { ConversationStore } from './conversationStore';
+import { notifyConversationsChanged, type ConversationStore } from './conversationStore';
+import { updateManagedConversationMeta } from './managedMainChat';
+import { gatewayStateSnapshot, nomiMainRef, setNomiModel, splitRef } from './nomiModel';
+import { clampThinkingLevel, thinkingProfileOf } from './thinkingDepth';
 
 const IDLE_PHASES = new Set(['idle', 'completed', 'canceled', 'failed-pre-submit']);
 
 type ManagedPrefStore = Pick<
   ConversationStore,
   'flush' | 'hasMessages' | 'isManaged' | 'refreshManaged'
->;
+> &
+  Partial<Pick<ConversationStore, 'get' | 'updateMeta'>>;
 
 const PREFERRED_MANAGED_MODES = ['auto', 'acceptEdits', 'ask'] as const;
 
@@ -26,13 +30,15 @@ export function defaultManagedPermissionMode(
 
 export function buildManagedRuntimeInitFromPref(
   pref: ManagedBackendDefaultPref | undefined,
-  choice?: Pick<RuntimeChoiceView, 'permissionModes'>,
+  choice?: Pick<RuntimeChoiceView, 'permissionModes' | 'hasLocalLogin'>,
   options?: { includePermissionMode?: boolean },
 ): Partial<Omit<ManagedSwitchInput, 'backend'>> {
   if (!pref) return {};
   const out: Partial<Omit<ManagedSwitchInput, 'backend'>> = {};
   if (pref.source === 'local' || pref.source === 'official' || pref.source === 'thirdParty') {
-    out.source = pref.source;
+    if (!(pref.source === 'local' && choice?.hasLocalLogin === false)) {
+      out.source = pref.source;
+    }
   }
   if (pref.model && pref.model !== 'cli-default' && pref.model !== 'chat-route') {
     out.model = pref.model;
@@ -92,24 +98,68 @@ export async function applyManagedDefaultToConversation(
     }
 
     if (pref.backend === 'api') {
-      if (!managed) return false;
-      const st = await api.conversations.runtimeState({ id: convoId });
-      if (
-        !IDLE_PHASES.has(st.phase) ||
-        st.pendingSwitch ||
-        st.backend === 'api' ||
-        isInteractiveOnly(st.backend)
-      ) {
-        return false;
+      let changed = false;
+      if (managed) {
+        const st = await api.conversations.runtimeState({ id: convoId });
+        if (st.backend !== 'api') {
+          if (!IDLE_PHASES.has(st.phase) || st.pendingSwitch || isInteractiveOnly(st.backend)) {
+            return false;
+          }
+          await api.conversations.runtimeSwitch({
+            id: convoId,
+            backend: 'api',
+            confirm: true,
+            expectedGeneration: st.generation,
+          });
+          await store?.refreshManaged?.(convoId);
+          changed = true;
+        }
       }
-      await api.conversations.runtimeSwitch({
-        id: convoId,
-        backend: 'api',
-        confirm: true,
-        expectedGeneration: st.generation,
-      });
-      await store?.refreshManaged?.(convoId);
-      return true;
+      const apiPref = pref.perBackend?.api;
+      const gw = gatewayStateSnapshot();
+      let targetModelRef = nomiMainRef(gw);
+      if (apiPref?.model && gw) {
+        const parts = splitRef(apiPref.model);
+        const hasModel = Boolean(
+          parts &&
+          gw.providers
+            .find((p) => p.id === parts.provider)
+            ?.models.some((m) => m.id === parts.model && m.enabled !== false),
+        );
+        if (hasModel) {
+          targetModelRef = apiPref.model;
+          if (apiPref.model !== nomiMainRef(gw)) {
+            await setNomiModel(apiPref.model).catch(() => undefined);
+          }
+        }
+      }
+      if (apiPref?.effort) {
+        const profile = gw && targetModelRef ? thinkingProfileOf(gw, targetModelRef) : null;
+        const targetEffort = profile
+          ? clampThinkingLevel(apiPref.effort, profile.levels)
+          : !gw
+            ? apiPref.effort
+            : undefined;
+        if (targetEffort) {
+          const existingMeta = store?.get?.(convoId);
+          if (!existingMeta || existingMeta.reasoningEffort !== targetEffort) {
+            const nowManaged = store?.isManaged?.(convoId) ?? managed;
+            if (nowManaged && typeof api.conversations?.runtimeUpdateMeta === 'function') {
+              await updateManagedConversationMeta(api, convoId, {
+                reasoningEffort: targetEffort,
+              });
+              await store?.refreshManaged?.(convoId);
+              notifyConversationsChanged();
+              changed = true;
+            } else if (typeof store?.updateMeta === 'function') {
+              store.updateMeta(convoId, { reasoningEffort: targetEffort });
+              notifyConversationsChanged();
+              changed = true;
+            }
+          }
+        }
+      }
+      return changed;
     }
 
     const choice = (caps.choices as RuntimeChoiceView[]).find((c) => c.id === pref.backend);

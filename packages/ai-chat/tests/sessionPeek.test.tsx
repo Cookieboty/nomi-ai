@@ -52,4 +52,17 @@ describe('SessionPeek', () => {
     expect(screen.getByText('已停止')).toBeTruthy();
     expect(screen.queryByText('已完成')).toBeNull();
   });
+
+  it('Nomi 会话悬停卡展示 runtimeBackend 对应的底座图标与名称', () => {
+    const nomiClaude = { ...meta, backend: 'nomi', runtimeBackend: 'claude' } as never;
+    const { rerender } = render(<SessionPeek c={nomiClaude} tab={undefined} top={0} left={0} />);
+    const card = screen.getByTestId('session-peek');
+    expect(card.querySelector('[data-testid="endpoint-icon-claude"]')).toBeTruthy();
+    expect(screen.getByRole('img', { name: 'Claude Code' })).toBeTruthy();
+
+    const nomiApi = { ...meta, backend: 'nomi', runtimeBackend: 'api' } as never;
+    rerender(<SessionPeek c={nomiApi} tab={undefined} top={0} left={0} />);
+    expect(card.querySelector('[data-testid="endpoint-icon-nomi"]')).toBeTruthy();
+    expect(screen.getByRole('img', { name: 'Nomi' })).toBeTruthy();
+  });
 });

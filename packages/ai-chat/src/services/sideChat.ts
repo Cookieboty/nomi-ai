@@ -19,10 +19,11 @@ import { quoteMarkdown, type SelectionQuote } from '../utils/selectionQuote';
 import { closeOpenCalls } from '../utils/toolTrace';
 
 import { api, hasTransport } from './api';
+import { getManagedDefaultRuntime } from './chatPrefs';
 import { createComposerDraftStore, type ComposerDraft } from './composerDrafts';
 import type { FileAttachment } from './fileAttachments';
 import type { HarnessTraceEvent } from './harnessClient';
-import { nomiLongContextOverride } from './longContext';
+import { nomiContextTokensOverride, nomiLongContextOverride } from './longContext';
 import { gatewayStateSnapshot, nomiMainRef, refLabel } from './nomiModel';
 import type { ImageAttachment } from './screenClient';
 import { resolveThinkingLevel, thinkingProfileOf } from './thinkingDepth';
@@ -51,7 +52,7 @@ export interface SideChatState {
   /** 选的思考深度；undefined = 这个模型的默认档 */
   effort?: string;
   /** 长上下文覆盖（按模型记录；undefined = 跟随模型默认） */
-  longContext?: { model: string; on: boolean };
+  longContext?: { model: string; on: boolean; tokens?: number };
   /** 正在回答的一轮 */
   running: {
     reqId: string;
@@ -159,6 +160,7 @@ export function createSideChat(
 ): string {
   const id = newId('sc');
   const n = Math.max(0, ...sideChatsIn(scope).map((c) => c.seq)) + 1;
+  const prefEffort = getManagedDefaultRuntime()?.perBackend?.api?.effort;
   chats.set(id, {
     id,
     scope,
@@ -166,6 +168,7 @@ export function createSideChat(
     projectId: opts.projectId ?? null,
     messages: [],
     model: null,
+    ...(prefEffort ? { effort: prefEffort } : {}),
     running: null,
     queued: [],
     fill: null,
@@ -180,7 +183,10 @@ const quoteBlock = (q: SelectionQuote) => `${quoteMarkdown(q)}\n\n`;
 function appendDraft(id: string, text: string) {
   const key = sideChatDraftKey(id);
   const cur = sideChatDrafts.read(key);
-  sideChatDrafts.write(key, { ...cur, text: cur.text ? `${cur.text}\n\n${text}` : text });
+  sideChatDrafts.write(key, {
+    ...cur,
+    text: cur.text.trim() ? `${cur.text.replace(/\s+$/, '')}\n\n${text}` : text,
+  });
 }
 
 /** 输入栏挂着时（标签开着）引用经 fill 填进去；没挂时直接写进草稿，挂上时读到 */
@@ -215,10 +221,12 @@ export function setSideChatEffort(id: string, effort: string | undefined): void 
 
 export function setSideChatLongContext(
   id: string,
-  longContext: { model: string; on: boolean } | undefined,
+  longContext: { model: string; on: boolean; tokens?: number } | undefined,
 ): void {
   set(id, (s) =>
-    s.longContext?.model === longContext?.model && s.longContext?.on === longContext?.on
+    s.longContext?.model === longContext?.model &&
+    s.longContext?.on === longContext?.on &&
+    s.longContext?.tokens === longContext?.tokens
       ? s
       : { ...s, longContext },
   );
@@ -387,6 +395,9 @@ async function runTurn(id: string, user: ConvMessage, history: ConvMessage[]): P
   const reqLongContext = startChat
     ? nomiLongContextOverride(startChat.longContext, reqModel)
     : undefined;
+  const reqContextTokens = startChat
+    ? nomiContextTokensOverride(startChat.longContext, reqModel)
+    : undefined;
   const reqProjectId = startChat?.projectId ?? null;
   const requestedModel = reqModel ?? nomiMainRef(gatewayStateSnapshot()) ?? null;
   set(id, (s) => ({
@@ -445,6 +456,7 @@ async function runTurn(id: string, user: ConvMessage, history: ConvMessage[]): P
         ...(reqModel ? { sideChatModel: reqModel } : {}),
         ...(reqEffort ? { reasoningEffort: reqEffort } : {}),
         ...(reqLongContext !== undefined ? { longContext: reqLongContext } : {}),
+        ...(reqContextTokens !== undefined ? { contextTokens: reqContextTokens } : {}),
         ...(reqProjectId ? { projectId: reqProjectId } : {}),
       },
     });
@@ -689,7 +701,16 @@ export function importSideChat(
       ...(c.longContext &&
       typeof c.longContext.model === 'string' &&
       typeof c.longContext.on === 'boolean'
-        ? { longContext: { model: c.longContext.model, on: c.longContext.on } }
+        ? {
+            longContext: {
+              model: c.longContext.model,
+              on: c.longContext.on,
+              ...(typeof (c.longContext as { tokens?: unknown }).tokens === 'number' &&
+              (c.longContext as { tokens: number }).tokens > 0
+                ? { tokens: (c.longContext as { tokens: number }).tokens }
+                : {}),
+            },
+          }
         : {}),
       running: null,
       queued,

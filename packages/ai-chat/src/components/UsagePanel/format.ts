@@ -143,14 +143,42 @@ export function dateRange(date: string): { from: number; to: number } {
 /** 列表分隔符：中文用顿号，英文用逗号 */
 export const listSep = (): string => (getLocale() === 'en' ? ', ' : '、');
 
-/** 额度窗口名：300 分钟 → 5 小时窗口，10080 → 每周窗口；未知长度用 primary / secondary 兜底 */
-export function quotaWindowLabel(id: string, minutes?: number): string {
+function quotaGroupPrefix(id: string): string | null {
+  if (id.startsWith('gemini-')) return t('ui.usage-tools.quota-group-gemini');
+  if (id.startsWith('3p-')) return t('ui.usage-tools.quota-group-third-party');
+  const colon = id.indexOf(':');
+  if (colon > 0) return id.slice(0, colon);
+  return null;
+}
+
+function stripQuotaPrefix(id: string): string {
+  const colon = id.indexOf(':');
+  return colon > 0 ? id.slice(colon + 1) : id;
+}
+
+function baseQuotaWindowLabel(id: string, minutes?: number): string {
+  const leaf = stripQuotaPrefix(id);
+  if (leaf === 'seven_day_sonnet') return t('ui.usage-tools.sonnet-weekly-window');
+  if (leaf === 'seven_day_opus') return t('ui.usage-tools.opus-weekly-window');
+  if (leaf.startsWith('seven_day_')) {
+    const pool = leaf.slice('seven_day_'.length).replace(/_/g, ' ');
+    return `${pool} · ${t('ui.usage-tools.weekly-window')}`;
+  }
   if (!minutes)
-    return id === 'secondary' ? t('ui.usage-tools.long-window') : t('ui.usage-tools.short-window');
+    return leaf === 'secondary'
+      ? t('ui.usage-tools.long-window')
+      : t('ui.usage-tools.short-window');
   if (minutes === 10080) return t('ui.usage-tools.weekly-window');
   if (minutes < 60) return t('ui.usage-tools.minute-window', Math.round(minutes));
   if (minutes < 1440) return t('ui.usage-tools.hour-window', Number((minutes / 60).toFixed(1)));
   return t('ui.usage-tools.day-window', Number((minutes / 1440).toFixed(1)));
+}
+
+/** 额度窗口名：300 分钟 → 5 小时窗口，10080 → 每周窗口；带分组前缀或分模型池时自动拼上名称 */
+export function quotaWindowLabel(id: string, minutes?: number): string {
+  const base = baseQuotaWindowLabel(id, minutes);
+  const group = quotaGroupPrefix(id);
+  return group ? `${group} · ${base}` : base;
 }
 
 /** 距重置还有多久：「约 2 小时后重置」 */
@@ -161,16 +189,29 @@ export function resetText(resetAt: number, now: number): string {
   return t('ui.usage-tools.resets-in-d', Math.round(d / 86_400_000));
 }
 
-/** 额度窗口短名（迷你进度条用）：300 分钟 → 5 小时，10080 → 每周 */
-export function quotaWindowShort(id: string, minutes?: number): string {
+function baseQuotaWindowShort(id: string, minutes?: number): string {
+  const leaf = stripQuotaPrefix(id);
+  if (leaf === 'seven_day_sonnet') return t('ui.usage-tools.sonnet-weekly-short');
+  if (leaf === 'seven_day_opus') return t('ui.usage-tools.opus-weekly-short');
+  if (leaf.startsWith('seven_day_')) {
+    const pool = leaf.slice('seven_day_'.length).replace(/_/g, ' ');
+    return `${pool} ${t('ui.knowledge-local.weekly')}`;
+  }
   if (!minutes)
-    return id === 'secondary'
+    return leaf === 'secondary'
       ? t('ui.usage-tools.long-window-short')
       : t('ui.usage-tools.short-window-short');
   if (minutes === 10080) return t('ui.knowledge-local.weekly');
   if (minutes < 60) return t('ui.foundation.min', Math.round(minutes));
   if (minutes < 1440) return t('ui.foundation.h', Number((minutes / 60).toFixed(1)));
   return t('ui.usage-tools.d', Number((minutes / 1440).toFixed(1)));
+}
+
+/** 额度窗口短名（迷你进度条用）：300 分钟 → 5 小时，10080 → 每周 */
+export function quotaWindowShort(id: string, minutes?: number): string {
+  const base = baseQuotaWindowShort(id, minutes);
+  const group = quotaGroupPrefix(id);
+  return group ? `${group} ${base}` : base;
 }
 
 /** 模型数据同步（models.dev）失败的原因（用量面板与「模型」页共用） */

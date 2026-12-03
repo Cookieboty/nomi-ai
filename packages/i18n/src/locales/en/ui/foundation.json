@@ -39,7 +39,6 @@
   "ui.foundation.confirmation": "Confirmation",
   "ui.foundation.connect": "Connect",
   "ui.foundation.connecting": "Connecting…",
-  "ui.foundation.context-usage": "Context usage",
   "ui.foundation.couldn-t-open": "Couldn't open",
   "ui.foundation.couldn-t-read": "Couldn't read: ",
   "ui.foundation.create-one-or-import-a-folder-containing-skill": "Create one, or import a folder containing SKILL.md.",
@@ -335,5 +334,12 @@
   "ui.foundation.palette-dispatch": "Dispatch an agent",
   "ui.foundation.welcome-start-hint": "A question, an idea, or something you want to get done.",
   "ui.foundation.welcome-connect-model": "Connect a model to chat",
-  "ui.foundation.welcome-select-model": "Choose a model to chat"
+  "ui.foundation.welcome-select-model": "Choose a model to chat",
+  "ui.foundation.mode-switch-to-cli": "CLI mode",
+  "ui.foundation.mode-switch-to-agents": "Agents mode",
+  "ui.foundation.mode-switch-to-cli-aria": "Switch to CLI mode: a GUI for Claude Code, Codex, and other CLIs",
+  "ui.foundation.mode-switch-to-cli-busy": "Switch to CLI mode ({0} CLI sessions running or waiting for you)",
+  "ui.foundation.mode-switch-to-agents-aria": "Switch to Agents mode: just {0}, with a switchable runtime",
+  "ui.foundation.mode-switch-hint": "Your CLI sessions are in CLI mode",
+  "ui.foundation.mode-switch-hint-dismiss": "Dismiss the CLI mode tip"
 }

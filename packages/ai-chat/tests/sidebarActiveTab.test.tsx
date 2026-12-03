@@ -112,9 +112,6 @@ describe('Sidebar 高亮项', () => {
   });
 });
 
-const cardEndpoint = (r: ReturnType<typeof render>) =>
-  r.getByTestId('endpoint-info-card').getAttribute('data-endpoint');
-
 describe('Sidebar 回到对话', () => {
   it('任务页 / 素材库打开时点会话（包括当前这个）：先关掉整页回到对话', async () => {
     tabsState.activeTabId = 't1';
@@ -137,40 +134,14 @@ describe('Sidebar 回到对话', () => {
   });
 });
 
-describe('左下角端信息卡', () => {
-  it('跟随当前会话所在的端：Claude Code 标签显示 Claude Code 的卡', async () => {
+describe('侧栏端点筛选（不再固定左下角端信息卡）', () => {
+  it('切换会话或点击顶部端点筛选时侧栏不渲染 endpoint-info-card', async () => {
     tabsState.activeTabId = 't3';
     const r = render(
       <Sidebar collapsed={false} onToggle={() => undefined} onNewChat={() => undefined} />,
     );
-    await waitFor(() => expect(cardEndpoint(r)).toBe('claude'));
-  });
-
-  it('在主标签看 Nomi 对话时显示 Nomi 的卡', async () => {
-    tabsState.activeTabId = 'main';
-    current.id = 'chat';
-    const r = render(
-      <Sidebar collapsed={false} onToggle={() => undefined} onNewChat={() => undefined} />,
-    );
-    await waitFor(() => expect(cardEndpoint(r)).toBe('nomi'));
-  });
-
-  it('点顶部端点图标先看那个端，切换会话后回到当前会话的端', async () => {
-    tabsState.activeTabId = 't3';
-    const r = render(
-      <Sidebar collapsed={false} onToggle={() => undefined} onNewChat={() => undefined} />,
-    );
-    await waitFor(() => expect(cardEndpoint(r)).toBe('claude'));
+    expect(r.queryByTestId('endpoint-info-card')).toBeNull();
     fireEvent.click(r.getByTestId('endpoint-filter-nomi'));
-    expect(cardEndpoint(r)).toBe('nomi');
-    tabsState.activeTabId = 't2';
-    r.rerender(
-      <Sidebar collapsed={false} onToggle={() => undefined} onNewChat={() => undefined} />,
-    );
-    tabsState.activeTabId = 't3';
-    r.rerender(
-      <Sidebar collapsed={false} onToggle={() => undefined} onNewChat={() => undefined} />,
-    );
-    expect(cardEndpoint(r)).toBe('claude');
+    expect(r.queryByTestId('endpoint-info-card')).toBeNull();
   });
 });

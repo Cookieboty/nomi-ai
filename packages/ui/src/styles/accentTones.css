@@ -1,0 +1,609 @@
+/* ======================================================================
+ * 5 种光学强调色（Cobalt / Iris / Amber / Graphite Mono / Follow Model）
+ * 在基底主题之上覆盖强调色与焦点色，分别适配浅色与深色基底组以保障对比度。
+ * 同时定义光学胶囊滑杆与 ChatView 旋转棱镜流光边框的公共令牌。
+ * ==================================================================== */
+
+@property --cd-flow-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+:root {
+  --cd-flow-angle: 0deg;
+  --cd-prism-flow-1: var(--cd-color-accent-strong);
+  --cd-prism-flow-2: var(--cd-color-brand);
+  --cd-prism-flow-3: var(--cd-color-accent-2);
+  --cd-prism-capsule-bg: color-mix(
+    in srgb,
+    var(--cd-color-surface-sunken) 76%,
+    var(--cd-color-border)
+  );
+  --cd-prism-capsule-shadow:
+    inset 0 1px 2.5px rgba(15, 23, 42, 0.09), 0 1px 0 rgba(255, 255, 255, 0.78);
+  --cd-prism-nebula-fill: linear-gradient(
+    90deg,
+    var(--cd-color-accent-strong) 0%,
+    var(--cd-color-brand) 52%,
+    var(--cd-color-accent-2) 100%
+  );
+  --cd-prism-amber-fill: linear-gradient(90deg, #9a4212 0%, #d97706 52%, #f59e0b 100%);
+  --cd-prism-crystal-base: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.72) 0%,
+    rgba(216, 224, 236, 0.88) 48%,
+    rgba(176, 189, 208, 0.92) 100%
+  );
+  --cd-prism-crystal-edge: color-mix(
+    in srgb,
+    var(--cd-color-border-strong) 55%,
+    rgba(255, 255, 255, 0.75)
+  );
+  --cd-ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --cd-prism-rim-color: color-mix(
+    in srgb,
+    var(--cd-color-accent-strong) 56%,
+    rgba(255, 255, 255, 0.72)
+  );
+  --cd-prism-sheen-color: rgba(255, 255, 255, 0.62);
+  --cd-prism-glass-bg: color-mix(
+    in srgb,
+    var(--cd-color-surface-raised) 92%,
+    rgba(255, 255, 255, 0.72)
+  );
+  --cd-prism-glass-blur: blur(24px) saturate(140%);
+  --cd-prism-well-bg: color-mix(
+    in srgb,
+    var(--cd-color-surface-sunken) 74%,
+    var(--cd-color-bg-subtle)
+  );
+  --cd-prism-well-border: color-mix(
+    in srgb,
+    var(--cd-color-border-strong) 34%,
+    var(--cd-color-border)
+  );
+  --cd-prism-well-shadow:
+    inset 0 1px 2px rgba(15, 23, 42, 0.045), 0 1px 0 rgba(255, 255, 255, 0.82);
+  --cd-prism-row-bg: color-mix(
+    in srgb,
+    var(--cd-color-surface-raised) 86%,
+    var(--cd-color-surface)
+  );
+  --cd-prism-row-hover: var(--cd-color-hover);
+  --cd-prism-divider-subtle: color-mix(in srgb, var(--cd-color-border) 65%, transparent);
+  --cd-prism-fill-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.44), inset 0 -1px 1px rgba(0, 0, 0, 0.08);
+  --cd-prism-fill-long-shadow:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.48), inset 0 -1px 1px rgba(0, 0, 0, 0.1);
+  --cd-prism-thumb-shadow:
+    0 1px 3px rgba(15, 23, 42, 0.22), 0 0 0 1px rgba(15, 23, 42, 0.06), inset 0 1px 0 #ffffff;
+  --cd-prism-thumb-shadow-active:
+    0 2px 6px rgba(15, 23, 42, 0.26),
+    0 0 0 2px color-mix(in srgb, var(--cd-color-brand) 30%, transparent);
+  --cd-prism-thumb-long-shadow:
+    0 1px 3px rgba(15, 23, 42, 0.22),
+    0 0 0 1.5px color-mix(in srgb, var(--cd-color-warning) 55%, transparent), inset 0 1px 0 #ffffff;
+  --cd-prism-stop-idle: color-mix(in srgb, var(--cd-color-text-muted) 34%, transparent);
+  --cd-prism-star-opacity: 0.58;
+  --cd-prism-table-border: color-mix(in srgb, var(--cd-color-border) 68%, transparent);
+  --cd-prism-keycap-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.88), 0 1px 2px rgba(15, 23, 42, 0.06);
+  --cd-prism-composer-shadow:
+    0 2px 6px rgba(15, 23, 42, 0.035), 0 10px 28px -6px rgba(15, 23, 42, 0.075),
+    var(--cd-facet-highlight);
+  --cd-prism-composer-shadow-focus:
+    var(--cd-input-ring), 0 4px 12px rgba(15, 23, 42, 0.05), 0 14px 34px -6px rgba(15, 23, 42, 0.1),
+    var(--cd-facet-highlight);
+  --cd-prism-vial-glass-stroke: color-mix(
+    in srgb,
+    var(--cd-color-text-muted) 68%,
+    var(--cd-color-border-strong)
+  );
+  --cd-prism-vial-glass-fill: color-mix(
+    in srgb,
+    var(--cd-color-surface-sunken) 62%,
+    rgba(255, 255, 255, 0.78)
+  );
+  --cd-prism-vial-sheen: rgba(255, 255, 255, 0.92);
+  --cd-prism-vial-cavity-0: rgba(148, 163, 184, 0.14);
+  --cd-prism-vial-cavity-1: rgba(255, 255, 255, 0.72);
+  --cd-prism-vial-cavity-2: color-mix(
+    in srgb,
+    var(--cd-color-surface-sunken) 54%,
+    rgba(255, 255, 255, 0.48)
+  );
+  --cd-prism-vial-cavity-3: color-mix(
+    in srgb,
+    var(--cd-color-border-strong) 24%,
+    rgba(255, 255, 255, 0.3)
+  );
+  --cd-prism-vial-cavity-4: rgba(255, 255, 255, 0.78);
+  --cd-prism-vial-cyl-edge: rgba(15, 23, 42, 0.13);
+  --cd-prism-vial-cyl-spec: rgba(255, 255, 255, 0.36);
+  --cd-prism-vial-cyl-mid: rgba(255, 255, 255, 0.08);
+  --cd-prism-vial-cyl-shade: rgba(15, 23, 42, 0.11);
+  --cd-prism-vial-outer-stroke: color-mix(
+    in srgb,
+    var(--cd-color-border-strong) 76%,
+    var(--cd-color-text-subtle)
+  );
+  --cd-prism-vial-inner-stroke: rgba(255, 255, 255, 0.82);
+  --cd-prism-vial-liq-top: #67e8f9;
+  --cd-prism-vial-liq-upper: #38bdf8;
+  --cd-prism-vial-liq-lower: #2563eb;
+  --cd-prism-vial-liq-bottom: #1d4ed8;
+  --cd-prism-vial-wave-back: rgba(37, 99, 235, 0.46);
+  --cd-prism-vial-meniscus: rgba(186, 230, 253, 0.96);
+  --cd-prism-vial-meniscus-glow: rgba(125, 211, 252, 0.58);
+  --cd-prism-vial-base-glow: rgba(56, 189, 248, 0.22);
+  --cd-prism-vial-tick-lit: #0284c7;
+  --cd-prism-aura-active:
+    radial-gradient(
+      ellipse 90% 48% at 24% -6%,
+      color-mix(in srgb, var(--cd-prism-flow-1) 20%, transparent),
+      transparent 64%
+    ),
+    radial-gradient(
+      ellipse 78% 42% at 80% 4%,
+      color-mix(in srgb, var(--cd-prism-flow-2) 16%, transparent),
+      transparent 62%
+    );
+}
+
+:is([data-theme='dark'], [data-theme='obsidian'], [data-theme='charcoal']) {
+  --cd-prism-flow-1: color-mix(in srgb, var(--cd-color-accent-strong) 82%, #ffffff);
+  --cd-prism-flow-2: var(--cd-color-brand);
+  --cd-prism-flow-3: var(--cd-color-accent-3);
+  --cd-prism-capsule-bg: color-mix(in srgb, #05070c 72%, var(--cd-color-surface-sunken));
+  --cd-prism-capsule-shadow:
+    inset 0 2px 4px rgba(0, 0, 0, 0.48), 0 1px 0 rgba(255, 255, 255, 0.045);
+  --cd-prism-nebula-fill: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--cd-color-accent) 76%, #0b0f19) 0%,
+    var(--cd-color-brand) 52%,
+    var(--cd-color-accent-2) 100%
+  );
+  --cd-prism-amber-fill: linear-gradient(90deg, #92400e 0%, #d97706 48%, #fbbf24 100%);
+  --cd-prism-crystal-base: linear-gradient(
+    180deg,
+    rgba(241, 245, 249, 0.56) 0%,
+    rgba(148, 163, 184, 0.42) 48%,
+    rgba(51, 65, 85, 0.72) 100%
+  );
+  --cd-prism-crystal-edge: rgba(255, 255, 255, 0.28);
+  --cd-prism-rim-color: color-mix(in srgb, var(--cd-prism-flow-1) 66%, rgba(255, 255, 255, 0.85));
+  --cd-prism-sheen-color: rgba(255, 255, 255, 0.72);
+  --cd-facet-border: rgba(255, 255, 255, 0.085);
+  --cd-prism-glass-bg: color-mix(in srgb, var(--cd-color-surface-raised) 86%, rgba(6, 9, 15, 0.54));
+  --cd-prism-well-bg: color-mix(in srgb, var(--cd-color-surface-sunken) 84%, rgba(0, 0, 0, 0.38));
+  --cd-prism-well-border: rgba(255, 255, 255, 0.075);
+  --cd-prism-well-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.38), 0 1px 0 rgba(255, 255, 255, 0.045);
+  --cd-prism-row-bg: rgba(255, 255, 255, 0.03);
+  --cd-prism-row-hover: var(--cd-color-hover);
+  --cd-prism-divider-subtle: rgba(255, 255, 255, 0.065);
+  --cd-prism-fill-shadow:
+    0 0 12px color-mix(in srgb, var(--cd-color-brand) 42%, transparent),
+    inset 0 1px 1px rgba(255, 255, 255, 0.32);
+  --cd-prism-fill-long-shadow:
+    0 0 12px color-mix(in srgb, var(--cd-color-warning) 46%, transparent),
+    inset 0 1px 1px rgba(255, 255, 255, 0.36);
+  --cd-prism-thumb-shadow:
+    0 0 8px 1px rgba(255, 255, 255, 0.72),
+    0 0 14px color-mix(in srgb, var(--cd-color-brand) 58%, transparent),
+    0 1px 3px rgba(0, 0, 0, 0.36);
+  --cd-prism-thumb-shadow-active:
+    0 0 12px 2px rgba(255, 255, 255, 0.9),
+    0 0 20px color-mix(in srgb, var(--cd-color-brand) 76%, transparent),
+    0 2px 5px rgba(0, 0, 0, 0.42);
+  --cd-prism-thumb-long-shadow:
+    0 0 8px 1px rgba(255, 255, 255, 0.78),
+    0 0 14px color-mix(in srgb, var(--cd-color-warning) 64%, transparent),
+    0 1px 3px rgba(0, 0, 0, 0.36);
+  --cd-prism-stop-idle: rgba(255, 255, 255, 0.24);
+  --cd-prism-star-opacity: 0.92;
+  --cd-prism-table-border: rgba(255, 255, 255, 0.065);
+  --cd-prism-keycap-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 1px 2px rgba(0, 0, 0, 0.34);
+  --cd-sidebar-panel-bg: color-mix(in srgb, var(--cd-color-bg) 48%, var(--cd-workspace-bg));
+  --cd-prism-composer-shadow:
+    0 4px 14px rgba(0, 0, 0, 0.36), 0 16px 38px -8px rgba(0, 0, 0, 0.48), var(--cd-facet-highlight);
+  --cd-prism-composer-shadow-focus:
+    var(--cd-input-ring), 0 6px 18px rgba(0, 0, 0, 0.42), 0 20px 44px -8px rgba(0, 0, 0, 0.58),
+    var(--cd-facet-highlight);
+  --cd-prism-vial-glass-stroke: color-mix(
+    in srgb,
+    var(--cd-color-text-muted) 62%,
+    rgba(255, 255, 255, 0.28)
+  );
+  --cd-prism-vial-glass-fill: rgba(7, 10, 16, 0.52);
+  --cd-prism-vial-sheen: rgba(255, 255, 255, 0.38);
+  --cd-prism-vial-cavity-0: rgba(148, 163, 184, 0.14);
+  --cd-prism-vial-cavity-1: rgba(226, 232, 240, 0.16);
+  --cd-prism-vial-cavity-2: rgba(10, 15, 28, 0.34);
+  --cd-prism-vial-cavity-3: rgba(8, 12, 22, 0.48);
+  --cd-prism-vial-cavity-4: rgba(203, 213, 225, 0.24);
+  --cd-prism-vial-cyl-edge: rgba(0, 0, 0, 0.38);
+  --cd-prism-vial-cyl-spec: rgba(255, 255, 255, 0.22);
+  --cd-prism-vial-cyl-mid: rgba(255, 255, 255, 0.05);
+  --cd-prism-vial-cyl-shade: rgba(0, 0, 0, 0.32);
+  --cd-prism-vial-outer-stroke: color-mix(
+    in srgb,
+    var(--cd-color-border-strong) 56%,
+    rgba(226, 232, 240, 0.42)
+  );
+  --cd-prism-vial-inner-stroke: rgba(255, 255, 255, 0.14);
+  --cd-prism-vial-liq-bottom: #172554;
+  --cd-prism-vial-wave-back: rgba(29, 78, 216, 0.58);
+  --cd-prism-vial-tick-lit: #38bdf8;
+  --cd-prism-aura-active:
+    radial-gradient(
+      ellipse 90% 50% at 24% -6%,
+      color-mix(in srgb, var(--cd-prism-flow-1) 26%, transparent),
+      transparent 66%
+    ),
+    radial-gradient(
+      ellipse 80% 44% at 80% 4%,
+      color-mix(in srgb, var(--cd-prism-flow-3) 20%, transparent),
+      transparent 64%
+    );
+}
+
+/* 1) Cobalt 钴蓝 */
+html[data-accent-tone='cobalt']:is(
+    [data-theme='light'],
+    [data-theme='sunset'],
+    [data-theme='crystal'],
+    [data-theme='alabaster']
+  ) {
+  --cd-accent-rgb: 37, 99, 235;
+  --cd-color-accent: #2563eb;
+  --cd-color-brand: #3b82f6;
+  --cd-color-accent-hover: #1d4ed8;
+  --cd-color-accent-pressed: #1e40af;
+  --cd-color-accent-2: #60a5fa;
+  --cd-color-accent-3: #93c5fd;
+  --cd-color-accent-strong: #1d4ed8;
+  --cd-color-accent-soft: rgba(59, 130, 246, 0.1);
+  --cd-color-selected-bg: #dbeafe;
+  --cd-color-selected-text: #1e40af;
+  --cd-color-border-focus: #2563eb;
+  --cd-focus-ring: 0 0 0 2px rgba(37, 99, 235, 1);
+  --cd-input-ring: 0 0 0 2px rgba(59, 130, 246, 0.24);
+}
+html[data-accent-tone='cobalt']:is(
+    [data-theme='dark'],
+    [data-theme='obsidian'],
+    [data-theme='charcoal']
+  ) {
+  --cd-accent-rgb: 104, 162, 255;
+  --cd-color-accent: #68a2ff;
+  --cd-color-brand: #68a2ff;
+  --cd-color-accent-hover: #8bb8ff;
+  --cd-color-accent-pressed: #4d88eb;
+  --cd-color-accent-2: #8bb8ff;
+  --cd-color-accent-3: #b4d1ff;
+  --cd-color-accent-strong: #8bb8ff;
+  --cd-color-accent-soft: rgba(104, 162, 255, 0.14);
+  --cd-color-selected-bg: #25314b;
+  --cd-color-selected-text: #9cc4ff;
+  --cd-color-text-on-accent: #091326;
+  --cd-color-border-focus: #68a2ff;
+  --cd-focus-ring: 0 0 0 2px rgba(104, 162, 255, 1);
+  --cd-input-ring: 0 0 0 2px rgba(104, 162, 255, 0.32);
+}
+
+/* 2) Iris 鸢尾紫 */
+html[data-accent-tone='iris']:is(
+    [data-theme='light'],
+    [data-theme='sunset'],
+    [data-theme='crystal'],
+    [data-theme='alabaster']
+  ) {
+  --cd-accent-rgb: 109, 40, 217;
+  --cd-color-accent: #6d28d9;
+  --cd-color-brand: #8b5cf6;
+  --cd-color-accent-hover: #5b21b6;
+  --cd-color-accent-pressed: #4c1d95;
+  --cd-color-accent-2: #a78bfa;
+  --cd-color-accent-3: #c4b5fd;
+  --cd-color-accent-strong: #5b21b6;
+  --cd-color-accent-soft: rgba(139, 92, 246, 0.1);
+  --cd-color-selected-bg: #ede9fe;
+  --cd-color-selected-text: #5b21b6;
+  --cd-color-border-focus: #6d28d9;
+  --cd-focus-ring: 0 0 0 2px rgba(109, 40, 217, 1);
+  --cd-input-ring: 0 0 0 2px rgba(139, 92, 246, 0.24);
+}
+html[data-accent-tone='iris']:is(
+    [data-theme='dark'],
+    [data-theme='obsidian'],
+    [data-theme='charcoal']
+  ) {
+  --cd-accent-rgb: 167, 139, 250;
+  --cd-color-accent: #a78bfa;
+  --cd-color-brand: #a78bfa;
+  --cd-color-accent-hover: #c4b5fd;
+  --cd-color-accent-pressed: #8b5cf6;
+  --cd-color-accent-2: #c4b5fd;
+  --cd-color-accent-3: #ddd6fe;
+  --cd-color-accent-strong: #c4b5fd;
+  --cd-color-accent-soft: rgba(167, 139, 250, 0.14);
+  --cd-color-selected-bg: #322752;
+  --cd-color-selected-text: #ddd6fe;
+  --cd-color-text-on-accent: #170e2e;
+  --cd-color-border-focus: #a78bfa;
+  --cd-focus-ring: 0 0 0 2px rgba(167, 139, 250, 1);
+  --cd-input-ring: 0 0 0 2px rgba(167, 139, 250, 0.32);
+}
+
+/* 3) Amber 琥珀金 */
+html[data-accent-tone='amber']:is(
+    [data-theme='light'],
+    [data-theme='sunset'],
+    [data-theme='crystal'],
+    [data-theme='alabaster']
+  ) {
+  --cd-accent-rgb: 161, 90, 11;
+  --cd-color-accent: #a15a0b;
+  --cd-color-brand: #d97706;
+  --cd-color-accent-hover: #854809;
+  --cd-color-accent-pressed: #6b3906;
+  --cd-color-accent-2: #f59e0b;
+  --cd-color-accent-3: #fcd34d;
+  --cd-color-accent-strong: #854809;
+  --cd-color-accent-soft: rgba(217, 119, 6, 0.11);
+  --cd-color-selected-bg: #fef3c7;
+  --cd-color-selected-text: #854809;
+  --cd-color-border-focus: #a15a0b;
+  --cd-focus-ring: 0 0 0 2px rgba(161, 90, 11, 1);
+  --cd-input-ring: 0 0 0 2px rgba(217, 119, 6, 0.24);
+}
+html[data-accent-tone='amber']:is(
+    [data-theme='dark'],
+    [data-theme='obsidian'],
+    [data-theme='charcoal']
+  ) {
+  --cd-accent-rgb: 245, 180, 75;
+  --cd-color-accent: #f5b44b;
+  --cd-color-brand: #f5b44b;
+  --cd-color-accent-hover: #f9c873;
+  --cd-color-accent-pressed: #d9972e;
+  --cd-color-accent-2: #f9c873;
+  --cd-color-accent-3: #fde0a3;
+  --cd-color-accent-strong: #f9c873;
+  --cd-color-accent-soft: rgba(245, 180, 75, 0.14);
+  --cd-color-selected-bg: #3e2e19;
+  --cd-color-selected-text: #fde0a3;
+  --cd-color-text-on-accent: #1f1404;
+  --cd-color-border-focus: #f5b44b;
+  --cd-focus-ring: 0 0 0 2px rgba(245, 180, 75, 1);
+  --cd-input-ring: 0 0 0 2px rgba(245, 180, 75, 0.32);
+}
+
+/* 4) Graphite Mono 石墨单色 */
+html[data-accent-tone='mono']:is(
+    [data-theme='light'],
+    [data-theme='sunset'],
+    [data-theme='crystal'],
+    [data-theme='alabaster']
+  ) {
+  --cd-accent-rgb: 63, 68, 77;
+  --cd-color-accent: #3f444d;
+  --cd-color-brand: #525866;
+  --cd-color-accent-hover: #2d3138;
+  --cd-color-accent-pressed: #1e2126;
+  --cd-color-accent-2: #767d8c;
+  --cd-color-accent-3: #aeb4bf;
+  --cd-color-accent-strong: #2d3138;
+  --cd-color-accent-soft: rgba(82, 88, 102, 0.1);
+  --cd-color-selected-bg: #e4e7ec;
+  --cd-color-selected-text: #1e2126;
+  --cd-color-border-focus: #3f444d;
+  --cd-focus-ring: 0 0 0 2px rgba(63, 68, 77, 1);
+  --cd-input-ring: 0 0 0 2px rgba(82, 88, 102, 0.24);
+}
+html[data-accent-tone='mono']:is(
+    [data-theme='dark'],
+    [data-theme='obsidian'],
+    [data-theme='charcoal']
+  ) {
+  --cd-accent-rgb: 196, 203, 214;
+  --cd-color-accent: #c4cbd6;
+  --cd-color-brand: #c4cbd6;
+  --cd-color-accent-hover: #dde2ea;
+  --cd-color-accent-pressed: #9fa8b7;
+  --cd-color-accent-2: #dde2ea;
+  --cd-color-accent-3: #f1f4f8;
+  --cd-color-accent-strong: #dde2ea;
+  --cd-color-accent-soft: rgba(196, 203, 214, 0.14);
+  --cd-color-selected-bg: #2f343d;
+  --cd-color-selected-text: #f1f4f8;
+  --cd-color-text-on-accent: #13161b;
+  --cd-color-border-focus: #c4cbd6;
+  --cd-focus-ring: 0 0 0 2px rgba(196, 203, 214, 1);
+  --cd-input-ring: 0 0 0 2px rgba(196, 203, 214, 0.32);
+}
+
+/* 5) Follow Model 跟随模型阵营 */
+html[data-accent-tone='follow-model']:is(
+    [data-model-camp='claude'],
+    [data-model-camp='minimax']
+  ):is(
+    [data-theme='light'],
+    [data-theme='sunset'],
+    [data-theme='crystal'],
+    [data-theme='alabaster']
+  ) {
+  --cd-accent-rgb: 173, 78, 39;
+  --cd-color-accent: #ad4e27;
+  --cd-color-brand: #d96535;
+  --cd-color-accent-hover: #913f1e;
+  --cd-color-accent-pressed: #753115;
+  --cd-color-accent-2: #e3865c;
+  --cd-color-accent-strong: #913f1e;
+  --cd-color-accent-soft: rgba(217, 101, 53, 0.1);
+  --cd-color-selected-bg: #fae2d7;
+  --cd-color-selected-text: #913f1e;
+  --cd-color-border-focus: #ad4e27;
+}
+html[data-accent-tone='follow-model']:is(
+    [data-model-camp='claude'],
+    [data-model-camp='minimax']
+  ):is([data-theme='dark'], [data-theme='obsidian'], [data-theme='charcoal']) {
+  --cd-accent-rgb: 240, 146, 102;
+  --cd-color-accent: #f09266;
+  --cd-color-brand: #f09266;
+  --cd-color-accent-hover: #f7ad88;
+  --cd-color-accent-pressed: #d97648;
+  --cd-color-accent-2: #f7ad88;
+  --cd-color-accent-strong: #f7ad88;
+  --cd-color-accent-soft: rgba(240, 146, 102, 0.14);
+  --cd-color-selected-bg: #452b20;
+  --cd-color-selected-text: #ffd0b8;
+  --cd-color-text-on-accent: #24130b;
+  --cd-color-border-focus: #f09266;
+}
+html[data-accent-tone='follow-model'][data-model-camp='openai']:is(
+    [data-theme='light'],
+    [data-theme='sunset'],
+    [data-theme='crystal'],
+    [data-theme='alabaster']
+  ) {
+  --cd-accent-rgb: 15, 118, 110;
+  --cd-color-accent: #0f766e;
+  --cd-color-brand: #10a37f;
+  --cd-color-accent-hover: #0d625b;
+  --cd-color-accent-pressed: #0a4d47;
+  --cd-color-accent-2: #34c7a3;
+  --cd-color-accent-strong: #0d625b;
+  --cd-color-accent-soft: rgba(16, 163, 127, 0.1);
+  --cd-color-selected-bg: #d7f5eb;
+  --cd-color-selected-text: #0d625b;
+  --cd-color-border-focus: #0f766e;
+}
+html[data-accent-tone='follow-model'][data-model-camp='openai']:is(
+    [data-theme='dark'],
+    [data-theme='obsidian'],
+    [data-theme='charcoal']
+  ) {
+  --cd-accent-rgb: 74, 212, 174;
+  --cd-color-accent: #4ad4ae;
+  --cd-color-brand: #4ad4ae;
+  --cd-color-accent-hover: #70e2c3;
+  --cd-color-accent-pressed: #2bb891;
+  --cd-color-accent-2: #70e2c3;
+  --cd-color-accent-strong: #70e2c3;
+  --cd-color-accent-soft: rgba(74, 212, 174, 0.14);
+  --cd-color-selected-bg: #183d34;
+  --cd-color-selected-text: #a5f2dd;
+  --cd-color-text-on-accent: #07211a;
+  --cd-color-border-focus: #4ad4ae;
+}
+html[data-accent-tone='follow-model'][data-model-camp='gemini']:is(
+    [data-theme='light'],
+    [data-theme='sunset'],
+    [data-theme='crystal'],
+    [data-theme='alabaster']
+  ) {
+  --cd-accent-rgb: 37, 99, 235;
+  --cd-color-accent: #2563eb;
+  --cd-color-brand: #3b82f6;
+  --cd-color-accent-hover: #1d4ed8;
+  --cd-color-accent-pressed: #1e40af;
+  --cd-color-accent-2: #60a5fa;
+  --cd-color-accent-strong: #1d4ed8;
+  --cd-color-accent-soft: rgba(59, 130, 246, 0.1);
+  --cd-color-selected-bg: #dbeafe;
+  --cd-color-selected-text: #1e40af;
+  --cd-color-border-focus: #2563eb;
+}
+html[data-accent-tone='follow-model'][data-model-camp='gemini']:is(
+    [data-theme='dark'],
+    [data-theme='obsidian'],
+    [data-theme='charcoal']
+  ) {
+  --cd-accent-rgb: 104, 162, 255;
+  --cd-color-accent: #68a2ff;
+  --cd-color-brand: #68a2ff;
+  --cd-color-accent-hover: #8bb8ff;
+  --cd-color-accent-pressed: #4d88eb;
+  --cd-color-accent-2: #8bb8ff;
+  --cd-color-accent-strong: #8bb8ff;
+  --cd-color-accent-soft: rgba(104, 162, 255, 0.14);
+  --cd-color-selected-bg: #25314b;
+  --cd-color-selected-text: #9cc4ff;
+  --cd-color-text-on-accent: #091326;
+  --cd-color-border-focus: #68a2ff;
+}
+html[data-accent-tone='follow-model'][data-model-camp='grok']:is(
+    [data-theme='light'],
+    [data-theme='sunset'],
+    [data-theme='crystal'],
+    [data-theme='alabaster']
+  ) {
+  --cd-accent-rgb: 63, 68, 77;
+  --cd-color-accent: #3f444d;
+  --cd-color-brand: #525866;
+  --cd-color-accent-hover: #2d3138;
+  --cd-color-accent-pressed: #1e2126;
+  --cd-color-accent-2: #767d8c;
+  --cd-color-accent-strong: #2d3138;
+  --cd-color-accent-soft: rgba(82, 88, 102, 0.1);
+  --cd-color-selected-bg: #e4e7ec;
+  --cd-color-selected-text: #1e2126;
+  --cd-color-border-focus: #3f444d;
+}
+html[data-accent-tone='follow-model'][data-model-camp='grok']:is(
+    [data-theme='dark'],
+    [data-theme='obsidian'],
+    [data-theme='charcoal']
+  ) {
+  --cd-accent-rgb: 196, 203, 214;
+  --cd-color-accent: #c4cbd6;
+  --cd-color-brand: #c4cbd6;
+  --cd-color-accent-hover: #dde2ea;
+  --cd-color-accent-pressed: #9fa8b7;
+  --cd-color-accent-2: #dde2ea;
+  --cd-color-accent-strong: #dde2ea;
+  --cd-color-accent-soft: rgba(196, 203, 214, 0.14);
+  --cd-color-selected-bg: #2f343d;
+  --cd-color-selected-text: #f1f4f8;
+  --cd-color-text-on-accent: #13161b;
+  --cd-color-border-focus: #c4cbd6;
+}
+html[data-accent-tone='follow-model']:is([data-model-camp='kimi'], [data-model-camp='deepseek']):is(
+    [data-theme='light'],
+    [data-theme='sunset'],
+    [data-theme='crystal'],
+    [data-theme='alabaster']
+  ) {
+  --cd-accent-rgb: 109, 40, 217;
+  --cd-color-accent: #6d28d9;
+  --cd-color-brand: #8b5cf6;
+  --cd-color-accent-hover: #5b21b6;
+  --cd-color-accent-pressed: #4c1d95;
+  --cd-color-accent-2: #a78bfa;
+  --cd-color-accent-strong: #5b21b6;
+  --cd-color-accent-soft: rgba(139, 92, 246, 0.1);
+  --cd-color-selected-bg: #ede9fe;
+  --cd-color-selected-text: #5b21b6;
+  --cd-color-border-focus: #6d28d9;
+}
+html[data-accent-tone='follow-model']:is([data-model-camp='kimi'], [data-model-camp='deepseek']):is(
+    [data-theme='dark'],
+    [data-theme='obsidian'],
+    [data-theme='charcoal']
+  ) {
+  --cd-accent-rgb: 167, 139, 250;
+  --cd-color-accent: #a78bfa;
+  --cd-color-brand: #a78bfa;
+  --cd-color-accent-hover: #c4b5fd;
+  --cd-color-accent-pressed: #8b5cf6;
+  --cd-color-accent-2: #c4b5fd;
+  --cd-color-accent-strong: #c4b5fd;
+  --cd-color-accent-soft: rgba(167, 139, 250, 0.14);
+  --cd-color-selected-bg: #322752;
+  --cd-color-selected-text: #ddd6fe;
+  --cd-color-text-on-accent: #170e2e;
+  --cd-color-border-focus: #a78bfa;
+}

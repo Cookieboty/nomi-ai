@@ -107,12 +107,17 @@ export interface ChatSession {
   /** 该会话归属的后端；缺省迁移为 nomi */
   backend: ConversationBackend;
   /**
+   * 托管 Nomi 会话当前选中的执行底座（如 'api' 或某个内置 CLI 的 id），
+   * 由内核 convstore 在 conversations.state 投影得出；未托管或 'api' 时按 Nomi 默认底座展示。
+   */
+  runtimeBackend?: string;
+  /**
    * Nomi 对话的思考深度（这个模型档位列表里的一档）。缺省用该模型的第二档。
    * 模型不支持时选择器不出现，请求也不带这个字段。
    */
   reasoningEffort?: string;
-  /** Nomi 对话的长上下文覆盖（按模型记录；缺省跟随「模型」页的默认设置） */
-  longContext?: { model: string; on: boolean };
+  /** Nomi 对话的上下文窗口覆盖（按模型记录，含精确 tokens 与是否开启超标准档；缺省跟随「模型」页默认） */
+  longContext?: { model: string; on: boolean; tokens?: number };
   /** CLI 标签 id：有值时消息在 harness，侧栏只存元信息 */
   tabId?: string;
   /** CLI 原生会话 id：用于与本机历史按 backend + sessionId 去重 */

@@ -1,0 +1,769 @@
+/* 竖向迷你封闭玻璃胶囊液位计 + 左管右列光学仪表盘浮窗 */
+
+.vialWrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.vialBtn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: var(--cd-control-h-ms);
+  padding: 0 var(--cd-space-2) 0 7px;
+  border: 1px solid var(--cd-prism-well-border);
+  border-radius: var(--cd-radius-full);
+  background: var(--cd-prism-well-bg);
+  box-shadow: var(--cd-prism-keycap-shadow);
+  color: var(--cd-color-text-muted);
+  cursor: pointer;
+  transition:
+    background var(--cd-duration-fast) var(--cd-ease),
+    border-color var(--cd-duration-fast) var(--cd-ease),
+    color var(--cd-duration-fast) var(--cd-ease),
+    box-shadow var(--cd-duration-fast) var(--cd-ease),
+    transform var(--cd-duration-press) var(--cd-ease-spring);
+}
+
+.vialBtn:hover,
+.vialBtn[aria-expanded='true'] {
+  background: var(--cd-prism-row-hover);
+  border-color: var(--cd-color-border-strong);
+  color: var(--cd-color-text);
+}
+
+.vialBtn:active {
+  transform: scale(0.97);
+}
+
+.vialBtn:focus-visible {
+  outline: 2px solid var(--cd-color-accent-strong);
+  outline-offset: 2px;
+}
+
+.vialSvg {
+  display: block;
+  flex-shrink: 0;
+}
+
+.vialGlass {
+  stroke: var(--cd-prism-vial-glass-stroke);
+  fill: var(--cd-prism-vial-glass-fill);
+}
+
+.vialBaseGlow {
+  fill: var(--cd-prism-vial-base-glow);
+}
+
+.vialSpecular {
+  stroke: var(--cd-prism-vial-sheen);
+  pointer-events: none;
+}
+
+.vialTick {
+  stroke: color-mix(in srgb, var(--cd-color-text-subtle) 65%, transparent);
+}
+
+.vialLiquid {
+  fill: var(--cd-prism-vial-liq-lower);
+  transition:
+    y 0.28s var(--cd-ease),
+    height 0.28s var(--cd-ease),
+    fill 0.28s var(--cd-ease);
+}
+
+.vialLiquid[data-level='mid'] {
+  fill: var(--cd-color-warning);
+}
+
+.vialLiquid[data-level='high'] {
+  fill: var(--cd-color-danger);
+}
+
+.vialMeniscus {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.78);
+  stroke-width: 0.75;
+  stroke-linecap: round;
+  transition: transform var(--cd-duration-fast) var(--cd-ease);
+}
+
+.miniWaveFront {
+  animation: miniVialWave 2.6s linear infinite;
+}
+
+.miniWaveBack {
+  opacity: 0.45;
+  animation: miniVialWaveReverse 3.4s linear infinite;
+}
+
+.vialBtn:hover .miniWaveFront {
+  animation-duration: 1.6s;
+}
+
+.vialBtn:hover .miniWaveBack {
+  animation-duration: 2.1s;
+}
+
+@keyframes miniVialWave {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-6.8px);
+  }
+}
+
+@keyframes miniVialWaveReverse {
+  from {
+    transform: translateX(-6.8px);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+.pctCapsule {
+  font-family: var(--cd-font-mono);
+  font-size: 11.5px;
+  font-weight: var(--cd-font-weight-medium);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  line-height: 1;
+  color: var(--cd-color-text-muted);
+}
+
+.vialBtn:hover .pctCapsule,
+.vialBtn[aria-expanded='true'] .pctCapsule {
+  color: var(--cd-color-text);
+}
+
+.vialBtn[data-level='mid'] .pctCapsule {
+  color: var(--cd-color-warning);
+}
+
+.vialBtn[data-level='high'] .pctCapsule {
+  color: var(--cd-color-danger-text);
+}
+
+.vialDot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--cd-color-accent-strong);
+  box-shadow: 0 0 0 1.5px var(--cd-color-surface);
+}
+
+.popover {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 432px;
+  max-width: min(92vw, 444px);
+  max-height: min(76vh, 560px);
+  overflow-y: auto;
+  padding: 12px;
+  border-radius: 18px;
+  background: var(--cd-prism-glass-bg);
+  backdrop-filter: var(--cd-prism-glass-blur);
+  -webkit-backdrop-filter: var(--cd-prism-glass-blur);
+  border: 1px solid var(--cd-facet-border);
+  box-shadow: var(--cd-shadow-lg), var(--cd-facet-highlight);
+  color: var(--cd-color-text);
+  font-size: var(--cd-font-size-xs);
+  line-height: 1.45;
+  z-index: var(--cd-z-tooltip);
+  transform-origin: bottom right;
+  animation: vialSpringIn 0.24s var(--cd-ease-spring);
+}
+
+.popover[data-single='true'] {
+  width: 382px;
+}
+
+.popover::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1px;
+  background: radial-gradient(
+    150px circle at var(--rim-x, -200px) var(--rim-y, -200px),
+    var(--cd-prism-rim-color),
+    transparent 72%
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  opacity: var(--rim-opacity, 0);
+  transition: opacity var(--cd-duration-fast) var(--cd-ease);
+  pointer-events: none;
+  z-index: 3;
+}
+
+@keyframes vialSpringIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.popover::after {
+  content: '';
+  position: absolute;
+  right: 0;
+  top: 100%;
+  width: 100%;
+  height: 12px;
+}
+
+.topContextDeck {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  gap: 10px;
+  align-items: stretch;
+}
+
+.vialMeterCol {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 0;
+}
+
+.vialMeterHead {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--cd-radius-full);
+  background: var(--cd-prism-well-bg);
+  border: 1px solid var(--cd-prism-well-border);
+  box-shadow: var(--cd-prism-keycap-shadow);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.vialHeadSep {
+  font-size: 10px;
+  color: var(--cd-color-text-subtle);
+}
+
+.vialBodyCenter {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+}
+
+.vialCapText {
+  font-size: 11px;
+  font-family: var(--cd-font-mono);
+  color: var(--cd-color-text-muted);
+}
+
+.vialPctText {
+  font-size: var(--cd-font-size-xs);
+  font-family: var(--cd-font-mono);
+  font-weight: var(--cd-font-weight-bold);
+  color: var(--cd-color-text);
+}
+
+.vialPctText[data-level='mid'] {
+  color: var(--cd-color-warning);
+}
+
+.vialPctText[data-level='high'] {
+  color: var(--cd-color-danger-text);
+}
+
+.bigVialSvg {
+  display: block;
+  overflow: visible;
+}
+
+.vialOuterRim {
+  fill: none;
+  stroke: var(--cd-prism-vial-outer-stroke);
+}
+
+.vialInnerBg {
+  stroke: var(--cd-prism-vial-inner-stroke);
+}
+
+.vialMinorTick {
+  stroke: color-mix(in srgb, var(--cd-color-text-subtle) 38%, transparent);
+}
+
+.vialMinorTickLit[data-level='ok'] {
+  stroke: var(--cd-prism-vial-tick-lit);
+}
+
+.vialMinorTickLit[data-level='mid'] {
+  stroke: var(--cd-color-warning);
+}
+
+.vialMinorTickLit[data-level='high'] {
+  stroke: var(--cd-color-danger);
+}
+
+.vialScaleTick {
+  stroke: color-mix(in srgb, var(--cd-color-text-subtle) 55%, transparent);
+}
+
+.vialScaleTickLit[data-level='ok'] {
+  stroke: var(--cd-prism-vial-tick-lit);
+}
+
+.vialScaleTickLit[data-level='mid'] {
+  stroke: var(--cd-color-warning);
+}
+
+.vialScaleTickLit[data-level='high'] {
+  stroke: var(--cd-color-danger);
+}
+
+.vialScaleText {
+  font-size: 9.5px;
+  fill: var(--cd-color-text-subtle);
+  font-variant-numeric: tabular-nums;
+}
+
+.vialScaleTextLit {
+  font-size: 10px;
+  font-weight: var(--cd-font-weight-bold);
+  fill: var(--cd-color-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.vialBubble {
+  animation: vialBubblePulse 2.8s ease-in-out infinite;
+}
+
+.vialBubbleAlt {
+  animation: vialBubblePulse 3.6s ease-in-out 1s infinite;
+}
+
+@keyframes vialBubblePulse {
+  0%,
+  100% {
+    opacity: 0.78;
+  }
+  50% {
+    opacity: 0.34;
+  }
+}
+
+.sectionCtx,
+.sectionQuota {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cd-space-2);
+  padding: 11px 12px;
+  border-radius: 11px;
+  background: var(--cd-prism-well-bg);
+  border: 1px solid var(--cd-prism-well-border);
+  box-shadow: var(--cd-prism-well-shadow);
+}
+
+.sectionCtx {
+  flex: 1;
+  justify-content: space-between;
+  min-width: 0;
+}
+
+.sectionHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--cd-space-2);
+}
+
+.quotaBackendTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sectionTitle {
+  display: inline-flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  font-weight: var(--cd-font-weight-bold);
+  font-size: var(--cd-font-size-xs);
+  color: var(--cd-color-text);
+}
+
+.sectionTitleLabel {
+  font-weight: var(--cd-font-weight-medium);
+  color: var(--cd-color-text-muted);
+}
+
+.sectionTitleMetric {
+  font-family: var(--cd-font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.sectionTitleUsed {
+  color: var(--cd-color-text);
+  font-weight: var(--cd-font-weight-bold);
+}
+
+.sectionTitleTotal {
+  color: var(--cd-color-text-subtle);
+  font-weight: var(--cd-font-weight-medium);
+  font-size: 11px;
+}
+
+.headerActions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--cd-space-1);
+}
+
+.quotaUpdatedText {
+  font-size: 11px;
+  color: var(--cd-color-text-subtle);
+  white-space: nowrap;
+}
+
+.cacheTag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--cd-radius-full);
+  background: var(--cd-prism-row-bg);
+  border: 1px solid var(--cd-facet-border);
+  box-shadow: var(--cd-prism-keycap-shadow);
+  color: var(--cd-color-text-muted);
+  font-family: var(--cd-font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ctxSpectrumTrack {
+  display: flex;
+  gap: 1.5px;
+  height: 4px;
+  padding: 0;
+  border-radius: var(--cd-radius-full);
+  background: var(--cd-prism-capsule-bg);
+  overflow: hidden;
+  margin: 1px 0;
+}
+
+.ctxSpectrumSeg {
+  height: 100%;
+  min-width: 3px;
+  border-radius: var(--cd-radius-full);
+}
+
+.ctxRows {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ctxBasisFoot {
+  padding-top: 6px;
+  border-top: 1px solid var(--cd-prism-divider-subtle);
+  font-size: 11px;
+  color: var(--cd-color-text-subtle);
+  line-height: 1.35;
+}
+
+.ctxRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  color: var(--cd-color-text-muted);
+}
+
+.ctxRowLeader {
+  flex: 1;
+  min-width: 12px;
+  height: 1px;
+  border-bottom: 1px dashed var(--cd-prism-divider-subtle);
+  opacity: 0.85;
+}
+
+.ctxLabelWithDot {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.catDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.ctxValue {
+  font-family: var(--cd-font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--cd-color-text);
+  font-weight: var(--cd-font-weight-medium);
+}
+
+.offerBox {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cd-space-1-5);
+  margin-top: var(--cd-space-1);
+  padding: var(--cd-space-2);
+  border-radius: var(--cd-radius-md);
+  background: var(--cd-color-surface-sunken);
+  border: 1px solid var(--cd-facet-border);
+}
+
+.offerBtn {
+  align-self: flex-start;
+  height: var(--cd-control-h-xs);
+  padding: 0 var(--cd-space-2);
+  border: none;
+  border-radius: var(--cd-radius-sm);
+  background: var(--cd-color-accent);
+  color: var(--cd-color-text-on-accent);
+  font-size: var(--cd-font-size-xs);
+  font-weight: var(--cd-font-weight-bold);
+  cursor: pointer;
+}
+
+.offerBtn:hover {
+  background: var(--cd-color-accent-hover);
+}
+
+.offerErr {
+  color: var(--cd-color-danger-text);
+}
+
+/* 对标图 2 的光学模型池配额条列表 */
+.quotaList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.quotaList[data-grid='true'] {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px 8px;
+}
+
+.quotaItem {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.quotaList[data-grid='true'] .quotaItem {
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: var(--cd-prism-row-bg);
+  border: 1px solid var(--cd-facet-border);
+  gap: 5px;
+}
+
+.quotaRowHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--cd-space-2);
+  min-width: 0;
+}
+
+.quotaNameWrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.quotaPoolDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: #38bdf8;
+}
+
+.quotaPoolDot[data-tone='iris'] {
+  background: #a78bfa;
+}
+
+.quotaPoolDot[data-tone='teal'] {
+  background: #2dd4bf;
+}
+
+.quotaPoolDot[data-tone='mid'] {
+  background: var(--cd-color-warning);
+}
+
+.quotaPoolDot[data-tone='high'] {
+  background: var(--cd-color-danger);
+}
+
+.quotaRowName {
+  font-size: 11.5px;
+  font-weight: var(--cd-font-weight-medium);
+  color: var(--cd-color-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.quotaRowMeta {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.quotaPctVal {
+  font-family: var(--cd-font-mono);
+  font-size: var(--cd-font-size-xs);
+  font-weight: var(--cd-font-weight-bold);
+  color: var(--cd-color-text);
+}
+
+.quotaRemPrefix {
+  font-family: var(--cd-font-sans);
+  font-size: 10.5px;
+  font-weight: var(--cd-font-weight-regular);
+  color: var(--cd-color-text-subtle);
+}
+
+.quotaProgressRow {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.quotaResetDim {
+  font-family: var(--cd-font-mono);
+  font-size: 10.5px;
+  color: var(--cd-color-text-subtle);
+  flex-shrink: 0;
+  line-height: 1;
+}
+
+.quotaTrack {
+  position: relative;
+  height: 4px;
+  border-radius: var(--cd-radius-full);
+  background: var(--cd-prism-capsule-bg);
+  box-shadow: var(--cd-prism-capsule-shadow);
+  overflow: hidden;
+}
+
+.quotaProgressRow .quotaTrack {
+  flex: 1;
+  min-width: 0;
+}
+
+.quotaBarFill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #2563eb 0%, #60a5fa 65%, #38bdf8 100%);
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.42);
+  transition: width var(--cd-duration-fast) var(--cd-ease-out);
+}
+
+.quotaBarFill[data-tone='iris'] {
+  background: linear-gradient(90deg, #6d28d9 0%, #8b5cf6 60%, #c084fc 100%);
+  box-shadow: 0 0 8px rgba(167, 139, 250, 0.42);
+}
+
+.quotaBarFill[data-tone='teal'] {
+  background: linear-gradient(90deg, #0d9488 0%, #2dd4bf 65%, #67e8f9 100%);
+  box-shadow: 0 0 8px rgba(45, 212, 191, 0.38);
+}
+
+.quotaBarFill[data-tone='mid'] {
+  background: linear-gradient(90deg, #b45309 0%, #f59e0b 65%, #fde047 100%);
+  box-shadow: 0 0 8px rgba(245, 158, 11, 0.42);
+}
+
+.quotaBarFill[data-tone='high'] {
+  background: linear-gradient(90deg, #b91c1c 0%, #ef4444 65%, #fb7185 100%);
+  box-shadow: 0 0 8px rgba(239, 68, 68, 0.46);
+}
+
+.noteDim {
+  color: var(--cd-color-text-muted);
+}
+
+.noteErr {
+  color: var(--cd-color-danger-text);
+}
+
+.spin {
+  animation: vialSpin 0.9s linear infinite;
+}
+
+@keyframes vialSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vialLiquid,
+  .vialMeniscus,
+  .vialBtn,
+  .quotaBarFill,
+  .popover::before {
+    transition: none;
+  }
+  .popover,
+  .miniWaveFront,
+  .miniWaveBack,
+  .vialBubble,
+  .vialBubbleAlt,
+  .spin {
+    animation: none;
+  }
+  .vialBtn:active {
+    transform: none;
+  }
+}

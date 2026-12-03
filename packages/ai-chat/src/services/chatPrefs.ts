@@ -1,12 +1,18 @@
 /**
- * 对话 UI 偏好：界面形态（normal = 没装 agent，dev = 装了；由 services/cliPresence 写入，用户不手动切换）、
- * 侧栏「全部|按端」、新对话是否用模型起标题。
+ * 对话 UI 偏好：界面形态、侧栏「全部|按端」、新对话是否用模型起标题。
+ * 界面形态由两件事决定：本机装没装 agent（services/cliPresence 写入）与用户在右上角选的模式
+ * （agents = 默认，只有 Nomi，可以切底座；cli = CLI 的图形界面，即原来的工作台）。
+ * 只有「装了 agent 且选了 CLI 模式」时才是 dev（工作台），其余都是 normal。
  * 持久化在 localStorage（与 ConversationStore 同层）；桌面端无需主进程同步。
  */
 export type ChatMode = 'normal' | 'dev';
+export type UiMode = 'agents' | 'cli';
 export type ConversationListView = 'all' | 'by-endpoint';
 
+/** 本机装没装 agent：沿用旧键（dev = 装了），升级后不闪 */
 const MODE_KEY = 'ai-chat:chatMode';
+const UI_MODE_KEY = 'ai-chat:uiMode';
+const UI_MODE_HINT_KEY = 'ai-chat:uiModeHintSeen';
 const LIST_VIEW_KEY = 'ai-chat:conversationListView';
 const ENDPOINT_FILTER_KEY = 'ai-chat:endpointFilter';
 const SMART_TITLE_KEY = 'ai-chat:smartTitle';
@@ -34,18 +40,63 @@ function write(key: string, value: string): void {
   }
 }
 
-export function getChatMode(): ChatMode {
-  return read(MODE_KEY, ['normal', 'dev'] as const, 'normal');
+const notifyMode = () => modeSubs.forEach((fn) => fn());
+
+/** 本机装了任一内置 agent */
+export function getCliPresent(): boolean {
+  return read(MODE_KEY, ['normal', 'dev'] as const, 'normal') === 'dev';
 }
 
+/** services/cliPresence 按检测结果写入；不改用户选的模式 */
+export function setCliPresent(present: boolean): void {
+  if (getCliPresent() === present) return;
+  write(MODE_KEY, present ? 'dev' : 'normal');
+  notifyMode();
+}
+
+/** 用户在右上角选的模式；默认 Agents */
+export function getUiMode(): UiMode {
+  return read(UI_MODE_KEY, ['agents', 'cli'] as const, 'agents');
+}
+
+export function setUiMode(mode: UiMode): void {
+  if (getUiMode() === mode) return;
+  write(UI_MODE_KEY, mode);
+  notifyMode();
+}
+
+/** 实际的界面形态：装了 agent 且选了 CLI 模式才是 dev（工作台） */
+export function getChatMode(): ChatMode {
+  return getCliPresent() && getUiMode() === 'cli' ? 'dev' : 'normal';
+}
+
+/**
+ * 一次设定界面形态（测试与旧调用用）：dev = 装了 agent 且在 CLI 模式；normal = 没装 agent、Agents 模式。
+ * 运行时的检测走 setCliPresent，用户切换走 setUiMode。
+ */
 export function setChatMode(mode: ChatMode): void {
   write(MODE_KEY, mode);
-  modeSubs.forEach((fn) => fn());
+  write(UI_MODE_KEY, mode === 'dev' ? 'cli' : 'agents');
+  notifyMode();
 }
 
 export function subscribeChatMode(fn: Listener): () => void {
   modeSubs.add(fn);
   return () => void modeSubs.delete(fn);
+}
+
+/** 「CLI 会话在 CLI 模式里」的提示只出现一次 */
+export function getUiModeHintSeen(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.localStorage?.getItem(UI_MODE_HINT_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function setUiModeHintSeen(): void {
+  write(UI_MODE_HINT_KEY, '1');
+  notifyMode();
 }
 
 export function getConversationListView(): ConversationListView {
@@ -439,8 +490,12 @@ export function getManagedDefaultRuntime(): ManagedDefaultRuntimePref | null {
     if (obj.perBackend && typeof obj.perBackend === 'object' && !Array.isArray(obj.perBackend)) {
       for (const [k, v] of Object.entries(obj.perBackend as Record<string, unknown>)) {
         const key = k.trim();
-        if (!key || key === 'api') continue;
+        if (!key) continue;
         const cleaned = sanitizeManagedBackendPref(v);
+        if (key === 'api') {
+          if (cleaned) perBackend[key] = cleaned;
+          continue;
+        }
         perBackend[key] = cleaned ?? {};
       }
     }
@@ -462,7 +517,32 @@ export function saveManagedDefaultRuntime(input: {
   if (!backend) return;
   const prev = getManagedDefaultRuntime();
   const perBackend: Record<string, ManagedBackendDefaultPref> = { ...(prev?.perBackend ?? {}) };
-  if (backend !== 'api') {
+  if (backend === 'api') {
+    const hasModelField = input.model !== undefined;
+    const hasEffortField = input.effort !== undefined;
+    if (hasModelField || hasEffortField) {
+      const merged: Record<string, unknown> = { ...(perBackend.api ?? {}) };
+      if (hasModelField) {
+        const model = typeof input.model === 'string' ? input.model.trim() : '';
+        if (model && model !== 'cli-default' && model !== 'chat-route') {
+          merged.model = model;
+        } else {
+          delete merged.model;
+        }
+      }
+      if (hasEffortField) {
+        const effort = typeof input.effort === 'string' ? input.effort.trim() : '';
+        if (effort && effort !== 'default') {
+          merged.effort = effort;
+        } else {
+          delete merged.effort;
+        }
+      }
+      const cleaned = sanitizeManagedBackendPref(merged);
+      if (cleaned) perBackend.api = cleaned;
+      else delete perBackend.api;
+    }
+  } else {
     const cleaned = sanitizeManagedBackendPref(input);
     perBackend[backend] = cleaned ?? {};
   }

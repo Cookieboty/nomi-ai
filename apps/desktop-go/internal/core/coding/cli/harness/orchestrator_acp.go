@@ -461,11 +461,7 @@ func (o *Orchestrator) ensureAcpLive(tab *util.Obj, signal *util.AbortSignal) *u
 								}
 							}
 						}
-						if models, _ := cat.Get("models").([]any); len(models) > 0 && cli.SupportsModelOverride(backend) {
-							if _, exists := o.modelCatalogs[backend]; !exists || builtin.LocalOnly(backend) {
-								o.modelCatalogs[backend] = catalogEntry{at: nowMs(), catalog: cat}
-							}
-						}
+						o.cacheOfficialSessionCatalogLocked(id, backend, cat)
 					}
 				}
 			}

@@ -221,14 +221,17 @@ Relays and model platforms can put an "Add to Nomi" button on their own site so 
 
 ## Contact
 
-Questions and ideas go to [GitHub Issues](https://github.com/Cookieboty/nomi-ai/issues). To reach the authors on WeChat:
+Questions and ideas go to [GitHub Issues](https://github.com/Cookieboty/nomi-ai/issues). To reach the authors on WeChat, or to join the Nomi·诺米 user experience group:
 
 <table>
   <tr>
     <td align="center"><img src="docs/contact/qr-author-yxf.png" alt="Author WeChat · 言萧凡" width="160"><br><sub>言萧凡</sub></td>
     <td align="center"><img src="docs/contact/qr-author.png" alt="Author WeChat · Tomo" width="160"><br><sub>Tomo</sub></td>
+    <td align="center"><img src="docs/contact/qr-group.png" alt="WeChat group · Nomi·诺米 user experience group" width="160"><br><sub>用户体验群</sub></td>
   </tr>
 </table>
+
+The group QR is valid for 7 days (before 8 Dec 2026); if it has expired, add the author instead.
 
 ## Acknowledgements
 
@@ -238,6 +241,19 @@ Questions and ideas go to [GitHub Issues](https://github.com/Cookieboty/nomi-ai/
 <a href="https://github.com/zihe-xu"><img src="https://avatars.githubusercontent.com/u/25056086?v=4&s=96" width="48" height="48" alt="zihe-xu" /></a>
 
 Nomi is built on Go, Wails, React, Vite, Vercel AI SDK, MCP, whisper.cpp / llama.cpp, Rive, and other open-source projects; design credits are in [CREDITS.md](CREDITS.md).
+
+### Open-source credits & design inspirations
+
+Independently implemented with original components and design tokens, with no third-party code or assets copied. Visual and interaction concepts were inspired by the following projects (see [CREDITS.md](CREDITS.md) for full details):
+
+- **[RMvdesi/obsidian-prism](https://github.com/RMvdesi/obsidian-prism)** (`GPL-3.0-only`) — Smoked Obsidian palettes, shallow-water context vial, damped springs, and semantic aura concepts
+- **[RMvdesi/prism-periodic-console](https://github.com/RMvdesi/prism-periodic-console)** (All Rights Reserved; design inspiration only, no code or assets copied) — Periodic console & tactile keycap visual language
+- **[0DNANCY/agy-claude-style](https://github.com/0DNANCY/agy-claude-style)** (`MIT`) — Foundational optical palette structure & damped-spring motion concepts
+- **[ATtacK030130/antigrative-dashboard](https://github.com/ATtacK030130/antigrative-dashboard)** (`MIT`) — Cache hit rate, dual-window quota telemetry & context breakdown concepts
+- **[Nwflower/dsh-claude-style](https://github.com/Nwflower/dsh-claude-style)** (`MIT` for plugin/workbench code, with additional non-MIT components; GitHub SPDX: `NOASSERTION`) — Studio editorial typography, clean composer framing, and warm surface aesthetics
+- **[Microqian2th/dsh-codex-effort-slider](https://github.com/Microqian2th/dsh-codex-effort-slider)** (`MIT`) — Starfield track & hysteresis detent slider ergonomics
+- **[LLYSH-HANNARI/antigravity-Codex-Claude-effort-slider](https://github.com/LLYSH-HANNARI/antigravity-Codex-Claude-effort-slider)** (`MIT`) — Optical capsule slider geometry, crystal auto-lock bar & luminous orb visual concept
+- **[mobius/dsh-performance-slider](https://github.com/mobius/dsh-performance-slider)** (`MIT`) — Performance & reasoning tier capsule bezel interaction metaphors
 
 ## License
 

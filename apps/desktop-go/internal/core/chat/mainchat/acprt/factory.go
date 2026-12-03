@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -16,6 +15,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/builtin"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/catalog"
 	cr "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/conversationruntime"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/coding/cli"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
@@ -40,8 +40,9 @@ type Config struct {
 	LaunchSig                             string
 	OnRelease                             func()
 	McpServers                            []McpServerConfig
-	OnQuestion                            func(id string, params *util.Obj, reply func(body *util.Obj, cancel bool))
-	OnQuestionsCleared                    func()
+	OnQuestion         func(id string, params *util.Obj, reply func(body *util.Obj, cancel bool))
+	OnQuestionsCleared func()
+	OnModelCatalog     func(backend, source string, catalog *util.Obj)
 }
 
 // PermissionModes 返回指定 ACP 底座支持的产品侧权限模式列表。
@@ -138,25 +139,15 @@ func DefaultConfig(backendID, cwd string) (Config, error) {
 	if !builtin.UsesAcp(backendID) {
 		return Config{}, fmt.Errorf("%q is not a builtin ACP CLI", backendID)
 	}
-	var executable string
-	if envBin := strings.TrimSpace(os.Getenv(builtin.BinEnv(backendID))); envBin != "" {
-		if st, err := os.Stat(envBin); err == nil && !st.IsDir() {
-			executable = envBin
-		}
-	}
 	home, homeErr := os.UserHomeDir()
-	for _, bin := range builtin.Binaries(backendID) {
-		if executable != "" {
-			break
+	executable := cli.DiscoverBuiltinExecutable(backendID, func() string {
+		if homeErr != nil || home == "" {
+			return ""
 		}
-		if bin == "" {
-			continue
-		}
-		if p, err := exec.LookPath(bin); err == nil {
-			executable = p
-			break
-		}
-		if homeErr == nil && home != "" {
+		for _, bin := range builtin.Binaries(backendID) {
+			if bin == "" {
+				continue
+			}
 			var candidates []string
 			if runtime.GOOS == "windows" {
 				localAppData := strings.TrimSpace(os.Getenv("LOCALAPPDATA"))
@@ -180,17 +171,16 @@ func DefaultConfig(backendID, cwd string) (Config, error) {
 				if runtime.GOOS != "windows" && st.Mode()&0o111 == 0 {
 					continue
 				}
-				executable = candidate
-				break
+				return candidate
 			}
 		}
-	}
+		return ""
+	})
 	if executable == "" {
 		return Config{}, fmt.Errorf("%s executable not found on PATH", builtin.FullName(backendID))
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return Config{}, err
+	if homeErr != nil {
+		return Config{}, homeErr
 	}
 	cfgDir := ""
 	if envVar := builtin.HomeEnv(backendID); envVar != "" {
@@ -219,6 +209,12 @@ func (f *Factory) Target(id string) (cr.Target, error) {
 		return cr.Target{}, err
 	}
 	return r.target(), nil
+}
+
+func supportsInplaceModelSwitch(cfg Config) bool {
+	return cfg.Source != "thirdParty" &&
+		builtin.ModelSwitch(cfg.BackendID) == "inplace" &&
+		cli.SupportsModelOverride(cfg.BackendID)
 }
 
 func (f *Factory) runtime(id string) (*Runtime, error) {
@@ -265,10 +261,12 @@ func (f *Factory) runtime(id string) (*Runtime, error) {
 	}
 	cfg.PermissionMode = permMode
 	identity := identityFor(cfg, bin, dir)
-	env := cr.CompatibilityKey{Model: cfg.Model, PermissionMode: permMode}
-	if env.Model == "" {
-		env.Model = "cli-default"
+	inplace := supportsInplaceModelSwitch(cfg)
+	envModel := cfg.Model
+	if inplace || envModel == "" {
+		envModel = "cli-default"
 	}
+	env := cr.CompatibilityKey{Model: envModel, PermissionMode: permMode}
 	key := identity.Key(env)
 	f.mu.Lock()
 	if f.instances[id] == nil {
@@ -282,7 +280,11 @@ func (f *Factory) runtime(id string) (*Runtime, error) {
 	}
 	f.mu.Unlock()
 	if isCached {
-		r.setEffort(cfg.Effort)
+		if inplace {
+			r.setModelAndEffort(cfg.Model, cfg.Effort)
+		} else {
+			r.setEffort(cfg.Effort)
+		}
 	}
 	return r, nil
 }

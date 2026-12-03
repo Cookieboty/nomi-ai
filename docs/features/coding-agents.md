@@ -6,7 +6,7 @@
 
 Nomi·诺米 的对话窗口可以当作本机 agent 的界面：消息、工具确认、权限与进度都转给真实的 CLI，智能与工具由 CLI 自己完成。内置支持 **Claude Code**、**Codex**、**Grok**、**Gemini CLI**、**dsh**、**Kimi Code**、**MiniMax Code**、**Antigravity CLI**，另外可以接入任意支持 ACP（Agent Client Protocol）的 CLI。
 
-切到侧栏顶部的「工坊」后，在「新对话」菜单里选端点即可新建 agent 标签（`Ctrl/⌘+T`）。多个标签可以同时运行，在跑的会话在侧栏行里显示「进行中」。
+点窗口右上角的「CLI 模式」切过去后，在「新对话」菜单里选端点即可新建 agent 标签（`Ctrl/⌘+T`）。多个标签可以同时运行，在跑的会话在侧栏行里显示「进行中」。
 
 ## 安装与版本
 

@@ -635,6 +635,9 @@ it('measures split session panes across the whole session-panes container and ig
   ).toBeGreaterThanOrEqual(window.innerWidth - 760);
   expect(bar.style.getPropertyValue('--titlebar-pane-1-left')).toBe('760px');
   expect(bar.style.getPropertyValue('--titlebar-pane-1-w')).toBe('400px');
+  expect(bar.style.getPropertyValue('--titlebar-pane-1-right')).toBe(
+    `${Math.max(0, window.innerWidth - (760 + 400))}px`,
+  );
 
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 20));

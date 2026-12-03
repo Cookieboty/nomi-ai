@@ -17,12 +17,15 @@ import {
   customThemeName,
   customThemePref,
   customThemeSwatch,
+  getAccentTone,
   getLocale,
   isAdaptiveTheme,
   isCustomThemePref,
   otherBase,
+  setAccentTone,
   setTheme,
   t as tr,
+  type AccentTone,
   type CustomThemeDef,
   type SeedKey,
   type ThemeInfo,
@@ -65,8 +68,8 @@ import { CustomThemeEditor } from './CustomThemeEditor';
 import styles from './index.module.css';
 import { ThemeImportDialog } from './ThemeImportDialog';
 
-/** 默认只显示 5 个，其余点「更多主题」展开 */
-export const THEMES_FIRST_ROW = 5;
+/** 默认只显示 6 个，其余点「更多主题」展开 */
+export const THEMES_FIRST_ROW = 6;
 
 export type ThemeItem =
   | { kind: 'builtin'; id: ThemePref; info: ThemeInfo }
@@ -92,17 +95,21 @@ export function orderThemes(pref: ThemePref, customs: CustomThemeDef[] = []): Th
   return items;
 }
 
+const resolvedBaseLabel = (resolved: ThemeState['resolved']): string => {
+  if (resolved === 'alabaster') return tr('ui.mascot-theme.theme-alabaster');
+  if (resolved === 'obsidian') return tr('ui.mascot-theme.theme-obsidian');
+  if (resolved === 'charcoal') return tr('ui.mascot-theme.theme-charcoal');
+  if (resolved === 'crystal') return tr('ui.mascot-theme.theme-crystal');
+  if (resolved === 'sunset') return tr('ui.mascot-theme.sunset-orange-default');
+  if (resolved === 'light') return tr('ui.mascot-theme.theme-light');
+  return tr('ui.mascot-theme.theme-dark');
+};
+
 /** 当前主题的显示名（品牌卡速览也用） */
 export function themeLabel(cur: ThemeState): string {
   if (cur.custom && isCustomThemePref(cur.pref)) return customThemeName(cur.custom, getLocale());
   const def = THEMES.find((x) => x.id === cur.pref);
-  if (cur.pref === 'system')
-    return tr(
-      'ui.chat-settings.system',
-      cur.resolved === 'cream'
-        ? tr('ui.mascot-theme.cream-short')
-        : tr('ui.chat-settings.graphite'),
-    );
+  if (cur.pref === 'system') return tr('ui.chat-settings.system', resolvedBaseLabel(cur.resolved));
   return def ? tr(def.name) : cur.pref;
 }
 
@@ -183,6 +190,12 @@ export const ThemeSettings: React.FC = () => {
   const [editor, setEditor] = useState<EditorState>(null);
   const [importing, setImporting] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [accentTone, setAccentToneState] = useState<AccentTone>(getAccentTone);
+  useEffect(() => {
+    const onTone = (e: Event) => setAccentToneState((e as CustomEvent<AccentTone>).detail);
+    window.addEventListener('cd:accent-tone-changed', onTone);
+    return () => window.removeEventListener('cd:accent-tone-changed', onTone);
+  }, []);
   const following = cur.pref === 'system';
 
   // 列表变了、或收起时选中变了（新建 / 导入后切过去）才重排，让选中的露在第一行；
@@ -199,13 +212,7 @@ export const ThemeSettings: React.FC = () => {
     ? customThemeDesc(active)
     : builtin
       ? builtin.id === 'system'
-        ? tr(
-            'ui.chat-settings.current',
-            tr(builtin.desc),
-            cur.resolved === 'cream'
-              ? tr('ui.mascot-theme.cream-short')
-              : tr('ui.chat-settings.graphite'),
-          )
+        ? tr('ui.chat-settings.current', tr(builtin.desc), resolvedBaseLabel(cur.resolved))
         : tr(builtin.desc)
       : undefined;
 
@@ -354,6 +361,51 @@ export const ThemeSettings: React.FC = () => {
         </SettingRow>
       )}
       {cur.pref === 'image' && <ChatBackgroundSettings />}
+
+      <SettingRow
+        title={tr('ui.chat-settings.accent-tone')}
+        description={tr('ui.chat-settings.accent-tone-desc')}
+      >
+        <div
+          className={styles.accentTonePills}
+          role="group"
+          aria-label={tr('ui.chat-settings.accent-tone')}
+          data-testid="accent-tone-group"
+        >
+          {(
+            [
+              { id: 'theme', label: tr('ui.chat-settings.accent-tone-theme'), dot: 'theme' },
+              {
+                id: 'follow-model',
+                label: tr('ui.chat-settings.accent-tone-follow-model'),
+                dot: 'follow',
+              },
+              { id: 'cobalt', label: tr('ui.chat-settings.accent-tone-cobalt'), dot: 'cobalt' },
+              { id: 'iris', label: tr('ui.chat-settings.accent-tone-iris'), dot: 'iris' },
+              { id: 'amber', label: tr('ui.chat-settings.accent-tone-amber'), dot: 'amber' },
+              { id: 'mono', label: tr('ui.chat-settings.accent-tone-mono'), dot: 'mono' },
+            ] as const
+          ).map((opt) => {
+            const activeTone = accentTone === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={activeTone}
+                className={`${styles.accentPill} ${activeTone ? styles.accentPillOn : ''}`}
+                data-testid={`accent-tone-${opt.id}`}
+                onClick={() => {
+                  setAccentToneState(opt.id);
+                  setAccentTone(opt.id);
+                }}
+              >
+                <span className={styles.accentDot} data-tone={opt.dot} aria-hidden="true" />
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+      </SettingRow>
 
       {notice && (
         <div

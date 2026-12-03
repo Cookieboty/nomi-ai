@@ -271,7 +271,23 @@ func ParseClaudeUsageResult(output string, now float64) ParsedClaudeUsage {
 			}
 			label := util.JSLower(util.JSTrim(line[:sep]))
 			session := label == "current session"
-			if !session && label != "current week (all models)" && label != "current week" {
+			var id string
+			var span, wm float64
+			if session {
+				id, span, wm = "five_hour", 5, 300
+			} else if label == "current week (all models)" || label == "current week" {
+				id, span, wm = "seven_day", 168.0, 10080.0
+			} else if strings.HasPrefix(label, "current week (") && strings.HasSuffix(label, ")") {
+				inner := util.JSTrim(strings.TrimSuffix(strings.TrimPrefix(label, "current week ("), ")"))
+				inner = strings.TrimSuffix(inner, " only")
+				inner = util.JSTrim(inner)
+				if inner == "" || inner == "all models" {
+					id = "seven_day"
+				} else {
+					id = "seven_day_" + strings.ReplaceAll(inner, " ", "_")
+				}
+				span, wm = 168.0, 10080.0
+			} else {
 				continue
 			}
 			parts := strings.Split(line[sep+1:], "·")
@@ -285,10 +301,6 @@ func ParseClaudeUsageResult(output string, now float64) ParsedClaudeUsage {
 			v, err := strconv.ParseFloat(pm[1], 64)
 			if err != nil || math.IsInf(v, 0) {
 				continue
-			}
-			id, span, wm := "seven_day", 168.0, 10080.0
-			if session {
-				id, span, wm = "five_hour", 5, 300
 			}
 			if _, has := wins[id]; has {
 				continue
@@ -308,10 +320,22 @@ func ParseClaudeUsageResult(output string, now float64) ParsedClaudeUsage {
 		}
 	}
 	out := ParsedClaudeUsage{Windows: []QuotaWindow{}, Denied: denied, Unsupported: unsupported}
-	for _, k := range []string{"five_hour", "seven_day"} {
+	emitted := map[string]bool{}
+	for _, k := range []string{"five_hour", "seven_day", "seven_day_sonnet", "seven_day_opus"} {
 		if w, ok := wins[k]; ok {
 			out.Windows = append(out.Windows, w)
+			emitted[k] = true
 		}
+	}
+	var extraKeys []string
+	for k := range wins {
+		if !emitted[k] {
+			extraKeys = append(extraKeys, k)
+		}
+	}
+	sort.Strings(extraKeys)
+	for _, k := range extraKeys {
+		out.Windows = append(out.Windows, wins[k])
 	}
 	if b, ok := env.Get("is_error").(bool); ok && b {
 		out.IsError = true

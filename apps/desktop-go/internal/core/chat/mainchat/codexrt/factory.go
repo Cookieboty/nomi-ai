@@ -6,13 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sync"
 
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/builtin"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/codex"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk/rpc"
 	cr "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/conversationruntime"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/coding/cli"
 )
 
 // PermissionModes 返回 Codex 底座支持的产品侧权限档位列表。
@@ -135,9 +136,9 @@ func New(resolve func(string) (Config, error)) *Factory {
 // DefaultConfig performs metadata-only discovery. Login is intentionally unverified;
 // only the official CLI may consult its own login when the user sends a turn.
 func DefaultConfig(cwd string) (Config, error) {
-	executable, err := exec.LookPath("codex")
-	if err != nil {
-		return Config{}, err
+	executable := cli.DiscoverBuiltinExecutable("codex", nil)
+	if executable == "" {
+		return Config{}, fmt.Errorf("%s executable not found on PATH", builtin.FullName("codex"))
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {

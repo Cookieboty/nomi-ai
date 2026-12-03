@@ -915,7 +915,7 @@ func TestDelegatedCliTaskAlwaysAutoRegardlessOfNomiModeAndSandbox(t *testing.T) 
 	}
 }
 
-func TestCliExecutorRejectsInteractiveOnlyPrepare(t *testing.T) {
+func TestCliExecutorAllowsAntigravityPrepare(t *testing.T) {
 	e := NewCliExecutor(CliDeps{
 		Harness: newFakeCli(map[string]bool{"antigravity": true}),
 		DirOk:   func(d string) bool { return d == "/repo" },
@@ -926,18 +926,18 @@ func TestCliExecutorRejectsInteractiveOnlyPrepare(t *testing.T) {
 			return nil
 		},
 	})
-	if _, err := e.Prepare(Task{
+	if prep, err := e.Prepare(Task{
 		ID:       "t_agy_direct",
 		Goal:     "g",
 		Executor: ExecutorSpec{Kind: "cli", Cli: sp("antigravity"), Cwd: sp("/repo")},
-	}); err == nil || err.Code != "config_changed" {
-		t.Fatalf("Prepare direct antigravity = %+v, want config_changed error", err)
+	}); err != nil || prep.Cli == nil || *prep.Cli != "antigravity" {
+		t.Fatalf("Prepare direct antigravity = (%+v, %+v), want cli=antigravity", prep, err)
 	}
-	if _, err := e.Prepare(Task{
+	if prep, err := e.Prepare(Task{
 		ID:       "t_agy_preset",
 		Goal:     "g",
 		Executor: ExecutorSpec{Kind: "cli", PresetID: sp("agy_preset"), Cwd: sp("/repo")},
-	}); err == nil || err.Code != "config_changed" {
-		t.Fatalf("Prepare preset antigravity = %+v, want config_changed error", err)
+	}); err != nil || prep.Cli == nil || *prep.Cli != "antigravity" {
+		t.Fatalf("Prepare preset antigravity = (%+v, %+v), want cli=antigravity", prep, err)
 	}
 }

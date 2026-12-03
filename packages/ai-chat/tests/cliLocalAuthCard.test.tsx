@@ -62,7 +62,34 @@ function setupLocalAuth(loggedIn: boolean) {
 }
 
 describe('CliLocalAuthCard 按能力位显示', () => {
-  it('antigravity 有 localAuth 能力：打开仅读缓存状态，不自动发起后台 ACP 探针，点击刷新才探针', async () => {
+  it('antigravity 已登录但缓存未命中时：探测期间显示检测中，不误闪未登录，完成后显示已登录', async () => {
+    let resolveProbe!: (v: unknown) => void;
+    const probePromise = new Promise((resolve) => {
+      resolveProbe = resolve;
+    });
+    installFakeApi(async (name: string, input?: { kind?: string; probe?: boolean }) => {
+      if (name === 'cli.localAuthStatus') {
+        if (input?.probe) return probePromise;
+        return { kind: input?.kind, loggedIn: false, canLogin: true, canLogout: true };
+      }
+      return {};
+    });
+
+    const r = render(<CliLocalAuthCard kind="antigravity" />);
+    await waitFor(() => {
+      expect(calls).toContain('cli.localAuthStatus:antigravity:0');
+      expect(calls).toContain('cli.localAuthStatus:antigravity:1');
+    });
+    expect(r.getByTestId('cli-local-auth-status-badge').textContent).toBe('检测中…');
+
+    resolveProbe({ kind: 'antigravity', loggedIn: true, canLogin: true, canLogout: true });
+    await waitFor(() =>
+      expect(r.getByTestId('cli-local-auth-status-badge').textContent).toBe('已登录'),
+    );
+    expect(r.getByTestId('cli-local-auth-logout')).toBeTruthy();
+  });
+
+  it('antigravity 未登录时：自动探测完成后显示未登录，点击刷新可再次发起探针', async () => {
     setupLocalAuth(false);
     const r = render(<CliLocalAuthCard kind="antigravity" />);
     await waitFor(() =>
@@ -71,10 +98,15 @@ describe('CliLocalAuthCard 按能力位显示', () => {
     expect(r.getByTestId('cli-local-auth-login')).toBeTruthy();
     expect(r.queryByTestId('cli-local-auth-logout')).toBeNull();
     expect(calls).toContain('cli.localAuthStatus:antigravity:0');
-    expect(calls).not.toContain('cli.localAuthStatus:antigravity:1');
+    expect(calls).toContain('cli.localAuthStatus:antigravity:1');
 
+    const probeCallsBefore = calls.filter((c) => c === 'cli.localAuthStatus:antigravity:1').length;
     fireEvent.click(r.getByTestId('cli-local-auth-refresh'));
-    await waitFor(() => expect(calls).toContain('cli.localAuthStatus:antigravity:1'));
+    await waitFor(() =>
+      expect(calls.filter((c) => c === 'cli.localAuthStatus:antigravity:1').length).toBe(
+        probeCallsBefore + 1,
+      ),
+    );
   });
 
   it('没有 localAuth 能力的 CLI（claude）：只说明用本机登录，不渲染登录 / 退出，也不问内核', async () => {

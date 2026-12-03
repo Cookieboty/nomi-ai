@@ -49,6 +49,7 @@ type activeAttempt struct {
 // runtime adapters are not connected yet.
 type Session struct {
 	switching      bool // process-local preparation/cleanup lease; not restored from checkpoints
+	appending      bool // process-local external-append lease (ExternalAppend); not restored from checkpoints
 	pendingSwitch  *SwitchState
 	lastSwitch     *LastSwitchSummary
 	committer      Committer
@@ -218,7 +219,7 @@ func (c *Session) State() SessionState {
 		Capabilities:   c.caps.clone(),
 		Work:           c.work,
 		Queued:         len(c.queue),
-		Model:          c.target.Env.Model,
+		Model:          c.target.EffectiveModel(),
 		AccountID:      c.target.Identity.AccountID,
 		PermissionMode: c.target.Env.PermissionMode,
 		Effort:         c.target.Effort,
@@ -469,7 +470,7 @@ func (c *Session) beginLocked(ctx context.Context, r Request, queued bool) (*act
 	return a, nil
 }
 func (c *Session) idleLocked(ignoreQueue bool) bool {
-	if c.switching || c.pendingSwitch != nil {
+	if c.switching || c.appending || c.pendingSwitch != nil {
 		return false
 	}
 	return c.idleWorkLocked(ignoreQueue)

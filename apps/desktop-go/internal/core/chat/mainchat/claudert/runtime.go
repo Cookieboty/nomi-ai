@@ -36,6 +36,7 @@ type turn struct {
 	approvals              map[string]*util.Obj
 	approvalTools          map[string]string
 	tools                  map[string]bool
+	fgBashTasks            map[string]bool
 	startedAt              time.Time
 	streamMu               sync.Mutex
 	pendingText            string
@@ -409,6 +410,7 @@ func (r *Runtime) Start(ctx context.Context, q cr.RuntimeRequest, accept func(cr
 		approvals:     map[string]*util.Obj{},
 		approvalTools: map[string]string{},
 		tools:         map[string]bool{},
+		fgBashTasks:   map[string]bool{},
 		streamWake:    make(chan struct{}, 1),
 		startedAt:     time.Now(),
 	}

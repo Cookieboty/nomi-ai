@@ -17,13 +17,18 @@ import { selectIpcClient, useOptionalAiChatSelector } from '../../contexts/aiCha
 import { useManagedRuntime } from '../../contexts/ManagedRuntimeContext';
 import { useNomiProject } from '../../hooks/useNomiProject';
 import { api, hasTransport } from '../../services/api';
+import { saveManagedDefaultRuntime } from '../../services/chatPrefs';
 import {
   CONVERSATIONS_CHANGED_EVENT,
   notifyConversationsChanged,
   type ConversationStore,
 } from '../../services/conversationStore';
 import { gatewayClientAvailable } from '../../services/gatewayClient';
-import { longContextChoiceFor, longContextForRef } from '../../services/longContext';
+import {
+  longContextChoiceFor,
+  longContextForRef,
+  longContextTokensFor,
+} from '../../services/longContext';
 import { updateManagedConversationMeta } from '../../services/managedMainChat';
 import { NOMI_MODEL_MENU } from '../../services/modelMenu';
 import {
@@ -39,16 +44,19 @@ import {
   providerClientAvailable,
   type ProviderState,
 } from '../../services/providerClient';
-import { resolveThinkingLevel, thinkingProfileOf } from '../../services/thinkingDepth';
+import {
+  clampThinkingLevel,
+  resolveThinkingLevel,
+  thinkingProfileOf,
+} from '../../services/thinkingDepth';
 import type { IPCClient } from '../../types/ipc';
 import { EndpointIcon } from '../EndpointIcon';
 import { thinkingLevelLabel } from '../ModelControls/effortLabel';
 import { ModelEffortChip, type ModelEffortSource } from '../ModelControls/ModelEffortChip';
-import { thirdPartyProviderSource } from '../ModelControls/providerSource';
 
 import { buildRuntimePageSource, useCliManagedSource } from './managedAdapter';
 
-type LongContextChoice = { model: string; on: boolean };
+type LongContextChoice = { model: string; on: boolean; tokens?: number };
 
 /** 会话上存着的思考档位与长上下文覆盖（与消息一起保存，切换会话后各自独立） */
 function useStoredNomiOverrides(conversationId?: string): {
@@ -205,7 +213,12 @@ export const NomiModelSwitch: React.FC<{ binding?: NomiModelBinding }> = ({ bind
     () =>
       override
         ? null
-        : longContextForRef(activeRef, longContextChoiceFor(storedLong, activeRef), state),
+        : longContextForRef(
+            activeRef,
+            longContextChoiceFor(storedLong, activeRef),
+            state,
+            longContextTokensFor(storedLong, activeRef),
+          ),
     [override, activeRef, storedLong, state],
   );
   const usable = !override && providers.length > 0;
@@ -260,17 +273,48 @@ export const NomiModelSwitch: React.FC<{ binding?: NomiModelBinding }> = ({ bind
     parts && state ? modelBrandOf(parts.model, providerBrand(state, parts.provider)) : undefined;
 
   const pickModel = (ref: string): 'effort' | 'close' => {
-    if (binding) binding.onModel(ref);
-    else {
+    const nextProfile = state ? thinkingProfileOf(state, ref) : null;
+    let nextEffortToSave: string | undefined;
+    let shouldUpdateEffort = false;
+    if (ref !== activeRef) {
+      if (nextProfile && level) {
+        const clamped = clampThinkingLevel(level, nextProfile.levels);
+        if (clamped && (stored !== undefined || clamped !== nextProfile.default)) {
+          nextEffortToSave = clamped;
+          shouldUpdateEffort = clamped !== stored;
+        }
+      } else if (!nextProfile && stored !== undefined) {
+        shouldUpdateEffort = true;
+      }
+    }
+    if (binding) {
+      binding.onModel(ref);
+      if (shouldUpdateEffort) binding.onEffort(nextEffortToSave);
+    } else {
       setPick({ ref, base: current });
       if (ref !== current) void setNomiModel(ref).catch(() => undefined);
+      if (shouldUpdateEffort) save(nextEffortToSave);
+      saveManagedDefaultRuntime({
+        backend: 'api',
+        model: ref,
+        effort: nextEffortToSave ?? (shouldUpdateEffort ? 'default' : (stored ?? 'default')),
+      });
     }
-    return state && thinkingProfileOf(state, ref) ? 'effort' : 'close';
+    return nextProfile ? 'effort' : 'close';
   };
 
-  const pickLong = (on: boolean) => {
-    if (!long || !saveLong || on === long.on) return;
-    saveLong(on === long.modelDefault ? undefined : { model: long.ref, on });
+  const pickLong = (nextTokens: number | null) => {
+    if (!long || !saveLong) return;
+    if (nextTokens === null) {
+      saveLong(undefined);
+      return;
+    }
+    const nextOn = long.hasLongTier ? nextTokens > long.standard : false;
+    if (nextTokens === long.defaultTokens && nextOn === long.modelDefault) {
+      saveLong(undefined);
+      return;
+    }
+    saveLong({ model: long.ref, on: nextOn, tokens: nextTokens });
   };
 
   const fallbackCliOnly = !usable && !override && Boolean(runtimeSource);
@@ -292,7 +336,12 @@ export const NomiModelSwitch: React.FC<{ binding?: NomiModelBinding }> = ({ bind
         ? {
             standard: long.standard,
             full: long.full,
+            defaultTokens: long.defaultTokens,
+            currentTokens: long.tokens,
+            tokens: long.explicitTokens ?? null,
+            overridden: long.explicitTokens !== undefined || long.on !== long.modelDefault,
             on: long.on,
+            hasLongTier: long.hasLongTier,
             note: long.priceNote,
             onChange: pickLong,
           }
@@ -309,10 +358,26 @@ export const NomiModelSwitch: React.FC<{ binding?: NomiModelBinding }> = ({ bind
       explicit: !!stored,
       defaultUnknownNote: null,
       onCommit: (next) => {
-        if (next && next !== level) save(next);
+        if (next && next !== level) {
+          save(next);
+          if (!binding) {
+            saveManagedDefaultRuntime({
+              backend: 'api',
+              ...(activeRef ? { model: activeRef } : {}),
+              effort: next,
+            });
+          }
+        }
       },
       onRestore: () => {
         if (stored) save(undefined);
+        if (!binding) {
+          saveManagedDefaultRuntime({
+            backend: 'api',
+            ...(activeRef ? { model: activeRef } : {}),
+            effort: 'default',
+          });
+        }
       },
     },
     model: {
@@ -323,7 +388,6 @@ export const NomiModelSwitch: React.FC<{ binding?: NomiModelBinding }> = ({ bind
       optionTestId: (ref) => `${binding?.testPrefix ?? 'nomi'}-model-${ref}`,
       onPick: pickModel,
     },
-    provider: fallbackCliOnly ? null : thirdPartyProviderSource(providers, activeRef, pickModel),
     modelIcon:
       !fallbackCliOnly && brand ? (
         <BrandIcon brand={brand} name={modelLabel} size={15} inline />

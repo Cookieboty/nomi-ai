@@ -11,8 +11,11 @@ import type { ForkPick } from '../components/ForkMenu';
 import { SETTINGS_SECTIONS } from '../components/SettingsView/sections';
 import type { AiChatActions } from '../contexts/AiChatContext';
 import type { HarnessTabsCore } from '../contexts/HarnessTabsContext';
+import { useChatMode } from '../hooks/useChatMode';
+import { useDispatchNomi } from '../hooks/useDispatchNomi';
 import { api, hasTransport } from '../services/api';
 import { notifyConversationsChanged } from '../services/conversationStore';
+import { exportConversation, type ExportOptions } from '../services/exportConversation';
 import { forkCrossBackend, forkSameBackend } from '../services/forkConversation';
 import { openProjectTerminal } from '../services/openProjectTerminal';
 import {
@@ -56,6 +59,7 @@ export function useAppCommands(opts: {
   toggleTabs?: () => void;
 }) {
   const { actions, ipcClient, tabs, isDev, panels, setToast, cwd, toggleTabs } = opts;
+  const { hasAgents } = useChatMode();
   const { setSettings, openSettings, toggleSettings, toggleSidebar, expandSidebar } = panels;
   const { toggleHub, toggleExt, openLocal } = panels;
   const bindings = useShortcutBindings();
@@ -63,6 +67,11 @@ export function useAppCommands(opts: {
   const closePalette = useCallback(() => setPalette(false), []);
   const [forkTarget, setForkTarget] = useState<ForkTarget | null>(null);
   const closeFork = useCallback(() => setForkTarget(null), []);
+  const [exportTarget, setExportTarget] = useState<{ id: string; title: string } | null>(null);
+  const [exportBusy, setExportBusy] = useState(false);
+  const closeExport = useCallback(() => {
+    if (!exportBusy) setExportTarget(null);
+  }, [exportBusy]);
   // 切到普通模式时关掉分叉弹窗（目标端可能已不可选；渲染期根据 isDev 变化重置，避免 effect 内 setState 级联渲染）
   const [prevIsDev, setPrevIsDev] = useState(isDev);
   if (prevIsDev !== isDev) {
@@ -172,6 +181,45 @@ export function useAppCommands(opts: {
     },
     [ipcClient, isDev, tabs, onForkRequest],
   );
+  const onExportRequest = useCallback(
+    (id: string) => {
+      const store = ipcClient.conversationStore?.();
+      const meta = store?.get(id);
+      if (!meta) return;
+      const tab = meta.tabId && tabs.activeTab?.id === meta.tabId ? tabs.activeTab : undefined;
+      const title =
+        (tab?.title && tab.title.trim()) ||
+        (meta.name ? t(meta.name) : t('ui.chat-settings.new-chat'));
+      setExportTarget({ id, title });
+    },
+    [ipcClient, tabs.activeTab],
+  );
+  const confirmExport = useCallback(
+    async (opts: ExportOptions) => {
+      if (!exportTarget || exportBusy) return;
+      const store = ipcClient.conversationStore?.();
+      if (!store) return;
+      setExportBusy(true);
+      try {
+        const res = await exportConversation(store, exportTarget.id, opts);
+        setExportTarget(null);
+        if (res.ok) {
+          setToast(
+            res.path
+              ? t('ui.cli-monitor.conversation-exported-to', res.path)
+              : t('ui.knowledge-local.exported', res.fileName),
+          );
+        }
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        const emptyMsg = t('ui.cli-monitor.export-conversation-empty');
+        setToast(msg === emptyMsg ? msg : t('ui.knowledge-local.export-failed', msg));
+      } finally {
+        setExportBusy(false);
+      }
+    },
+    [exportTarget, exportBusy, ipcClient, setToast],
+  );
   const shortcutActions = useMemo<Partial<Record<ShortcutId, () => void>>>(
     () => ({
       palette: () => setPalette((v) => !v),
@@ -214,8 +262,8 @@ export function useAppCommands(opts: {
         if (isDev) tabs.cycle(-1);
       },
       renameTab: () => {
-        // 在侧栏的会话列表里给当前会话改名
-        if (isDev) window.dispatchEvent(new Event(RENAME_CHAT_EVENT));
+        // 在侧栏的会话列表里给当前会话改名（装了 agent 就有，与在哪个模式无关）
+        if (hasAgents) window.dispatchEvent(new Event(RENAME_CHAT_EVENT));
       },
       // 在终端打开当前会话的工作目录（services/openProjectTerminal）
       openTerminal: () => openProjectTerminal(cwd, setToast),
@@ -228,6 +276,7 @@ export function useAppCommands(opts: {
       focusInput,
       tabs,
       isDev,
+      hasAgents,
       cwd,
       setToast,
       expandSidebar,
@@ -277,6 +326,7 @@ export function useAppCommands(opts: {
     return () => window.removeEventListener('keydown', onKey);
   }, [bindings, shortcutActions, tabs, isDev]);
 
+  const dispatchNomi = useDispatchNomi();
   const paletteCommands = useMemo<PaletteCommand[]>(
     () => [
       {
@@ -284,6 +334,11 @@ export function useAppCommands(opts: {
         label: 'ui.foundation.palette-dispatch',
         group: 'ui.foundation.action',
         run: () => {
+          // Agents 模式只派出 Nomi（后台任务，由 Nomi 自己调度）；CLI 模式直接开一个独立 CLI 会话
+          if (!isDev) {
+            void dispatchNomi();
+            return;
+          }
           const backend = DISPATCH_CLIS[0];
           if (!tabs.available || !backend) return;
           void tabs.create(backend).catch(() => undefined);
@@ -321,7 +376,7 @@ export function useAppCommands(opts: {
         run: () => openSettings(sec.id),
       })),
     ],
-    [bindings, shortcutActions, openSettings, tabs],
+    [bindings, shortcutActions, openSettings, tabs, isDev, dispatchNomi],
   );
 
   return {
@@ -333,6 +388,11 @@ export function useAppCommands(opts: {
     pickFork,
     onForkRequest,
     forkFromMessage,
+    exportTarget,
+    exportBusy,
+    onExportRequest,
+    closeExport,
+    confirmExport,
     isDev,
   };
 }

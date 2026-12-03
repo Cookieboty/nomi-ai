@@ -24,6 +24,7 @@ type ManagedAPIConfig struct {
 	PermissionMode string
 	Effort         string
 	LongContext    *bool
+	ContextTokens  *float64
 }
 
 // ManagedAgentTarget builds an in-process API Target with full Nomi tool,
@@ -32,7 +33,7 @@ type ManagedAPIConfig struct {
 func (h *Handlers) ManagedAgentTarget(id string) (cr.Target, error) {
 	cfg := ManagedAPIConfig{Model: "chat-route", PermissionMode: "auto"}
 	if h.o.ManagedConfig != nil {
-		if over := h.o.ManagedConfig(id); over.Model != "" || over.PermissionMode != "" || over.Effort != "" || over.LongContext != nil {
+		if over := h.o.ManagedConfig(id); over.Model != "" || over.PermissionMode != "" || over.Effort != "" || over.LongContext != nil || over.ContextTokens != nil {
 			if over.Model != "" {
 				cfg.Model = over.Model
 			}
@@ -41,6 +42,7 @@ func (h *Handlers) ManagedAgentTarget(id string) (cr.Target, error) {
 			}
 			cfg.Effort = over.Effort
 			cfg.LongContext = over.LongContext
+			cfg.ContextTokens = over.ContextTokens
 		}
 	}
 	proj := ""
@@ -171,12 +173,16 @@ func (m *managedAgent) Start(ctx context.Context, r cr.RuntimeRequest, accept fu
 			over := m.h.o.ManagedConfig(m.convID)
 			liveCfg.Effort = over.Effort
 			liveCfg.LongContext = over.LongContext
+			liveCfg.ContextTokens = over.ContextTokens
 		}
 		if liveCfg.Effort != "" {
 			extra["reasoningEffort"] = liveCfg.Effort
 		}
 		if liveCfg.LongContext != nil {
 			extra["longContext"] = *liveCfg.LongContext
+		}
+		if liveCfg.ContextTokens != nil && *liveCfg.ContextTokens > 0 {
+			extra["contextTokens"] = *liveCfg.ContextTokens
 		}
 		userMsg := map[string]any{"role": "user", "content": r.Plan.Payload}
 		if imgs := decodeManagedImages(r.Images); len(imgs) > 0 {

@@ -23,7 +23,7 @@ import {
   type HarnessTabMeta,
   type SlashDiscoveryEntry,
 } from '../services/harnessClient';
-import { nomiLongContextOverride } from '../services/longContext';
+import { nomiContextTokensOverride, nomiLongContextOverride } from '../services/longContext';
 import { NOMI_MODEL_MENU, openModelMenu } from '../services/modelMenu';
 import { setNomiModel } from '../services/nomiModel';
 import type { ConversationBackend } from '../types/chat';
@@ -398,6 +398,7 @@ export function useSlashCommands(p: SlashHookParams): SlashHook {
         commands: () => all,
         load: () => {
           let nomiLong: boolean | undefined;
+          let nomiTokens: number | undefined;
           if (target.backend === 'nomi') {
             const ipc = storeRef.current?.store.get().ipcClient as IPCClient | undefined;
             const convId = ipc?.currentConversationId?.();
@@ -407,8 +408,9 @@ export function useSlashCommands(p: SlashHookParams): SlashHook {
                 ? convStore.get(convId)
                 : undefined;
             nomiLong = nomiLongContextOverride(meta?.longContext);
+            nomiTokens = nomiContextTokensOverride(meta?.longContext);
           }
-          return loadSlashData(target.backend, target.tabId, nomiLong);
+          return loadSlashData(target.backend, target.tabId, nomiLong, nomiTokens);
         },
         actions: makeActions(target),
       };

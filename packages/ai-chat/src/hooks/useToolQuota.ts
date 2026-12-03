@@ -1,10 +1,10 @@
 /**
  * 订阅额度（每个工具独立的加载 / 失败 / 最后更新状态）。
  * - `refreshTool(id)`：只让这一个工具的官方 CLI 去取额度（IPC 参数化），不影响其他工具；
- * - `refreshAll()`：次要入口，主进程内并行刷新三个工具。
- * 用量面板的工具卡片、「按端」信息卡与详情抽屉共用这一份状态逻辑。
- * - 上一次的结果留在内存里：再次打开「订阅额度」先显示上一次的值，再在后台更新，不会先空一下。
- *   （跨重启的保留在主进程 UsageService 的 quota.json。）
+ * - `refreshAll()`：次要入口，主进程内并行刷新各支持工具；
+ * - 上一次结果及进行中的单工具拉取均同步保留在模块级 `memo` 中：
+ *   即使浮窗在异步刷新途中关闭卸载，返回的数据仍会写入缓存，下次打开直接秒显。
+ *   （跨重启的持久化保存在 Go 内核 UsageService 的 quota.json。）
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 
@@ -35,18 +35,53 @@ const memo: {
   active: boolean;
 } = { rows: null, cards: {}, active: true };
 
-/** 测试用：清掉上一次的显示状态 */
+/** 模块级进行中按工具去重表（组件卸载后不丢结果） */
+const inflightTools = new Map<UsageQuotaTool, Promise<void>>();
+let inflightAll: Promise<void> | null = null;
+const rowListeners = new Set<() => void>();
+
+function notifyMemoChange(): void {
+  for (const fn of rowListeners) fn();
+}
+
+/** 测试用：清掉上一次的显示状态与去重态 */
 export function resetToolQuotaMemo(): void {
   memo.rows = null;
   memo.cards = {};
   memo.active = true;
+  inflightTools.clear();
+  inflightAll = null;
 }
 
-/** 卸载时还在刷新的卡片：结果回不来了，恢复时当作空闲，避免一直转圈 */
+function writeMemoRows(next: UsageQuotaEntry[]): void {
+  memo.rows = next;
+}
+
+function mergeMemoEntry(id: string, r: UsageQuotaRefresh): UsageQuotaEntry[] {
+  const next = r.entries.find((e) => e.id === id);
+  if (!next) return memo.rows ?? r.entries;
+  const prev = memo.rows;
+  const merged = prev
+    ? prev.some((e) => e.id === id)
+      ? prev.map((e) => (e.id === id ? next : e))
+      : [...prev, next]
+    : r.entries;
+  memo.rows = merged;
+  return merged;
+}
+
+function patchMemoCard(id: string, p: Partial<ToolCardState>): Record<string, ToolCardState> {
+  memo.cards = { ...memo.cards, [id]: { ...(memo.cards[id] ?? IDLE), ...p } };
+  return memo.cards;
+}
+
+/** 挂载时复制当前卡片快照（仍在进行中的保持 loading，已结束的直接反映最新缓存态） */
 function restoredCards(): Record<string, ToolCardState> {
   const out: Record<string, ToolCardState> = {};
-  for (const [id, c] of Object.entries(memo.cards))
-    out[id] = c.phase === 'loading' ? { ...c, phase: 'idle' } : c;
+  for (const [id, c] of Object.entries(memo.cards)) {
+    const busy = Boolean(inflightAll) || (isQuotaTool(id) && inflightTools.has(id));
+    out[id] = c.phase === 'loading' && !busy ? { ...c, phase: 'idle' } : c;
+  }
   return out;
 }
 
@@ -58,115 +93,130 @@ export function useToolQuota(opts: { poll?: boolean } = {}) {
   const [rows, setRows] = useState<UsageQuotaEntry[] | null>(() => memo.rows);
   const [cards, setCards] = useState<Record<string, ToolCardState>>(restoredCards);
   const [active, setActive] = useState(() => memo.active);
-  // 记住最新的显示状态，下次挂载直接用
-  useEffect(() => {
-    memo.rows = rows;
-  }, [rows]);
-  useEffect(() => {
-    memo.cards = cards;
-  }, [cards]);
-  useEffect(() => {
-    memo.active = active;
-  }, [active]);
   const [now, setNow] = useState(() => Date.now());
   const alive = useRef(true);
 
-  const patch = useCallback((id: string, p: Partial<ToolCardState>) => {
-    setCards((c) => ({ ...c, [id]: { ...(c[id] ?? IDLE), ...p } }));
+  const syncFromMemo = useCallback(() => {
+    if (!alive.current) return;
+    setRows(memo.rows);
+    setCards(restoredCards());
+    setActive(memo.active);
+    setNow(Date.now());
   }, []);
 
   const load = useCallback(
     () =>
       Promise.all([usageClient.quota(), usageClient.state().catch(() => null)])
         .then(([r, st]) => {
-          if (!alive.current) return;
-          setRows(Array.isArray(r) ? r : []);
-          setNow(Date.now());
-          if (st?.settings) setActive(st.settings.activeQuotaRefresh !== false);
+          writeMemoRows(Array.isArray(r) ? r : []);
+          if (st?.settings) memo.active = st.settings.activeQuotaRefresh !== false;
+          notifyMemoChange();
         })
         .catch(() => {
-          if (alive.current) setRows((p) => p ?? []);
+          if (memo.rows === null) writeMemoRows([]);
+          notifyMemoChange();
         }),
     [],
   );
 
   useEffect(() => {
     alive.current = true;
-    if (!usageClient.available()) return;
+    rowListeners.add(syncFromMemo);
+    if (!usageClient.available()) {
+      return () => {
+        alive.current = false;
+        rowListeners.delete(syncFromMemo);
+      };
+    }
     void load();
     const off = usageClient.onChanged(() => void load());
     const timer = poll ? setInterval(() => void load(), 30_000) : null;
     return () => {
       alive.current = false;
+      rowListeners.delete(syncFromMemo);
       off();
       if (timer) clearInterval(timer);
     };
-  }, [load, poll]);
+  }, [load, poll, syncFromMemo]);
 
-  /** 只替换这个工具自己的那一行，不覆盖其他工具正在刷新的数据 */
-  const mergeEntry = useCallback((id: string, r: UsageQuotaRefresh) => {
-    const next = r.entries.find((e) => e.id === id);
-    if (!next) return;
-    setRows((prev) =>
-      prev
-        ? prev.some((e) => e.id === id)
-          ? prev.map((e) => (e.id === id ? next : e))
-          : [...prev, next]
-        : r.entries,
-    );
-  }, []);
+  const refreshTool = useCallback(async (id: UsageQuotaTool) => {
+    const existing = inflightTools.get(id);
+    if (existing) {
+      await existing;
+      return;
+    }
+    patchMemoCard(id, { phase: 'loading', note: null });
 
-  const refreshTool = useCallback(
-    async (id: UsageQuotaTool) => {
-      patch(id, { phase: 'loading', note: null });
+    const task = (async () => {
       try {
         const r = await usageClient.quotaRefresh(id);
-        if (!alive.current) return;
-        mergeEntry(id, r);
+        mergeMemoEntry(id, r);
         const res = r.tools[id];
         const note = res ? refreshNote(id, res) : null;
-        patch(id, {
+        patchMemoCard(id, {
           phase: note?.tone === 'err' ? 'error' : 'ok',
           note,
           refreshedAt: Date.now(),
         });
-        setNow(Date.now());
       } catch (e) {
-        if (!alive.current) return;
-        patch(id, {
+        patchMemoCard(id, {
           phase: 'error',
           note: { tone: 'err', text: e instanceof Error ? e.message : String(e) },
           refreshedAt: Date.now(),
         });
+      } finally {
+        inflightTools.delete(id);
+        notifyMemoChange();
       }
-    },
-    [mergeEntry, patch],
-  );
+    })();
+
+    inflightTools.set(id, task);
+    notifyMemoChange();
+    await task;
+  }, []);
 
   const refreshAll = useCallback(async () => {
-    const ids = USAGE_QUOTA_TOOLS.filter((id) => rows?.some((e) => e.id === id) ?? true);
-    for (const id of ids) patch(id, { phase: 'loading', note: null });
-    try {
-      const r = await usageClient.quotaRefresh();
-      if (!alive.current) return;
-      setRows(r.entries);
-      setNow(Date.now());
-      for (const id of ids) {
-        const res = r.tools[id];
-        const note = res ? refreshNote(id, res) : null;
-        patch(id, {
-          phase: note?.tone === 'err' ? 'error' : 'ok',
-          note,
-          refreshedAt: Date.now(),
-        });
-      }
-    } catch (e) {
-      if (!alive.current) return;
-      const text = e instanceof Error ? e.message : String(e);
-      for (const id of ids)
-        patch(id, { phase: 'error', note: { tone: 'err', text }, refreshedAt: Date.now() });
+    if (inflightAll) {
+      await inflightAll;
+      return;
     }
-  }, [patch, rows]);
+    const ids = USAGE_QUOTA_TOOLS.filter(
+      (id) => (memo.rows ?? rows)?.some((e) => e.id === id) ?? true,
+    );
+    for (const id of ids) patchMemoCard(id, { phase: 'loading', note: null });
+
+    const task = (async () => {
+      try {
+        const r = await usageClient.quotaRefresh();
+        writeMemoRows(r.entries);
+        for (const id of ids) {
+          const res = r.tools[id];
+          const note = res ? refreshNote(id, res) : null;
+          patchMemoCard(id, {
+            phase: note?.tone === 'err' ? 'error' : 'ok',
+            note,
+            refreshedAt: Date.now(),
+          });
+        }
+      } catch (e) {
+        const text = e instanceof Error ? e.message : String(e);
+        for (const id of ids) {
+          patchMemoCard(id, {
+            phase: 'error',
+            note: { tone: 'err', text },
+            refreshedAt: Date.now(),
+          });
+        }
+      } finally {
+        inflightAll = null;
+        notifyMemoChange();
+      }
+    })();
+
+    inflightAll = task;
+    notifyMemoChange();
+    await task;
+  }, [rows]);
 
   const anyLoading = Object.values(cards).some((c) => c.phase === 'loading');
 

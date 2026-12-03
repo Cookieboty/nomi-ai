@@ -510,7 +510,7 @@ func buildAttemptTrace(a *activeAttempt, now int64) []TraceEntry {
 }
 
 func (c *Session) resolveAttemptMetaLocked(a *activeAttempt, evModel, evEffort, evRespModel string, evUsage *TurnUsage) (model, effort, respModel string, usage *TurnUsage) {
-	for _, cand := range []string{evModel, a.model, c.liveModel, a.target.Env.Model} {
+	for _, cand := range []string{evModel, a.model, c.liveModel, a.target.EffectiveModel()} {
 		if cand != "" {
 			if utf8OK(cand) {
 				model = cand

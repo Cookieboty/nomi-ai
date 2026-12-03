@@ -54,4 +54,12 @@ describe('titlebar right edge spacing', () => {
     );
     expect(pad).not.toContain('space-8');
   });
+
+  it('the right split pane directly yields space for the right-edge controls using --titlebar-pane-1-right', () => {
+    const splitRight = rule(".app-titlebar-split-pane[data-pane-index='1']");
+    expect(splitRight).toMatch(/padding-inline-end: max\( var\(--cd-space-2\), calc\(/);
+    expect(splitRight).toContain(
+      'var(--cd-titlebar-rail-toggle-right) + var(--cd-titlebar-rail-toggle-w, 0px) + var(--cd-space-1) - var(--titlebar-pane-1-right, 0px)',
+    );
+  });
 });

@@ -9322,6 +9322,56 @@
     "$schema": "https://json-schema.org/draft/2020-12/schema"
    }
   },
+  "conversations.exportFile": {
+   "kind": "mutation",
+   "dangerous": false,
+   "surfaces": [
+    "chat"
+   ],
+   "input": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "defaultName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+     },
+     "format": {
+      "type": "string",
+      "enum": [
+       "md",
+       "json"
+      ]
+     },
+     "content": {
+      "type": "string",
+      "maxLength": 12582912
+     }
+    },
+    "required": [
+     "defaultName",
+     "format",
+     "content"
+    ]
+   },
+   "output": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "ok": {
+      "type": "boolean"
+     },
+     "path": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "ok"
+    ],
+    "additionalProperties": {}
+   }
+  },
   "conversations.import": {
    "kind": "mutation",
    "dangerous": false,
@@ -9597,6 +9647,11 @@
        "on",
        "off"
       ]
+     },
+     "contextLimit": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
      }
     },
     "required": [
@@ -9880,6 +9935,11 @@
      },
      "longContext": {
       "type": "boolean"
+     },
+     "contextLimit": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
      },
      "token": {
       "type": "object",
@@ -10566,6 +10626,11 @@
      "longContext": {
       "type": "boolean"
      },
+     "contextLimit": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
+     },
      "token": {
       "type": "object",
       "properties": {
@@ -11222,6 +11287,11 @@
      },
      "longContext": {
       "type": "boolean"
+     },
+     "contextLimit": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
      },
      "token": {
       "type": "object",
@@ -12188,6 +12258,11 @@
      "longContext": {
       "type": "boolean"
      },
+     "contextLimit": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
+     },
      "token": {
       "type": "object",
       "properties": {
@@ -12880,6 +12955,11 @@
      "longContext": {
       "type": "boolean"
      },
+     "contextLimit": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
+     },
      "token": {
       "type": "object",
       "properties": {
@@ -13540,6 +13620,11 @@
      "longContext": {
       "type": "boolean"
      },
+     "contextLimit": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
+     },
      "token": {
       "type": "object",
       "properties": {
@@ -14194,6 +14279,11 @@
      },
      "longContext": {
       "type": "boolean"
+     },
+     "contextLimit": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
      },
      "token": {
       "type": "object",
@@ -14922,6 +15012,11 @@
      "longContext": {
       "type": "boolean"
      },
+     "contextLimit": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
+     },
      "token": {
       "type": "object",
       "properties": {
@@ -15342,6 +15437,11 @@
        "on",
        "off"
       ]
+     },
+     "contextLimit": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
      }
     },
     "required": [
@@ -15625,6 +15725,11 @@
      },
      "longContext": {
       "type": "boolean"
+     },
+     "contextLimit": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
      },
      "token": {
       "type": "object",
@@ -16050,6 +16155,11 @@
          },
          "on": {
           "type": "boolean"
+         },
+         "tokens": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
          }
         },
         "required": [
@@ -24813,6 +24923,11 @@
      },
      "longContext": {
       "type": "boolean"
+     },
+     "contextTokens": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
      }
     }
    },
@@ -26087,9 +26202,6 @@
       "type": "boolean"
      },
      "maxRequestBodyBytes": {
-      "type": "number"
-     },
-     "contextTier": {
       "type": "number"
      },
      "helperModel": {
@@ -30077,11 +30189,22 @@
        "boolean",
        "null"
       ]
+     },
+     "tokens": {
+      "anyOf": [
+       {
+        "type": "integer",
+        "exclusiveMinimum": 0,
+        "maximum": 9007199254740991
+       },
+       {
+        "type": "null"
+       }
+      ]
      }
     },
     "required": [
-     "id",
-     "on"
+     "id"
     ]
    },
    "output": {
@@ -42244,6 +42367,11 @@
       "type": "string",
       "minLength": 1
      },
+     "messageId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+     },
      "projectId": {
       "type": "string"
      },
@@ -44817,11 +44945,11 @@
         "enum": [
          "light",
          "dark",
-         "mist",
-         "graphite",
-         "ink",
-         "cream",
-         "sunset"
+         "sunset",
+         "obsidian",
+         "charcoal",
+         "crystal",
+         "alabaster"
         ]
        },
        {
@@ -44840,11 +44968,11 @@
       "enum": [
        "light",
        "dark",
-       "mist",
-       "graphite",
-       "ink",
-       "cream",
-       "sunset"
+       "sunset",
+       "obsidian",
+       "charcoal",
+       "crystal",
+       "alabaster"
       ]
      },
      "custom": {
@@ -44998,11 +45126,11 @@
         "enum": [
          "light",
          "dark",
-         "mist",
-         "graphite",
-         "ink",
-         "cream",
-         "sunset"
+         "sunset",
+         "obsidian",
+         "charcoal",
+         "crystal",
+         "alabaster"
         ]
        },
        {
@@ -45021,11 +45149,11 @@
       "enum": [
        "light",
        "dark",
-       "mist",
-       "graphite",
-       "ink",
-       "cream",
-       "sunset"
+       "sunset",
+       "obsidian",
+       "charcoal",
+       "crystal",
+       "alabaster"
       ]
      },
      "custom": {
@@ -46829,7 +46957,8 @@
       "enum": [
        "claude",
        "codex",
-       "grok"
+       "grok",
+       "antigravity"
       ]
      }
     }
@@ -46893,7 +47022,8 @@
        "enum": [
         "claude",
         "codex",
-        "grok"
+        "grok",
+        "antigravity"
        ]
       },
       "additionalProperties": {
@@ -49684,6 +49814,11 @@
     },
     "longContext": {
      "type": "boolean"
+    },
+    "contextLimit": {
+     "type": "integer",
+     "exclusiveMinimum": 0,
+     "maximum": 9007199254740991
     },
     "token": {
      "type": "object",
@@ -52606,11 +52741,11 @@
        "enum": [
         "light",
         "dark",
-        "mist",
-        "graphite",
-        "ink",
-        "cream",
-        "sunset"
+        "sunset",
+        "obsidian",
+        "charcoal",
+        "crystal",
+        "alabaster"
        ]
       },
       {
@@ -52629,11 +52764,11 @@
      "enum": [
       "light",
       "dark",
-      "mist",
-      "graphite",
-      "ink",
-      "cream",
-      "sunset"
+      "sunset",
+      "obsidian",
+      "charcoal",
+      "crystal",
+      "alabaster"
      ]
     },
     "custom": {

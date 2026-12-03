@@ -76,6 +76,11 @@ func GrokHomeDir(home string, env *util.Obj) string {
 	return or(v, ok, filepath.Join(home, ".grok"))
 }
 
+func AntigravityCliDir(home string, env *util.Obj) string {
+	v, ok := expand(env, "ANTIGRAVITY_CLI_HOME", home)
+	return filepath.Join(or(v, ok, home), ".gemini", "antigravity-cli")
+}
+
 // QualityLedgerInput：质量账本记的输入 token 数（nil = undefined）。
 func QualityLedgerInput(client string, inputTokens, cacheReadTokens *float64) *float64 {
 	if inputTokens == nil {

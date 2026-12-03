@@ -13,7 +13,7 @@ import {
 } from '../services/compaction';
 import type { ConversationStore } from '../services/conversationStore';
 import { gatewayClient } from '../services/gatewayClient';
-import { nomiLongContextOverride } from '../services/longContext';
+import { nomiContextTokensOverride, nomiLongContextOverride } from '../services/longContext';
 import type { ChatMessage } from '../types/chat';
 import type { IPCClient } from '../types/ipc';
 
@@ -52,8 +52,9 @@ export async function compactHistory(
   const store = client.conversationStore?.() as ConversationStore | undefined;
   const meta = convoId && store?.get(convoId)?.backend === 'nomi' ? store.get(convoId) : undefined;
   const longContext = nomiLongContextOverride(meta?.longContext);
+  const contextTokens = nomiContextTokensOverride(meta?.longContext);
   const [chatCtx, sumCtx] = await Promise.all([
-    gatewayClient.nomiContext('chat', longContext),
+    gatewayClient.nomiContext('chat', longContext, contextTokens),
     gatewayClient.nomiContext('summary'),
   ]);
   if (force ? !canCompact(history) : !chatCtx || !shouldCompact(history, nextContent, chatCtx))

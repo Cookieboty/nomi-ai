@@ -40,13 +40,18 @@ func TestResolveModelMetaLikeAndStandard(t *testing.T) {
 	if chat.LongContext != nil || chat.Ctx != 163_840 {
 		t.Fatalf("deepseek-chat: %+v %+v", chat, chat.LongContext)
 	}
-	m := u.NewObj("id", "private-model", "enabled", true, "ctx", 2_000_000.0, "ctxStandard", 256_000.0, "metaSource", "user")
+	// 旧存储里残留的用户 ctxStandard 与模型级 longContext: true 会被忽略，仅会话级 &on 生效
+	m := u.NewObj("id", "private-model", "enabled", true, "ctx", 2_000_000.0, "ctxStandard", 256_000.0, "longContext", true, "metaSource", "user")
 	off := ResolveModelMeta(m, "private-model", nil, nil)
-	if off.LongContext == nil || off.LongContext.Standard != 256_000 || off.Ctx != 256_000 || off.Source != "user" {
-		t.Fatalf("ctxStandard off: %+v %+v", off, off.LongContext)
+	if off.LongContext != nil || off.Ctx != 2_000_000 || off.Source != "user" {
+		t.Fatalf("legacy user ctxStandard should be ignored: %+v %+v", off, off.LongContext)
 	}
-	if r := ResolveModelMeta(m, "private-model", nil, &on); r.Ctx != 2_000_000 {
-		t.Fatalf("ctxStandard on: %v", r.Ctx)
+	legacyLong := u.NewObj("id", "claude-sonnet-4.6", "enabled", true, "longContext", true)
+	if r := ResolveModelMeta(legacyLong, "claude-sonnet-4.6", nil, nil); r.Ctx != 200_000 || r.LongContext == nil || r.LongContext.On {
+		t.Fatalf("legacy model longContext=true should be ignored: %+v %+v", r, r.LongContext)
+	}
+	if r := ResolveModelMeta(legacyLong, "claude-sonnet-4.6", nil, &on); r.Ctx != 1_000_000 || !r.LongContext.On {
+		t.Fatalf("session longContext=true should still apply: %+v", r)
 	}
 	plain := u.NewObj("id", "private-model", "enabled", true, "ctx", 2_000_000.0, "metaSource", "user")
 	if r := ResolveModelMeta(plain, "private-model", nil, nil); r.Ctx != 2_000_000 || r.LongContext != nil {

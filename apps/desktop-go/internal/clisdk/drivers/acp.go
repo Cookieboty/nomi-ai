@@ -612,20 +612,6 @@ func (d *AcpDriver) finishSession(sid string, modes any, resumed, hadResume bool
 	return res
 }
 
-func parseReturnedSessionID(r any) string {
-	v := getp(r, "sessionId")
-	if v == nil {
-		return ""
-	}
-	if s, ok := v.(string); ok {
-		return s
-	}
-	if util.Truthy(v) {
-		return util.JSString(v)
-	}
-	return ""
-}
-
 // Initialize：仅发送 initialize 握手并保存对端 agentCapabilities。
 func (d *AcpDriver) Initialize(signal *util.AbortSignal) *util.Future[Json] {
 	return util.AsyncFuture(func() (Json, error) {
@@ -635,6 +621,9 @@ func (d *AcpDriver) Initialize(signal *util.AbortSignal) *util.Future[Json] {
 		}
 		initV, err := d.Conn.Request("initialize", params, sigOpts(signal)).Wait()
 		if err != nil {
+			return nil, err
+		}
+		if err := AuthenticateSilent(d.Conn, initV, sigOpts(signal)); err != nil {
 			return nil, err
 		}
 		d.mu.Lock()

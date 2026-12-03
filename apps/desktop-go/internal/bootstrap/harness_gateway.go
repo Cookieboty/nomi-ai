@@ -35,7 +35,7 @@ func (h harnessGateway) Defaults(kind string) ports.GatewayDefaults {
 func (h harnessGateway) Launch(kind, tabID, model string, opts *ports.GatewayLaunchOpts) *ports.GatewayLaunch {
 	o := gwstore.CliLaunchOpts{}
 	if opts != nil {
-		o = gwstore.CliLaunchOpts{TabBound: opts.TabBound, LongContext: opts.LongContext}
+		o = gwstore.CliLaunchOpts{TabBound: opts.TabBound, LongContext: opts.LongContext, ContextTokens: opts.ContextTokens}
 	}
 	l, err := h.g.CliLaunch(kind, tabID, model, o)
 	if err != nil {
@@ -91,11 +91,15 @@ func (h harnessGateway) ReleaseAgent(kind, tabID string) { h.g.ReleaseAgent(kind
 
 // launchForTab：{env, generation, modelInConfig: Boolean(l.modelInConfig)} 或 null
 func (h harnessGateway) LaunchForTab(kind, tabID, model string, effort *string, longContext *bool) (*ports.GatewayTabLaunch, error) {
+	return h.LaunchForTabWithWindow(kind, tabID, model, effort, longContext, nil)
+}
+
+func (h harnessGateway) LaunchForTabWithWindow(kind, tabID, model string, effort *string, longContext *bool, contextTokens *float64) (*ports.GatewayTabLaunch, error) {
 	e := ""
 	if effort != nil {
 		e = *effort
 	}
-	l, err := h.g.CliLaunchForTab(kind, tabID, model, e, longContext)
+	l, err := h.g.CliLaunchForTabWithWindow(kind, tabID, model, e, longContext, contextTokens)
 	if err != nil || l == nil {
 		return nil, err
 	}

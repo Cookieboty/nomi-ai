@@ -231,6 +231,7 @@ func (o *Orchestrator) SetTabSource(id string, source any, model *string) *util.
 			tab.Set("cliSessionId", nil)
 			o.setCarriedLocked(tab, msgs, str(tab, "cwd"))
 		}
+		o.rememberSettingsLocked(tab)
 		eff = o.prepareChangedLocked(sbxStatus)
 		res = tab.Clone()
 	}()

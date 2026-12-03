@@ -26,40 +26,6 @@
   white-space: nowrap;
 }
 
-.advancedToggle {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--cd-space-1);
-  border: none;
-  background: transparent;
-  padding: 0;
-  font: inherit;
-  font-size: var(--cd-font-size-sm);
-  color: var(--cd-color-text-muted);
-  cursor: pointer;
-}
-
-/* 页底「高级」：显示协议、严格模式、请求体上限 */
-.advanced {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--cd-space-2);
-  margin-top: var(--cd-space-3);
-}
-
-.inlineField {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--cd-space-2);
-  font-size: var(--cd-font-size-sm);
-  color: var(--cd-color-text-muted);
-}
-
-.bodyLimitInput {
-  width: 4.5rem;
-}
-
 .offer {
   display: flex;
   align-items: center;
@@ -84,10 +50,10 @@
 }
 
 .card {
-  border: 1px solid var(--cd-panel-border);
+  border: 1px solid var(--cd-facet-border);
   border-radius: var(--cd-radius-lg);
   background: var(--cd-settings-card-bg);
-  box-shadow: var(--cd-shadow-sm);
+  box-shadow: var(--cd-prism-keycap-shadow);
   padding: var(--cd-space-4);
   display: flex;
   flex-direction: column;
@@ -223,8 +189,10 @@
   width: var(--cd-control-h-2xs);
   height: var(--cd-control-h-2xs);
   border-radius: var(--cd-radius-full);
+  border: 1px solid color-mix(in srgb, var(--cd-color-accent-strong) 22%, transparent);
   background: var(--cd-color-accent-soft);
   color: var(--cd-color-accent-strong);
+  font-family: var(--cd-font-mono);
   font-size: var(--cd-font-size-xs);
   font-weight: var(--cd-font-weight-medium);
 }
@@ -240,7 +208,7 @@
   min-height: var(--cd-control-h-md);
   padding: var(--cd-space-1) var(--cd-space-2);
   border: none;
-  border-radius: var(--cd-radius-sm);
+  border-radius: var(--cd-radius-md);
   background: transparent;
   color: var(--cd-color-text);
   text-align: left;
@@ -283,30 +251,11 @@
   font-weight: var(--cd-font-weight-medium);
 }
 
-.wires {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: var(--cd-space-1);
-  min-width: 0;
-}
-
 .count {
   justify-self: end;
   font-size: var(--cd-font-size-sm);
   font-variant-numeric: tabular-nums;
   color: var(--cd-color-text-subtle);
-  white-space: nowrap;
-}
-
-.wireTag {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--cd-space-0-5);
-  font-size: var(--cd-font-size-xs);
-  color: var(--cd-color-success);
-  background: var(--cd-color-success-soft);
-  border-radius: var(--cd-radius-full);
-  padding: 0 var(--cd-space-1-5);
   white-space: nowrap;
 }
 
@@ -680,15 +629,8 @@
 }
 .detailGrid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--cd-space-2);
-}
-.detailRow {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--cd-space-2);
-  font-size: var(--cd-font-size-sm);
 }
 .detailHint {
   margin: 0;

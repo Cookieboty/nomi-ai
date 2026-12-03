@@ -11,11 +11,11 @@
   align-items: flex-end;
   gap: var(--cd-space-3);
   background: var(--cd-chat-input-bg);
-  border: 1px solid var(--cd-color-border);
+  border: 1px solid var(--cd-prism-well-border);
   border-radius: var(--cd-radius-xl);
   padding: var(--cd-space-3) 14px;
   transition: var(--cd-transition);
-  box-shadow: var(--cd-shadow-sm);
+  box-shadow: var(--cd-prism-composer-shadow);
   position: relative;
   overflow: hidden;
   /* 与消息列同宽（--cd-chat-content-w）。纵向 flex 里 auto margin 会让它退成内容宽，必须写 width */
@@ -26,12 +26,105 @@
 }
 
 .inputWrapper::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1.5px;
+  background: linear-gradient(
+    115deg,
+    transparent 10%,
+    var(--cd-prism-flow-1) 34%,
+    var(--cd-prism-flow-2) 52%,
+    var(--cd-prism-flow-3) 70%,
+    transparent 92%
+  );
+  background-size: 220% 220%;
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 2;
+  opacity: 0.22;
+  transition: opacity var(--cd-duration-smooth) var(--cd-ease-out);
+  animation: cdComposerPrismSlide 8s linear infinite;
+  animation-play-state: paused;
+}
+
+@supports (background: conic-gradient(from 0deg, red, blue)) {
+  .inputWrapper::before {
+    background: conic-gradient(
+      from var(--cd-flow-angle),
+      transparent 0deg,
+      var(--cd-prism-flow-1) 24deg,
+      var(--cd-prism-flow-2) 86deg,
+      var(--cd-prism-flow-3) 144deg,
+      transparent 196deg,
+      color-mix(in srgb, var(--cd-prism-flow-2) 48%, transparent) 248deg,
+      color-mix(in srgb, var(--cd-prism-flow-1) 52%, transparent) 294deg,
+      transparent 340deg
+    );
+    background-size: auto;
+    animation: cdComposerPrismFlow 8s linear infinite;
+    animation-play-state: paused;
+  }
+}
+
+.inputWrapper:hover::before,
+.inputWrapper:focus-within::before {
+  opacity: 0.88;
+  animation-play-state: running;
+  animation-duration: 6s;
+}
+
+.inputWrapper[data-active='true']::before {
+  opacity: 0.96;
+  animation-play-state: running;
+  animation-duration: 4.2s;
+}
+
+.inputWrapper.floating::before {
   display: none;
+}
+
+@keyframes cdComposerPrismSlide {
+  0% {
+    background-position: 0% 50%;
+  }
+  100% {
+    background-position: 200% 50%;
+  }
+}
+
+@keyframes cdComposerPrismFlow {
+  to {
+    --cd-flow-angle: 360deg;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .inputWrapper::before {
+    animation: none;
+    transition: none;
+  }
+  .sendButton,
+  .iconButton {
+    transition: none;
+  }
+  .sendButton:active:not(:disabled),
+  .iconButton:active {
+    transform: none;
+  }
 }
 
 .inputWrapper:focus-within {
   border-color: var(--cd-color-border-strong);
-  box-shadow: var(--cd-focus-ring), var(--cd-shadow-sm);
+  box-shadow: var(--cd-prism-composer-shadow-focus);
 }
 
 .inputWrapper:hover {
@@ -79,22 +172,30 @@
   /* 与输入栏工具行其它控件同高同形（ms 档、胶囊） */
   width: var(--cd-control-h-ms);
   height: var(--cd-control-h-ms);
-  border: none;
+  border: 1px solid transparent;
   border-radius: var(--cd-radius-full);
   background: var(--cd-color-accent);
   color: var(--cd-color-text-on-accent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 2px 6px color-mix(in srgb, var(--cd-color-accent) 28%, transparent);
   cursor: pointer;
-  transition: filter var(--cd-duration-fast) var(--cd-ease);
+  transition:
+    filter var(--cd-duration-fast) var(--cd-ease),
+    transform var(--cd-duration-press) var(--cd-ease-spring);
 }
 .sendButton:hover:not(:disabled) {
   filter: brightness(0.94);
 }
 .sendButton:active:not(:disabled) {
   filter: brightness(0.88);
+  transform: scale(0.94);
 }
 .sendButton:disabled {
-  background: var(--cd-color-active);
+  background: var(--cd-prism-well-bg);
+  border-color: var(--cd-prism-well-border);
   color: var(--cd-color-text-subtle);
+  box-shadow: var(--cd-facet-highlight);
   cursor: not-allowed;
 }
 
@@ -252,10 +353,6 @@
   padding: var(--cd-space-3) var(--cd-space-3) var(--cd-space-2) var(--cd-space-4);
   overflow: visible;
   border-radius: var(--cd-radius-xl);
-  box-shadow: none;
-}
-.inputWrapper:focus-within {
-  box-shadow: none;
 }
 .messageTextarea {
   font-size: 14px;
@@ -302,25 +399,33 @@
   gap: var(--cd-space-1-5);
 }
 .iconButton {
-  /* 无边框（Codex 式）：hover 才出底色 */
+  /* 无边框（Codex 式）：hover 才出键帽底色 */
   width: var(--cd-control-h-ms);
   height: var(--cd-control-h-ms);
-  border-radius: var(--cd-radius-md);
-  border: none;
+  border-radius: var(--cd-radius-full);
+  border: 1px solid transparent;
   background: transparent;
   color: var(--cd-color-text-muted);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  transition:
+    background var(--cd-duration-fast) var(--cd-ease),
+    border-color var(--cd-duration-fast) var(--cd-ease),
+    color var(--cd-duration-fast) var(--cd-ease),
+    box-shadow var(--cd-duration-fast) var(--cd-ease),
+    transform var(--cd-duration-press) var(--cd-ease-spring);
 }
-.iconButton:hover {
-  color: var(--cd-color-text);
-  background: var(--cd-color-hover);
-}
+.iconButton:hover,
 .iconButton[aria-expanded='true'] {
   color: var(--cd-color-text);
-  background: var(--cd-color-active);
+  background: var(--cd-color-hover);
+  border-color: var(--cd-facet-border);
+  box-shadow: var(--cd-prism-keycap-shadow);
+}
+.iconButton:active {
+  transform: scale(0.96);
 }
 /* 已开启的开关型 chip（知识库问答）：同高同形，用强调色的浅底表示「开着」 */
 .chip {
@@ -352,10 +457,10 @@
   max-height: 440px;
   overflow-y: auto;
   padding: var(--cd-space-1-5);
-  border-radius: var(--cd-radius-lg);
+  border-radius: 16px;
   background: var(--cd-color-surface-raised);
-  border: 1px solid var(--cd-color-border);
-  box-shadow: var(--cd-shadow-popover);
+  border: 1px solid var(--cd-facet-border);
+  box-shadow: var(--cd-shadow-lg), var(--cd-facet-highlight);
   display: flex;
   flex-direction: column;
 }

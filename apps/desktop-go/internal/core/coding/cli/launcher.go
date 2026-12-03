@@ -12,9 +12,9 @@ import (
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/builtin"
 	sh "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/shared"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/foundation/utils"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/i18n"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/provider/usage"
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/foundation/utils"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/nodeproc"
 )
@@ -431,10 +431,12 @@ func HasLocalLogin(kind, home string) bool {
 		dir := usage.CodexHomeDir(home, env)
 		return usage.ExistsSync(filepath.Join(dir, "auth.json"))
 	case "grok":
-		if usage.HasGrokLocalPresence(home, env) {
+		dir := usage.GrokHomeDir(home, env)
+		if usage.HasCustomGrokConfiguration(home, env) {
 			return true
 		}
-		return usage.ExistsSync(filepath.Join(usage.GrokHomeDir(home, env), "auth.json"))
+		return hasNonEmptyJSONFile(filepath.Join(dir, "auth.json")) ||
+			hasNonEmptyJSONFile(filepath.Join(dir, "credentials.json"))
 	default:
 		impl := builtin.Impl(kind)
 		if impl == nil || impl.Accounts == nil || impl.Accounts.UserHome == nil || impl.Accounts.SignedIn == nil {
@@ -464,6 +466,18 @@ func hasClaudeOAuthAccount(path string) bool {
 	}
 	trimmed := strings.TrimSpace(string(doc.OAuthAccount))
 	return trimmed != "" && trimmed != "null" && trimmed != "{}"
+}
+
+func hasNonEmptyJSONFile(path string) bool {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	var doc map[string]any
+	if json.Unmarshal(b, &doc) != nil {
+		return false
+	}
+	return len(doc) > 0
 }
 
 var localAuthCache struct {

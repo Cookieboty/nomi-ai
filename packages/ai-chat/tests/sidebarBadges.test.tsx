@@ -13,6 +13,22 @@ const PANEL_EXIT_MS = Math.max(EXIT_MS, 220);
 const list = [
   { id: 'a', name: '修复登录', backend: 'codex', createdAt: 1, updatedAt: Date.now(), tabId: 't1' },
   { id: 'b', name: '聊聊天气', backend: 'nomi', createdAt: 1, updatedAt: Date.now() - 1000 },
+  {
+    id: 'b2',
+    name: '架构探讨',
+    backend: 'nomi',
+    runtimeBackend: 'claude',
+    createdAt: 1,
+    updatedAt: Date.now() - 1500,
+  },
+  {
+    id: 'b3',
+    name: '自定义底座聊',
+    backend: 'nomi',
+    runtimeBackend: 'custom-acp',
+    createdAt: 1,
+    updatedAt: Date.now() - 1800,
+  },
   { id: 'c', name: '重构模块', backend: 'claude', createdAt: 1, updatedAt: Date.now() - 2000 },
 ];
 
@@ -120,14 +136,17 @@ describe('Sidebar rows', () => {
     expect(floatOut).not.toMatch(/margin-right|clip-path/);
   });
 
-  it('「全部」里只给 agent 的会话在行尾标一个灰色端点图标；Nomi 不标；标题前没有图标', async () => {
+  it('「全部」里所有会话都在行尾标一个灰色底座图标（Nomi 托管会按 runtimeBackend 展示）；标题前没有图标', async () => {
     const r = render(
       <Sidebar collapsed={false} onToggle={() => undefined} onNewChat={() => undefined} />,
     );
-    await waitFor(() => expect(r.getAllByTestId('history-item')).toHaveLength(3));
+    await waitFor(() => expect(r.getAllByTestId('history-item')).toHaveLength(5));
     const rows = r.getAllByTestId('history-item');
-    const codex = rows.find((x) => x.getAttribute('data-backend') === 'codex')!;
-    const nomi = rows.find((x) => x.getAttribute('data-backend') === 'nomi')!;
+    const codex = rows.find((x) => x.getAttribute('data-conversation-id') === 'a')!;
+    const nomiApi = rows.find((x) => x.getAttribute('data-conversation-id') === 'b')!;
+    const nomiClaude = rows.find((x) => x.getAttribute('data-conversation-id') === 'b2')!;
+    const nomiOther = rows.find((x) => x.getAttribute('data-conversation-id') === 'b3')!;
+
     const mark = codex.querySelector('[data-testid="thread-endpoint"]')!;
     expect(mark.querySelector('[data-testid="endpoint-icon-codex"]')).toBeTruthy();
     // 图标在标题之后（行尾）
@@ -135,7 +154,24 @@ describe('Sidebar rows', () => {
       (x) => x.textContent === '修复登录',
     )!;
     expect(title.compareDocumentPosition(mark) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(nomi.querySelector('[data-testid="thread-endpoint"]')).toBeNull();
+
+    expect(
+      nomiApi
+        .querySelector('[data-testid="thread-endpoint"]')
+        ?.querySelector('[data-testid="endpoint-icon-nomi"]'),
+    ).toBeTruthy();
+    expect(
+      nomiClaude
+        .querySelector('[data-testid="thread-endpoint"]')
+        ?.querySelector('[data-testid="endpoint-icon-claude"]'),
+    ).toBeTruthy();
+    expect(
+      nomiOther
+        .querySelector('[data-testid="thread-endpoint"]')
+        ?.querySelector('[data-testid="endpoint-icon-other"]'),
+    ).toBeTruthy();
+    expect(nomiClaude.getAttribute('data-backend')).toBe('nomi');
+
     // 去掉 svg 后，行内文本只有标题，没有文字徽标
     for (const row of rows) {
       const c = row.cloneNode(true) as HTMLElement;
@@ -144,7 +180,7 @@ describe('Sidebar rows', () => {
     }
   });
 
-  it('切到某个端：行尾也不标端点（都是同一个端）', async () => {
+  it('切到某个 CLI 端：行尾不标端点（都是同一个端）；切到 Nomi 端仍标出各自底座', async () => {
     localStorage.setItem('ai-chat:conversationListView', 'by-endpoint');
     localStorage.setItem('ai-chat:endpointFilter', 'codex');
     const r = render(
@@ -152,6 +188,49 @@ describe('Sidebar rows', () => {
     );
     await waitFor(() => r.getAllByTestId('history-item'));
     expect(r.queryByTestId('thread-endpoint')).toBeNull();
+
+    cleanup();
+    localStorage.setItem('ai-chat:conversationListView', 'by-endpoint');
+    localStorage.setItem('ai-chat:endpointFilter', 'nomi');
+    const nomiView = render(
+      <Sidebar collapsed={false} onToggle={() => undefined} onNewChat={() => undefined} />,
+    );
+    await waitFor(() => expect(nomiView.getAllByTestId('history-item')).toHaveLength(3));
+    const rows = nomiView.getAllByTestId('history-item');
+    expect(
+      rows
+        .find((x) => x.getAttribute('data-conversation-id') === 'b')
+        ?.querySelector('[data-testid="endpoint-icon-nomi"]'),
+    ).toBeTruthy();
+    expect(
+      rows
+        .find((x) => x.getAttribute('data-conversation-id') === 'b2')
+        ?.querySelector('[data-testid="endpoint-icon-claude"]'),
+    ).toBeTruthy();
+  });
+
+  it('Agents 模式下也会为每条 Nomi 会话在行尾标出当前使用的底座图标', async () => {
+    setChatMode('normal');
+    const r = render(
+      <Sidebar collapsed={false} onToggle={() => undefined} onNewChat={() => undefined} />,
+    );
+    await waitFor(() => expect(r.getAllByTestId('history-item')).toHaveLength(3));
+    const rows = r.getAllByTestId('history-item');
+    expect(
+      rows
+        .find((x) => x.getAttribute('data-conversation-id') === 'b')
+        ?.querySelector('[data-testid="thread-endpoint"] [data-testid="endpoint-icon-nomi"]'),
+    ).toBeTruthy();
+    expect(
+      rows
+        .find((x) => x.getAttribute('data-conversation-id') === 'b2')
+        ?.querySelector('[data-testid="thread-endpoint"] [data-testid="endpoint-icon-claude"]'),
+    ).toBeTruthy();
+    expect(
+      rows
+        .find((x) => x.getAttribute('data-conversation-id') === 'b3')
+        ?.querySelector('[data-testid="thread-endpoint"] [data-testid="endpoint-icon-other"]'),
+    ).toBeTruthy();
   });
 
   it('endpoint filter chips are icon-only; name lives in the accessible label', async () => {

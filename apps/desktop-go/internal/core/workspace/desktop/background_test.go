@@ -411,3 +411,125 @@ func TestBackgroundLiveGrantAndTaskPaths(t *testing.T) {
 		t.Fatal("trusted run narrowed")
 	}
 }
+
+// 后台任务运行受限沙箱内的 code_run（JS / 带 OS 沙箱的 Python）：
+// L3+ 且开启 Trusted / AutoAll / AutoJudge 且未受外部事件污染时直接放行；无 OS 沙箱的 Python 与外部事件仍问人，L2 拒绝。
+func TestBackgroundSandboxedCodeRun(t *testing.T) {
+	runCode := func(b *PermissionBroker, ctx context.Context, args map[string]any) Decision {
+		raw, _ := json.Marshal(args)
+		return b.Authorize(AuthorizeInput{
+			Tool: "code_run", Danger: "destructive", Summary: "run code",
+			Args: json.RawMessage(raw), Force: &struct{ Dialog bool }{true}, Signal: ctx,
+		})
+	}
+	b, _, _ := reviewBroker(t, nil)
+	asked := 0
+	mk := func(level int, trusted, autoJudge, autoAll, tainted bool) context.Context {
+		c, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+		return WithBackground(c, &BackgroundRun{
+			Level: level, Trusted: trusted, AutoJudge: autoJudge, Tainted: tainted,
+			AutoAll: func() bool { return autoAll },
+			Ask:     func(string, string, string) bool { asked++; return true },
+		})
+	}
+	jsArgs := map[string]any{"language": "javascript", "code": "console.log(1)"}
+	pySandboxed := map[string]any{"language": "python", "code": "print(1)", "isolation": "sandbox-exec"}
+	pyBwrap := map[string]any{"language": "python", "code": "print(1)", "isolation": "bwrap"}
+
+	for _, ctx := range []context.Context{
+		mk(4, true, false, false, false),
+		mk(3, false, false, true, false),
+		mk(3, false, true, false, false),
+	} {
+		if d := runCode(b, ctx, jsArgs); d != "auto" {
+			t.Fatalf("sandboxed js should auto-allow, got %s", d)
+		}
+		if d := runCode(b, ctx, pySandboxed); d != "auto" {
+			t.Fatalf("sandbox-exec python should auto-allow, got %s", d)
+		}
+		if d := runCode(b, ctx, pyBwrap); d != "auto" {
+			t.Fatalf("bwrap python should auto-allow, got %s", d)
+		}
+	}
+	if asked != 0 {
+		t.Fatalf("unexpected Ask calls: %d", asked)
+	}
+
+	// 无 OS 沙箱的 Python（fallback / none / 未指定）：仍问人
+	trustedCtx := mk(4, true, true, true, false)
+	for _, iso := range []string{"fallback", "none", ""} {
+		args := map[string]any{"language": "python", "code": "print(1)"}
+		if iso != "" {
+			args["isolation"] = iso
+		}
+		if d := runCode(b, trustedCtx, args); d != "allowed" {
+			t.Fatalf("unsandboxed python (%q) must ask, got %s", iso, d)
+		}
+	}
+	// 外部不可信事件触发（Tainted=true）：JS code_run 仍问人
+	if d := runCode(b, mk(4, true, true, true, true), jsArgs); d != "allowed" {
+		t.Fatalf("tainted event must ask for code_run, got %s", d)
+	}
+	if asked != 4 {
+		t.Fatalf("asked=%d, want 4", asked)
+	}
+	// L2 写文件权限：拒绝运行代码
+	if d := runCode(b, mk(2, true, true, true, false), jsArgs); d != "denied" {
+		t.Fatalf("L2 must deny code_run, got %s", d)
+	}
+}
+
+// Trusted 后台任务（用户主动转后台 / 派出 Nomi）在自身执行过本地命令（调用 MarkRead）后，
+// 不应因污染标记废掉命令白名单、审核送审的 Tainted 状态与「全部自动」；凭据 / 高风险命令 / fs_trash 仍问人。
+func TestBackgroundTrustedRunAfterMarkReadAllowsCommands(t *testing.T) {
+	b, _, inputs := reviewBroker(t, &CommandReview{Risk: "medium", Outcome: "ask"})
+	b.AddCommandRule("git status")
+	asked := []string{}
+	autoAll := false
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ctx = WithBackground(ctx, &BackgroundRun{
+		Level: 4, Trusted: true, AutoJudge: true,
+		AutoAll: func() bool { return autoAll },
+		Ask:     func(tool, _, _ string) bool { asked = append(asked, tool); return true },
+	})
+
+	// 模拟执行过一次本地工具（如 workspace_run / code_run）触发 MarkRead
+	b.MarkRead(ctx)
+
+	// 1. 白名单命令直接放行
+	if d := runCmdText(b, ctx, "git status"); d != "auto" {
+		t.Fatalf("whitelisted cmd after MarkRead got %s, want auto", d)
+	}
+	// 2. 开启 AutoAll 后，中风险命令（Outcome=ask，未触发高风险）直接放行，且送审时 Tainted=false
+	autoAll = true
+	if d := runCmdText(b, ctx, "pnpm test"); d != "auto" {
+		t.Fatalf("medium cmd under AutoAll after MarkRead got %s, want auto", d)
+	}
+	if len(*inputs) != 1 || (*inputs)[0].Tainted {
+		t.Fatalf("trusted background review should not carry Tainted=true, inputs=%+v", *inputs)
+	}
+	// 3. 安全底线不变：凭据命令、高风险命令与破坏性文件删除仍需审批
+	if d := runCmdText(b, ctx, "git credential fill"); d != "allowed" {
+		t.Fatalf("credential cmd must ask, got %s", d)
+	}
+	if d := b.Authorize(AuthorizeInput{Tool: "fs_trash", Danger: "destructive", Summary: "trash", Signal: ctx}); d != "allowed" {
+		t.Fatalf("fs_trash must ask, got %s", d)
+	}
+	bHigh, _, _ := reviewBroker(t, &CommandReview{Risk: "high", Outcome: "ask"})
+	highCtx, cancelHigh := context.WithCancel(context.Background())
+	defer cancelHigh()
+	highCtx = WithBackground(highCtx, &BackgroundRun{
+		Level: 4, Trusted: true, AutoJudge: true,
+		AutoAll: func() bool { return true },
+		Ask:     func(tool, _, _ string) bool { asked = append(asked, tool); return true },
+	})
+	bHigh.MarkRead(highCtx)
+	if d := runCmdText(bHigh, highCtx, "rm -rf /tmp/x"); d != "allowed" {
+		t.Fatalf("high risk cmd must ask, got %s", d)
+	}
+	if len(asked) != 3 {
+		t.Fatalf("asked=%v, want 3 safety asks", asked)
+	}
+}

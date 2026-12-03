@@ -1,16 +1,19 @@
 .input {
   width: 100%;
   box-sizing: border-box;
-  padding: 10px var(--cd-space-3);
+  height: 38px;
+  padding: 0 var(--cd-space-3);
   border-radius: var(--cd-radius-md);
-  border: 1px solid var(--cd-color-border);
-  background: var(--cd-color-surface-sunken);
+  border: 1px solid var(--cd-prism-well-border);
+  background: var(--cd-prism-well-bg);
+  box-shadow: var(--cd-prism-well-shadow);
   color: inherit;
   font: inherit;
   outline: none;
 }
 .input:focus-visible {
-  border-color: var(--cd-color-accent-strong);
+  border-color: var(--cd-color-border-focus);
+  box-shadow: var(--cd-input-ring);
 }
 .list {
   list-style: none;
@@ -23,31 +26,48 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: var(--cd-space-2) 10px;
+  padding: 7px 10px;
+  border: 1px solid transparent;
   border-radius: var(--cd-radius-md);
   cursor: pointer;
+  transition:
+    background-color var(--cd-duration-fast) var(--cd-ease),
+    border-color var(--cd-duration-fast) var(--cd-ease);
 }
 .active {
-  background: var(--cd-color-accent-soft);
+  background: var(--cd-control-hover-bg);
+  border-color: var(--cd-facet-border);
+  box-shadow: var(--cd-prism-keycap-shadow);
 }
 .group {
   flex: 0 0 72px;
-  font-size: var(--cd-font-size-xs);
-  opacity: 0.6;
+  font-size: 11px;
+  font-weight: var(--cd-font-weight-medium);
+  color: var(--cd-color-text-subtle);
 }
 .label {
   flex: 1;
   min-width: 0;
 }
 .kbd {
-  font:
-    12px ui-monospace,
-    SFMono-Regular,
-    Menlo,
-    monospace;
-  opacity: 0.7;
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--cd-radius-xs);
+  background: var(--cd-prism-well-bg);
+  border: 1px solid var(--cd-facet-border);
+  box-shadow: var(--cd-prism-keycap-shadow);
+  font-family: var(--cd-font-mono);
+  font-size: 11px;
+  color: var(--cd-color-text-muted);
 }
 .empty {
   padding: var(--cd-space-3);
-  opacity: 0.6;
+  color: var(--cd-color-text-muted);
+}
+@media (prefers-reduced-motion: reduce) {
+  .item {
+    transition: none;
+  }
 }

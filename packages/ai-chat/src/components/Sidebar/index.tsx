@@ -32,7 +32,6 @@ import { CONVERSATION_BACKENDS, type ConversationBackend } from '../../types/cha
 import { isSessionPaneDragging } from '../../utils/sessionPaneDrag';
 import type { SessionPaneSide } from '../../utils/sessionPanes';
 import { startupBrandIntro } from '../BrandIntro/state';
-import { EndpointInfoCard } from '../EndpointInfo';
 import { GettingStarted } from '../GettingStarted';
 import type { SettingsSectionInput, SettingsTab } from '../SettingsView/sections';
 
@@ -66,6 +65,8 @@ interface SidebarProps {
   onNewChat: (opts?: { projectId?: string | null }) => void | Promise<void>;
   /** 打开分叉弹窗（新会话或其他端在弹窗里选） */
   onForkRequest?: (id: string) => void;
+  /** 打开导出弹窗 */
+  onExportRequest?: (id: string) => void;
   /** 打开历史会话失败 / 有提示时 */
   onNotice?: (message: string) => void;
   /** 跳到设置的某个分区 / 标签：「按端」信息卡、「开始使用」清单 */
@@ -107,6 +108,7 @@ const SidebarImpl: React.FC<SidebarProps> = ({
   onToggle,
   onNewChat,
   onForkRequest,
+  onExportRequest,
   onNotice,
   onOpenSettings,
   footer,
@@ -464,23 +466,22 @@ const SidebarImpl: React.FC<SidebarProps> = ({
     [openHistoryRaw, leaveRef],
   );
 
-  const { cardBackend, endpointRunning, endpointLastTab, pickEndpoint, endpointTip } =
-    useSidebarEndpoints({
-      tabs,
-      navList,
-      highlightId,
-      endpointFilter,
-      setEndpointFilter,
-      setView,
-      counts,
-      tabById,
-      histBackends,
-      historyItems,
-      cliMissing,
-      open,
-      createFor,
-      onLeavePage,
-    });
+  const { cardBackend, pickEndpoint, endpointTip } = useSidebarEndpoints({
+    tabs,
+    navList,
+    highlightId,
+    endpointFilter,
+    setEndpointFilter,
+    setView,
+    counts,
+    tabById,
+    histBackends,
+    historyItems,
+    cliMissing,
+    open,
+    createFor,
+    onLeavePage,
+  });
 
   useModeRedirect({ isDev, list, current, open, createFor });
 
@@ -558,6 +559,10 @@ const SidebarImpl: React.FC<SidebarProps> = ({
     organize
   );
 
+  // Agents 模式、CLI「全部」视图、以及 CLI 按端筛选「Nomi」时，每条会话底座可能不同，均在行尾标出底座图标；
+  // 筛选单个 CLI 端时全列同端，不再重复标注。
+  const showEndpointIcon = view === 'all' || endpointFilter === 'nomi';
+
   // react-window 按浅比较 rowProps 决定是否重渲染行：对象本身也要稳定
   const rowProps = useMemo(
     () => ({
@@ -575,7 +580,7 @@ const SidebarImpl: React.FC<SidebarProps> = ({
       onMore: openMore,
       onPeek: handleSessionPeek,
       onDragPointerDown,
-      showIcon: isDev && view === 'all',
+      showIcon: showEndpointIcon,
     }),
     [
       ordered,
@@ -592,8 +597,7 @@ const SidebarImpl: React.FC<SidebarProps> = ({
       openMore,
       handleSessionPeek,
       onDragPointerDown,
-      isDev,
-      view,
+      showEndpointIcon,
     ],
   );
   // 收起退场动画（panelP.closing）期间，停靠面板保持宽位放推拉退场；浮层始终保持 rail 52px 宽度
@@ -712,7 +716,7 @@ const SidebarImpl: React.FC<SidebarProps> = ({
               doneIds={doneIds}
               outcomes={outcomes}
               renamingId={renamingId}
-              showIcon={isDev && view === 'all'}
+              showIcon={showEndpointIcon}
               histVisible={histVisible}
               histItems={histItems}
               histScanning={histScanning}
@@ -734,21 +738,6 @@ const SidebarImpl: React.FC<SidebarProps> = ({
               onRefreshHistory={history.refresh}
             />
           </nav>
-
-          {/* 工作台模式：左下角固定一张当前会话所在端的信息卡（点击打开详情抽屉） */}
-          {isDev && (
-            <EndpointInfoCard
-              backend={cardBackend}
-              running={endpointRunning}
-              lastTabActivity={endpointLastTab}
-              bin={
-                cardBackend === 'nomi'
-                  ? undefined
-                  : (bins[cardBackend] ?? (cardBackend in bins ? null : undefined))
-              }
-              onOpenSettings={onOpenSettings}
-            />
-          )}
         </div>
       )}
 
@@ -761,6 +750,7 @@ const SidebarImpl: React.FC<SidebarProps> = ({
         doneIds={doneIds}
         outcomes={outcomes}
         onForkRequest={onForkRequest}
+        onExportRequest={onExportRequest}
         startRename={startRename}
         togglePin={togglePin}
         closeItem={(m) => void closeItem(m)}

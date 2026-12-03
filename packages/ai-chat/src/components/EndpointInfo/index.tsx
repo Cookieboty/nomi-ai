@@ -28,7 +28,7 @@ import { relTime } from '../CodingMonitor';
 import { EndpointIcon } from '../EndpointIcon';
 import { formatMoney, formatTokens, quotaWindowShort } from '../UsagePanel/format';
 import { authLabel, ORIGIN_LABEL } from '../UsagePanel/quotaNote';
-import { QuotaWindowList, quotaTone } from '../UsagePanel/QuotaWindows';
+import { quotaRemainingPct, QuotaWindowList, quotaTone } from '../UsagePanel/QuotaWindows';
 import { useUsageFx } from '../UsagePanel/useFx';
 
 import styles from './index.module.css';
@@ -79,22 +79,23 @@ const shownWindows = (q: UsageQuotaEntry | null): UsageQuotaWindow[] =>
 const MiniBars: React.FC<{ windows: UsageQuotaWindow[] }> = ({ windows }) => (
   <div className={styles.mini} data-testid="endpoint-card-bars">
     {windows.map((w) => {
-      const pct = Math.round(w.usedPercent);
+      const usedPct = Math.round(w.usedPercent);
+      const remainingPct = quotaRemainingPct(w.usedPercent);
       const label = quotaWindowShort(w.id, w.windowMinutes);
       return (
         <div key={w.id} className={styles.miniRow}>
           <span className={styles.miniLabel}>{label}</span>
           <div
-            className={`${styles.bar} ${quotaTone(pct)}`}
+            className={`${styles.bar} ${quotaTone(usedPct)}`}
             role="progressbar"
             aria-valuemin={0}
             aria-valuemax={100}
-            aria-valuenow={pct}
-            aria-label={t('ui.usage-tools.used-amount', label)}
+            aria-valuenow={remainingPct}
+            aria-label={t('ui.usage-tools.remaining-amount', label)}
           >
-            <i style={{ width: `${Math.max(2, Math.min(100, pct))}%` }} />
+            <i style={{ width: remainingPct <= 0 ? '0%' : `${Math.max(2, remainingPct)}%` }} />
           </div>
-          <span className={styles.miniPct}>{pct}%</span>
+          <span className={styles.miniPct}>{remainingPct}%</span>
         </div>
       );
     })}

@@ -41,10 +41,11 @@
   top: 0;
   display: grid;
   gap: var(--cd-space-1);
-  padding: var(--cd-space-2);
+  padding: 6px;
   border: 1px solid var(--cd-panel-border);
   border-radius: var(--cd-radius-lg);
-  background: var(--cd-settings-card-bg);
+  background: var(--cd-panel-surface-sunken);
+  box-shadow: var(--cd-prism-well-shadow);
 }
 .pickSep {
   height: 1px;
@@ -94,7 +95,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .pick {
+  .pick,
+  .accountOption {
     transition: none;
   }
 }
@@ -104,7 +106,9 @@
 }
 .pickOn,
 .pickOn:hover {
-  background: var(--cd-color-selected-bg);
+  background: var(--cd-panel-surface-raised);
+  border-color: var(--cd-facet-border);
+  box-shadow: var(--cd-prism-keycap-shadow);
 }
 .pickText {
   display: flex;
@@ -118,7 +122,8 @@
   overflow-wrap: anywhere;
 }
 .pickOn .pickName {
-  color: var(--cd-color-selected-text);
+  color: var(--cd-color-text);
+  font-weight: var(--cd-font-weight-bold);
 }
 .pickStatus {
   display: inline-flex;
@@ -153,7 +158,7 @@
   color: var(--cd-color-text-muted);
 }
 .pickOn .pickIcon {
-  color: var(--cd-color-selected-text);
+  color: var(--cd-color-accent-strong);
 }
 
 /* 内置助手的标题：图标 + 名称；版本行里「最新版本 x」 */
@@ -192,6 +197,7 @@
 }
 .accountOptions {
   display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(236px, 1fr));
   gap: var(--cd-space-2);
   border: 0;
   padding: 0;
@@ -206,14 +212,19 @@
   align-items: flex-start;
   gap: var(--cd-space-2);
   padding: var(--cd-space-3);
-  border: 1px solid var(--cd-color-border);
+  border: 1px solid var(--cd-facet-border);
   border-radius: var(--cd-radius-md);
+  background: var(--cd-panel-surface);
   font-size: var(--cd-font-size-sm);
   cursor: pointer;
+  transition:
+    border-color var(--cd-duration-fast) var(--cd-ease),
+    box-shadow var(--cd-duration-fast) var(--cd-ease);
 }
 .accountOption[data-selected] {
   border-color: var(--cd-color-accent-strong);
   background: var(--cd-panel-surface-raised);
+  box-shadow: var(--cd-prism-keycap-shadow);
 }
 .accountOption input {
   accent-color: var(--cd-color-accent-strong);
@@ -275,8 +286,10 @@
 .cmd {
   display: block;
   padding: var(--cd-space-2) 10px;
+  border: 1px solid var(--cd-prism-well-border);
   border-radius: var(--cd-radius-sm);
   background: var(--cd-panel-surface-sunken);
+  box-shadow: var(--cd-prism-well-shadow);
   font-family: var(--cd-font-mono);
   font-size: var(--cd-font-size-xs);
   word-break: break-all;
@@ -313,8 +326,10 @@
   overflow: auto;
   margin: 0;
   padding: var(--cd-space-2) 10px;
+  border: 1px solid var(--cd-prism-well-border);
   border-radius: var(--cd-radius-sm);
   background: var(--cd-panel-surface-sunken);
+  box-shadow: var(--cd-prism-well-shadow);
   font-family: var(--cd-font-mono);
   font-size: var(--cd-font-size-xs);
   white-space: pre-wrap;

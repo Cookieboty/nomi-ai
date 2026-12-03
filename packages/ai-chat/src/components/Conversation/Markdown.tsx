@@ -363,7 +363,11 @@ export const Markdown: React.FC<{
   );
   const lastOpen = streaming && hasOpenFence(chunks[chunks.length - 1] ?? '');
   return (
-    <div className={`${styles.md} ${className ?? ''}`} data-testid="markdown">
+    <div
+      className={`${styles.md} ${className ?? ''}`}
+      data-testid="markdown"
+      data-streaming={streaming ? 'true' : undefined}
+    >
       {chunks.map((c, i) => {
         const last = i === chunks.length - 1;
         return (

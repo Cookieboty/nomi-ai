@@ -36,7 +36,15 @@ export const opaqueObject = z.custom<object>(
 // theme / locale
 // ---------------------------------------------------------------------------
 
-export const ThemeId = z.enum(['light', 'dark', 'mist', 'graphite', 'ink', 'cream', 'sunset']);
+export const ThemeId = z.enum([
+  'light',
+  'dark',
+  'sunset',
+  'obsidian',
+  'charcoal',
+  'crystal',
+  'alabaster',
+]);
 /** 自定义主题的选择值：`custom:<id>` */
 export const CustomThemePref = z.custom<`custom:${string}`>(
   (v) => typeof v === 'string' && /^custom:[a-z0-9]{1,32}$/.test(v),
@@ -294,8 +302,6 @@ export const GatewayOptionsPatch = z.object({
   strictParams: z.boolean().optional(),
   failoverEnabled: z.boolean().optional(),
   maxRequestBodyBytes: z.number().optional(),
-  /** 上下文档位。0 = 跟模型（标准窗口，长上下文开着才用满）；128000 / 200000 / 262144 是硬上限 */
-  contextTier: z.number().optional(),
   /** 全局后台辅助轻量模型（网关 'provider/model' ref；null = 清除） */
   helperModel: z.string().nullable().optional(),
   /** 是否开启 CLI 子请求（起标题 / 摘要等）自动分级路由至轻量模型 */
@@ -404,7 +410,7 @@ export const UsageQuotaEntry = loose({
   status: z.enum(['ok', 'unavailable', 'api']),
   windows: z.array(loose({ id: z.string(), usedPercent: z.number() })),
 });
-export const UsageQuotaTool = z.enum(['claude', 'codex', 'grok']);
+export const UsageQuotaTool = z.enum(['claude', 'codex', 'grok', 'antigravity']);
 export const UsageQuotaRefresh = loose({
   entries: z.array(UsageQuotaEntry),
   tools: z.partialRecord(UsageQuotaTool, loose({ state: z.string() })),
@@ -931,6 +937,16 @@ export const ConversationsImportInput = z.object({
 });
 export const ConversationsImportResult = loose({ imported: z.boolean() });
 export const ConversationsMarkMigratedInput = z.object({ count: z.number().int().nonnegative() });
+export const ConversationExportFormat = z.enum(['md', 'json']);
+export const ConversationsExportFileInput = z.object({
+  defaultName: z.string().min(1).max(200),
+  format: ConversationExportFormat,
+  content: z.string().max(12 * 1024 * 1024),
+});
+export const ConversationsExportFileResult = loose({
+  ok: z.boolean(),
+  path: z.string().optional(),
+});
 export const ConversationsChanged = loose({
   source: z.string().optional(),
   /** 消息或元信息变了的会话 */

@@ -553,89 +553,59 @@ rl.on('line', (line) => {
 	})
 	defer o.Dispose()
 
-	throws := func(label string, fn func()) {
-		t.Helper()
-		defer func() {
-			if recover() == nil {
-				t.Fatalf("%s: expected panic, got none", label)
-			}
-		}()
-		fn()
+	// 1. CreateTab allows delegation / subagentOf / seeded messages for antigravity
+	delTab := o.CreateTab(util.NewObj(
+		"backend", "antigravity",
+		"delegation", util.NewObj("via", "delegate"),
+		"activate", false,
+	))
+	if str(delTab, "backend") != "antigravity" {
+		t.Fatalf("CreateTab delegation failed: %v", delTab)
+	}
+	subTab := o.CreateTab(util.NewObj(
+		"backend", "antigravity",
+		"subagentOf", util.NewObj("parentTabId", "main"),
+		"activate", false,
+	))
+	if str(subTab, "backend") != "antigravity" {
+		t.Fatalf("CreateTab subagentOf failed: %v", subTab)
+	}
+	seededTab := o.CreateTab(util.NewObj(
+		"backend", "antigravity",
+		"messages", []any{util.NewObj("id", "m1", "role", "user", "content", "copied")},
+		"activate", false,
+	))
+	if str(seededTab, "backend") != "antigravity" {
+		t.Fatalf("CreateTab seeded messages failed: %v", seededTab)
 	}
 
-	// 1. CreateTab rejects delegation / subagentOf for antigravity
-	throws("CreateTab delegation", func() {
-		o.CreateTab(util.NewObj(
-			"backend", "antigravity",
-			"delegation", util.NewObj("via", "delegate"),
-			"activate", false,
-		))
-	})
-	throws("CreateTab subagentOf", func() {
-		o.CreateTab(util.NewObj(
-			"backend", "antigravity",
-			"subagentOf", util.NewObj("parentTabId", "main"),
-			"activate", false,
-		))
-	})
-	throws("CreateTab seeded messages without cliSessionId", func() {
-		o.CreateTab(util.NewObj(
-			"backend", "antigravity",
-			"messages", []any{util.NewObj("id", "m1", "role", "user", "content", "copied")},
-			"activate", false,
-		))
-	})
-
-	// 2. SetTabBackend bidirectionally forbids switching into or out of antigravity
+	// 2. SetTabBackend allows bidirectional switching between claude and antigravity
 	claudeTab := o.CreateTab(util.NewObj("backend", "claude", "activate", false))
-	throws("SetTabBackend claude->antigravity", func() {
-		o.SetTabBackend(str(claudeTab, "id"), "antigravity")
-	})
-	agyTab := o.CreateTab(util.NewObj("backend", "antigravity", "source", "local", "activate", false))
+	o.SetTabBackend(str(claudeTab, "id"), "antigravity")
+	if got := str(o.tab(str(claudeTab, "id")), "backend"); got != "antigravity" {
+		t.Fatalf("SetTabBackend claude->antigravity got %q", got)
+	}
+	o.SetTabBackend(str(claudeTab, "id"), "claude")
+	if got := str(o.tab(str(claudeTab, "id")), "backend"); got != "claude" {
+		t.Fatalf("SetTabBackend antigravity->claude got %q", got)
+	}
+
+	agyTab := o.CreateTab(util.NewObj("backend", "antigravity", "source", "local", "permissionMode", "auto", "activate", false))
 	agyTabID := str(agyTab, "id")
 	if gotMode := str(agyTab, "permissionMode"); gotMode != "auto" {
-		t.Fatalf("antigravity default permissionMode = %q, want auto", gotMode)
+		t.Fatalf("antigravity permissionMode = %q, want auto", gotMode)
 	}
-	throws("SeedTabMessages antigravity without cliSessionId", func() {
-		o.SeedTabMessages(agyTabID, []any{util.NewObj("id", "m1", "role", "user", "content", "copied")})
-	})
-	throws("SetTabBackend antigravity->claude", func() {
-		o.SetTabBackend(agyTabID, "claude")
-	})
+	o.SeedTabMessages(agyTabID, []any{util.NewObj("id", "m1", "role", "user", "content", "copied")})
 
-	// 2b. prewarm must NOT spawn agy acp or send session/new before any user prompt
-	oPre := New(Deps{
-		Root:             filepath.Join(tmp, "harness-prewarm"),
-		Home:             tmp,
-		DefaultCwd:       work,
-		LegacyDefaultCwd: filepath.Join(tmp, "docs"),
-		Logger:           nopLogger{},
-		Ports:            nopPorts{},
-		IdleReclaimMs:    &idle,
-		PrewarmClaude:    true,
-	})
-	preTab := oPre.CreateTab(util.NewObj("backend", "antigravity", "source", "local", "activate", true))
-	oPre.prewarm(str(preTab, "id"))
-	time.Sleep(50 * time.Millisecond)
-	oPre.Dispose()
-	if rawPre, _ := os.ReadFile(rpcLog); len(rawPre) > 0 {
-		t.Fatalf("prewarm must not spawn antigravity ACP before user input, got:\n%s", string(rawPre))
-	}
-
-	// 3. Sandbox spec disabled & carried context ignored
+	// 3. Carried context is preserved when switching into antigravity
 	tab := o.tab(agyTabID)
-	if spec := o.sandboxSpec(tab, work, util.NewObj()); spec != nil {
-		t.Fatalf("sandboxSpec(antigravity) = %v, want nil", spec)
+	o.setCarried(tab, []*util.Obj{util.NewObj("role", "user", "content", "prior")}, "claude")
+	if o.carriedText(agyTabID) == nil {
+		t.Fatalf("carriedText(antigravity) = nil, want non-nil handoff text")
 	}
-	o.setCarried(tab, []*util.Obj{util.NewObj("role", "user", "text", "prior")}, "claude")
-	if o.carriedText(agyTabID) != nil {
-		t.Fatalf("carriedText(antigravity) = %v, want nil", o.carriedText(agyTabID))
-	}
-	if o.withSandboxNote(tab, "antigravity", "exact user text") != "exact user text" {
-		t.Fatal("withSandboxNote modified antigravity prompt")
-	}
+	o.setCarried(tab, nil, "")
 
-	// 4. Send verbatim prompt, check initialize clientInfo/capabilities, mcpServers:[], and auth cache
+	// 4. Send prompt, check initialize clientInfo/capabilities, and auth cache
 	exactPrompt := "Please inspect main.go verbatim."
 	awaitSend(t, o, agyTabID, exactPrompt)
 	if !cli.DetectLocalLogin("antigravity", "") {
@@ -683,15 +653,11 @@ rl.on('line', (line) => {
 			}
 		case "session/new":
 			sawNew = true
-			mcp, _ := params["mcpServers"].([]any)
-			if len(mcp) != 0 {
-				t.Fatalf("antigravity session/new mcpServers must be empty, got %v", mcp)
-			}
 		case "session/prompt":
 			sawPrompt = true
 			blocks, _ := params["prompt"].([]any)
 			if len(blocks) != 1 {
-				t.Fatalf("expected 1 verbatim prompt block, got %v", blocks)
+				t.Fatalf("expected 1 prompt block, got %v", blocks)
 			}
 			b0, _ := blocks[0].(map[string]any)
 			if b0["text"] != exactPrompt {

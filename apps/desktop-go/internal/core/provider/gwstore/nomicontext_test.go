@@ -21,24 +21,6 @@ func TestNomiContextBudget(t *testing.T) {
 	}
 }
 
-func TestApplyContextTier(t *testing.T) {
-	if got := ApplyContextTier(1_000_000, 0); got != 1_000_000 {
-		t.Fatalf("no cap: %v", got)
-	}
-	if got := ApplyContextTier(1_000_000, ContextTier256k); got != ContextTier256k {
-		t.Fatalf("256k cap: %v", got)
-	}
-	if got := ApplyContextTier(163_840, ContextTier256k); got != 163_840 {
-		t.Fatalf("smaller than cap: %v", got)
-	}
-	if got := ApplyContextTier(200_000, ContextTier128k); got != ContextTier128k {
-		t.Fatalf("128k cap: %v", got)
-	}
-	if AllowedContextTier(1) || !AllowedContextTier(ContextTier200k) {
-		t.Fatal("allowed tiers")
-	}
-}
-
 func TestApplyNomiContext(t *testing.T) {
 	info := u.NewObj("budget", float64(168_000))
 	var roles []string
@@ -138,25 +120,47 @@ func TestServiceNomiContextWithLongContext(t *testing.T) {
 		t.Fatalf("longContext=false window = %v", got)
 	}
 
-	// 模型默认开启长上下文时，nil 跟随默认(1M)，false 仍强制回标准窗口(262144)
+	// 旧数据里模型级 longContext: true 会被忽略：nil 仍按标准窗口(262144)，只有会话级 &tr 才切到 1M
 	if _, err := s.UpsertProvider(mustObj(t, `{
 		"id":"`+pid+`","name":"MAAS","urls":{"chat":"https://maas.example.com/v1"},
 		"models":[{"id":"deepseek-v4.1-flash","enabled":true,"longContext":true}]
 	}`)); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.NomiContextWith("chat", nil); got == nil || got.Get("window") != float64(1_048_576) {
-		t.Fatalf("model default long window = %v", got)
+	if got := s.NomiContextWith("chat", nil); got == nil || got.Get("window") != float64(262_144) {
+		t.Fatalf("legacy model longContext should be ignored, got = %v", got)
 	}
-	if got := s.NomiContextWith("chat", &fl); got == nil || got.Get("window") != float64(262_144) {
-		t.Fatalf("override false over default = %v", got)
+	if got := s.NomiContextWith("chat", &tr); got == nil || got.Get("window") != float64(1_048_576) {
+		t.Fatalf("session longContext=true window = %v", got)
 	}
 
-	// 即使开启长上下文，仍受全局 contextTier 上限约束
-	if _, err := s.SetOptions(mustObj(t, `{"contextTier":200000}`)); err != nil {
-		t.Fatal(err)
+	// 旧 store.json 里即使残留 contextTier，也不再封顶模型/会话窗口
+	s.lock()
+	s.Store.Snapshot().Set("contextTier", float64(128_000))
+	s.Store.Publish()
+	s.unlock()
+	if got := s.NomiContextWith("chat", &tr); got == nil || got.Get("window") != float64(1_048_576) {
+		t.Fatalf("legacy contextTier should be ignored, got window = %v", got)
 	}
-	if got := s.NomiContextWith("chat", &tr); got == nil || got.Get("window") != float64(200_000) {
-		t.Fatalf("capped window = %v", got)
+	tok1M := float64(1_048_576)
+	if got := s.NomiContextWithTokens("chat", nil, &tok1M); got == nil || got.Get("window") != float64(1_048_576) {
+		t.Fatalf("legacy contextTier should be ignored in NomiContextWithTokens, got = %v", got)
+	}
+	if am := s.AgentMetaWithTokens(pid+"/deepseek-v4.1-flash", nil, &tok1M); am == nil || am.Ctx == nil || *am.Ctx != float64(1_048_576) {
+		t.Fatalf("legacy contextTier should be ignored in AgentMetaWithTokens, got = %v", am)
+	}
+
+	// 验证精确上下文窗口 tokens 覆盖与物理上限钳位
+	tok512k := float64(524_288)
+	if got := s.NomiContextWithTokens("chat", nil, &tok512k); got == nil || got.Get("window") != float64(524_288) {
+		t.Fatalf("exact 512k window = %v", got)
+	}
+	tok4M := float64(4_000_000)
+	if got := s.NomiContextWithTokens("chat", nil, &tok4M); got == nil || got.Get("window") != float64(1_048_576) {
+		t.Fatalf("clamped max window = %v", got)
+	}
+	tok8k := float64(8_000)
+	if got := s.NomiContextWithTokens("chat", nil, &tok8k); got == nil || got.Get("window") != float64(16_384) {
+		t.Fatalf("clamped min window = %v", got)
 	}
 }

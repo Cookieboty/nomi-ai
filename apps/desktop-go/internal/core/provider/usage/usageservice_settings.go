@@ -475,6 +475,7 @@ func (s *UsageService) Clear() error {
 	s.codexCache.Clear()
 	s.claudeCache.Clear()
 	s.grokCache.Clear()
+	s.antigravityCache.Clear()
 	s.auth.ForgetKnown("")
 	s.quotaSaveMu.Lock()
 	_ = os.RemoveAll(s.quotaPath)

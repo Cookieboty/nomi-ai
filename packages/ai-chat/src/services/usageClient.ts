@@ -181,8 +181,9 @@ export interface UsageQuotaEntry {
   windows: UsageQuotaWindow[];
   updatedAt?: number;
   plan?: string;
-  /** 这份数字的来源：状态栏快照 / claude /usage / Codex app-server / Grok ACP */
-  origin?: 'statusline' | 'usage-cmd' | 'session-log' | 'app-server' | 'grok-acp';
+  /** 这份数字的来源：状态栏快照 / claude /usage / Codex app-server / Grok ACP / agy /usage */
+  origin?:
+    'statusline' | 'usage-cmd' | 'session-log' | 'app-server' | 'grok-acp' | 'antigravity-usage';
   /** 最近一次刷新暂时失败，显示的是更早读到的值 */
   stale?: boolean;
 }
@@ -197,8 +198,13 @@ export type UsageToolRefresh =
   | { state: 'skipped'; reason: 'disabled' | 'not-subscription' };
 
 /** 支持单独刷新额度的工具（官方 CLI 能返回订阅额度的几个） */
-export type UsageQuotaTool = 'claude' | 'codex' | 'grok';
-export const USAGE_QUOTA_TOOLS: readonly UsageQuotaTool[] = ['claude', 'codex', 'grok'];
+export type UsageQuotaTool = 'claude' | 'codex' | 'grok' | 'antigravity';
+export const USAGE_QUOTA_TOOLS: readonly UsageQuotaTool[] = [
+  'claude',
+  'codex',
+  'grok',
+  'antigravity',
+];
 
 export interface UsageQuotaRefresh {
   entries: UsageQuotaEntry[];

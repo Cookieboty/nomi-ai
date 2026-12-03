@@ -1,0 +1,142 @@
+/* 右上角模式切换：比常规标题栏工具更紧凑（xs），胶囊形，强调色；右侧留白直接进 padding 以便被标题栏测宽包含 */
+.wrap {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  padding-inline: var(--cd-space-1) var(--cd-space-2);
+}
+
+.pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: var(--cd-control-h-xs);
+  padding: 0 9px 0 8px;
+  border: 1px solid var(--cd-prism-well-border);
+  border-radius: var(--cd-radius-full);
+  background: var(--cd-prism-row-bg);
+  box-shadow: var(--cd-prism-keycap-shadow);
+  color: var(--cd-color-text);
+  font-size: var(--cd-font-size-xs);
+  font-weight: var(--cd-font-weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+  --wails-draggable: no-drag;
+  transition:
+    background var(--cd-duration-fast) var(--cd-ease),
+    border-color var(--cd-duration-fast) var(--cd-ease),
+    box-shadow var(--cd-duration-fast) var(--cd-ease),
+    transform var(--cd-duration-press) var(--cd-ease-spring);
+}
+.modeDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--cd-color-brand);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--cd-color-brand) 45%, transparent);
+}
+.pill > svg {
+  flex: none;
+  color: var(--cd-color-accent-strong);
+  transition: transform var(--cd-duration-fast) var(--cd-ease-spring);
+}
+.pill:hover {
+  background: var(--cd-prism-row-hover);
+  border-color: color-mix(
+    in srgb,
+    var(--cd-color-accent-strong) 42%,
+    var(--cd-color-border-strong)
+  );
+}
+.pill:hover > svg {
+  transform: translate(1px, -1px);
+}
+.pill:active {
+  background: var(--cd-color-nav-pressed);
+  transform: scale(0.97);
+}
+.pill:focus-visible {
+  outline: 2px solid var(--cd-color-accent-strong);
+  outline-offset: 2px;
+}
+
+.label {
+  line-height: 1;
+}
+
+/* 后台还在跑的独立 CLI 会话数；等授权时换成提醒色 */
+.badge {
+  position: absolute;
+  top: calc(var(--cd-space-1) * -1);
+  right: calc(var(--cd-space-1) * -1);
+  min-width: var(--cd-space-3);
+  height: var(--cd-space-3);
+  padding: 0 var(--cd-space-0-5);
+  border-radius: var(--cd-radius-full);
+  background: var(--cd-color-accent);
+  color: var(--cd-color-text-on-accent);
+  box-shadow: var(--cd-shadow-sm);
+  font-size: var(--cd-font-size-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: var(--cd-space-3);
+  text-align: center;
+}
+.badge[data-attention] {
+  background: var(--cd-color-warning);
+  color: var(--cd-color-text-on-accent);
+}
+
+/* 第一次进 Agents 模式时的提示：挂在按钮下方，右边缘与胶囊对齐 */
+.hint {
+  position: absolute;
+  top: calc(100% + var(--cd-space-2));
+  right: var(--cd-space-2);
+  z-index: var(--cd-z-tooltip);
+  display: flex;
+  align-items: center;
+  gap: var(--cd-space-2);
+  padding: var(--cd-space-2) var(--cd-space-1) var(--cd-space-2) var(--cd-space-3);
+  border: 1px solid var(--cd-facet-border);
+  border-radius: 14px;
+  background: var(--cd-prism-glass-bg);
+  backdrop-filter: var(--cd-prism-glass-blur);
+  -webkit-backdrop-filter: var(--cd-prism-glass-blur);
+  box-shadow: var(--cd-shadow-lg), var(--cd-facet-highlight);
+  color: var(--cd-color-text);
+  font-size: var(--cd-font-size-sm);
+  white-space: nowrap;
+  -webkit-app-region: no-drag;
+  --wails-draggable: no-drag;
+}
+
+.hintClose {
+  flex: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .hint {
+    animation: hint-in 160ms ease-out;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pill,
+  .pill > svg {
+    transition: none;
+  }
+  .pill:hover > svg,
+  .pill:active {
+    transform: none;
+  }
+}
+
+@keyframes hint-in {
+  from {
+    opacity: 0;
+    transform: translateY(calc(var(--cd-space-1) * -1));
+  }
+}

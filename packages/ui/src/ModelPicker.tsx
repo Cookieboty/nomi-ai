@@ -7,6 +7,7 @@
  * - inline：菜单直接画在调用方的浮层里（agents「模型 · 思考深度」浮层的模型页），与 Nomi 对话的下拉同一个组件。
  * 值的格式是 `providerId/modelId`（模型 id 本身可以含 `/`，供应商 id 不含）。
  */
+import { IconSparkles as Sparkles } from '@tabler/icons-react';
 import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { BrandIcon } from './BrandIcon';
@@ -158,10 +159,20 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({
     const recentGroup = t('ui.cli-monitor.recent');
     for (const ref of recent.filter((r) => byRef.has(r)).slice(0, RECENT_MAX)) {
       const { p, m } = byRef.get(ref)!;
+      const brand = modelBrandOf(m.id, p.brand, m.label);
       opts.push({
         value: ref,
         group: recentGroup,
         label: `${p.name} / ${m.label ?? m.id}`,
+        icon: (
+          <BrandIcon
+            brand={brand}
+            name={m.label ?? m.id}
+            size={16}
+            inline
+            fallbackIcon={Sparkles}
+          />
+        ),
         description: showWire ? m.wire : undefined,
         searchText: `${p.id}/${m.id} ${p.name} ${m.label ?? ''}`,
       });
@@ -174,13 +185,14 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({
         meta.set(ref, { provider: p.id, model: m.id, vendor: modelVendorId(m.id) });
         const caps = capabilities(m, purpose);
         const name = m.label ?? m.id;
-        const brand = modelBrandOf(m.id, p.brand);
+        const brand = modelBrandOf(m.id, p.brand, m.label);
         if (brand) brands.set(ref, brand);
         opts.push({
           value: ref,
           group: p.name,
-          // browse：去掉厂商前缀（左侧已有厂商筛选与分组标题），完整 id 照样能搜到
+          // browse：去掉厂商前缀（上方已有厂商微筹码与分组标题），完整 id 照样能搜到
           label: browse ? shortModelName(name) : name,
+          icon: <BrandIcon brand={brand} name={name} size={16} inline fallbackIcon={Sparkles} />,
           // 能力（推理 · 视觉 …）只放悬停提示：选项行留给模型名，避免被截断
           ...(caps ? { hint: caps } : {}),
           ...(showWire && m.wire
@@ -326,7 +338,7 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({
         {tabsRow}
       </>
     ) : null;
-  const menuAside = showVendors ? (
+  const menuFilter = showVendors ? (
     <ModelVendorFilter vendors={vendors} value={activeVendor} onChange={setVendor} />
   ) : null;
 
@@ -339,7 +351,7 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({
       placeholder={placeholder ?? t('ui.models.choose-a-model')}
       menuMinWidth={rest.menuMinWidth ?? (showVendors ? 380 : showTabs ? 340 : 300)}
       menuHeader={menuHeader}
-      menuAside={menuAside}
+      menuFilter={menuFilter}
       filterOption={filterOption}
       onOpenChange={onOpenChange}
       // 特殊选项的 label 可以是翻译 key（与 Select 一致）

@@ -988,7 +988,7 @@ describe('ModelsPage', () => {
     ]);
   });
 
-  it('long context default per model: only models with a standard window get the switch', async () => {
+  it('model detail panel omits standard window and long-context default toggle while keeping ctx and maxOutput', async () => {
     const m = fakeMain();
     m.state.providers = [
       kimi({
@@ -1004,35 +1004,17 @@ describe('ModelsPage', () => {
               longContext: { standard: 272_000, full: 922_000, on: false },
             },
           },
-          {
-            id: 'openai/gpt-5.2',
-            enabled: true,
-            effective: {
-              ctx: 272_000,
-              maxOutput: 128_000,
-              source: 'catalog',
-              maxOutputSource: 'catalog',
-            },
-          },
         ],
       }),
     ];
     render(<ModelsPage />);
     fireEvent.click(await screen.findByTestId('provider-open-kimi'));
     const dlg = detail();
-    fireEvent.click(within(dlg).getByTestId('pd-model-open-openai/gpt-5.2'));
-    expect(within(dlg).queryByTestId('pd-model-long-openai/gpt-5.2')).toBeNull();
     fireEvent.click(within(dlg).getByTestId('pd-model-open-openai/gpt-6.1-sol'));
-    const sw = within(dlg).getByTestId('pd-model-long-openai/gpt-6.1-sol');
-    expect(sw.closest('div')?.textContent).toContain('标准 272K · 长上下文 922K');
-    fireEvent.click(sw);
-    fireEvent.click(within(dlg).getByTestId('provider-detail-save'));
-    await waitFor(() => expect(upserts(m)).toHaveLength(1));
-    expect(upserts(m)[0]!.models![0]).toEqual({
-      id: 'openai/gpt-6.1-sol',
-      enabled: true,
-      longContext: true,
-    });
+    expect(within(dlg).queryByTestId('pd-model-long-openai/gpt-6.1-sol')).toBeNull();
+    expect(within(dlg).queryByTestId('pd-model-standard-openai/gpt-6.1-sol')).toBeNull();
+    expect(within(dlg).getByTestId('pd-model-ctx-openai/gpt-6.1-sol')).toBeTruthy();
+    expect(within(dlg).getByTestId('pd-model-max-output-openai/gpt-6.1-sol')).toBeTruthy();
   });
 
   it('Base URL: Enter detects, the detected per-API addresses are saved', async () => {
@@ -1134,7 +1116,7 @@ describe('ModelsPage', () => {
     ]);
   });
 
-  it('model settings on the right: treat as a known model, standard window, upstream name, remove', async () => {
+  it('model settings on the right: treat as a known model, upstream name, remove', async () => {
     const m = fakeMain({
       extra: {
         'gateway.catalogModels': () => [
@@ -1157,9 +1139,6 @@ describe('ModelsPage', () => {
     await waitFor(() => expect(like.querySelectorAll('option').length).toBeGreaterThan(1));
     // 与其它模型下拉同一个 ModelPicker：值是「来源/模型」
     fireEvent.change(like, { target: { value: 'known/claude-opus-4-8' } });
-    fireEvent.change(within(dlg).getByTestId('pd-model-standard-Aerith-opus-5.5'), {
-      target: { value: '200000' },
-    });
     fireEvent.change(within(dlg).getByTestId('pd-model-upstream-Aerith-opus-5.5'), {
       target: { value: 'opus-real' },
     });
@@ -1173,7 +1152,7 @@ describe('ModelsPage', () => {
     await waitFor(() => expect(upserts(m)).toHaveLength(1));
     const payload = upserts(m)[0]!;
     expect(payload.models).toEqual([
-      { id: 'Aerith-opus-5.5', enabled: true, like: 'claude-opus-4-8', ctxStandard: 200_000 },
+      { id: 'Aerith-opus-5.5', enabled: true, like: 'claude-opus-4-8' },
     ]);
     expect(payload.modelMap).toEqual([{ from: 'Aerith-opus-5.5', to: 'opus-real' }]);
   });
@@ -1310,26 +1289,15 @@ describe('ModelsPage', () => {
     expect(payload.userAgent).toBe('nomi/1.1');
   });
 
-  it('strict mode is off by default and the switch saves the gateway option', async () => {
-    const m = fakeMain({
-      extra: {
-        'gateway.setOptions': (patch) => {
-          m.state.strictParams = (patch as { strictParams: boolean }).strictParams;
-          return structuredClone(m.state);
-        },
-      },
-    });
+  it('does not render the legacy page-level advanced settings card', async () => {
+    fakeMain();
     render(<ModelsPage />);
-    // 严格模式在页底「高级」里
+    await screen.findByTestId('add-provider');
+    expect(screen.queryByTestId('models-advanced-card')).toBeNull();
+    expect(screen.queryByTestId('models-advanced-toggle')).toBeNull();
+    expect(screen.queryByTestId('models-context-tier-slider')).toBeNull();
     expect(screen.queryByTestId('models-strict')).toBeNull();
-    fireEvent.click(await screen.findByTestId('models-advanced-toggle'));
-    const sw = await screen.findByTestId('models-strict');
-    await waitFor(() => expect((sw as HTMLButtonElement).disabled).toBe(false));
-    expect(sw.getAttribute('aria-checked')).toBe('false');
-    fireEvent.click(sw);
-    await waitFor(() =>
-      expect(m.calls).toContainEqual(['gateway.setOptions', { strictParams: true }]),
-    );
+    expect(screen.queryByTestId('models-body-limit')).toBeNull();
   });
 
   it('circuit breaker & failover switch sits before Add button, is off by default, and toggles via setOptions', async () => {
@@ -1363,53 +1331,6 @@ describe('ModelsPage', () => {
       expect(m.calls).toContainEqual(['gateway.setOptions', { failoverEnabled: false }]),
     );
     await waitFor(() => expect(sw.getAttribute('aria-checked')).toBe('false'));
-  });
-
-  it('context tier defaults to the model window and saves a hard cap', async () => {
-    const m = fakeMain({
-      extra: {
-        'gateway.setOptions': (patch) => {
-          const p = patch as { contextTier?: number };
-          if (typeof p.contextTier === 'number') m.state.contextTier = p.contextTier || undefined;
-          return structuredClone(m.state);
-        },
-      },
-    });
-    render(<ModelsPage />);
-    fireEvent.click(await screen.findByTestId('models-advanced-toggle'));
-    const sel = await screen.findByTestId('models-context-tier');
-    expect((sel as HTMLSelectElement).value).toBe('0');
-    fireEvent.change(sel, { target: { value: '262144' } });
-    await waitFor(() =>
-      expect(m.calls).toContainEqual(['gateway.setOptions', { contextTier: 262144 }]),
-    );
-  });
-
-  it('advanced disclosure exposes request body limit and saves via set-options', async () => {
-    const m = fakeMain({
-      extra: {
-        'gateway.setOptions': (patch) => {
-          const p = patch as { maxRequestBodyBytes?: number };
-          if (typeof p.maxRequestBodyBytes === 'number') {
-            m.state.maxRequestBodyBytes = p.maxRequestBodyBytes;
-          }
-          return structuredClone(m.state);
-        },
-      },
-    });
-    m.state.maxRequestBodyBytes = 32 * 1024 * 1024;
-    render(<ModelsPage />);
-    expect(screen.queryByTestId('models-advanced')).toBeNull();
-    fireEvent.click(await screen.findByTestId('models-advanced-toggle'));
-    const input = await screen.findByTestId('models-body-limit');
-    expect((input as HTMLInputElement).value).toBe('32');
-    fireEvent.change(input, { target: { value: '64' } });
-    await waitFor(() =>
-      expect(m.calls).toContainEqual([
-        'gateway.setOptions',
-        { maxRequestBodyBytes: 64 * 1024 * 1024 },
-      ]),
-    );
   });
 
   it('per-key limits: only changed limits are sent; blank clears a saved limit', async () => {

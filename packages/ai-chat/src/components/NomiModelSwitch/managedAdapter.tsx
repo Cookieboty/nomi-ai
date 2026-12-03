@@ -12,7 +12,7 @@ import {
   type SelectOption,
 } from '@nomi-ai/ui';
 import { IconRefresh as RefreshCw } from '@tabler/icons-react';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { ManagedRuntimeContextValue } from '../../contexts/ManagedRuntimeContext';
 import { useCliAccounts } from '../../hooks/useCliAccounts';
@@ -37,6 +37,7 @@ import {
 import { longContextForRef } from '../../services/longContext';
 import { pickerProviders, providerBrand, splitRef } from '../../services/nomiModel';
 import {
+  clampThinkingLevel,
   isNativeThirdPartyModel,
   resolveThinkingLevel,
   thinkingProfileOf,
@@ -47,12 +48,16 @@ import {
   isInteractiveOnly,
   thirdPartyOnly,
 } from '../../utils/cliCaps';
-import type { EndpointKey } from '../../utils/endpointBadge';
+import { runtimeEndpointKey, type EndpointKey } from '../../utils/endpointBadge';
 import { EndpointIcon } from '../EndpointIcon';
 import { backendName } from '../ManagedRuntimeDock/panel';
 import type { ManagedRuntimeSource, RuntimeChoiceView } from '../ManagedRuntimeDock/types';
 import { validCatalog } from '../ModelControls/cliSource';
-import { effortLabel, thinkingLevelLabel } from '../ModelControls/effortLabel';
+import {
+  effortLabel,
+  isAutoOrchestratorModel,
+  thinkingLevelLabel,
+} from '../ModelControls/effortLabel';
 import menuStyles from '../ModelControls/index.module.css';
 import type {
   EffortPageSource,
@@ -61,7 +66,6 @@ import type {
   RuntimePageSource,
   SimpleModelChoiceSource,
 } from '../ModelControls/ModelEffortChip';
-import { thirdPartyProviderSource } from '../ModelControls/providerSource';
 import { ProjectPicker } from '../ProjectPicker';
 
 const OWN_TAB = '__cli';
@@ -82,9 +86,16 @@ export function chipBrandOf(
     : undefined;
 }
 
-/** 底座自家模型的品牌（cli-catalog 清单里的 `branding.modelBrand`）：不是内置 agent 或没写时为 undefined */
+/** 底座自家模型的品牌（cli-catalog 清单里的 `branding.modelBrand` 或 `icon`）：不是内置 agent 时为 undefined */
 function nativeModelBrand(endpoint: EndpointKey): string | undefined {
-  return isBuiltinCliId(endpoint) ? BUILTIN_RENDERER[endpoint].brand?.modelBrand : undefined;
+  if (!isBuiltinCliId(endpoint)) return undefined;
+  return BUILTIN_RENDERER[endpoint].brand?.modelBrand ?? BUILTIN_MANIFESTS[endpoint].icon;
+}
+
+function cliFallbackBrand(backend: string): string | undefined {
+  if (!isBuiltinCliId(backend)) return undefined;
+  const m = BUILTIN_MANIFESTS[backend];
+  return m.branding?.modelBrand ?? m.icon;
 }
 const EFFORT_ORDER: readonly ReasoningEffort[] = [
   'minimal',
@@ -96,10 +107,7 @@ const EFFORT_ORDER: readonly ReasoningEffort[] = [
   'ultra',
 ];
 
-export function endpointKeyOf(backend: string): EndpointKey {
-  if (!backend || backend === 'api' || backend === 'nomi') return 'nomi';
-  return isBuiltinCliId(backend) ? backend : 'other';
-}
+export const endpointKeyOf = runtimeEndpointKey;
 
 function runtimeChoiceDesc(choice: RuntimeChoiceView, hasApiProviders: boolean): string {
   if (choice.id === 'api') {
@@ -295,19 +303,20 @@ export function useCliManagedSource({
   const backend = view?.backend ?? '';
   const cliTitle = backend ? backendName(backend) : '';
 
-  const activeSource: ManagedRuntimeSource =
-    view?.source === 'official' || view?.source === 'thirdParty' || view?.source === 'local'
-      ? view.source
-      : 'local';
-
-  const { catalog, refreshing, refresh } = useManagedCatalog(
-    isCliActive && backend ? backend : null,
-    activeSource,
-  );
-
   const supportsOfficial = Boolean(backend && hasOfficialAccount(backend));
   const supportsThirdParty = Boolean(backend && hasThirdParty(backend));
-  const listKind = isCliActive && open && supportsOfficial ? (backend as AccountKind) : null;
+  const activeChoice = view?.choices.find((c) => c.id === backend);
+  const hasLocalLogin = activeChoice?.hasLocalLogin !== false;
+  const staleLocalSource = Boolean(
+    isCliActive &&
+    supportsOfficial &&
+    view?.source === 'local' &&
+    activeChoice?.hasLocalLogin === false,
+  );
+  const listKind =
+    isCliActive && supportsOfficial && (open || staleLocalSource || !view?.source)
+      ? (backend as AccountKind)
+      : null;
   const { accounts, ready: accountsReady } = useCliAccounts(listKind);
 
   const loggedInAccounts = useMemo(() => accounts.filter((a) => a.loggedIn), [accounts]);
@@ -321,6 +330,20 @@ export function useCliManagedSource({
       selectableAccounts.find((a) => a.active) ??
       selectableAccounts[0],
     [loggedInAccounts, selectableAccounts],
+  );
+
+  const activeSource: ManagedRuntimeSource =
+    view?.source === 'official' || view?.source === 'thirdParty' || view?.source === 'local'
+      ? view.source
+      : supportsOfficial && loggedInAccounts.length > 0
+        ? 'official'
+        : hasLocalLogin
+          ? 'local'
+          : 'local';
+
+  const { catalog, refreshing, refresh } = useManagedCatalog(
+    isCliActive && backend ? backend : null,
+    activeSource,
   );
 
   const tpChoices = useMemo(() => codingModelChoices(gateway), [gateway]);
@@ -393,13 +416,35 @@ export function useCliManagedSource({
     [managed],
   );
 
+  const reconciledLocalRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!staleLocalSource || !managed?.idle || !accountsReady || loggedInAccounts.length === 0) {
+      return;
+    }
+    const reconcileKey = `${menuKey}|${backend}|${view?.source ?? ''}`;
+    if (reconciledLocalRef.current === reconcileKey) return;
+    reconciledLocalRef.current = reconcileKey;
+    pickManagedConfig({
+      source: 'official',
+      ...(defaultAccount ? { accountId: defaultAccount.id } : {}),
+    });
+  }, [
+    staleLocalSource,
+    managed?.idle,
+    accountsReady,
+    loggedInAccounts.length,
+    menuKey,
+    backend,
+    view?.source,
+    defaultAccount,
+    pickManagedConfig,
+  ]);
+
   if (!isCliActive || !view || !runtime || !managed) return null;
 
   const endpointKey = endpointKeyOf(backend);
   const thirdParty = activeSource === 'thirdParty';
   const idle = managed.idle;
-  const activeChoice = view.choices.find((c) => c.id === backend);
-  const hasLocalLogin = activeChoice?.hasLocalLogin !== false;
   const currentModel = view.model && view.model !== 'cli-default' ? view.model : null;
 
   // 来源分段条：按能力位构建（local 始终存在，未检测到本机登录时置灰；official 依赖 officialAccount；thirdParty 依赖 thirdParty）
@@ -527,7 +572,9 @@ export function useCliManagedSource({
     const reasoningSupported = levels.length > 0;
     const storedEffort = (view.effort ?? null) as ReasoningEffort | null;
     const effort =
-      reasoningSupported && storedEffort && levels.includes(storedEffort) ? storedEffort : null;
+      reasoningSupported && storedEffort
+        ? ((clampThinkingLevel(storedEffort, levels) ?? null) as ReasoningEffort | null)
+        : null;
     const nativeThirdParty = isNativeThirdPartyModel(backend, gateway, effectiveRef);
     const defaultEffort =
       reasoningSupported && !nativeThirdParty
@@ -571,6 +618,20 @@ export function useCliManagedSource({
     const afterThirdPartyPick = (ref: string | null): 'effort' | 'close' =>
       ref && thinkingProfileOf(gateway, ref) ? 'effort' : 'close';
 
+    const nextEffortPatchForThirdParty = (targetRef: string | null): { effort?: string } => {
+      const targetProfile = targetRef ? thinkingProfileOf(gateway, targetRef) : null;
+      if (!targetProfile) {
+        return view.effort ? { effort: 'default' } : {};
+      }
+      if (!chipEffort) return {};
+      const clamped = clampThinkingLevel(chipEffort, targetProfile.levels);
+      if (!clamped) return {};
+      if (view.effort) {
+        return clamped !== view.effort ? { effort: clamped } : {};
+      }
+      return clamped !== targetProfile.default ? { effort: clamped } : {};
+    };
+
     const modelPage: ModelPageSource = {
       providers: tpProviders,
       value: pickerValue,
@@ -594,7 +655,10 @@ export function useCliManagedSource({
       onPick: (v) => {
         if (v === '') {
           if (view.model !== 'cli-default') {
-            pickManagedConfig({ model: 'cli-default' });
+            pickManagedConfig({
+              model: 'cli-default',
+              ...nextEffortPatchForThirdParty(defaultThirdPartyRef),
+            });
           }
           return afterThirdPartyPick(defaultThirdPartyRef);
         }
@@ -603,7 +667,7 @@ export function useCliManagedSource({
         }
         const ref = tpCatalogMap.get(v) ?? v;
         if (ref !== view.model) {
-          pickManagedConfig({ model: ref });
+          pickManagedConfig({ model: ref, ...nextEffortPatchForThirdParty(ref) });
         }
         return afterThirdPartyPick(ref);
       },
@@ -631,13 +695,11 @@ export function useCliManagedSource({
       },
     };
 
-    const providerSource = thirdPartyProviderSource(tpProviders, effectiveRef, (ref) => {
-      if (ref !== view.model) {
-        pickManagedConfig({ model: ref });
-      }
-      return afterThirdPartyPick(ref);
-    });
-    const long = longContextForRef(effectiveRef, view.longContext, gateway);
+    const storedTokens =
+      typeof view.contextLimit === 'number' && view.contextLimit > 0
+        ? view.contextLimit
+        : undefined;
+    const long = longContextForRef(effectiveRef, view.longContext, gateway, storedTokens);
 
     return {
       label: chipLabel,
@@ -653,13 +715,28 @@ export function useCliManagedSource({
         ? {
             standard: long.standard,
             full: long.full,
+            defaultTokens: long.defaultTokens,
+            currentTokens: long.tokens,
+            tokens: long.explicitTokens ?? null,
+            overridden: long.explicitTokens !== undefined || long.on !== long.modelDefault,
             on: long.on,
+            hasLongTier: long.hasLongTier,
             note: long.priceNote,
             disabled: !idle,
-            onChange: (on) => {
-              if (!idle || on === long.on) return;
+            onChange: (nextTokens) => {
+              if (!idle) return;
+              if (nextTokens === null) {
+                pickManagedConfig({ longContext: 'default', contextLimit: 0 });
+                return;
+              }
+              const nextOn = long.hasLongTier ? nextTokens > long.standard : false;
+              if (nextTokens === long.defaultTokens && nextOn === long.modelDefault) {
+                pickManagedConfig({ longContext: 'default', contextLimit: 0 });
+                return;
+              }
               pickManagedConfig({
-                longContext: on === long.modelDefault ? 'default' : on ? 'on' : 'off',
+                longContext: nextOn ? 'on' : 'off',
+                contextLimit: nextTokens,
               });
             },
           }
@@ -672,7 +749,6 @@ export function useCliManagedSource({
       showModelRow: true,
       effort: effortPage,
       model: modelPage,
-      provider: providerSource,
       account: null,
       modelIcon: modelBrand ? (
         <BrandIcon brand={modelBrand} name={modelDisplay} size={15} inline />
@@ -701,7 +777,10 @@ export function useCliManagedSource({
     : t('ui.providers-schedule.default-model');
   const baseLabel = currentModel ? (rawModelLabel ?? currentModel) : cliTitle;
   const effectiveModelId = currentModel ?? catalog?.defaultModel?.id ?? null;
-  const modelBrand = effectiveModelId ? modelBrandOf(effectiveModelId) : undefined;
+  const fallbackBrand = cliFallbackBrand(backend);
+  const modelBrand = effectiveModelId
+    ? modelBrandOf(effectiveModelId, fallbackBrand, rawModelLabel)
+    : fallbackBrand;
   const chipModelBrand = chipBrandOf(endpointKey, modelBrand);
 
   const backendBlocksEffort =
@@ -714,6 +793,14 @@ export function useCliManagedSource({
       : (catalog?.defaultModel ?? null)
     : null;
 
+  const storedEffort = (view.effort ?? null) as ReasoningEffort | null;
+  const fallbackLevels: ReasoningEffort[] =
+    storedEffort && !(EFFORT_LEVELS as readonly string[]).includes(storedEffort)
+      ? EFFORT_ORDER.filter(
+          (e) => (EFFORT_LEVELS as readonly string[]).includes(e) || e === storedEffort,
+        )
+      : [...EFFORT_LEVELS];
+
   let levels: ReasoningEffort[] = [];
   if (!backendBlocksEffort) {
     if (hasCatalog) {
@@ -725,22 +812,54 @@ export function useCliManagedSource({
         levels = catalog ? catalogEfforts(catalog) : [];
       }
       if (!levels.length && !catalog?.error && (!modelInfo || modelInfo.reasoning)) {
-        levels = [...EFFORT_LEVELS];
+        levels = fallbackLevels;
       }
     } else {
-      levels = [...EFFORT_LEVELS];
+      levels = fallbackLevels;
     }
   }
 
+  const hasModelEfforts = Boolean(hasCatalog && modelInfo?.efforts.length);
   const reasoningSupported = levels.length > 0;
-  const storedEffort = (view.effort ?? null) as ReasoningEffort | null;
-  const effort = reasoningSupported && storedEffort ? storedEffort : null;
+  const effort =
+    reasoningSupported && storedEffort
+      ? hasModelEfforts
+        ? ((clampThinkingLevel(storedEffort, levels) ?? null) as ReasoningEffort | null)
+        : storedEffort
+      : null;
   const defaultEffort =
     reasoningSupported && modelInfo?.defaultEffort && levels.includes(modelInfo.defaultEffort)
       ? modelInfo.defaultEffort
       : null;
   const chipEffort = reasoningSupported ? (effort ?? defaultEffort) : null;
   const chipLabel = chipEffort ? `${baseLabel} · ${effortLabel(chipEffort)}` : baseLabel;
+
+  const nextEffortPatchForLocal = (targetModelId: string | null): { effort?: string } => {
+    if (backendBlocksEffort) return {};
+    const targetInfo = hasCatalog
+      ? targetModelId
+        ? (catalogModels.find((m) => m.id === targetModelId) ?? null)
+        : (catalog?.defaultModel ?? null)
+      : null;
+    if (hasCatalog && targetInfo && !targetInfo.reasoning) {
+      return view.effort ? { effort: 'default' } : {};
+    }
+    if (!hasCatalog || !targetInfo?.efforts.length) {
+      return {};
+    }
+    const targetLevels = targetInfo.efforts;
+    if (!chipEffort) return {};
+    const clamped = clampThinkingLevel(chipEffort, targetLevels);
+    if (!clamped) return {};
+    const targetDefault =
+      targetInfo.defaultEffort && targetLevels.includes(targetInfo.defaultEffort)
+        ? targetInfo.defaultEffort
+        : null;
+    if (view.effort) {
+      return clamped !== view.effort ? { effort: clamped } : {};
+    }
+    return clamped !== targetDefault ? { effort: clamped } : {};
+  };
 
   let simpleModelChoice: SimpleModelChoiceSource | null = null;
   let modelPage: ModelPageSource = {
@@ -757,6 +876,7 @@ export function useCliManagedSource({
     const ownProvider: PickerProvider = {
       id: OWN_TAB,
       name: cliTitle,
+      brand: fallbackBrand,
       vendors: false,
       models: catalog.models.map((m) => {
         toCatalog.set(`${OWN_TAB}/${m.id}`, m.id);
@@ -764,12 +884,22 @@ export function useCliManagedSource({
       }),
     };
     const defaultLabel = catalog.defaultModel?.label ?? catalog.defaultModel?.id;
+    const defaultBrand = catalog.defaultModel
+      ? modelBrandOf(catalog.defaultModel.id, fallbackBrand, catalog.defaultModel.label)
+      : fallbackBrand;
     const extraOptions: SelectOption[] = [
       {
         value: '',
         label: t('ui.providers-schedule.default-model'),
         description: defaultLabel ?? cliTitle,
         hint: t('ui.chat-settings.follows-s-own-choice', cliTitle),
+        ...(defaultBrand
+          ? {
+              icon: (
+                <BrandIcon brand={defaultBrand} name={defaultLabel ?? cliTitle} size={16} inline />
+              ),
+            }
+          : {}),
         testId: 'model-default',
       },
       ...(currentModel && !matchedCatalogModel
@@ -806,14 +936,14 @@ export function useCliManagedSource({
       onPick: (v) => {
         if (v === '') {
           if (view.model && view.model !== 'cli-default') {
-            pickManagedConfig({ model: 'cli-default' });
+            pickManagedConfig({ model: 'cli-default', ...nextEffortPatchForLocal(null) });
           }
           return 'effort';
         }
         if (v === CUSTOM) return 'effort';
         const id = toCatalog.get(v);
         if (id && id !== view.model) {
-          pickManagedConfig({ model: id });
+          pickManagedConfig({ model: id, ...nextEffortPatchForLocal(id) });
         }
         return 'effort';
       },
@@ -828,17 +958,40 @@ export function useCliManagedSource({
       rowAriaLabel: t('ui.chat-settings.switch-model', modelDisplay),
       searchable: false,
       value: modelValue,
-      options: staticModels.map((m) => ({
-        value: m.id,
-        label: m.id === 'cli-default' ? t('ui.providers-schedule.default-model') : m.label,
-        testId: `managed-model-${m.id}`,
-      })),
+      options: staticModels.map((m) => {
+        const b =
+          m.id === 'cli-default' ? fallbackBrand : modelBrandOf(m.id, fallbackBrand, m.label);
+        return {
+          value: m.id,
+          label: m.id === 'cli-default' ? t('ui.providers-schedule.default-model') : m.label,
+          ...(b ? { icon: <BrandIcon brand={b} name={m.label} size={16} inline /> } : {}),
+          testId: `managed-model-${m.id}`,
+        };
+      }),
       onChange: (val) => {
         if (val && val !== modelValue) {
-          pickManagedConfig({ model: val });
+          pickManagedConfig({
+            model: val,
+            ...nextEffortPatchForLocal(val === 'cli-default' ? null : val),
+          });
         }
         return 'effort';
       },
+    };
+    showModelRow = true;
+  } else if (!backendBlocksEffort && catalog === undefined) {
+    modelPage = {
+      providers: [],
+      value: null,
+      notice: (
+        <div className="cd-model-picker__notice" role="status" data-testid="model-loading">
+          {t('ui.chat-settings.loading-model-list', cliTitle)}
+        </div>
+      ),
+      backEnd: refreshButton,
+      showBack: true,
+      wide: false,
+      onPick: () => 'effort',
     };
     showModelRow = true;
   }
@@ -907,6 +1060,7 @@ export function useCliManagedSource({
     simpleModelChoice,
     effort: {
       supported: reasoningSupported,
+      lockedAuto: !reasoningSupported && isAutoOrchestratorModel(effectiveModelId),
       levels,
       value: chipEffort,
       explicit: Boolean(view.effort),
@@ -927,7 +1081,6 @@ export function useCliManagedSource({
       },
     },
     model: modelPage,
-    provider: null,
     account: accountSource,
     modelIcon: modelBrand ? (
       <BrandIcon brand={modelBrand} name={modelDisplay} size={15} inline />

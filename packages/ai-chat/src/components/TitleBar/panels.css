@@ -251,14 +251,11 @@ html[data-platform='darwin'] .app-titlebar-split-pane[data-pane-index='0'] {
 .app-titlebar-split-pane[data-pane-index='1'] {
   left: var(--titlebar-pane-1-left, 50%);
   width: var(--titlebar-pane-1-w, 50%);
-}
-.app-titlebar:not([data-files]):not([data-center]) .app-titlebar-split-pane[data-pane-index='1'] {
   padding-inline-end: max(
     var(--cd-space-2),
     calc(
       var(--cd-titlebar-rail-toggle-right) + var(--cd-titlebar-rail-toggle-w, 0px) +
-        var(--cd-space-1) -
-        max(0px, calc(100vw - var(--titlebar-pane-1-left, 50%) - var(--titlebar-pane-1-w, 50%)))
+        var(--cd-space-1) - var(--titlebar-pane-1-right, 0px)
     )
   );
 }

@@ -218,7 +218,7 @@ func ValidateCheckpoint(c Checkpoint) error {
 func validateTargetState(t TargetState) error {
 	if t.Identity.DriverID == "" {
 		// Initial unselected conversations have exactly the empty target.
-		if t.Identity != (NativeIdentity{}) || t.Env != (CompatibilityKey{}) || t.Effort != "" || t.Capabilities.Budget != 0 || t.Capabilities.RequestBudget != 0 || len(t.Capabilities.PermissionModes) != 0 || t.Capabilities.Resume || t.Capabilities.Cancel || t.Capabilities.Approval || t.Capabilities.Attachments || t.Capabilities.Bridges != nil {
+		if t.Identity != (NativeIdentity{}) || t.Env != (CompatibilityKey{}) || t.Model != "" || t.Effort != "" || t.Capabilities.Budget != 0 || t.Capabilities.RequestBudget != 0 || len(t.Capabilities.PermissionModes) != 0 || t.Capabilities.Resume || t.Capabilities.Cancel || t.Capabilities.Approval || t.Capabilities.Attachments || t.Capabilities.Bridges != nil {
 			return ErrBadEdit
 		}
 		return nil

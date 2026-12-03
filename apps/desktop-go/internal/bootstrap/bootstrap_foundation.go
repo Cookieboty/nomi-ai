@@ -55,7 +55,7 @@ func (a *bootstrapApp) initFoundation() {
 	// 同时读终端里的代理变量，开关（默认开）打开时加给 agent 子进程（cli/shellproxy.go）
 	cli.ConfigureShellProxy(a.userData, nil)
 	cli.ConfigureLaunchers(a.userData)
-	go mergeLoginShellPath()
+	go a.mergeLoginShellPath()
 	// 这里只复制 2.0.4 文件（不碰钥匙串）；密钥迁移在桌面角色窗口出来后后台跑（secretGate）
 	if res, err := migrate.RunFiles(a.userData); err != nil {
 		log.Printf("[migrate] warn: %v", err)
@@ -255,14 +255,43 @@ func processEnv() map[string]string {
 	return m
 }
 
-func mergeLoginShellPath() {
+func (a *bootstrapApp) registerShellPathHook(fn func()) {
+	if fn == nil {
+		return
+	}
+	a.shellPathMu.Lock()
+	a.onShellPath = append(a.onShellPath, fn)
+	ready := a.shellPathReady
+	a.shellPathMu.Unlock()
+	if ready {
+		fn()
+	}
+}
+
+func (a *bootstrapApp) notifyShellPathUpdated() {
+	a.shellPathMu.Lock()
+	a.shellPathReady = true
+	hooks := append([]func(){}, a.onShellPath...)
+	a.shellPathMu.Unlock()
+	for _, fn := range hooks {
+		fn()
+	}
+}
+
+func (a *bootstrapApp) mergeLoginShellPath() {
+	merged := false
 	_, _ = cli.LoadLoginShellPath(func(added []string) {
 		cli.ForgetMissingCliBins()
 		log.Printf("[cli] merged login shell PATH (%d new dirs)", len(added))
+		merged = true
 	}, cli.LoadLoginShellPathOpts{}).Wait()
+	if merged {
+		a.notifyShellPathUpdated()
+	}
 	time.Sleep(3 * time.Second)
 	if prefix := cli.DefaultCliProbe.NpmPrefix(); prefix != "" {
 		cli.RememberCliDir(cli.NpmPrefixBinDir(prefix, goruntime.GOOS))
+		a.notifyShellPathUpdated()
 	}
 }
 

@@ -13,7 +13,7 @@ type Procedure struct {
 	Surfaces  []string
 }
 
-// 合计 537：mutation 386 / query 146 / stream 5
+// 合计 538：mutation 387 / query 146 / stream 5
 var Procedures = []Procedure{
 	{Name: "agents.scan", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat", "settings"}},
 	{Name: "agents.setSettings", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat", "settings"}},
@@ -130,6 +130,7 @@ var Procedures = []Procedure{
 	{Name: "connections.remove", Kind: "mutation", Dangerous: false, Surfaces: nil},
 	{Name: "conversations.append", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat"}},
 	{Name: "conversations.delete", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat"}},
+	{Name: "conversations.exportFile", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat"}},
 	{Name: "conversations.import", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat"}},
 	{Name: "conversations.markMigrated", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat"}},
 	{Name: "conversations.messages", Kind: "query", Dangerous: false, Surfaces: []string{"chat"}},
@@ -778,6 +779,7 @@ var ProcConnectionsRebind = CallSpec[ConnectionsRebindInputT, ConnectionsRebindO
 var ProcConnectionsRemove = CallSpec[ConnectionsRemoveInputT, ConnectionsRemoveOutputT]{Name: "connections.remove"}
 var ProcConversationsAppend = CallSpec[ConversationsAppendInputT, ConversationsAppendOutputT]{Name: "conversations.append"}
 var ProcConversationsDelete = CallSpec[ConversationsDeleteInputT, ConversationsDeleteOutputT]{Name: "conversations.delete"}
+var ProcConversationsExportFile = CallSpec[ConversationsExportFileInputT, ConversationsExportFileOutputT]{Name: "conversations.exportFile"}
 var ProcConversationsImport = CallSpec[ConversationsImportInputT, ConversationsImportOutputT]{Name: "conversations.import"}
 var ProcConversationsMarkMigrated = CallSpec[ConversationsMarkMigratedInputT, ConversationsMarkMigratedOutputT]{Name: "conversations.markMigrated"}
 var ProcConversationsMessages = CallSpec[ConversationsMessagesInputT, ConversationsMessagesOutputT]{Name: "conversations.messages"}
@@ -1318,6 +1320,7 @@ var SpecNames = map[string]string{
 	"ProcConnectionsRemove":                "connections.remove",
 	"ProcConversationsAppend":              "conversations.append",
 	"ProcConversationsDelete":              "conversations.delete",
+	"ProcConversationsExportFile":          "conversations.exportFile",
 	"ProcConversationsImport":              "conversations.import",
 	"ProcConversationsMarkMigrated":        "conversations.markMigrated",
 	"ProcConversationsMessages":            "conversations.messages",

@@ -505,13 +505,11 @@ export const Onboarding: React.FC<{ onDone: (skipped: boolean) => void }> = ({ o
         // 第一排：跟随系统、浅色、深色；第二排：亮色主题；第三排：暗色主题
         const order: readonly ThemePref[] = [
           'system',
-          'light',
-          'dark',
+          'alabaster',
+          'obsidian',
+          'charcoal',
+          'crystal',
           'sunset',
-          'cream',
-          'mist',
-          'ink',
-          'graphite',
           'image',
         ];
         const themes = [...THEMES].sort((a, b) => {

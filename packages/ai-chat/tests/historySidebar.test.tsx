@@ -240,26 +240,20 @@ describe('CLI history in the sidebar', () => {
     expect(r.queryByTestId('cli-history-more')).toBeNull();
   });
 
-  it('端信息卡：跟随当前会话所在的端，点端点图标先看那个端；历史区仍可滚动', async () => {
+  it('侧栏不再展示左下角端信息卡；点端点图标筛选，历史区仍可滚动', async () => {
     localStorage.setItem('ai-chat:conversationListView', 'by-endpoint');
     localStorage.setItem('ai-chat:endpointFilter', 'claude');
     // Codex 在这里没有对话：没有显式设置时侧栏不显示它，这里显式设为「显示」
     localStorage.setItem('ai-chat:sidebarEndpoints', JSON.stringify({ codex: 'show' }));
     mockIpc();
     const r = await mount();
-    // 当前会话是 Nomi 对话 n1：筛选停在 Claude Code 也显示 Nomi 的卡
-    const card = r.getByTestId('endpoint-info-card');
     await untilIdle();
-    expect(card.getAttribute('data-endpoint')).toBe('nomi');
-    // 卡片在可滚动的会话列表（含「本机历史」）之外，固定在侧栏底部
-    expect(r.getByTestId('conversation-list').contains(card)).toBe(false);
+    expect(r.queryByTestId('endpoint-info-card')).toBeNull();
+    expect(r.getByTestId('conversation-list')).toBeTruthy();
     expect(r.getByTestId('cli-history')).toBeTruthy();
     fireEvent.click(r.getByTestId('endpoint-filter-codex'));
     await untilIdle();
-    expect(r.getByTestId('endpoint-info-card').getAttribute('data-endpoint')).toBe('codex');
-    // 「全部」视图下也保留
-    fireEvent.click(r.getByTestId('endpoint-filter-codex'));
-    expect(r.getByTestId('endpoint-info-card')).toBeTruthy();
+    expect(r.queryByTestId('endpoint-info-card')).toBeNull();
   });
 
   it('一行筛选：从「全部」直接点端点图标即切到该端；无障碍名带对话数与本机历史数', async () => {

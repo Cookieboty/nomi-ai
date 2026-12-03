@@ -221,14 +221,17 @@ pnpm test         # 视图与共享包的单元测试
 
 ## 联系与交流
 
-问题与建议请提 [GitHub Issues](https://github.com/Cookieboty/nomi-ai/issues)。微信扫码添加作者：
+问题与建议请提 [GitHub Issues](https://github.com/Cookieboty/nomi-ai/issues)。微信扫码添加作者，或加入 Nomi·诺米用户体验群：
 
 <table>
   <tr>
     <td align="center"><img src="docs/contact/qr-author-yxf.png" alt="作者微信 · 言萧凡" width="160"><br><sub>言萧凡</sub></td>
     <td align="center"><img src="docs/contact/qr-author.png" alt="作者微信 · Tomo" width="160"><br><sub>Tomo</sub></td>
+    <td align="center"><img src="docs/contact/qr-group.png" alt="微信群 · Nomi·诺米用户体验群" width="160"><br><sub>用户体验群</sub></td>
   </tr>
 </table>
+
+群二维码 7 天内有效（2026 年 12 月 8 日前）；如失效请先添加作者。
 
 ## 致谢
 
@@ -238,6 +241,19 @@ pnpm test         # 视图与共享包的单元测试
 <a href="https://github.com/zihe-xu"><img src="https://avatars.githubusercontent.com/u/25056086?v=4&s=96" width="48" height="48" alt="zihe-xu" /></a>
 
 Nomi 构建于 Go、Wails、React、Vite、Vercel AI SDK、MCP、whisper.cpp / llama.cpp、Rive 等开源项目之上，设计参考致谢见 [CREDITS.md](CREDITS.md)。
+
+### 开源致谢与设计参考
+
+本项目完全基于自有组件与设计令牌独立实现，未拷贝第三方代码或素材，视觉与交互理念参考了以下优秀项目（完整致谢见 [CREDITS.md](CREDITS.md)）：
+
+- **[RMvdesi/obsidian-prism](https://github.com/RMvdesi/obsidian-prism)**（`GPL-3.0-only`）— 黑曜棱镜光学主题、浅水波上下文试管、阻尼弹簧与语义余晖设计理念
+- **[RMvdesi/prism-periodic-console](https://github.com/RMvdesi/prism-periodic-console)**（保留所有权利；仅作设计参考，未拷贝代码或素材）— 元素周期表控制台与键帽微交互视觉语言
+- **[0DNANCY/agy-claude-style](https://github.com/0DNANCY/agy-claude-style)**（`MIT`）— 基础光学配色框架与二阶阻尼弹簧动效理念
+- **[ATtacK030130/antigrative-dashboard](https://github.com/ATtacK030130/antigrative-dashboard)**（`MIT`）— 缓存命中率、双窗口配额监控与上下文拆分展示理念
+- **[Nwflower/dsh-claude-style](https://github.com/Nwflower/dsh-claude-style)**（插件/工作台代码为 `MIT`，另有非 MIT 组件；GitHub SPDX：`NOASSERTION`）— 工作台极简排版、输入栏框体与暖色调表面语言
+- **[Microqian2th/dsh-codex-effort-slider](https://github.com/Microqian2th/dsh-codex-effort-slider)**（`MIT`）— 星空档位轨道与阻尼吸附滑杆交互
+- **[LLYSH-HANNARI/antigravity-Codex-Claude-effort-slider](https://github.com/LLYSH-HANNARI/antigravity-Codex-Claude-effort-slider)**（`MIT`）— 光学胶囊滑杆、切工碎晶 Auto 锁与星河高光圆球视觉理念
+- **[mobius/dsh-performance-slider](https://github.com/mobius/dsh-performance-slider)**（`MIT`）— 性能与推理档位胶囊槽交互隐喻
 
 ## 许可证
 

@@ -9,9 +9,14 @@
  * 选的档位登记在网关的标签绑定上，由网关写进这个 CLI 发出的请求。
  * 「默认模型」= 这个 CLI 在「模型」页分配的模型（属于当前供应商时）。
  */
-import { BUILTIN_CLI_ORDER, cliCapability } from '@nomi-ai/cli-catalog';
 import {
-  formatContext,
+  BUILTIN_CLI_ORDER,
+  BUILTIN_MANIFESTS,
+  cliCapability,
+  isBuiltinCliId,
+} from '@nomi-ai/cli-catalog';
+import {
+  BrandIcon,
   IconButton,
   Icon,
   modelBrandOf,
@@ -29,7 +34,6 @@ import { accountDisplayLabel, type AccountKind } from '../../services/cliAccount
 import { useHasLocalLogin } from '../../services/cliLauncherClient';
 import {
   codingModelChoices,
-  codingProviders,
   providerOfRef,
   switchTabSource,
   tabSourceOf,
@@ -51,6 +55,7 @@ import {
 import type { LongContextInfo } from '../../services/longContext';
 import { providerBrand, splitRef, useGatewayState } from '../../services/nomiModel';
 import {
+  clampThinkingLevel,
   isNativeThirdPartyModel,
   resolveThinkingLevel,
   thinkingProfileOf,
@@ -58,10 +63,16 @@ import {
 import { hasOfficialAccount } from '../../utils/cliCaps';
 import { ENDPOINT_NAME } from '../../utils/endpointBadge';
 
-import { effortLabel, thinkingLevelLabel } from './effortLabel';
+import { ContextWindowSlider } from './ContextWindowSlider';
+import { effortLabel, isAutoOrchestratorModel, thinkingLevelLabel } from './effortLabel';
 import menuStyles from './index.module.css';
 import type { EffortPageSource, ModelEffortSource, ModelPageSource } from './ModelEffortChip';
-import { thirdPartyProviderSource } from './providerSource';
+
+const cliFallbackBrand = (backend: string): string | undefined => {
+  if (!isBuiltinCliId(backend)) return undefined;
+  const m = BUILTIN_MANIFESTS[backend];
+  return m.branding?.modelBrand ?? m.icon;
+};
 
 /** 官方来源标签的模型页里，CLI 自己那一页的标签 id（不会和网关供应商 id 撞上） */
 const OWN_TAB = '__cli';
@@ -266,22 +277,27 @@ export function useCliModelEffortSource({
     ? !thirdPartyProfile
     : backendBlocksEffort || (!!info && !info.reasoning);
   // 官方：档位全部来自 CLI：模型自己的 > 目录并集（自定义的未知模型 / 默认模型未知）
+  const storedEffort = (tab.reasoningEffort ?? null) as ReasoningEffort | null;
+  const unionEfforts = thirdParty || info?.efforts.length ? [] : catalogEfforts(catalog);
+  const effectiveUnion =
+    unionEfforts.length > 0 && storedEffort && !unionEfforts.includes(storedEffort)
+      ? EFFORT_ORDER.filter((e) => unionEfforts.includes(e) || e === storedEffort)
+      : unionEfforts;
   const levels: ReasoningEffort[] = noReasoning
     ? []
     : thirdParty
       ? (thirdPartyProfile!.levels as ReasoningEffort[])
       : info?.efforts.length
         ? info.efforts
-        : catalogEfforts(catalog);
+        : effectiveUnion;
   const reasoningSupported = levels.length > 0;
-  const storedEffort = (tab.reasoningEffort ?? null) as ReasoningEffort | null;
-  const effort = reasoningSupported
-    ? thirdParty
-      ? storedEffort && levels.includes(storedEffort)
-        ? storedEffort
-        : null
-      : storedEffort
-    : null;
+  const hasReliableEfforts = thirdParty || Boolean(info?.efforts.length);
+  const effort =
+    reasoningSupported && storedEffort
+      ? hasReliableEfforts
+        ? ((clampThinkingLevel(storedEffort, levels) ?? null) as ReasoningEffort | null)
+        : storedEffort
+      : null;
   const nativeThirdParty =
     thirdParty && isNativeThirdPartyModel(tab.backend, gateway, thirdPartyRef);
   // null 表示沿用默认：官方模式与第三方同协议原生模型默认留给 CLI 决定，其余第三方模型落在第二档。
@@ -321,11 +337,18 @@ export function useCliModelEffortSource({
   const shortLabel = chipEffort
     ? `${modelLabel} · ${thirdParty ? thinkingLevelLabel(chipEffort) : effortLabel(chipEffort)}`
     : modelLabel;
-  // 按钮上的图标：认得出模型厂商或供应商品牌就用它的图标，否则通用芯片图标
+  // 按钮上的图标：认得出模型厂商或底座/供应商品牌就用它的图标，否则通用芯片图标
+  const fallbackBrand = cliFallbackBrand(tab.backend);
   const chipModelId = current ?? catalog.defaultModel?.id ?? null;
   const chipBrand = chipModelId
-    ? modelBrandOf(chipModelId, providerBrand(gateway, providerOfRef(chipModelId)))
-    : undefined;
+    ? modelBrandOf(
+        chipModelId,
+        thirdParty ? providerBrand(gateway, providerOfRef(chipModelId)) : fallbackBrand,
+        selectedModel?.label,
+      )
+    : !thirdParty
+      ? fallbackBrand
+      : undefined;
   // 模型列表从哪来：官方账号是 CLI 自己，第三方是网关
   const sourceName = provider?.name || backendName;
   // 官方来源的标签可以单独选官方账号（多个账号并行）
@@ -413,6 +436,7 @@ export function useCliModelEffortSource({
     const own: PickerProvider = {
       id: OWN_TAB,
       name: backendName || tab.backend,
+      brand: fallbackBrand,
       // 官方目录都是同一家：不按厂商筛
       vendors: false,
       models: catalog.models.map((m) => {
@@ -442,6 +466,7 @@ export function useCliModelEffortSource({
     modelMeta,
     backendName,
     tab.backend,
+    fallbackBrand,
     officialTabs,
     switchProviders,
     defaultProviderId,
@@ -458,6 +483,15 @@ export function useCliModelEffortSource({
         : [],
     [sourceSwitch, officialTabs],
   );
+  const defaultBrand = catalog.defaultModel
+    ? modelBrandOf(
+        catalog.defaultModel.id,
+        thirdParty ? providerBrand(gateway, providerOfRef(catalog.defaultModel.id)) : fallbackBrand,
+        catalog.defaultModel.label,
+      )
+    : !thirdParty
+      ? fallbackBrand
+      : undefined;
   const extraOptions = useMemo<SelectOption[]>(
     () => [
       // 聊过的第三方会话，或第三方未配置默认模型时：不列「默认模型」，以免点回空态
@@ -469,6 +503,18 @@ export function useCliModelEffortSource({
               description:
                 (defaultLabel && thirdParty ? shortName(defaultLabel) : defaultLabel) ?? sourceName,
               hint: t('ui.chat-settings.follows-s-own-choice', sourceName),
+              ...(defaultBrand
+                ? {
+                    icon: (
+                      <BrandIcon
+                        brand={defaultBrand}
+                        name={defaultLabel ?? sourceName}
+                        size={16}
+                        inline
+                      />
+                    ),
+                  }
+                : {}),
               testId: 'model-default',
             },
           ]
@@ -484,7 +530,16 @@ export function useCliModelEffortSource({
           ]
         : []),
     ],
-    [sessionRef, defaultLabel, thirdParty, catalog.defaultModel, sourceName, current, currentModel],
+    [
+      sessionRef,
+      defaultLabel,
+      defaultBrand,
+      thirdParty,
+      catalog.defaultModel,
+      sourceName,
+      current,
+      currentModel,
+    ],
   );
   const tailOptions = useMemo<SelectOption[]>(
     () =>
@@ -542,10 +597,20 @@ export function useCliModelEffortSource({
     void run(() => harnessClient.setTabEffort(tab.id, e));
   };
 
-  /** 开 / 关长上下文；与模型默认相同时存 null（跟随默认），免得模型默认改了这里还钉着旧值 */
-  const pickLong = (on: boolean) => {
-    if (!long || on === long.on) return;
-    void run(() => harnessClient.setTabLongContext(tab.id, on === long.modelDefault ? null : on));
+  /** 调节上下文窗口大小；传 null 恢复跟随模型默认 */
+  const pickLong = (nextTokens: number | null) => {
+    if (!long) return;
+    if (nextTokens === null) {
+      if (long.explicitTokens === undefined && long.on === long.modelDefault) return;
+      void run(() => harnessClient.setTabLongContext(tab.id, null, null));
+      return;
+    }
+    const nextOn = long.hasLongTier ? nextTokens > long.standard : false;
+    if (nextTokens === long.defaultTokens && nextOn === long.modelDefault) {
+      void run(() => harnessClient.setTabLongContext(tab.id, null, null));
+      return;
+    }
+    void run(() => harnessClient.setTabLongContext(tab.id, nextOn, nextTokens));
   };
 
   /** 第三方模型选完：能调思考深度就回到档位页接着调（与 Nomi 对话的「一次选完」一致），否则收起浮层 */
@@ -616,6 +681,8 @@ export function useCliModelEffortSource({
 
   const effortPage: EffortPageSource = {
     supported: reasoningSupported,
+    lockedAuto:
+      !thirdParty && !reasoningSupported && isAutoOrchestratorModel(selectedModel?.id ?? current),
     levels,
     value: chipEffort,
     explicit: !!effort,
@@ -815,7 +882,12 @@ export function useCliModelEffortSource({
       ? {
           standard: long.standard,
           full: long.full,
+          defaultTokens: long.defaultTokens,
+          currentTokens: long.tokens,
+          tokens: long.explicitTokens ?? null,
+          overridden: long.explicitTokens !== undefined || long.on !== long.modelDefault,
           on: long.on,
+          hasLongTier: long.hasLongTier,
           note: long.priceNote,
           hint: t('ui.models.switching-restarts-this-tab-s-assistant'),
           onChange: pickLong,
@@ -828,25 +900,6 @@ export function useCliModelEffortSource({
     topBar,
     effort: effortPage,
     model: modelPage,
-    provider: thirdParty
-      ? thirdPartyProviderSource(
-          codingProviders(gateway)
-            .map((p) => ({
-              id: p.id,
-              name: p.name,
-              brand: providerBrand(gateway, p.id),
-              models: p.models
-                .filter((m) => catalog.models.some((c) => c.id === m.ref))
-                .map((m) => ({ id: m.model })),
-            }))
-            .filter((p) => p.models.length > 0),
-          thirdPartyRef,
-          (ref) => {
-            pickModel(ref);
-            return afterThirdPartyPick(ref);
-          },
-        )
-      : null,
     account:
       accountKind && loggedInAccounts.length > 1
         ? {
@@ -873,49 +926,32 @@ export function useCliModelEffortSource({
             onChange: pickAccount,
           }
         : null,
+    modelIcon: chipBrand ? (
+      <BrandIcon brand={chipBrand} name={modelLabel} size={15} inline />
+    ) : null,
     modelLabel,
     modelRowAria: t('ui.chat-settings.switch-model', modelLabel),
   };
 }
 
-/** 长上下文一组（分档计价模型的「标准 / 长上下文」开关） */
+/** 长上下文与上下文窗口上限滑杆 */
 const LongContextRow: React.FC<{
   long: LongContextInfo;
-  onPick: (on: boolean) => void;
+  onPick: (nextTokens: number | null) => void;
 }> = ({ long, onPick }) => (
-  <div
-    className={menuStyles.contextBar}
-    title={t('ui.models.switching-restarts-this-tab-s-assistant')}
-    data-testid="long-context-group"
-  >
-    <div className={menuStyles.contextBarRow}>
-      <span className={menuStyles.contextBarLabel}>{t('ui.models.context-window')}</span>
-      <div
-        className={menuStyles.segment}
-        role="radiogroup"
-        aria-label={t('ui.models.context-window')}
-      >
-        {[
-          { on: false, label: t('ui.models.standard-context'), size: long.standard },
-          { on: true, label: t('ui.models.long-context'), size: long.full },
-        ].map((o) => (
-          <button
-            key={String(o.on)}
-            type="button"
-            role="radio"
-            aria-checked={long.on === o.on}
-            className={menuStyles.segmentItem}
-            data-testid={o.on ? 'long-context-long' : 'long-context-standard'}
-            onClick={() => onPick(o.on)}
-          >
-            {o.label}
-            <span className={menuStyles.segmentSize}>{formatContext(o.size)}</span>
-          </button>
-        ))}
-      </div>
-    </div>
-    <span className={menuStyles.contextBarNote}>
-      {long.priceNote ?? t('ui.models.long-context-costs-more')}
-    </span>
+  <div className={menuStyles.contextBar}>
+    <ContextWindowSlider
+      mode="session"
+      standard={long.standard}
+      max={long.full}
+      defaultTokens={long.defaultTokens}
+      currentTokens={long.tokens}
+      value={long.explicitTokens ?? null}
+      overridden={long.explicitTokens !== undefined || long.on !== long.modelDefault}
+      hasLongTier={long.hasLongTier}
+      priceNote={long.priceNote}
+      testIdPrefix="long-context"
+      onChange={onPick}
+    />
   </div>
 );

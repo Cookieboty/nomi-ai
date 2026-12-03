@@ -71,13 +71,31 @@ if (args.includes('--login')) {
     const reply = (res) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: res }) + '\n');
     const fail = (code, message) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, error: { code, message } }) + '\n');
     if (msg.method === 'initialize') {
-      reply({ protocolVersion: 1, auth: { logout: {} } });
+      reply({
+        protocolVersion: 1,
+        agentCapabilities: { auth: { logout: {} } },
+        authMethods: [
+          { id: 'oauth-personal', name: 'Log in with Google' },
+          { id: 'oauth-business', name: 'Log in with Gemini Enterprise' },
+          { id: 'gemini-api-key', name: 'Gemini API key' },
+          { id: 'agent-platform', name: 'Gemini Enterprise Agent Platform' },
+        ],
+      });
     } else if (msg.method === 'session/new') {
       const st = readState();
       if (!st.loggedIn) {
         fail(-32000, 'Authentication required');
       } else {
-        reply({ sessionId: 's-local-1' });
+        reply({
+          sessionId: 's-local-1',
+          models: {
+            currentModelId: 'gemini-4-neon-medium',
+            availableModels: [
+              { modelId: 'gemini-4-neon-medium', name: 'Gemini 4 Neon (Medium)' },
+              { modelId: 'gemini-4-neon-high', name: 'Gemini 4 Neon (High)' },
+            ],
+          },
+        });
       }
     } else if (msg.method === 'session/close') {
       reply({});
@@ -181,6 +199,9 @@ func TestLocalAuthServiceProbeLoginCancelLogoutAndCache(t *testing.T) {
 	st0, err := svc.Status("antigravity", true)
 	if err != nil || st0.Get("loggedIn") != false || st0.Get("canLogin") != true || st0.Get("canLogout") != true {
 		t.Fatalf("signed-out probe = %s, err=%v", util.Stringify(st0), err)
+	}
+	if probeRPC, _ := os.ReadFile(rpcLog); strings.Contains(string(probeRPC), `"method":"authenticate"`) || !strings.Contains(string(probeRPC), `"method":"session/new"`) {
+		t.Fatalf("antigravity probe must skip silent authenticate and call session/new:\n%s", string(probeRPC))
 	}
 	if cached, ok := CachedLocalAuth("antigravity"); !ok || cached {
 		t.Fatalf("CachedLocalAuth = (%v, %v), want (false, true)", cached, ok)
@@ -317,5 +338,127 @@ func TestAntigravityJetskiStateDetection(t *testing.T) {
 	SetLocalAuthCache("antigravity", true)
 	if !DetectLocalLogin("antigravity", "") {
 		t.Fatal("verified session cache should mark antigravity as logged in")
+	}
+}
+
+func TestLocalAuthServiceSingleflightAndPrewarm(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell mock required")
+	}
+	ClearLocalAuthCache("")
+	t.Cleanup(func() { ClearLocalAuthCache("") })
+
+	binPath, stateFile, rpcLog := writeMockAgyBinary(t)
+	t.Setenv("MOCK_AGY_STATE", stateFile)
+	t.Setenv("MOCK_AGY_RPC_LOG", rpcLog)
+	_ = os.WriteFile(stateFile, []byte(`{"loggedIn":true,"loginMode":"ok"}`), 0o600)
+
+	var evMu sync.Mutex
+	var changed []string
+	svc := NewLocalAuthService(LocalAuthDeps{
+		ResolveBin: func(kind string) string {
+			if kind == "antigravity" {
+				return binPath
+			}
+			return ""
+		},
+		OnChanged: func(kind string) {
+			evMu.Lock()
+			changed = append(changed, kind)
+			evMu.Unlock()
+		},
+		TimeoutMs: 5_000,
+		ProbeMs:   5_000,
+	})
+	defer svc.Dispose()
+
+	// Concurrent Status(kind, true) calls must coalesce into a single ACP probe.
+	const callers = 4
+	results := make([]*util.Obj, callers)
+	errs := make([]error, callers)
+	var wg sync.WaitGroup
+	wg.Add(callers)
+	for i := 0; i < callers; i++ {
+		i := i
+		go func() {
+			defer wg.Done()
+			results[i], errs[i] = svc.Status("antigravity", true)
+		}()
+	}
+	wg.Wait()
+	for i := 0; i < callers; i++ {
+		if errs[i] != nil || results[i] == nil || results[i].Get("loggedIn") != true {
+			t.Fatalf("caller %d = (%v, %v), want loggedIn=true", i, results[i], errs[i])
+		}
+	}
+	rawRPC, _ := os.ReadFile(rpcLog)
+	if n := strings.Count(string(rawRPC), `"method":"initialize"`); n != 1 {
+		t.Fatalf("expected 1 coalesced initialize probe, got %d:\n%s", n, string(rawRPC))
+	}
+
+	// Prewarm should populate empty cache and fire OnChanged.
+	ClearLocalAuthCache("")
+	evMu.Lock()
+	changed = nil
+	evMu.Unlock()
+	svc.Prewarm()
+	if cached, ok := CachedLocalAuth("antigravity"); !ok || !cached {
+		t.Fatalf("CachedLocalAuth after Prewarm = (%v, %v), want (true, true)", cached, ok)
+	}
+	evMu.Lock()
+	gotChanged := append([]string(nil), changed...)
+	evMu.Unlock()
+	if !slices.Contains(gotChanged, "antigravity") {
+		t.Fatalf("OnChanged after Prewarm = %v, want antigravity", gotChanged)
+	}
+}
+
+func TestLocalAuthServicePopulatesSessionCatalogOnProbe(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell mock required")
+	}
+	ClearLocalAuthCache("")
+	t.Cleanup(func() { ClearLocalAuthCache("") })
+
+	binPath, stateFile, _ := writeMockAgyBinary(t)
+	t.Setenv("MOCK_AGY_STATE", stateFile)
+	_ = os.WriteFile(stateFile, []byte(`{"loggedIn":true,"loginMode":"ok"}`), 0o600)
+
+	var (
+		mu      sync.Mutex
+		gotKind string
+		gotCat  *util.Obj
+	)
+	svc := NewLocalAuthService(LocalAuthDeps{
+		ResolveBin: func(kind string) string {
+			if kind == "antigravity" {
+				return binPath
+			}
+			return ""
+		},
+		OnSessionCatalog: func(kind string, cat *util.Obj) {
+			mu.Lock()
+			gotKind = kind
+			gotCat = cat
+			mu.Unlock()
+		},
+		TimeoutMs: 5_000,
+		ProbeMs:   5_000,
+	})
+	defer svc.Dispose()
+
+	res, err := svc.Status("antigravity", true)
+	if err != nil || res == nil || res.Get("loggedIn") != true {
+		t.Fatalf("Status = (%v, %v), want loggedIn=true", res, err)
+	}
+	mu.Lock()
+	kindCopy, catCopy := gotKind, gotCat
+	mu.Unlock()
+	if kindCopy != "antigravity" || catCopy == nil {
+		t.Fatalf("expected OnSessionCatalog for antigravity, got kind=%q cat=%v", kindCopy, catCopy)
+	}
+	str := util.Stringify(catCopy)
+	if !strings.Contains(str, `"gemini-4-neon"`) || !strings.Contains(str, `"high"`) {
+		t.Fatalf("expected aggregated antigravity model catalog, got %s", str)
 	}
 }

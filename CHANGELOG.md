@@ -11,6 +11,101 @@ All notable changes to Nomi. Generated from [changesets](.changeset/) by
 
 ### Maintenance
 
+- **release:** empty changeset after archiving 2.5.11
+
+## 2.5.11 — 2026-12-02
+
+### Features
+
+- **chat:** 托管 ACP 支持原地 session/set_model 热切换（复用热进程） (`@nomi-ai/desktop-go` patch)
+- **ui:** 优化权限胶囊交互与模型列表加载占位 (`@nomi-ai/ai-chat` patch)
+- **ui:** 优化模型选择器、调度器厂商图标与下拉样式 (`@nomi-ai/ui` patch)
+
+### Fixes
+
+- **chat:** 多条引用与评论改为按文档顺序内联排列，输入期即可一一对应（#466） (`@nomi-ai/ai-chat` patch)
+- **chat:** 思考深度默认改为最高有效档降一档，并在切模型时就近钳制（#465） (`@nomi-ai/desktop-go` patch)
+- **chat:** 思考深度默认改为最高有效档降一档；同窗切模型就近钳制并记住偏好，新窗继承上次 API 模型/档位（#465） (`@nomi-ai/ai-chat` patch)
+- **cli:** 修复 Antigravity/本机 CLI 模型目录预热与登录探针、托管握手回填；非鉴权错误保留 TTL 内有效旧缓存 (`@nomi-ai/desktop-go` patch)
+- **i18n:** 补充引用评论占位与模型列表加载文案 (`@nomi-ai/i18n` patch)
+
+### Maintenance
+
+- **release:** empty changeset after archiving 2.5.10
+
+## 2.5.10 — 2026-12-02
+
+### Features
+
+- **chat:** 搜索空态支持方向键选择新对话与最近会话 (`@nomi-ai/ai-chat` patch)
+- **chat:** 新增会话导出（Markdown / JSON；思考与工具轨迹默认关闭，勾选后可能含工具入参出参；桌面端系统保存框，内容上限 12MB） (`@nomi-ai/contract` patch, `@nomi-ai/i18n` patch)
+- **cli:** 本机鉴权预热与 ACP 默认鉴权方法判断变化（含 Antigravity 1.5.21、null defaultAuthMethodId 视为已声明默认、不再静默选用 cached_token） (`@nomi-ai/desktop-go` patch)
+- **ui:** 优化光学界面视觉与交互细节 (`@nomi-ai/ui` patch)
+
+### Fixes
+
+- **chat:** 托管 Claude 运行时不再把前台长命令的任务事件判为后台工作 (`@nomi-ai/desktop-go` patch)
+- **chat:** 消息操作图标悬停时显示功能气泡 (`@nomi-ai/ai-chat` patch)
+
+### Documentation
+
+- **credits:** 开源致谢从设置「关于」迁到 README / CREDITS.md (`@nomi-ai/i18n` patch)
+
+### Maintenance
+
+- **release:** empty changeset after archiving 2.5.9
+
+## 2.5.9 — 2026-12-02
+
+### Features
+
+- **theme:** 收敛内置纯色主题并还原四款棱镜配色。选择器不再列出浅色/深色（仍作自定义主题基底），默认改为雪花石膏；纸白与奶油迁到雪花石膏，冷雾迁到水晶，暖墨迁到炭灰，石墨迁到黑曜，已保存的浅色/深色分别迁到雪花石膏/黑曜；跟随系统浅色为雪花石膏、深色为黑曜，图片主题为黑曜 (`@nomi-ai/ui` patch, `@nomi-ai/i18n` patch, `@nomi-ai/contract` patch)
+- **ui:** 升级暗面光学明度阶梯、毛玻璃浮窗、极简阅读排版与状态流光 (`@nomi-ai/ui` patch)
+
+### Refactoring
+
+- **models:** 精简模型高级配置与全局上下文档位。模型页去掉显示协议、全局档位、严格模式和请求体上限界面，模型详情去掉标准窗口与默认长上下文开关；会话上下文滑杆保留。升级后旧的全局 contextTier 与模型级 longContext / ctxStandard 不再生效；严格模式不再进入运行时配置（状态里仍可能残留字段）；已保存的请求体上限仍生效但界面不可再改 (`@nomi-ai/contract` patch, `@nomi-ai/i18n` patch)
+
+### Maintenance
+
+- **release:** empty changeset after archiving 2.5.8
+
+## 2.5.8 — 2026-12-01
+
+### Features
+
+- **cli:** 满血接入 Antigravity、加速模型发现并过滤非文本模型 (`@nomi-ai/cli-catalog` patch, `@nomi-ai/contract` patch, `@nomi-ai/i18n` patch)
+- **ui:** 升级光学棱镜视觉、浅水波试管并修复 Grok 模型发现 (`@nomi-ai/cli-catalog` patch, `@nomi-ai/contract` patch, `@nomi-ai/i18n` patch, `@nomi-ai/ui` patch)
+- **usage:** 订阅额度窗口展示由已用改为剩余百分比 (`@nomi-ai/i18n` patch)
+
+### Maintenance
+
+- **release:** empty changeset after archiving 2.5.7
+
+## 2.5.7 — 2026-12-01
+
+### Fixes
+
+- **runtime:** 修复冷启动后已安装的 CLI 执行底座需手动刷新才出现的问题，加快会话内切换执行底座，并去掉模型菜单中重复的第三方供应商行 (`@nomi-ai/i18n` patch)
+
+### Maintenance
+
+- **release:** empty changeset after archiving 2.5.6
+
+## 2.5.6 — 2026-11-30
+
+### Features
+
+- **sidebar:** 侧栏会话列表、悬停预览卡、搜索结果与已归档会话支持展示 Nomi 会话当前使用的执行底座图标（默认 API 底座显示 Nomi 图标，托管至 Claude Code / Codex / Antigravity / Gemini 等底座时显示对应图标并在切换后实时刷新） (`@nomi-ai/ai-chat` patch)
+- **ui:** 新增 Agents 模式与 CLI 模式，右上角一键切换。默认 Agents 模式只保留 Nomi 的功能、可以自由切换底座，看板只能派出 Nomi（后台任务，由 Nomi 自己调度）；CLI 模式即原来的工作台（CLI 的图形界面），看板还能直接开 Claude Code、Codex。Nomi 派出的 agent 只在 Nomi 里打开，从看板、通知打开独立 CLI 会话时自动切到 CLI 模式 (`@nomi-ai/i18n` patch)
+
+### Fixes
+
+- **tasks:** 修复后台自动化任务因沙箱 code_run 强制弹窗与本地工具 MarkRead 污染 Tainted 导致的反复审批问题；优化后台提示词与工具引导，并使看板「派出 Nomi」继承当前 CLI 标签所在项目
+- **tasks:** 修复托管会话（CLI 底座）无法发送 Nomi 后台任务的问题，改由内核单写者在空闲会话中写入任务记录（`tasks.handoffFromChat` 新增可选幂等键 `messageId`） (`@nomi-ai/contract` patch, `@nomi-ai/i18n` patch)
+
+### Maintenance
+
 - **release:** empty changeset after archiving 2.5.5
 
 ## 2.5.5 — 2026-11-28

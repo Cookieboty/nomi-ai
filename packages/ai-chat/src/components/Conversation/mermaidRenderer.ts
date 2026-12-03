@@ -31,7 +31,7 @@ export function diagramTheme(): DiagramTheme {
     border: token('--cd-color-border-strong'),
     accent: token('--cd-color-accent-strong'),
     font: token('--cd-font-sans'),
-    dark: ['dark', 'graphite', 'ink'].includes(document.documentElement.dataset.theme ?? ''),
+    dark: ['dark', 'obsidian', 'charcoal'].includes(document.documentElement.dataset.theme ?? ''),
   };
 }
 

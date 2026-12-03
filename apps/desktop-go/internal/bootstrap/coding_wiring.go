@@ -175,6 +175,7 @@ func wireCoding(router *contract.Router, userData string, plugins *cli.CliPlugin
 			if refreshManaged != nil {
 				refreshManaged(kind)
 			}
+			router.EmitTo("cli.launcherChanged", cli.LaunchersView(), "chat")
 		},
 	})
 	if err != nil {
@@ -384,9 +385,17 @@ func wireCoding(router *contract.Router, userData string, plugins *cli.CliPlugin
 	localAuth := cli.NewLocalAuthService(cli.LocalAuthDeps{
 		ResolveBin: harness.ResolveEffectiveHarnessBin,
 		Emit:       func(e *util.Obj) { router.Emit("cli.localAuthEvent", e) },
+		OnSessionCatalog: func(kind string, cat *util.Obj) {
+			if o != nil {
+				o.CacheOfficialModelCatalog(kind, "local", cat)
+			}
+		},
 		OnChanged: func(kind string) {
 			if o != nil {
-				o.InvalidateModelCatalog(kind)
+				if !cli.DetectLocalLogin(kind, "") {
+					o.InvalidateModelCatalog(kind)
+				}
+				go o.PrewarmModelCatalogs()
 			}
 			if refreshManaged != nil {
 				go refreshManaged(kind)
@@ -410,8 +419,21 @@ func wireCoding(router *contract.Router, userData string, plugins *cli.CliPlugin
 				o.LauncherChanged(kind, prev, next)
 			}
 		},
+		OnLocalAuthLogout: func(kind string) {
+			usageForgetAccountQuota(kind)
+		},
 	}
 	codinghandlers.RegisterCoding(router, svc)
+	if o != nil {
+		go o.PrewarmModelCatalogs()
+	}
+	go func() {
+		cli.WaitForShellPath(0)
+		localAuth.Prewarm()
+		if o != nil {
+			o.PrewarmModelCatalogs()
+		}
+	}()
 	return localAuth.Dispose
 }
 

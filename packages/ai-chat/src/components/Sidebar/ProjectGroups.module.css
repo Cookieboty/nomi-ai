@@ -1,7 +1,7 @@
 /* 侧栏「按项目」分组（ProjectGroups.tsx）：项目文件夹行、会话缩进、「再显示 N 条」、「其他对话」分区 */
 .wsGroup {
   /* 组与组之间留一段空白，靠留白分组，不画线 */
-  margin-bottom: var(--cd-space-3);
+  margin-bottom: var(--cd-space-4);
 }
 .wsEmpty {
   padding: var(--cd-space-1) var(--cd-space-3);
@@ -25,8 +25,8 @@
 .wsToggle {
   flex: 1;
   min-width: 0;
-  /* 与会话行同高、同内边距：文件夹图标对齐行首，名称对齐下面会话的标题 */
-  height: var(--cd-control-h-ms);
+  /* 与会话行对齐：文件夹图标对齐行首，名称对齐下面会话的标题 */
+  height: 30px;
   display: flex;
   align-items: center;
   gap: var(--cd-space-2);
@@ -35,15 +35,19 @@
   background: transparent;
   color: var(--cd-color-text);
   font: inherit;
-  font-size: var(--cd-font-size-md);
-  font-weight: var(--cd-font-weight-medium);
+  font-size: var(--cd-font-size-sm);
+  font-weight: var(--cd-font-weight-bold);
   text-align: left;
   border-radius: var(--cd-radius-md);
   cursor: pointer;
 }
 .wsToggle > svg {
   flex: none;
-  color: var(--cd-color-text-subtle);
+  color: var(--cd-color-text-muted);
+  transition: color var(--cd-duration-fast) var(--cd-ease);
+}
+.wsHead:hover .wsToggle > svg {
+  color: var(--cd-color-accent-strong);
 }
 .wsToggle:hover {
   color: var(--cd-color-text);
@@ -92,8 +96,10 @@
   color: var(--cd-color-text);
 }
 .wsItems {
-  /* 缩进 = 文件夹图标 16 + 间距：会话标题与文件夹名左对齐 */
-  padding-left: calc(16px + var(--cd-space-2));
+  /* 带 1px 树形切面导引细线的子级缩进 */
+  margin-left: 17px;
+  padding-left: 9px;
+  border-left: 1px solid var(--cd-prism-divider-subtle);
 }
 .wsMore {
   display: inline-flex;
@@ -107,12 +113,13 @@
   background: transparent;
   color: var(--cd-color-text-subtle);
   font: inherit;
-  font-size: var(--cd-font-size-xs);
+  font-size: 11.5px;
   text-align: left;
   border-radius: var(--cd-radius-sm);
   cursor: pointer;
 }
 .wsMore:hover {
+  background: var(--cd-color-nav-bg);
   color: var(--cd-color-text);
 }
 .wsRecent {
@@ -121,5 +128,10 @@
 @media (prefers-reduced-motion: no-preference) {
   .wsNew {
     transition: opacity 0.12s ease;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wsToggle > svg {
+    transition: none;
   }
 }

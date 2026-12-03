@@ -132,7 +132,9 @@ export const ActiveChatColumn: React.FC<ActiveChatColumnProps> = ({
       {/* 桌面应用里会话名与工具在标题栏（与对话卡片对齐）；浏览器里没有标题栏，留一行顶栏 */}
       {!titleBar && (
         <ChatHeader
-          title={<SessionTitle onFork={commands.onForkRequest} />}
+          title={
+            <SessionTitle onFork={commands.onForkRequest} onExport={commands.onExportRequest} />
+          }
           trailing={sessionTools}
         />
       )}

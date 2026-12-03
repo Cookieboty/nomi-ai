@@ -255,9 +255,104 @@ func projectTrace(entries []cr.TraceEntry) []map[string]any {
 	}
 	return out
 }
+func projectManagedMeta(d ManagedDocument) (json.RawMessage, error) {
+	driverID := strings.TrimSpace(d.State.Selected.Identity.DriverID)
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(d.Meta, &obj); err != nil {
+		return nil, ErrManagedCorrupt
+	}
+	if driverID == "" {
+		if _, has := obj["runtimeBackend"]; !has {
+			return json.RawMessage(append([]byte(nil), d.Meta...)), nil
+		}
+		delete(obj, "runtimeBackend")
+	} else {
+		rawDriver, err := json.Marshal(driverID)
+		if err != nil {
+			return nil, err
+		}
+		obj["runtimeBackend"] = rawDriver
+	}
+	b, err := json.Marshal(obj)
+	if err != nil {
+		return nil, err
+	}
+	return json.RawMessage(b), nil
+}
+
+type managedSummary struct {
+	fp         fileFingerprint
+	deleted    bool
+	id         string
+	meta       json.RawMessage
+	count      int
+	hasPreview bool
+	preview    string
+}
+
+func (s *Store) readManagedSummaryLocked(path string) (managedSummary, error) {
+	fp, fpOK := statFingerprint(path)
+	if fpOK && s.managedCache != nil {
+		if cached, ok := s.managedCache[path]; ok && cached.fp == fp {
+			return cached, nil
+		}
+	}
+	d, err := readManaged(path)
+	if err != nil {
+		if s.managedCache != nil {
+			delete(s.managedCache, path)
+		}
+		return managedSummary{}, err
+	}
+	sum := managedSummary{
+		fp:      fp,
+		deleted: d.Deleted,
+		id:      d.State.ConversationID,
+	}
+	if !d.Deleted {
+		messages, err := projectManaged(d, 0)
+		if err != nil {
+			return managedSummary{}, err
+		}
+		meta, err := projectManagedMeta(d)
+		if err != nil {
+			return managedSummary{}, err
+		}
+		sum.meta = meta
+		sum.count = len(messages)
+		for _, message := range messages {
+			var e struct {
+				Role string `json:"role"`
+				Text string `json:"content"`
+			}
+			if json.Unmarshal(message, &e) != nil {
+				return managedSummary{}, ErrManagedCorrupt
+			}
+			if e.Role == "user" {
+				r := []rune(e.Text)
+				if len(r) > 300 {
+					r = r[:300]
+				}
+				sum.hasPreview = true
+				sum.preview = string(r)
+				break
+			}
+		}
+	}
+	if fpOK {
+		if s.managedCache == nil {
+			s.managedCache = map[string]managedSummary{}
+		}
+		s.managedCache[path] = sum
+	}
+	return sum, nil
+}
+
 func (s *Store) overlayManaged(st *State) error {
-	entries, err := os.ReadDir(filepath.Join(s.dir, "managed-v2"))
+	dir := filepath.Join(s.dir, "managed-v2")
+	entries, err := os.ReadDir(dir)
 	if os.IsNotExist(err) {
+		s.managedCache = nil
 		return nil
 	}
 	if err != nil {
@@ -267,16 +362,19 @@ func (s *Store) overlayManaged(st *State) error {
 	for i, meta := range st.Conversations {
 		pos[metaID(meta)] = i
 	}
+	seenPaths := make(map[string]struct{}, len(entries))
 	for _, entry := range entries {
 		if !strings.HasSuffix(entry.Name(), ".json") || strings.HasPrefix(entry.Name(), ".") {
 			continue
 		}
-		d, err := readManaged(filepath.Join(s.dir, "managed-v2", entry.Name()))
+		path := filepath.Join(dir, entry.Name())
+		seenPaths[path] = struct{}{}
+		sum, err := s.readManagedSummaryLocked(path)
 		if err != nil {
 			return err
 		}
-		id := d.State.ConversationID
-		if d.Deleted {
+		id := sum.id
+		if sum.deleted {
 			kept := st.Conversations[:0]
 			for _, m := range st.Conversations {
 				if metaID(m) != id {
@@ -299,34 +397,23 @@ func (s *Store) overlayManaged(st *State) error {
 			continue
 		}
 		st.Managed = append(st.Managed, id)
-		messages, err := projectManaged(d, 0)
-		if err != nil {
-			return err
-		}
-		meta := json.RawMessage(append([]byte(nil), d.Meta...))
+		metaCopy := append(json.RawMessage(nil), sum.meta...)
 		if i, ok := pos[id]; ok {
-			st.Conversations[i] = meta
+			st.Conversations[i] = metaCopy
 		} else {
-			st.Conversations = append(st.Conversations, meta)
+			pos[id] = len(st.Conversations)
+			st.Conversations = append(st.Conversations, metaCopy)
 		}
-		st.Counts[id] = len(messages)
-		delete(st.Previews, id)
-		for _, message := range messages {
-			var e struct {
-				Role string `json:"role"`
-				Text string `json:"content"`
-			}
-			if json.Unmarshal(message, &e) != nil {
-				return ErrManagedCorrupt
-			}
-			if e.Role == "user" {
-				r := []rune(e.Text)
-				if len(r) > 300 {
-					r = r[:300]
-				}
-				st.Previews[id] = string(r)
-				break
-			}
+		st.Counts[id] = sum.count
+		if sum.hasPreview {
+			st.Previews[id] = sum.preview
+		} else {
+			delete(st.Previews, id)
+		}
+	}
+	for k := range s.managedCache {
+		if _, ok := seenPaths[k]; !ok {
+			delete(s.managedCache, k)
 		}
 	}
 	return nil

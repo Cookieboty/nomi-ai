@@ -12,6 +12,7 @@ import (
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/builtin"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk/drivers"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk/rpc"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/i18n"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/provider/usage"
@@ -36,11 +37,12 @@ var (
 
 // LocalAuthDeps configures LocalAuthService for local-only CLIs that delegate sign-in/logout to the CLI itself.
 type LocalAuthDeps struct {
-	ResolveBin func(kind string) string
-	Emit       func(e *util.Obj)
-	OnChanged  func(kind string)
-	TimeoutMs  int
-	ProbeMs    int
+	ResolveBin       func(kind string) string
+	Emit             func(e *util.Obj)
+	OnChanged        func(kind string)
+	OnSessionCatalog func(kind string, catalog *util.Obj)
+	TimeoutMs        int
+	ProbeMs          int
 }
 
 type localAuthSession struct {
@@ -54,15 +56,24 @@ type localAuthSession struct {
 	finished bool
 }
 
+type localAuthProbeCall struct {
+	gen  int64
+	done chan struct{}
+	res  *util.Obj
+	err  error
+}
+
 // LocalAuthService manages official CLI login/logout for supported local-only CLIs without touching keychains or secrets.
 // All public methods are concurrency-safe and use native Go synchronization without a global lock.
 type LocalAuthService struct {
 	d        LocalAuthDeps
 	mu       sync.Mutex
+	disposed bool
 	sessions map[string]*localAuthSession
 	order    []string
 	seq      int64
 	probeGen map[string]int64
+	inflight map[string]*localAuthProbeCall
 }
 
 // LocalAuthSupported reports whether kind supports in-app local official sign-in management.
@@ -77,6 +88,7 @@ func NewLocalAuthService(d LocalAuthDeps) *LocalAuthService {
 		d:        d,
 		sessions: map[string]*localAuthSession{},
 		probeGen: map[string]int64{},
+		inflight: map[string]*localAuthProbeCall{},
 	}
 }
 
@@ -128,8 +140,15 @@ func (s *LocalAuthService) emit(e *util.Obj) {
 	}
 }
 
+func (s *LocalAuthService) isDisposed() bool {
+	s.mu.Lock()
+	disposed := s.disposed
+	s.mu.Unlock()
+	return disposed
+}
+
 func (s *LocalAuthService) emitChanged(kind string) {
-	if s.d.OnChanged != nil {
+	if !s.isDisposed() && s.d.OnChanged != nil {
 		s.d.OnChanged(kind)
 	}
 }
@@ -254,24 +273,73 @@ func (s *LocalAuthService) Status(kind string, probe bool) (*util.Obj, error) {
 		), nil
 	}
 
-	prevEffective := DetectLocalLogin(kind, "")
-	cachedVal, hadCached := CachedLocalAuth(kind)
-	gen := s.getGen(kind)
-
-	loggedIn, probeErr := s.probeACP(kind, bin)
-	if probeErr == nil {
-		if s.getGen(kind) == gen {
-			SetLocalAuthCache(kind, loggedIn)
-			if prevEffective != loggedIn {
-				s.emitChanged(kind)
-			}
-		}
+	s.mu.Lock()
+	if s.disposed {
+		s.mu.Unlock()
 		return util.NewObj(
 			"kind", kind,
-			"loggedIn", loggedIn,
+			"loggedIn", DetectLocalLogin(kind, ""),
 			"canLogin", true,
 			"canLogout", true,
 		), nil
+	}
+	gen := s.probeGen[kind]
+	if existing := s.inflight[kind]; existing != nil && existing.gen == gen {
+		s.mu.Unlock()
+		<-existing.done
+		if existing.err != nil {
+			return nil, existing.err
+		}
+		if existing.res != nil {
+			return existing.res.Clone(), nil
+		}
+		return nil, nil
+	}
+	call := &localAuthProbeCall{
+		gen:  gen,
+		done: make(chan struct{}),
+	}
+	s.inflight[kind] = call
+	s.mu.Unlock()
+
+	var out *util.Obj
+	var outErr error
+	defer func() {
+		call.res = out
+		call.err = outErr
+		s.mu.Lock()
+		if s.inflight[kind] == call {
+			delete(s.inflight, kind)
+		}
+		s.mu.Unlock()
+		close(call.done)
+	}()
+
+	prevEffective := DetectLocalLogin(kind, "")
+	cachedVal, hadCached := CachedLocalAuth(kind)
+
+	probeRes, probeErr := s.probeACP(kind, bin)
+	if probeErr == nil {
+		if s.getGen(kind) == gen {
+			SetLocalAuthCache(kind, probeRes.loggedIn)
+			if probeRes.loggedIn && probeRes.session != nil && s.d.OnSessionCatalog != nil && !s.isDisposed() {
+				if cat := ParseAcpSessionCatalog(kind, probeRes.session); cat != nil {
+					if models, _ := cat.Get("models").([]any); len(models) > 0 {
+						s.d.OnSessionCatalog(kind, cat)
+					}
+				}
+			}
+			if prevEffective != probeRes.loggedIn {
+				s.emitChanged(kind)
+			}
+		}
+		out = util.NewObj(
+			"kind", kind,
+			"loggedIn", probeRes.loggedIn,
+			"canLogin", true,
+			"canLogout", true,
+		)
+		return out, nil
 	}
 
 	if localAuthRequiredRe.MatchString(probeErr.Error()) {
@@ -281,12 +349,13 @@ func (s *LocalAuthService) Status(kind string, probe bool) (*util.Obj, error) {
 				s.emitChanged(kind)
 			}
 		}
-		return util.NewObj(
+		out = util.NewObj(
 			"kind", kind,
 			"loggedIn", false,
 			"canLogin", true,
 			"canLogout", true,
-		), nil
+		)
+		return out, nil
 	}
 
 	// Transient error (timeout / network / unexpected exit): preserve any cached true state and fall back cleanly.
@@ -294,7 +363,7 @@ func (s *LocalAuthService) Status(kind string, probe bool) (*util.Obj, error) {
 	if hadCached && cachedVal {
 		fallback = true
 	}
-	out := util.NewObj(
+	out = util.NewObj(
 		"kind", kind,
 		"loggedIn", fallback,
 		"canLogin", true,
@@ -331,9 +400,14 @@ func supportsAcpLogout(initResult any) bool {
 	return authObj.Get("logout") != nil
 }
 
-func (s *LocalAuthService) probeACP(kind, bin string) (bool, error) {
+type acpProbeResult struct {
+	loggedIn bool
+	session  *util.Obj
+}
+
+func (s *LocalAuthService) probeACP(kind, bin string) (acpProbeResult, error) {
 	probeMs := s.probeMs()
-	return localAuthRunWithTimeout[bool](s, bin, localAuthAcpArgs(kind), os.TempDir(), probeMs, func(child *nodeproc.Child, done func(bool), fail func(error)) {
+	return localAuthRunWithTimeout[acpProbeResult](s, bin, localAuthAcpArgs(kind), os.TempDir(), probeMs, func(child *nodeproc.Child, done func(acpProbeResult), fail func(error)) {
 		var tailMu sync.Mutex
 		tail := ""
 		child.OnStderr(func(c string) {
@@ -349,7 +423,8 @@ func (s *LocalAuthService) probeACP(kind, bin string) (bool, error) {
 		}, rpc.ConnectionOptions{TimeoutMessage: AcpTimeoutMessageFor(kind)})
 		opts := rpc.RequestOptions{TimeoutMs: &probeMs}
 		go func() {
-			if _, err := conn.Request("initialize", acpInitializeParams(kind), opts).Wait(); err != nil {
+			initV, err := conn.Request("initialize", acpInitializeParams(kind), opts).Wait()
+			if err != nil {
 				tailMu.Lock()
 				t := lastNonEmptyLines(tail, 3)
 				tailMu.Unlock()
@@ -362,6 +437,14 @@ func (s *LocalAuthService) probeACP(kind, bin string) (bool, error) {
 				}
 				return
 			}
+			if drivers.IsInteractiveOnlyAcpAuth(initV) {
+				done(acpProbeResult{loggedIn: false})
+				return
+			}
+			if err := drivers.AuthenticateSilent(conn, initV, opts); err != nil {
+				fail(err)
+				return
+			}
 			sv, err := conn.Request("session/new", util.NewObj("cwd", nodepath.Tmpdir(), "mcpServers", []any{}), opts).Wait()
 			if err != nil {
 				fail(err)
@@ -372,7 +455,7 @@ func (s *LocalAuthService) probeACP(kind, bin string) (bool, error) {
 				closeMs := 1_500
 				_, _ = conn.Request("session/close", util.NewObj("sessionId", sid), rpc.RequestOptions{TimeoutMs: &closeMs}).Wait()
 			}
-			done(true)
+			done(acpProbeResult{loggedIn: true, session: session})
 		}()
 	})
 }
@@ -675,9 +758,32 @@ func (s *LocalAuthService) Logout(kind string) (*util.Obj, error) {
 	return util.NewObj("loggedIn", false), nil
 }
 
-// Dispose cancels all active local login sessions.
+// Prewarm probes installed localAuth-supported CLIs once in the background when no cached state exists yet.
+func (s *LocalAuthService) Prewarm() {
+	for _, kind := range builtin.Ordered {
+		if !LocalAuthSupported(kind) {
+			continue
+		}
+		s.mu.Lock()
+		disposed := s.disposed
+		s.mu.Unlock()
+		if disposed {
+			return
+		}
+		if _, ok := CachedLocalAuth(kind); ok {
+			continue
+		}
+		if s.resolveBin(kind) == "" {
+			continue
+		}
+		_, _ = s.Status(kind, true)
+	}
+}
+
+// Dispose cancels all active local login sessions and stops future prewarm/change notifications.
 func (s *LocalAuthService) Dispose() {
 	s.mu.Lock()
+	s.disposed = true
 	ids := append([]string(nil), s.order...)
 	s.mu.Unlock()
 	for _, id := range ids {

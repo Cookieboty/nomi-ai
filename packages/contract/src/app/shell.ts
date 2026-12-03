@@ -211,6 +211,7 @@ export const shellProcedures = {
     input: z.object({
       role: z.enum(['chat', 'agent-tools', 'summary']).optional(),
       longContext: z.boolean().optional(),
+      contextTokens: z.number().int().positive().optional(),
     }),
     output: S.NomiContextInfo.nullable(),
   },
@@ -437,6 +438,13 @@ export const shellProcedures = {
     kind: 'mutation',
     input: S.ConversationsMarkMigratedInput,
     output: v,
+    surfaces: CHAT,
+  },
+  /** 导出单个会话到用户选择的本地文件（系统保存框） */
+  'conversations.exportFile': {
+    kind: 'mutation',
+    input: S.ConversationsExportFileInput,
+    output: S.ConversationsExportFileResult,
     surfaces: CHAT,
   },
   // ---- 对话标签弹出到独立窗口（docs/design/side-tabs-workspace.md）----

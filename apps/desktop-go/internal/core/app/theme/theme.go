@@ -11,11 +11,22 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/foundation/utils"
 )
 
-var ThemeIDs = []string{"light", "dark", "mist", "graphite", "ink", "cream", "sunset"}
+var ThemeIDs = []string{"light", "dark", "sunset", "obsidian", "charcoal", "crystal", "alabaster"}
 
-const DefaultTheme = "light"
+const DefaultTheme = "alabaster"
 
-var legacy = map[string]string{"paper": "cream"}
+var legacy = map[string]string{
+	"paper":    "alabaster",
+	"cream":    "alabaster",
+	"mist":     "crystal",
+	"ink":      "charcoal",
+	"graphite": "obsidian",
+}
+
+var migratedBase = map[string]string{
+	"light": "alabaster",
+	"dark":  "obsidian",
+}
 
 type State struct {
 	Pref     string `json:"pref"`
@@ -54,6 +65,9 @@ func New(file string, isDark func() bool, emit func(State)) *Service {
 		}
 		if json.Unmarshal(raw, &j) == nil {
 			if n := s.normalize(j.Theme); n != "" {
+				if m, ok := migratedBase[n]; ok {
+					n = m
+				}
 				s.pref = n
 				if n != fmt.Sprint(j.Theme) {
 					_ = s.persist()
@@ -98,7 +112,7 @@ func Normalize(v any) string {
 }
 
 // darkThemes = DARK_THEMES
-var darkThemes = map[string]bool{"dark": true, "graphite": true, "ink": true}
+var darkThemes = map[string]bool{"dark": true, "obsidian": true, "charcoal": true}
 
 // AppearanceFor = appearanceFor：所选主题对应的原生窗口外观；「跟随系统」交还给系统
 func AppearanceFor(pref string) string {
@@ -147,12 +161,12 @@ func (s *Service) activeCustom() (Custom, bool) {
 func Resolve(pref string, dark bool) string {
 	switch pref {
 	case "image":
-		return "graphite"
+		return "obsidian"
 	case "system":
 		if dark {
-			return "dark"
+			return "obsidian"
 		}
-		return "light"
+		return "alabaster"
 	default:
 		return pref
 	}
@@ -169,7 +183,11 @@ func (s *Service) stateLocked() State {
 	if c, ok := s.activeCustom(); ok {
 		resolved := c.Base
 		if c.Adaptive() {
-			resolved = Resolve("system", s.isDark())
+			if s.isDark() {
+				resolved = "dark"
+			} else {
+				resolved = "light"
+			}
 		}
 		return State{Pref: s.pref, Resolved: resolved, Custom: &c}
 	}

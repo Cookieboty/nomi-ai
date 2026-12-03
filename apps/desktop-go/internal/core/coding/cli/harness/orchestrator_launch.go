@@ -76,7 +76,11 @@ func (o *Orchestrator) launchFor(tab *util.Obj) *tabLaunch {
 		throw(i18n.T("electron.common.this-tab-has-no-third-party-model-yet"))
 	}
 	model := *m
-	opts := &ports.GatewayLaunchOpts{TabBound: o.needsTabBinding(tab), LongContext: o.longContextOf(tab, model)}
+	opts := &ports.GatewayLaunchOpts{
+		TabBound:      o.needsTabBinding(tab),
+		LongContext:   o.longContextOf(tab, model),
+		ContextTokens: o.contextTokensOf(tab, model),
+	}
 	l := o.d.Gateway.Launch(str(tab, "backend"), str(tab, "id"), model, opts)
 	if l == nil {
 		throw(i18n.T("electron.common.the-model-gateway-isn-t-running-so-third"))
@@ -144,7 +148,15 @@ func (o *Orchestrator) bindTabLaunch(tab *util.Obj, launch *tabLaunch) *util.Fut
 		effort := ov.bindEffort
 		id := str(tab, "id")
 		backend := str(tab, "backend")
-		r, err := o.gatewayTabs().LaunchForTab(backend, id, model, effort, o.longContextOf(tab, model))
+		lc := o.longContextOf(tab, model)
+		ctxTok := o.contextTokensOf(tab, model)
+		var r *ports.GatewayTabLaunch
+		var err error
+		if gw, ok := o.gatewayTabs().(ports.HarnessGatewayTabsWindow); ok {
+			r, err = gw.LaunchForTabWithWindow(backend, id, model, effort, lc, ctxTok)
+		} else {
+			r, err = o.gatewayTabs().LaunchForTab(backend, id, model, effort, lc)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -516,8 +528,20 @@ func (o *Orchestrator) inheritSettingsLocked(tab *util.Obj, explicitMode bool) {
 			tab.Set("modelOverride", s.ModelOverride)
 		}
 	}
-	if s.ReasoningEffort != "" && !isGatewayScope(strP(tab, "modelScope")) {
-		tab.Set("reasoningEffort", s.ReasoningEffort)
+	if s.ReasoningEffort != "" {
+		if !isGatewayScope(strP(tab, "modelScope")) {
+			tab.Set("reasoningEffort", s.ReasoningEffort)
+		} else if modelRef := trimOrNil(tab.Get("modelOverride")); modelRef != nil {
+			if clamped := o.thirdPartyClampEffort(*modelRef, s.ReasoningEffort); clamped != "" {
+				tab.Set("reasoningEffort", clamped)
+			}
+		} else if defTP := o.defaultThirdPartyModel(str(tab, "backend")); defTP != nil {
+			if clamped := o.thirdPartyClampEffort(*defTP, s.ReasoningEffort); clamped != "" {
+				tab.Set("reasoningEffort", clamped)
+			}
+		} else {
+			tab.Set("reasoningEffort", s.ReasoningEffort)
+		}
 	}
 }
 

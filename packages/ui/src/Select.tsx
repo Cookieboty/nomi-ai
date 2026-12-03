@@ -1,4 +1,8 @@
-import { IconCheck as CheckIcon, IconChevronDown as ChevronDown } from '@tabler/icons-react';
+import {
+  IconCheck as CheckIcon,
+  IconChevronDown as ChevronDown,
+  IconSearch as SearchIcon,
+} from '@tabler/icons-react';
 import React, {
   forwardRef,
   useCallback,
@@ -56,6 +60,8 @@ export interface SelectProps extends Omit<React.SelectHTMLAttributes<HTMLSelectE
   valueIcon?: (option: SelectOption) => React.ReactNode;
   /** 弹层顶部（搜索框上面）的额外内容，如模型选择器的供应商标签 */
   menuHeader?: React.ReactNode;
+  /** 弹层搜索框正下方的横向筛选条（如模型选择器的厂商微筹码） */
+  menuFilter?: React.ReactNode;
   /** 弹层列表左侧的额外内容，如模型选择器的厂商筛选栏 */
   menuAside?: React.ReactNode;
   /** 只影响弹层里列出哪些选项（触发器照常显示当前值） */
@@ -194,6 +200,7 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(function Select
     renderValue,
     valueIcon,
     menuHeader,
+    menuFilter,
     menuAside,
     filterOption,
     onOpenChange,
@@ -251,8 +258,8 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(function Select
   const current = value != null ? String(value) : uncontrolled;
   const selected = all.find((o) => o.value === current);
   const showSearch = searchable ?? all.length > SEARCH_THRESHOLD;
-  // 有顶部 / 侧栏时弹层固定高度：切换筛选时不跳动
-  const framed = Boolean(menuHeader || menuAside);
+  // 有顶部 / 筛选条 / 侧栏时弹层固定高度：切换筛选时不跳动
+  const framed = Boolean(menuHeader || menuFilter || menuAside);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -565,21 +572,25 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(function Select
       {menuHeader}
       {showSearch && (
         <div className="cd-dropdown__search">
-          <input
-            ref={searchRef}
-            className="cd-input cd-input--sm"
-            placeholder={tr('ui.mascot-theme.search')}
-            value={query}
-            aria-controls={listId}
-            aria-activedescendant={active >= 0 ? `${listId}-${active}` : undefined}
-            data-testid={menuTestId ? `${menuTestId}-search` : undefined}
-            onChange={(e) => {
-              setQuery(e.target.value);
-              setActive(0);
-            }}
-          />
+          <div className="cd-dropdown__search-well">
+            <Icon icon={SearchIcon} className="cd-dropdown__search-icon" size={14} />
+            <input
+              ref={searchRef}
+              className="cd-input cd-input--sm cd-dropdown__search-input"
+              placeholder={tr('ui.mascot-theme.search')}
+              value={query}
+              aria-controls={listId}
+              aria-activedescendant={active >= 0 ? `${listId}-${active}` : undefined}
+              data-testid={menuTestId ? `${menuTestId}-search` : undefined}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setActive(0);
+              }}
+            />
+          </div>
         </div>
       )}
+      {menuFilter}
       {menuAside ? (
         <div className="cd-dropdown__body">
           {menuAside}

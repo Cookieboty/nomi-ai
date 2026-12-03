@@ -12,7 +12,7 @@ import { createPortal } from 'react-dom';
 import type { ConvoOutcome } from '../../contexts/aiChatState';
 import type { HarnessTabMeta } from '../../services/harnessClient';
 import { sessionPlace } from '../../services/projects';
-import { ENDPOINT_NAME } from '../../utils/endpointBadge';
+import { ENDPOINT_NAME, sessionEndpointKey, sessionEndpointLabel } from '../../utils/endpointBadge';
 import { isImeComposing } from '../../utils/keyboard';
 import { EndpointIcon } from '../EndpointIcon';
 
@@ -186,6 +186,8 @@ export const SessionPeek: React.FC<{
   const status = sessionStatus(tab, running, done, outcome);
   const place = sessionPlace(c, tab);
   const name = sessionName(c);
+  const displayBackend = sessionEndpointKey(c);
+  const displayLabel = sessionEndpointLabel(c);
   const commit = (v: string | null) => {
     setEditing(false);
     onRename?.(c.id, v?.trim() || null);
@@ -236,8 +238,8 @@ export const SessionPeek: React.FC<{
         ) : (
           <span className={rail.peekTitle}>{name}</span>
         )}
-        <span className={rail.peekIcon} role="img" aria-label={t(ENDPOINT_NAME[c.backend])}>
-          <EndpointIcon backend={c.backend} size={14} variant="color" decorative />
+        <span className={rail.peekIcon} role="img" aria-label={t(displayLabel)}>
+          <EndpointIcon backend={displayBackend} size={14} variant="color" decorative />
         </span>
         <span className={rail.peekTime}>{rel(c.updatedAt)}</span>
       </span>

@@ -416,13 +416,13 @@ describe('ModelControls', () => {
     const r = render(<ModelControls tab={current} />);
     await waitFor(() => expect(invoke).toHaveBeenCalledWith('gateway.state'));
     await act(async () => {});
-    // 按钮和 Nomi 对话一样显示「模型 · 档位」：没选过 = 模型的默认档（第二档 low，off 不算）
-    await waitFor(() => expect(r.getByTestId('model-chip').textContent).toContain('轻度'));
+    // 按钮和 Nomi 对话一样显示「模型 · 档位」：没选过 = 最高档降一档（medium，off 不算）
+    await waitFor(() => expect(r.getByTestId('model-chip').textContent).toContain('中'));
     fireEvent.click(r.getByTestId('model-chip'));
     // 先停在档位页，模型入口在里面
     const slider = await r.findByTestId('effort-slider');
-    expect(slider.getAttribute('aria-valuetext')).toBe('轻度');
-    expect(slider.getAttribute('aria-valuenow')).toBe('0');
+    expect(slider.getAttribute('aria-valuetext')).toBe('中');
+    expect(slider.getAttribute('aria-valuenow')).toBe('1');
     expect(r.getByTestId('model-open').textContent).toContain('deepseek-v4.1-flash');
     fireEvent.keyDown(slider, { key: 'End' });
     await waitFor(() =>
@@ -627,26 +627,29 @@ describe('ModelControls', () => {
     await act(async () => {});
     fireEvent.click(await r.findByTestId('model-chip'));
     const group = await r.findByTestId('long-context-group');
-    // 抹零显示：922,000 → 922K
-    expect(within(group).getByTestId('long-context-standard').textContent).toContain('272K');
-    expect(within(group).getByTestId('long-context-long').textContent).toContain('922K');
-    expect(within(group).getByTestId('long-context-standard').getAttribute('aria-checked')).toBe(
-      'true',
-    );
+    // 抹零显示：922,000 → 922K，标准档 → 标准 272K
+    expect(group.textContent).toContain('标准 272K');
+    expect(group.textContent).toContain('922K');
+    expect(r.getByTestId('long-context-value').textContent).toBe('272K');
     expect(group.textContent).toContain('超过 272K 的请求按输入 $4/M（标准 $2/M）计费');
-    fireEvent.click(within(group).getByTestId('long-context-long'));
+    fireEvent.keyDown(r.getByTestId('long-context-slider'), { key: 'End' });
     await waitFor(() =>
-      expect(invoke).toHaveBeenCalledWith('harness.tabLongContext', { id: 'cx', on: true }),
+      expect(invoke).toHaveBeenCalledWith('harness.tabLongContext', {
+        id: 'cx',
+        on: true,
+        tokens: 922_000,
+      }),
     );
-    // 开启后按钮带「长」标记；切回标准时与模型默认相同 → 存 null（跟随默认）
+    // 开启后按钮带「长」标记；点「恢复默认」与模型默认相同 → 存 null
     r.rerender(<ModelControls tab={current} />);
     expect((await r.findByTestId('model-chip-long')).textContent).toBe('长');
-    // 选上下文不关菜单（与选模型不同），可以接着切回
-    fireEvent.click(
-      within(await r.findByTestId('long-context-group')).getByTestId('long-context-standard'),
-    );
+    fireEvent.click(await r.findByTestId('long-context-restore'));
     await waitFor(() =>
-      expect(invoke).toHaveBeenCalledWith('harness.tabLongContext', { id: 'cx', on: null }),
+      expect(invoke).toHaveBeenCalledWith('harness.tabLongContext', {
+        id: 'cx',
+        on: null,
+        tokens: null,
+      }),
     );
   });
 
@@ -709,21 +712,29 @@ describe('ModelControls', () => {
     fireEvent.click(await r.findByTestId('model-chip'));
 
     const row = await r.findByTestId('model-long-context');
-    expect(row.textContent).toContain('262K → 1M');
-    const sw = r.getByTestId('model-long-context-switch');
-    expect(sw.getAttribute('aria-checked')).toBe('false');
+    expect(row.textContent).toContain('标准 262K');
+    expect(row.textContent).toContain('1M');
+    expect(r.getByTestId('model-long-context-value').textContent).toBe('262K');
 
-    fireEvent.click(sw);
+    fireEvent.keyDown(r.getByTestId('model-long-context-slider'), { key: 'End' });
     await waitFor(() =>
-      expect(invoke).toHaveBeenCalledWith('harness.tabLongContext', { id: 'cx', on: true }),
+      expect(invoke).toHaveBeenCalledWith('harness.tabLongContext', {
+        id: 'cx',
+        on: true,
+        tokens: 1_048_576,
+      }),
     );
     r.rerender(<ModelControls tab={current} />);
     expect((await r.findByTestId('model-chip-long')).textContent).toBe('长');
-    expect(r.getByTestId('model-long-context-switch').getAttribute('aria-checked')).toBe('true');
+    expect(r.getByTestId('model-long-context-value').textContent).toBe('1M');
 
-    fireEvent.click(r.getByTestId('model-long-context-switch'));
+    fireEvent.click(r.getByTestId('model-long-context-restore'));
     await waitFor(() =>
-      expect(invoke).toHaveBeenCalledWith('harness.tabLongContext', { id: 'cx', on: null }),
+      expect(invoke).toHaveBeenCalledWith('harness.tabLongContext', {
+        id: 'cx',
+        on: null,
+        tokens: null,
+      }),
     );
   });
 

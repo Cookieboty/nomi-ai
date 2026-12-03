@@ -68,11 +68,11 @@ func TestContextMcpHostInjectionAndBridges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ag.McpServers) != 0 {
-		t.Fatalf("interactiveOnly antigravity must not inject nomi-context: %+v", ag.McpServers)
+	if len(ag.McpServers) != 1 || ag.McpServers[0].Name != "nomi-context" {
+		t.Fatalf("antigravity acp McpServers = %+v", ag.McpServers)
 	}
 
-	if gotCalls[0] != "c1|Claude Code|ro" || gotCalls[1] != "c1|Codex|rw" {
+	if gotCalls[0] != "c1|Claude Code|ro" || gotCalls[1] != "c1|Codex|rw" || len(gotCalls) != 4 {
 		t.Fatalf("unexpected contextMcp calls = %v", gotCalls)
 	}
 

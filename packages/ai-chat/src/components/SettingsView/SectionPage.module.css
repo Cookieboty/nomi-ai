@@ -16,11 +16,12 @@
   isolation: isolate;
   display: inline-flex;
   flex-wrap: wrap;
-  gap: var(--cd-space-0-5);
-  padding: var(--cd-space-0-5);
+  gap: 2px;
+  padding: 3px;
   border: 1px solid var(--cd-panel-border);
-  border-radius: calc(var(--cd-radius-md) + var(--cd-space-0-5));
-  background: var(--cd-settings-card-bg);
+  border-radius: calc(var(--cd-radius-md) + 3px);
+  background: var(--cd-panel-surface-sunken);
+  box-shadow: var(--cd-prism-well-shadow);
   width: fit-content;
   max-width: 100%;
 }
@@ -32,8 +33,9 @@
   pointer-events: none;
   box-sizing: border-box;
   border-radius: var(--cd-radius-md);
-  background: var(--cd-color-accent-soft);
-  border: 1px solid var(--cd-color-accent-strong);
+  background: var(--cd-panel-surface-raised);
+  border: 1px solid var(--cd-facet-border);
+  box-shadow: var(--cd-prism-keycap-shadow);
 }
 .tabIndicator[data-animate='true'] {
   transition:
@@ -47,7 +49,7 @@
   display: inline-flex;
   align-items: center;
   gap: var(--cd-space-1-5);
-  height: var(--cd-control-h-ms);
+  height: var(--cd-control-h-sm);
   padding: 0 var(--cd-space-3);
   border: 1px solid transparent;
   border-radius: var(--cd-radius-md);
@@ -67,14 +69,16 @@
   outline-offset: 1px;
 }
 .tabOn {
-  /* 选中：橙色描边 + 淡橙底（文字仍用深色，保证对比度） */
-  background: var(--cd-color-accent-soft);
-  border-color: var(--cd-color-accent-strong);
+  background: var(--cd-panel-surface-raised);
+  border-color: var(--cd-facet-border);
+  box-shadow: var(--cd-prism-keycap-shadow);
   color: var(--cd-color-text);
+  font-weight: var(--cd-font-weight-bold);
 }
 .tabs[data-sliding='true'] .tabOn {
   background: transparent;
   border-color: transparent;
+  box-shadow: none;
 }
 /* 左右各留一点内边距再用负外边距抵回：滚动区会裁掉卡片阴影与焦点描边 */
 .panel {

@@ -82,6 +82,8 @@ type Bundle struct {
 	// AbortChatReq / ResolveWorkspace：main 在聊天路由与桌面服务就绪后接上（tasks.handoffFromChat）
 	AbortChatReq     func(reqID string)
 	ResolveWorkspace func(projectID any) (cwd string, paths []string)
+	// ManagedHandoff：main 在会话运行时就绪后接上（托管会话里发后台任务由内核写记录）
+	ManagedHandoff ManagedHandoffFunc
 
 	kbMu        sync.Mutex
 	kbListeners map[int]func()
@@ -201,6 +203,12 @@ func Wire(d WireDeps) *Bundle {
 				return b.ResolveWorkspace(projectID)
 			}
 			return "", nil
+		},
+		ManagedHandoff: func(convID, messageID, userGoal, replyText string, create func() (string, error)) (string, bool, bool, error) {
+			if b.ManagedHandoff == nil {
+				return "", false, false, nil
+			}
+			return b.ManagedHandoff(convID, messageID, userGoal, replyText, create)
 		},
 		KB: func() *knowledge.Service { return b.KB }, Mem: func() *memory.Service { return b.Mem },
 		Sched: func() *schedule.Service { return b.Sched }, Local: func() *local.Service { return b.Local },

@@ -17,6 +17,7 @@ import (
 	grokp "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/grok"
 	sh "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/shared"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk/drivers"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk/rpc"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/nodepath"
@@ -36,6 +37,7 @@ type ModelDiscoveryDeps struct {
 	Spawn                   func(backend string, args []string) clisdk.ChildLike
 	ClaudeDefaults          *ClaudeDefaults
 	CodexConfigPath         string
+	CodexModelsCachePath    string
 	GrokModelsCachePath     string // "" = undefined
 	GrokSettingsCachePath   string // "" = undefined
 	AntigravitySettingsPath string // "" = undefined
@@ -147,8 +149,16 @@ func orStr(a, b string) string {
 	return b
 }
 
-func discoverClaude(deps ModelDiscoveryDeps, timeoutMs int) (*util.Obj, error) {
-	child, err := mdSpawn(deps, "claude", []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"})
+var (
+	claudeBaseModelArgs = []string{"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"}
+	claudeFastModelArgs = []string{
+		"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+		"--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence", "--no-chrome", "--tools", "",
+	}
+)
+
+func discoverClaudeWithArgs(deps ModelDiscoveryDeps, args []string, timeoutMs int) (*util.Obj, error) {
+	child, err := mdSpawn(deps, "claude", args)
 	if err != nil {
 		return nil, err
 	}
@@ -199,6 +209,18 @@ func discoverClaude(deps ModelDiscoveryDeps, timeoutMs int) (*util.Obj, error) {
 	})
 }
 
+func discoverClaude(deps ModelDiscoveryDeps, timeoutMs int) (*util.Obj, error) {
+	cat, err := discoverClaudeWithArgs(deps, claudeFastModelArgs, timeoutMs)
+	if err == nil {
+		return cat, nil
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "CLI not found") || strings.Contains(msg, "timed out") {
+		return nil, err
+	}
+	return discoverClaudeWithArgs(deps, claudeBaseModelArgs, timeoutMs)
+}
+
 // ClaudeConfiguredEffort：Claude Code 配置里的推理强度（ok=false = null）。
 func ClaudeConfiguredEffort(deps ModelDiscoveryDeps) (string, bool) {
 	cd := deps.ClaudeDefaults
@@ -217,7 +239,44 @@ func ClaudeConfiguredEffort(deps ModelDiscoveryDeps) (string, bool) {
 	return claudep.ReadEffortSetting(string(b))
 }
 
-func discoverCodex(deps ModelDiscoveryDeps, timeoutMs int) (*util.Obj, error) {
+func readCodexConfigDefaults(configPath string) (model, effort any) {
+	if configPath == "" {
+		return nil, nil
+	}
+	b, err := os.ReadFile(configPath)
+	if err != nil {
+		return nil, nil
+	}
+	m, e := codexp.ReadConfigDefaults(string(b))
+	if m != "" {
+		model = m
+	}
+	if e != "" {
+		effort = e
+	}
+	return model, effort
+}
+
+func readCodexCache(deps ModelDiscoveryDeps) *util.Obj {
+	if deps.CodexModelsCachePath == "" {
+		return nil
+	}
+	raw, ok := mdReadJSON(deps.CodexModelsCachePath)
+	if !ok {
+		return nil
+	}
+	model, effort := readCodexConfigDefaults(deps.CodexConfigPath)
+	cat := codexp.ParseModels(raw, model, effort)
+	if cat == nil {
+		return nil
+	}
+	if models, _ := cat.Get("models").([]any); len(models) == 0 {
+		return nil
+	}
+	return cat
+}
+
+func discoverCodexCLI(deps ModelDiscoveryDeps, timeoutMs int) (*util.Obj, error) {
 	child, err := mdSpawn(deps, "codex", []string{"debug", "models"})
 	if err != nil {
 		return nil, err
@@ -245,19 +304,23 @@ func discoverCodex(deps ModelDiscoveryDeps, timeoutMs int) (*util.Obj, error) {
 				fail(errors.New("codex debug models: invalid JSON"))
 				return
 			}
-			var model, effort any
-			if b, err := os.ReadFile(deps.CodexConfigPath); err == nil {
-				m, e := codexp.ReadConfigDefaults(string(b))
-				if m != "" {
-					model = m
-				}
-				if e != "" {
-					effort = e
-				}
-			}
+			model, effort := readCodexConfigDefaults(deps.CodexConfigPath)
 			done(codexp.ParseModels(json, model, effort))
 		})
 	})
+}
+
+func discoverCodex(deps ModelDiscoveryDeps, timeoutMs int) (*util.Obj, error) {
+	cat, err := discoverCodexCLI(deps, timeoutMs)
+	if err == nil {
+		return cat, nil
+	}
+	if !strings.Contains(err.Error(), "CLI not found") {
+		if cached := readCodexCache(deps); cached != nil {
+			return cached, nil
+		}
+	}
+	return nil, err
 }
 
 func discoverModelsViaAcp(backend string, deps ModelDiscoveryDeps, timeoutMs int) (*util.Obj, error) {
@@ -280,22 +343,47 @@ func discoverModelsViaAcp(backend string, deps ModelDiscoveryDeps, timeoutMs int
 		opts := rpc.RequestOptions{TimeoutMs: &timeoutMs}
 		go func() {
 			res, err := func() (*util.Obj, error) {
-				if _, err := conn.Request("initialize", AcpInitializeParams(backend), opts).Wait(); err != nil {
+				initV, err := conn.Request("initialize", AcpInitializeParams(backend), opts).Wait()
+				if err != nil {
 					return nil, err
+				}
+				if drivers.IsInteractiveOnlyAcpAuth(initV) {
+					return nil, fmt.Errorf("%s CLI is not authenticated", backend)
+				}
+				if err := drivers.AuthenticateSilent(conn, initV, opts); err != nil {
+					return nil, err
+				}
+				if backend == "grok" {
+					if cat := grokp.ParseInitModels(initV); cat != nil {
+						if models, _ := cat.Get("models").([]any); len(models) > 0 {
+							return cat, nil
+						}
+					}
 				}
 				sv, err := conn.Request("session/new", util.NewObj("cwd", nodepath.Tmpdir(), "mcpServers", []any{}), opts).Wait()
 				if err != nil {
 					return nil, err
 				}
+				if LocalAuthSupported(backend) {
+					SetLocalAuthCache(backend, true)
+				}
 				session := sh.AsObj(sv)
 				catalog := ParseAcpSessionCatalog(backend, session)
 				if sid, ok := session.Get("sessionId").(string); ok && sid != "" {
-					t := 3_000
+					t := 300
 					_, _ = conn.Request("session/close", util.NewObj("sessionId", sid), rpc.RequestOptions{TimeoutMs: &t}).Wait()
 				}
 				return catalog, nil
 			}()
 			if err != nil {
+				if LocalAuthSupported(backend) && localAuthRequiredRe.MatchString(err.Error()) {
+					SetLocalAuthCache(backend, false)
+				}
+				lowErr := strings.ToLower(err.Error())
+				if strings.Contains(lowErr, "not authenticated") || strings.Contains(lowErr, "authentication") {
+					fail(err)
+					return
+				}
 				if reason := stderr(); reason != "" {
 					fail(errors.New(reason))
 				} else {
@@ -334,15 +422,103 @@ func mergeGrokCache(acp, cache *util.Obj) *util.Obj {
 	return acp.Clone().Set("models", merged).Set("defaultModel", def)
 }
 
+func mergeGrokCLIWithCache(cliCat, cache *util.Obj) *util.Obj {
+	if cache == nil {
+		return cliCat
+	}
+	byID := map[string]*util.Obj{}
+	cacheModels, _ := cache.Get("models").([]any)
+	for _, item := range cacheModels {
+		if o, ok := item.(*util.Obj); ok && o != nil {
+			if id, ok := o.Get("id").(string); ok && id != "" {
+				byID[id] = o
+			}
+		}
+	}
+	cliModels, _ := cliCat.Get("models").([]any)
+	merged := make([]any, 0, len(cliModels))
+	mergedByID := map[string]*util.Obj{}
+	for _, item := range cliModels {
+		o, _ := item.(*util.Obj)
+		if o == nil {
+			continue
+		}
+		id, _ := o.Get("id").(string)
+		chosen := o
+		if rich := byID[id]; rich != nil {
+			chosen = rich
+		}
+		merged = append(merged, chosen)
+		if id != "" {
+			mergedByID[id] = chosen
+		}
+	}
+	var def any
+	if dm, ok := cliCat.Get("defaultModel").(*util.Obj); ok && dm != nil {
+		if id, ok := dm.Get("id").(string); ok && mergedByID[id] != nil {
+			def = mergedByID[id]
+		} else {
+			def = dm
+		}
+	} else {
+		def = cache.Get("defaultModel")
+	}
+	return cliCat.Clone().Set("models", merged).Set("defaultModel", def)
+}
+
+func discoverGrokCLI(deps ModelDiscoveryDeps, timeoutMs int) (*util.Obj, error) {
+	child, err := mdSpawn(deps, "grok", []string{"models"})
+	if err != nil {
+		return nil, err
+	}
+	child.Stdin().End()
+	stderr := mdStderrTail(child)
+	return withTimeout(child, timeoutMs, func(done func(*util.Obj), fail func(error)) {
+		var outMu sync.Mutex
+		out := ""
+		child.OnStdout(func(c string) {
+			outMu.Lock()
+			out += c
+			outMu.Unlock()
+		})
+		child.OnClose(func(code *int, _ string) {
+			if code == nil || *code != 0 {
+				fail(errors.New(orStr(stderr(), "grok models exited ("+exitStr(code)+")")))
+				return
+			}
+			outMu.Lock()
+			raw := out
+			outMu.Unlock()
+			if grokp.IsUnauthenticatedCLIOutput(raw) {
+				fail(errors.New("grok CLI is not authenticated"))
+				return
+			}
+			done(grokp.ParseModelsCLI(raw))
+		})
+	})
+}
+
 func discoverGrok(deps ModelDiscoveryDeps, timeoutMs int) (*util.Obj, error) {
-	acp, err := discoverModelsViaAcp("grok", deps, timeoutMs)
-	if err == nil {
+	cliCat, cliErr := discoverGrokCLI(deps, timeoutMs)
+	if cliErr == nil && cliCat != nil {
+		if models, _ := cliCat.Get("models").([]any); len(models) > 0 {
+			return mergeGrokCLIWithCache(cliCat, readGrokCache(deps)), nil
+		}
+	}
+	if cliErr != nil && strings.Contains(cliErr.Error(), "CLI not found") {
+		return nil, cliErr
+	}
+	acp, acpErr := discoverModelsViaAcp("grok", deps, timeoutMs)
+	if acpErr == nil {
 		return mergeGrokCache(acp, readGrokCache(deps)), nil
 	}
 	if c := readGrokCache(deps); c != nil {
 		return c, nil
 	}
-	return nil, err
+	if acpErr != nil {
+		return nil, acpErr
+	}
+	return nil, cliErr
 }
 
 func mdReadJSON(file string) (any, bool) {

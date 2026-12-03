@@ -167,9 +167,10 @@ describe('按端信息卡（左下角）', () => {
     expect(card.textContent).not.toContain('账号登录');
     expect(queryByTestId('endpoint-card-running')).toBeNull();
     expect(queryByTestId('cli-default-source')).toBeNull();
-    // 只显示占用最高的那个窗口（每周 74%，不是 5 小时 32%）
+    // 只显示最吃紧的那个窗口（每周：已用 74% → 剩余 26%，而不是 5 小时：已用 32% → 剩余 68%）
     await waitFor(() => expect(card.querySelectorAll('[role="progressbar"]')).toHaveLength(1));
-    expect(card.querySelector('[role="progressbar"]')!.getAttribute('aria-valuenow')).toBe('74');
+    expect(card.querySelector('[role="progressbar"]')!.getAttribute('aria-valuenow')).toBe('26');
+    expect(card.textContent).toContain('26%');
     expect(card.textContent).toContain('每周');
     expect(card.textContent).not.toContain('5 小时');
     await waitFor(() => expect(getByTestId('endpoint-card-usage').textContent).toContain('$0.120'));
@@ -316,7 +317,7 @@ describe('按端详情抽屉', () => {
     );
     expect(quotaSec.textContent).toContain('5 小时窗口');
     expect(quotaSec.textContent).toContain('每周窗口');
-    expect(quotaSec.textContent).toContain('已用 74%');
+    expect(quotaSec.textContent).toContain('剩余 26%');
     expect(getByTestId('endpoint-drawer-status').textContent).toContain('codex app-server');
     await waitFor(() => expect(getByTestId('endpoint-trend').children).toHaveLength(7));
     expect(getByTestId('endpoint-drawer-usage')).toBeTruthy();

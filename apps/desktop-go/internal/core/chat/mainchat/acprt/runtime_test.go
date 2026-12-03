@@ -75,7 +75,7 @@ func TestHelperAcpProcess(t *testing.T) {
 		case "session/load":
 			sid, _ := req.Params["sessionId"].(string)
 			switch mode {
-			case "ok", "approval_allow", "approval_deny", "trace", "cancel_hang":
+			case "ok", "approval_allow", "approval_deny", "trace", "cancel_hang", "stream_agy":
 				send(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{"sessionId": sid, "modes": map[string]any{"currentModeId": "default", "availableModes": []any{map[string]any{"id": "default"}}}}})
 			case "missing":
 				send(map[string]any{"jsonrpc": "2.0", "id": req.ID, "error": map[string]any{"code": -32602, "message": "session not found"}})
@@ -1001,8 +1001,8 @@ func TestStartTraceApprovalAndCancel(t *testing.T) {
 			t.Fatal(err)
 		}
 		r := target.Runtime.(*Runtime)
-		if caps := r.Capabilities(); !strings.Contains(caps.Bridges.Memory.Detail, "cross-model context replay is disabled") {
-			t.Fatalf("antigravity Bridges.Memory.Detail = %q, want cross-model replay disabled notice", caps.Bridges.Memory.Detail)
+		if caps := r.Capabilities(); !strings.Contains(caps.Bridges.Memory.Detail, "synced via delta/full handoff") {
+			t.Fatalf("antigravity Bridges.Memory.Detail = %q, want handoff detail", caps.Bridges.Memory.Detail)
 		}
 
 		tok1 := cr.AttemptToken{ConversationID: "conv-agy-comp", AttemptID: "ac1", Generation: 1}
@@ -1014,34 +1014,24 @@ func TestStartTraceApprovalAndCancel(t *testing.T) {
 			t.Fatal("DetectLocalLogin(\"antigravity\", \"\") must become true after session/new")
 		}
 
-		// Non-empty Handoff must be rejected without sending prompt.
+		// Non-empty Handoff is now permitted and sends Payload.
+		doneH := make(chan cr.Event, 1)
+		handoffPayload := "<handoff>prior</handoff>\n\nraw"
 		subH := r.Start(ctx, cr.RuntimeRequest{
-			Token:           cr.AttemptToken{ConversationID: "conv-agy-comp", AttemptID: "ac_h", Generation: 1},
-			NativeSessionID: rec.NativeSessionID,
-			Plan:            cr.Plan{ID: "p-h", RequestBody: "raw", Handoff: "<handoff>prior</handoff>", Payload: "<handoff>prior</handoff>\n\nraw"},
-		}, func(cr.Event) error { return nil })
-		if subH.Kind != cr.SubmitNotSent {
-			t.Fatalf("antigravity Start with handoff = %+v, want SubmitNotSent", subH)
-		}
-
-		// Without Handoff, RequestBody must be forwarded verbatim instead of wrapped Payload.
-		done := make(chan cr.Event, 1)
-		exactBody := "exact user prompt verbatim"
-		subOk := r.Start(ctx, cr.RuntimeRequest{
 			Token:           tok1,
 			NativeSessionID: rec.NativeSessionID,
-			Plan:            cr.Plan{ID: "p-raw", RequestBody: exactBody, Payload: "WRAPPED_PAYLOAD_MUST_NOT_BE_SENT"},
+			Plan:            cr.Plan{ID: "p-h", RequestBody: "raw", Handoff: "<handoff>prior</handoff>", Payload: handoffPayload},
 		}, func(e cr.Event) error {
 			if e.Kind == cr.EventCompleted || e.Kind == cr.EventFailed {
-				done <- e
+				doneH <- e
 			}
 			return nil
 		})
-		if subOk.Kind != cr.SubmitAccepted {
-			t.Fatalf("antigravity Start verbatim = %+v, want SubmitAccepted", subOk)
+		if subH.Kind != cr.SubmitAccepted {
+			t.Fatalf("antigravity Start with handoff = %+v, want SubmitAccepted", subH)
 		}
-		if last := <-done; last.Kind != cr.EventCompleted {
-			t.Fatalf("turn completed = %+v", last)
+		if last := <-doneH; last.Kind != cr.EventCompleted {
+			t.Fatalf("handoff turn completed = %+v", last)
 		}
 
 		// Releasing triggers close() -> session/close.
@@ -1079,8 +1069,8 @@ func TestStartTraceApprovalAndCancel(t *testing.T) {
 					t.Fatalf("prompt blocks = %v, want 1", blocks)
 				}
 				b0, _ := blocks[0].(map[string]any)
-				if b0["text"] != exactBody {
-					t.Fatalf("session/prompt text = %q, want exact RequestBody %q", b0["text"], exactBody)
+				if b0["text"] != handoffPayload {
+					t.Fatalf("session/prompt text = %q, want %q", b0["text"], handoffPayload)
 				}
 			case "session/close":
 				sawClose = true

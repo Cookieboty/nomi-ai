@@ -29,6 +29,7 @@ import {
   type EndpointFilter,
 } from '../../services/agentsClient';
 import { harnessClient } from '../../services/harnessClient';
+import { enterCliModeFor, isStandaloneCliTab } from '../../services/uiModeRouting';
 import { usageClient } from '../../services/usageClient';
 import { EndpointIcon } from '../EndpointIcon';
 import { Pager } from '../Pager';
@@ -48,6 +49,14 @@ export function relTime(ms: number, now = Date.now()): string {
   if (d < 3_600_000) return tr('ui.chat-settings.min-ago', Math.floor(d / 60_000));
   if (d < 86_400_000) return tr('ui.chat-settings.h-ago', Math.floor(d / 3_600_000));
   return new Date(ms).toLocaleString();
+}
+
+/** 打开一个标签：独立 CLI 会话先进 CLI 模式（Agents 模式下 CLI 会话会被带回 Nomi） */
+async function openCliTab(tabId: string): Promise<void> {
+  const st = await harnessClient.tabs().catch(() => null);
+  const tab = st?.tabs.find((x) => x.id === tabId);
+  if (tab && isStandaloneCliTab(tab)) enterCliModeFor(tab.backend);
+  await harnessClient.activateTab(tabId);
 }
 
 export const CodingMonitor: React.FC<{
@@ -302,8 +311,7 @@ export const CodingMonitor: React.FC<{
                           variant="ghost"
                           data-testid="agents-open-tab"
                           onClick={() =>
-                            void harnessClient
-                              .activateTab(s.tabId!)
+                            void openCliTab(s.tabId!)
                               .then(() => onOpenedTab?.())
                               .catch(() => undefined)
                           }

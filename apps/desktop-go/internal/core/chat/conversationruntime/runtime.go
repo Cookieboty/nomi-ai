@@ -81,8 +81,17 @@ type Target struct {
 	Runtime       Runtime
 	Identity      NativeIdentity
 	Env           CompatibilityKey
+	Model         string
 	Effort        string
 	ConfirmUnsafe bool
+}
+
+// EffectiveModel returns the logical active model, preferring Target.Model for inplace-switchable runtimes.
+func (t Target) EffectiveModel() string {
+	if t.Model != "" {
+		return t.Model
+	}
+	return t.Env.Model
 }
 
 type AttemptToken struct {

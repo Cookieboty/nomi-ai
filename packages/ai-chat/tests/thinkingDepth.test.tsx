@@ -4,11 +4,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { EndpointControls } from '../src/components/EndpointControls';
 import { HarnessTabsProvider } from '../src/contexts/HarnessTabsContext';
-import { setChatMode } from '../src/services/chatPrefs';
+import {
+  clearManagedDefaultRuntime,
+  getManagedDefaultRuntime,
+  setChatMode,
+} from '../src/services/chatPrefs';
 import type { HarnessTabsState } from '../src/services/harnessClient';
 import { openModelMenu } from '../src/services/modelMenu';
 import type { ProviderState } from '../src/services/providerClient';
 import {
+  clampThinkingLevel,
+  defaultThinkingLevel,
   isNativeThirdPartyModel,
   resolveThinkingLevel,
   type ThinkingProfile,
@@ -70,22 +76,30 @@ vi.mock('../src/contexts/AiChatContext', () => ({
 const profile = (levels: string[]): ThinkingProfile => ({
   control: 'effort',
   levels,
-  default: levels[1] ?? levels[0] ?? '',
+  default: defaultThinkingLevel(levels) ?? '',
 });
 
 describe('resolveThinkingLevel', () => {
-  it('uses the second tier when the conversation has not chosen one', () => {
+  it('defaults to one tier below the highest level when the conversation has not chosen one', () => {
     expect(resolveThinkingLevel(undefined, profile(['low', 'medium', 'high']))).toBe('medium');
     expect(resolveThinkingLevel(undefined, profile(['minimal', 'low', 'medium', 'high']))).toBe(
-      'low',
+      'medium',
     );
+    expect(resolveThinkingLevel(undefined, profile(['low', 'medium', 'high', 'xhigh']))).toBe(
+      'high',
+    );
+    expect(resolveThinkingLevel(undefined, profile(['low', 'high']))).toBe('low');
     expect(resolveThinkingLevel(undefined, profile(['off', 'on']))).toBe('on');
   });
 
-  it('keeps a stored tier that this model still offers, and drops one it does not', () => {
+  it('keeps a supported tier and clamps unsupported tiers to the nearest supported tier', () => {
     const p = profile(['low', 'medium', 'high']);
+    expect(resolveThinkingLevel('medium', p)).toBe('medium');
     expect(resolveThinkingLevel('high', p)).toBe('high');
-    expect(resolveThinkingLevel('xhigh', p)).toBe('medium');
+    expect(resolveThinkingLevel('xhigh', p)).toBe('high');
+    expect(resolveThinkingLevel('minimal', p)).toBe('low');
+    expect(resolveThinkingLevel('unknown', p)).toBe('medium');
+    expect(clampThinkingLevel('xhigh', ['low', 'medium', 'high'])).toBe('high');
     expect(resolveThinkingLevel(undefined, null)).toBeUndefined();
   });
 });
@@ -251,6 +265,7 @@ function setup(
 const modelOption = (ref: string) => document.querySelector<HTMLElement>(`[data-value="${ref}"]`)!;
 
 beforeEach(() => {
+  clearManagedDefaultRuntime();
   setChatMode('dev');
   session.setManaged(false);
   session.convo.reasoningEffort = undefined;
@@ -259,6 +274,7 @@ beforeEach(() => {
   session.refreshManaged.mockClear();
 });
 afterEach(() => {
+  clearManagedDefaultRuntime();
   cleanup();
   resetFakeApi();
 });
@@ -309,48 +325,15 @@ describe('Nomi model chip', () => {
     expect((r.chip() as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it('浮层单列当前第三方供应商，使用与官方账号相同的行样式', async () => {
+  it('浮层不再单独渲染第三方供应商行，直接在模型选择器内按供应商标签切换模型', async () => {
     const r = setup();
     await r.open();
-    const row = r.getByTestId('nomi-model-provider-open');
-    expect(row.textContent).toBe('第三方供应商Amux');
-    expect(row.className).toBe(r.getByTestId('nomi-model-open').className);
+    expect(r.queryByTestId('nomi-model-provider-open')).toBeNull();
     expect(r.queryByTestId('account-open')).toBeNull();
-    fireEvent.click(row);
-    expect(r.getByTestId('provider-amux').getAttribute('aria-selected')).toBe('true');
-    expect(r.getByTestId('provider-deep')).toBeTruthy();
-    fireEvent.click(r.getByTestId('nomi-model-provider-back'));
-    expect(r.getByTestId('nomi-effort-view')).toBeTruthy();
-  });
 
-  it('目标供应商有同名模型时直接替换供应商，保留模型与思考档位', async () => {
-    const state = gateway();
-    const shared = state.providers[0]!.models[0]!;
-    state.providers[1]!.models.push({ ...shared, label: 'Another display name' });
-    const r = setup(undefined, { gatewayState: state });
-    await r.open();
-    fireEvent.click(r.getByTestId('nomi-model-provider-open'));
-    fireEvent.click(r.getByTestId('provider-deep'));
-    await waitFor(() =>
-      expect(r.invoke).toHaveBeenCalledWith('gateway.setAssignment', {
-        client: 'nomi',
-        patch: { models: { main: 'deep/gpt-5' } },
-      }),
-    );
-    expect(r.getByTestId('nomi-effort-view')).toBeTruthy();
-    expect(r.getByTestId('nomi-model-provider-open').textContent).toBe('第三方供应商DeepX');
-    expect(r.chip().textContent).toBe('Another display name · 中');
-    expect(session.updateMeta).not.toHaveBeenCalled();
-  });
-
-  it('没有同名模型时打开目标供应商的模型页，选模型前不修改供应商', async () => {
-    const r = setup();
-    await r.open();
-    fireEvent.click(r.getByTestId('nomi-model-provider-open'));
-    fireEvent.click(r.getByTestId('provider-deep'));
-    expect(r.getByTestId('model-picker-tab-deep').getAttribute('aria-selected')).toBe('true');
-    expect(r.getByTestId('model-picker-tab-amux').getAttribute('aria-selected')).toBe('false');
-    expect(r.invoke.mock.calls.some(([ch]) => ch === 'gateway.setAssignment')).toBe(false);
+    fireEvent.click(r.getByTestId('nomi-model-open'));
+    expect(r.getByTestId('model-picker-tab-amux').getAttribute('aria-selected')).toBe('true');
+    fireEvent.click(r.getByTestId('model-picker-tab-deep'));
     fireEvent.click(modelOption('deep/ds-v4'));
     await waitFor(() =>
       expect(r.invoke).toHaveBeenCalledWith('gateway.setAssignment', {
@@ -358,20 +341,6 @@ describe('Nomi model chip', () => {
         patch: { models: { main: 'deep/ds-v4' } },
       }),
     );
-    expect(r.getByTestId('nomi-model-provider-open').textContent).toBe('第三方供应商DeepX');
-  });
-
-  it('当前供应商重选不写入，供应商列表支持 Esc 关闭与焦点回收', async () => {
-    const r = setup();
-    const chip = await r.open();
-    fireEvent.click(r.getByTestId('nomi-model-provider-open'));
-    fireEvent.click(r.getByTestId('provider-amux'));
-    expect(r.getByTestId('nomi-effort-view')).toBeTruthy();
-    expect(r.invoke.mock.calls.some(([ch]) => ch === 'gateway.setAssignment')).toBe(false);
-    fireEvent.click(r.getByTestId('nomi-model-provider-open'));
-    fireEvent.keyDown(window, { key: 'Escape' });
-    await waitFor(() => expect(r.queryByTestId('nomi-model-menu')).toBeNull());
-    expect(document.activeElement).toBe(chip);
   });
 
   it('点开先是档位页：滑杆 + 「模型 ›」行；点模型行进模型页', async () => {
@@ -453,24 +422,23 @@ describe('Nomi model chip', () => {
     const r = setup(undefined, { gatewayState: stateWithLong });
     await r.open();
     const row = r.getByTestId('nomi-model-long-context');
-    expect(row.textContent).toContain('262K → 1M');
+    expect(row.textContent).toContain('标准 262K');
+    expect(row.textContent).toContain('1M');
     expect(row.textContent).toContain('超过 262K 的请求按输入 $0.28/M（标准 $0.14/M）计费');
-    const sw = r.getByTestId('nomi-model-long-context-switch');
-    expect(sw.getAttribute('aria-checked')).toBe('false');
+    const slider = r.getByTestId('nomi-model-long-context-slider');
+    expect(r.getByTestId('nomi-model-long-context-value').textContent).toBe('262K');
 
-    fireEvent.click(sw);
+    fireEvent.keyDown(slider, { key: 'End' });
     await waitFor(() =>
       expect(session.updateMeta).toHaveBeenCalledWith('c1', {
-        longContext: { model: 'amux/gpt-5', on: true },
+        longContext: { model: 'amux/gpt-5', on: true, tokens: 1_048_576 },
       }),
     );
     expect(r.getByTestId('nomi-model-chip-long').textContent).toBe('长');
-    expect(r.getByTestId('nomi-model-long-context-switch').getAttribute('aria-checked')).toBe(
-      'true',
-    );
+    expect(r.getByTestId('nomi-model-long-context-value').textContent).toBe('1M');
 
-    // 再点关闭：与模型默认(false)相同时清掉覆盖
-    fireEvent.click(r.getByTestId('nomi-model-long-context-switch'));
+    // 点恢复默认：清除覆盖
+    fireEvent.click(r.getByTestId('nomi-model-long-context-restore'));
     await waitFor(() =>
       expect(session.updateMeta).toHaveBeenCalledWith('c1', { longContext: undefined }),
     );
@@ -489,11 +457,11 @@ describe('Nomi model chip', () => {
     await r.open();
 
     // 1) 开启长上下文
-    fireEvent.click(r.getByTestId('nomi-model-long-context-switch'));
+    fireEvent.keyDown(r.getByTestId('nomi-model-long-context-slider'), { key: 'End' });
     await waitFor(() =>
       expect(r.invoke).toHaveBeenCalledWith('conversations.runtimeUpdateMeta', {
         id: 'c1',
-        longContext: { model: 'amux/gpt-5', on: true },
+        longContext: { model: 'amux/gpt-5', on: true, tokens: 1_048_576 },
       }),
     );
     expect(session.updateMeta).not.toHaveBeenCalled();
@@ -511,8 +479,8 @@ describe('Nomi model chip', () => {
     expect(session.updateMeta).not.toHaveBeenCalled();
     expect(r.chip().textContent).toBe('gpt-5 · 高长');
 
-    // 3) 关闭长上下文：传 null 清除覆盖
-    fireEvent.click(r.getByTestId('nomi-model-long-context-switch'));
+    // 3) 恢复默认：传 null 清除覆盖
+    fireEvent.click(r.getByTestId('nomi-model-long-context-restore'));
     await waitFor(() =>
       expect(r.invoke).toHaveBeenCalledWith('conversations.runtimeUpdateMeta', {
         id: 'c1',
@@ -521,5 +489,67 @@ describe('Nomi model chip', () => {
     );
     expect(session.updateMeta).not.toHaveBeenCalled();
     expect(r.queryByTestId('nomi-model-chip-long')).toBeNull();
+  });
+
+  it('同窗口切换模型时：保持当前思考深度、超限就近钳制，并记住偏好', async () => {
+    const gw4 = gateway('amux/gpt-5');
+    (gw4.providers[0]!.models[0]!.effective as Record<string, unknown>).thinking = {
+      control: 'effort',
+      levels: ['low', 'medium', 'high', 'xhigh'],
+      default: 'high',
+    };
+    const r = setup('amux/gpt-5', { gatewayState: gw4 });
+    await r.open();
+    // 4 档（低/中/高/极高）默认降一档为「高」
+    expect(r.chip().textContent).toBe('gpt-5 · 高');
+
+    // 先手动调到「极高」（xhigh）
+    fireEvent.keyDown(r.getByTestId('effort-slider'), { key: 'End' });
+    await waitFor(() => expect(r.chip().textContent).toBe('gpt-5 · 极高'));
+    expect(getManagedDefaultRuntime()).toEqual({
+      backend: 'api',
+      perBackend: { api: { model: 'amux/gpt-5', effort: 'xhigh' } },
+    });
+
+    // 切换到 3 档（low/medium/high）模型 deep/ds-v4：xhigh 就近钳制到 high
+    fireEvent.click(r.getByTestId('nomi-model-open'));
+    fireEvent.click(r.getByTestId('model-picker-tab-deep'));
+    fireEvent.click(modelOption('deep/ds-v4'));
+    await waitFor(() => expect(r.chip().textContent).toBe('ds-v4 · 高'));
+    expect(session.updateMeta).toHaveBeenCalledWith('c1', { reasoningEffort: 'high' });
+    expect(getManagedDefaultRuntime()).toEqual({
+      backend: 'api',
+      perBackend: { api: { model: 'deep/ds-v4', effort: 'high' } },
+    });
+
+    // 选成「中」（medium）再切回 4 档模型：思考深度保持「中」不变
+    fireEvent.keyDown(r.getByTestId('effort-slider'), { key: 'ArrowLeft' });
+    await waitFor(() => expect(r.chip().textContent).toBe('ds-v4 · 中'));
+    fireEvent.click(r.getByTestId('nomi-model-open'));
+    fireEvent.click(r.getByTestId('model-picker-tab-amux'));
+    fireEvent.click(modelOption('amux/gpt-5'));
+    await waitFor(() => expect(r.chip().textContent).toBe('gpt-5 · 中'));
+    expect(getManagedDefaultRuntime()).toEqual({
+      backend: 'api',
+      perBackend: { api: { model: 'amux/gpt-5', effort: 'medium' } },
+    });
+  });
+
+  it('4 档默认「高」未手动调节时切到 3 档模型，仍保持当前思考深度「高」', async () => {
+    const gw4 = gateway('amux/gpt-5');
+    (gw4.providers[0]!.models[0]!.effective as Record<string, unknown>).thinking = {
+      control: 'effort',
+      levels: ['low', 'medium', 'high', 'xhigh'],
+      default: 'high',
+    };
+    const r = setup('amux/gpt-5', { gatewayState: gw4 });
+    await r.open();
+    expect(r.chip().textContent).toBe('gpt-5 · 高');
+
+    fireEvent.click(r.getByTestId('nomi-model-open'));
+    fireEvent.click(r.getByTestId('model-picker-tab-deep'));
+    fireEvent.click(modelOption('deep/ds-v4'));
+    await waitFor(() => expect(r.chip().textContent).toBe('ds-v4 · 高'));
+    expect(session.updateMeta).toHaveBeenCalledWith('c1', { reasoningEffort: 'high' });
   });
 });
