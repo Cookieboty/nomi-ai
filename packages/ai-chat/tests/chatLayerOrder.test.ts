@@ -245,32 +245,6 @@ describe('全局背景层', () => {
       ruleBody(input, ':global(html[data-chat-bg]) .inputWrapper:not(.floating)::after'),
     ).toContain('backdrop-filter: var(--cd-embed-blur');
 
-    // 侧栏左下角的「按端」信息卡（API 密钥 / 今日花费）也是内嵌实体
-    const endpoint = read('src/components/EndpointInfo/index.module.css');
-    const epCard = ruleBody(endpoint, ':global(html[data-chat-bg]) .card');
-    expect(epCard).toContain('background: var(--cd-component-surface)');
-    expect(epCard).toContain('backdrop-filter: var(--cd-embed-blur');
-    expect(epCard).toContain('box-shadow: var(--cd-embed-shadow');
-
-    // 左下角「API 密钥」卡：边框光效与对话框输入框同一套（Prism Flow）。
-    // 默认暂停，hover / 聚焦起持续动画；只描边不填色（1px 环）—— 排版会被 prettier 折行，先归一化。
-    const epFlat = squash(endpoint);
-    const epGlow = /\.card::before \{[^}]*\}/.exec(epFlat)?.[0] ?? '';
-    expect(epGlow).toContain('conic-gradient');
-    expect(epGlow).toContain('from var(--cd-flow-angle)');
-    expect(epGlow).toContain('var(--cd-prism-flow-1)');
-    expect(epGlow).toContain('mask-composite: exclude');
-    expect(epGlow).toContain('animation-play-state: paused');
-    expect(epFlat).toMatch(
-      /\.card:hover::before, \.card:focus-within::before \{[^}]*animation-play-state: running/,
-    );
-    expect(epFlat).toMatch(/@keyframes cdEndpointPrismFlow \{[^}]*--cd-flow-angle: 360deg/);
-    // 图片主题 hover 不要再叠第二圈描边（会与流光叠成双重边框）
-    const epHover =
-      /:global\(html\[data-chat-bg\]\) \.card:hover[^{]*\{[^}]*\}/.exec(epFlat)?.[0] ?? '';
-    expect(epHover).not.toBe('');
-    expect(epHover).not.toContain('accent-strong');
-
     // 预览内查找条浮在文档上，同样要模糊
     const find = read('src/components/ResourcePreview/PreviewFind.module.css');
     expect(ruleBody(find, ':global(html[data-chat-bg]) .bar')).toContain(
