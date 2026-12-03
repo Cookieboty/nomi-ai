@@ -83,7 +83,10 @@ export const UserQuestionDock: React.FC<{
   /** 用一份 pending 快照对齐列表：只认快照里有、且没收到过 closed 的 */
   const installSnapshot = useCallback((list: UserQuestionRequest[], buffered: QuestionEvent[]) => {
     let next = list.filter((item) => !closedRef.current.has(item.id));
-    for (const ev of buffered) next = applyQuestionEvent(next, ev);
+    for (const ev of buffered) {
+      if (!ev.closed && closedRef.current.has(ev.id)) continue;
+      next = applyQuestionEvent(next, ev);
+    }
     setItems(next);
   }, []);
 
@@ -93,7 +96,12 @@ export const UserQuestionDock: React.FC<{
       recheckRef.current = null;
     }
     const buffered: QuestionEvent[] = [];
-    const off = api.on('ai.userQuestion', (payload) => buffered.push(payload as QuestionEvent));
+    const off = api.on('ai.userQuestion', (payload) => {
+      const ev = payload as QuestionEvent;
+      if (ev.closed) closedRef.current.add(ev.id);
+      else closedRef.current.delete(ev.id);
+      buffered.push(ev);
+    });
     void api.ai.userQuestion
       .pending()
       .then((list) => {
@@ -123,18 +131,22 @@ export const UserQuestionDock: React.FC<{
   useEffect(() => {
     if (!hasTransport()) return;
     aliveRef.current = true;
-    /** 事件通道收到的新消息（快照可能比它旧，装快照时按顺序重放） */
-    const buffered: QuestionEvent[] = [];
+    /** 每次在途 pending() 各自拥有独立的局部缓冲，避免挂载期旧事件被后续轮询反复重放 */
+    const inFlightBuffers = new Set<QuestionEvent[]>();
+    let pulling = false;
     const off = api.on('ai.userQuestion', (payload) => {
       const ev = payload as QuestionEvent;
       if (ev.closed) closedRef.current.add(ev.id);
       else closedRef.current.delete(ev.id);
-      buffered.push(ev);
-      if (buffered.length > 100) buffered.shift();
+      for (const buf of inFlightBuffers) buf.push(ev);
       setItems((list) => applyQuestionEvent(list, ev));
     });
     /** 拉一次快照对齐列表：事件丢过也能靠它把卡补回来 */
     const pull = () => {
+      if (pulling) return;
+      pulling = true;
+      const buffered: QuestionEvent[] = [];
+      inFlightBuffers.add(buffered);
       void api.ai.userQuestion
         .pending()
         .then((list) => {
@@ -143,6 +155,10 @@ export const UserQuestionDock: React.FC<{
         })
         .catch(() => {
           // 还没连上：下一轮轮询接着试，卡先留着
+        })
+        .finally(() => {
+          pulling = false;
+          inFlightBuffers.delete(buffered);
         });
     };
     pull();
@@ -150,6 +166,7 @@ export const UserQuestionDock: React.FC<{
     return () => {
       aliveRef.current = false;
       window.clearInterval(timer);
+      inFlightBuffers.clear();
       if (recheckRef.current !== null) window.clearTimeout(recheckRef.current);
       off();
     };

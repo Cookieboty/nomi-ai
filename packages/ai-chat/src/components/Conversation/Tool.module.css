@@ -751,10 +751,27 @@
  * 自身的 backdrop-filter **不生效**（已验证：气泡走 ::after 能看见模糊，工具卡写本体完全没反应）。
  * 原理：::after + z-index: -1 自成合成层，才会对背后内容重新采样。
  */
-/* 四件套全挂 ::after（底色 / 模糊 / 描边 / 投影同一个盒子），本体一律清零：
-   本体 border 在 ::after 外面，那 1px 里没有玻璃底色，描边会浮在玻璃外、边缘不齐。
-   border-color 用 transparent（不改成 border: none）保留宽度，避免尺寸跳 2px。 */
-:global(html[data-chat-bg]) :is(.pre, .diff, .planCard) {
+/* 四件套：
+   - .pre 是 overflow: auto 滚动容器，若走 ::after 会随滚动脱底且阴影被自身裁剪，故直接写在自身；
+   - .diff 是 overflow: hidden，外投影 --cd-embed-shadow 放回宿主本体，玻璃底色与内描边走 ::after；
+   - .planCard 无溢出裁切，四件套统一走 ::after。 */
+:global(html[data-chat-bg]) .pre {
+  background: var(--cd-chat-tool-detail-bg);
+  border-color: var(--cd-panel-border);
+  box-shadow: var(--cd-embed-shadow, none);
+  backdrop-filter: var(--cd-embed-blur, none);
+  -webkit-backdrop-filter: var(--cd-embed-blur, none);
+}
+:global(html[data-chat-bg]) .diff {
+  position: relative;
+  z-index: 0;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: var(--cd-embed-shadow, none);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+:global(html[data-chat-bg]) .planCard {
   position: relative;
   z-index: 0;
   background: transparent;
@@ -763,7 +780,19 @@
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
-:global(html[data-chat-bg]) :is(.pre, .diff, .planCard)::after {
+:global(html[data-chat-bg]) .diff::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
+  background: var(--cd-chat-tool-detail-bg);
+  backdrop-filter: var(--cd-embed-blur, none);
+  -webkit-backdrop-filter: var(--cd-embed-blur, none);
+  box-shadow: inset 0 0 0 1px var(--cd-panel-border);
+}
+:global(html[data-chat-bg]) .planCard::after {
   content: '';
   position: absolute;
   inset: 0;

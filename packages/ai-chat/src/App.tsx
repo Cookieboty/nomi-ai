@@ -523,7 +523,7 @@ const AiChatContent: React.FC = () => {
     [ipcClient],
   );
   // 浮窗收成右下角按钮（文档全屏时默认如此），点按钮 / 选区菜单「问助手」展开；Esc 逐级收起
-  const floatChat = usePreviewChatWindow(centerCovered && !!rail.cwd, floatChatSelected, rail.cwd);
+  const floatChat = usePreviewChatWindow(centerCovered, floatChatSelected, rail.cwd);
   const sessionTools = (
     <SessionTools
       messages={rail.messages}
@@ -693,7 +693,7 @@ const AiChatContent: React.FC = () => {
                   data-with-changes={paneLayout.withSidePane ? 'true' : undefined}
                   data-preview-chat-min={centerCovered && floatChat.minimized ? 'true' : undefined}
                   data-preview-chat-open={centerCovered && floatChat.expanded ? 'true' : undefined}
-                  hidden={!mainShown}
+                  hidden={!mainShown && !centerCovered}
                   ref={centerCovered ? floatChat.ref : undefined}
                   style={{
                     ...paneLayout.style,

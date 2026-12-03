@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { startSplitDrag } from './splitDrag';
 
@@ -90,23 +90,39 @@ export function useDrawerResize(opts: {
   });
   const [resizing, setResizing] = useState(false);
   const [armed, setArmed] = useState(false);
+  const stopRef = useRef<(() => void) | undefined>(undefined);
   // 收起前的正常宽度：拖动收起后「再次展开」时用它还原（硬规矩 2）
   const remembered = useRef(Math.max(DRAWER_W_MIN, initialWidth ?? readStored() ?? DRAWER_W_DEF));
   // onEnd 里读到的 width 是闭包旧值（拖动中 setWidth 不会重建闭包），用 ref 兜住最新值
   const widthRef = useRef(width);
   widthRef.current = width;
 
+  useEffect(() => () => stopRef.current?.(), []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onResize = () => {
+      const cap = maxWidth();
+      setWidth((cur) => (cur > cap ? cap : cur));
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [maxWidth]);
+
   const onPointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0) return;
       e.preventDefault();
+      stopRef.current?.();
       const startX = e.clientX;
-      const startW = width >= DRAWER_W_MIN ? width : remembered.current;
-      remembered.current = startW;
       const max = maxWidth();
+      const curW = width >= DRAWER_W_MIN ? width : remembered.current;
+      const startW = Math.min(max, curW);
+      remembered.current = startW;
       // 抽屉在右侧：向左拖变宽（dx 取反）
       let collapsing = false;
       setResizing(true);
-      startSplitDrag({
+      stopRef.current = startSplitDrag({
         el: e.currentTarget,
         pointerId: e.pointerId,
         onMove: (ev) => {
@@ -124,6 +140,7 @@ export function useDrawerResize(opts: {
           setWidth(next);
         },
         onEnd: (cancelled) => {
+          stopRef.current = undefined;
           setResizing(false);
           setArmed(false);
           if (cancelled) {
@@ -151,7 +168,7 @@ export function useDrawerResize(opts: {
         },
       });
     },
-    [width, onCollapse, write],
+    [width, onCollapse, write, maxWidth],
   );
 
   const onDoubleClick = useCallback(() => {
@@ -159,11 +176,11 @@ export function useDrawerResize(opts: {
     setWidth(next);
     remembered.current = next;
     write(next);
-  }, [write]);
+  }, [write, maxWidth]);
 
   const restoreOnReopen = useCallback(() => {
-    setWidth(remembered.current);
-  }, []);
+    setWidth(Math.min(maxWidth(), Math.max(DRAWER_W_MIN, remembered.current)));
+  }, [maxWidth]);
 
   return { width, onPointerDown, onDoubleClick, resizing, armed, restoreOnReopen };
 }

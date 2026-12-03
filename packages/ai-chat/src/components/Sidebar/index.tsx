@@ -359,8 +359,9 @@ const SidebarImpl: React.FC<SidebarProps> = ({
   const agentLives = useMemo(() => {
     const out: Partial<Record<ConversationBackend, AgentLive>> = {};
     const tabsNow = tabs.state?.tabs ?? [];
+    const nomiConvs = navList.filter((m) => m.backend === 'nomi');
     for (const b of stripAgents)
-      out[b] = agentLive(b, tabsNow, { running: runningIds, outcomes, convs: navList });
+      out[b] = agentLive(b, tabsNow, { running: runningIds, outcomes, convs: nomiConvs });
     return out;
   }, [stripAgents, tabs.state, runningIds, outcomes, navList]);
   // 条上显示哪几枚（Nomi 常驻第一枚 + 最多 4 个已装 CLI）与设置菜单的行顺序

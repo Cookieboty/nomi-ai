@@ -8,7 +8,7 @@
  *   · 没自定义过 → 已装 CLI 里「有会话的优先、其次会话多的、再其次默认顺序」；
  *   · 自定义过 → 按用户排的顺序（没排到的 agent 不进条）。
  */
-import type { HarnessTabMeta } from '../../services/harnessClient';
+import { isNomiDelegated, MAIN_TAB_ID, type HarnessTabMeta } from '../../services/harnessClient';
 import type { ConversationBackend } from '../../types/chat';
 
 /** 常驻第一枚：Nomi（收不起来，永远在条上） */
@@ -83,7 +83,7 @@ export function toggleAgentInStrip(
   return withPinned(all, [...clisOf(visible), backend]);
 }
 
-/** 左移（delta = -1）/ 右移（delta = 1）一位（常驻的 Nomi 不挪） */
+/** 左移（delta = -1）/ 右移（delta = 1）一位（常驻的 Nomi 不挪，也不能把 CLI 挪到 Nomi 前面） */
 export function moveAgentInStrip(
   visible: readonly ConversationBackend[],
   backend: ConversationBackend,
@@ -92,7 +92,7 @@ export function moveAgentInStrip(
   if (isPinnedAgent(backend)) return [...visible];
   const i = visible.indexOf(backend);
   const to = i + delta;
-  if (i < 0 || to < 0 || to >= visible.length) return [...visible];
+  if (i < 0 || to < 0 || to >= visible.length || isPinnedAgent(visible[to]!)) return [...visible];
   const next = [...visible];
   const [x] = next.splice(i, 1);
   next.splice(to, 0, x!);
@@ -138,19 +138,24 @@ export function agentLive(
     /** 最近一轮结束状态（按会话 id） */
     outcomes?: Readonly<Record<string, string>>;
     /** Nomi 的会话，用来找「最后一个」 */
-    convs?: readonly { id: string; updatedAt: number }[];
+    convs?: readonly { id: string; backend?: ConversationBackend; updatedAt: number }[];
   },
 ): AgentLive {
   if (backend === PINNED_AGENT) {
     if (opts?.running?.size) return 'running';
-    const last = opts?.convs?.reduce(
+    const nomiConvs = opts?.convs?.filter((c) => !c.backend || c.backend === PINNED_AGENT);
+    const last = nomiConvs?.reduce(
       (a, b) => (!a || b.updatedAt >= a.updatedAt ? b : a),
-      undefined as { id: string; updatedAt: number } | undefined,
+      undefined as { id: string; backend?: ConversationBackend; updatedAt: number } | undefined,
     );
     if (!last) return '';
-    return (opts?.outcomes?.[last.id] as AgentLive | undefined) ?? '';
+    const outcome = opts?.outcomes?.[last.id];
+    if (outcome === 'done' || outcome === 'error') return outcome;
+    return '';
   }
-  const mine = tabs.filter((t) => t.backend === backend);
+  const mine = tabs.filter(
+    (t) => t.backend === backend && t.id !== MAIN_TAB_ID && !isNomiDelegated(t),
+  );
   if (!mine.length) return '';
   const busy = mine.filter((t) => t.status === 'running' || t.status === 'queued');
   if (busy.length) return busy.length > 1 ? tabLive(latest(busy)!) : tabLive(busy[0]!);

@@ -131,4 +131,37 @@ describe('旁栏向右拖拽收起', () => {
     fireEvent.pointerUp(window, { pointerId: 2 });
     expect(onCollapse).not.toHaveBeenCalled();
   });
+
+  it('拖宽旁栏后关闭再重开，restore() 保持新比例而不回退旧值', async () => {
+    const onCollapse = vi.fn();
+    let restoreRef: (() => void) | undefined;
+    function Probe3() {
+      const split = useSplitWidths({ onSideMaximize: () => {} });
+      restoreRef = split.chatColumn.restore;
+      return (
+        <div data-testid="host" data-ratio={split.chatColumn.ratio}>
+          <div
+            role="separator"
+            data-testid="chat-splitter-3"
+            onPointerDown={(e) => split.chatColumn.onPointerDown(e, onCollapse)}
+          />
+        </div>
+      );
+    }
+    render(<Probe3 />);
+    fireEvent.pointerDown(screen.getByTestId('chat-splitter-3'), {
+      button: 0,
+      pointerId: 3,
+      clientX: 500,
+    });
+    // 往左拖 100px 放大旁栏（ratio 约 0.4）
+    fireEvent.pointerMove(window, { pointerId: 3, clientX: 400 });
+    await nextFrame();
+    fireEvent.pointerUp(window, { pointerId: 3 });
+    const settled = ratio();
+    expect(settled).toBeLessThan(CHAT_COL_RATIO_DEFAULT);
+
+    act(() => restoreRef?.());
+    expect(ratio()).toBe(settled);
+  });
 });

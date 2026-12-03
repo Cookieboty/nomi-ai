@@ -59,11 +59,11 @@ export const UserMenu: React.FC<UserMenuProps> = ({
     const w = el.offsetWidth;
     const h = el.offsetHeight;
     const left = Math.max(EDGE, Math.min(b.left, window.innerWidth - EDGE - w));
-    const top = Math.min(b.bottom + GAP, window.innerHeight - EDGE - h);
+    const top = Math.max(EDGE, Math.min(b.bottom + GAP, window.innerHeight - EDGE - h));
     setPos({ left, top });
   }, [open]);
 
-  // 点外面 / Esc 关掉；滚动与缩放时也跟着收（位置会失效）
+  // 点外面 / Esc / 窗口缩放时关掉（位置会失效）
   useEffect(() => {
     if (!open) return;
     const onDown = (e: PointerEvent) => {
@@ -78,12 +78,14 @@ export const UserMenu: React.FC<UserMenuProps> = ({
         trigger.current?.focus();
       }
     };
+    const onResize = () => show(false);
     window.addEventListener('pointerdown', onDown, true);
     window.addEventListener('keydown', onKey);
-    window.addEventListener('resize', () => show(false));
+    window.addEventListener('resize', onResize);
     return () => {
       window.removeEventListener('pointerdown', onDown, true);
       window.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', onResize);
     };
   }, [open, show]);
 

@@ -7,7 +7,7 @@ All notable changes to Nomi. Generated from [changesets](.changeset/) by
 
 ### Features
 
-- **chat:** 侧栏项目树全项目唯一，去掉导航栏 agent 端点图标列与「全部 / 按端」筛选；变更摘要卡每行可「在侧边打开文件」；文件区可拖到最左覆盖对话区（对话收成可移动浮窗），图片主题下侧栏与文件区改为透明深色。端点信息卡仍跟随当前会话。 (`@nomi-ai/ai-chat` minor)
+- **chat:** 侧栏删掉 52px 独立导航栏并将任务/看板/素材库/设置收进顶栏用户菜单；CLI 模式会话列表左侧新增竖排 agent 视图切换列（会话/项目树/历史/搜索按 agent 隔离）；下线端信息卡；变更摘要卡每行可「打开文件」，文件区铺满时对话收成浮窗；统一图片主题玻璃体系与侧栏/抽屉拖拽收起标准。 (`@nomi-ai/ai-chat` minor)
 
 ### Maintenance
 
@@ -103,8 +103,6 @@ All notable changes to Nomi. Generated from [changesets](.changeset/) by
 
 - **tasks:** 修复后台自动化任务因沙箱 code_run 强制弹窗与本地工具 MarkRead 污染 Tainted 导致的反复审批问题；优化后台提示词与工具引导，并使看板「派出 Nomi」继承当前 CLI 标签所在项目
 - **tasks:** 修复托管会话（CLI 底座）无法发送 Nomi 后台任务的问题，改由内核单写者在空闲会话中写入任务记录（`tasks.handoffFromChat` 新增可选幂等键 `messageId`） (`@nomi-ai/contract` patch, `@nomi-ai/i18n` patch)
-
-> > > > > > > main
 
 ### Maintenance
 

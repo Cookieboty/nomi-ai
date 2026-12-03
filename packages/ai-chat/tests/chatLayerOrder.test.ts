@@ -105,10 +105,10 @@ describe('全局背景层', () => {
     expect(ruleBody(app, '.workspace-card')).toContain('--cd-workspace-bg');
     expect(ruleBody(app, '.files-rail')).toContain('border-left: none');
     expect(ruleBody(app, 'html[data-chat-bg] .files-rail')).toContain('border-left: none');
-    const splitter = ruleBody(
-      app,
-      'html[data-chat-bg] .center-changes-splitter::after,\nhtml[data-chat-bg] .files-rail-splitter::after',
+    expect(ruleBody(app, 'html[data-chat-bg] .center-changes-splitter')).toContain(
+      '--cd-panel-border',
     );
+    const splitter = ruleBody(app, 'html[data-chat-bg] .files-rail-splitter::after');
     expect(splitter).toContain('inset: 0 2px');
     expect(splitter).toContain('--cd-panel-border');
     expect(splitter).toContain('opacity: 1');
@@ -231,9 +231,15 @@ describe('全局背景层', () => {
     expect(squash(conv)).toMatch(/data-chat-bg\]\) \.scroll \{[^}]*mask-image: none/);
 
     const tool = read('src/components/Conversation/Tool.module.css');
-    // 工具卡同样走 ::after（本体写法在滚动容器里不生效）
+    // 非滚动工具卡（.diff / .planCard）走 ::after 玻璃；.pre（overflow:auto）直接写本体防滚动脱底
     expect(squash(tool)).toMatch(
-      /data-chat-bg\]\) :is\(\s*\.pre, \.diff, \.planCard\)::after \{[^}]*backdrop-filter: var\(--cd-embed-blur/,
+      /data-chat-bg\]\) \.diff::after \{[^}]*backdrop-filter: var\(--cd-embed-blur/,
+    );
+    expect(squash(tool)).toMatch(
+      /data-chat-bg\]\) \.planCard::after \{[^}]*backdrop-filter: var\(--cd-embed-blur/,
+    );
+    expect(squash(tool)).toMatch(
+      /data-chat-bg\]\) \.pre \{[^}]*backdrop-filter: var\(--cd-embed-blur/,
     );
 
     const input = read('src/components/MessageInput/index.module.css');
@@ -588,9 +594,12 @@ describe('全局背景层', () => {
     expect(drawer).toContain('background: var(--cd-modal-bg)');
     expect(drawer).toContain('backdrop-filter: var(--cd-drawer-blur, none)');
     expect(drawer).not.toContain('--cd-overlay-blur');
-    // 抽屉不再盖遮罩：视觉上只剩右侧那块玻璃详情（规则在 select.css）
+    // 抽屉在图片主题下不盖遮罩：视觉上只剩右侧那块玻璃详情（规则在 select.css）
     const selectCss = readFileSync(repoPath('packages/ui/src/styles/select.css'), 'utf8');
-    expect(ruleBody(selectCss, '.cd-modal-overlay--drawer')).toContain('background: transparent');
+    expect(ruleBody(selectCss, 'html[data-chat-bg] .cd-modal-overlay--drawer')).toContain(
+      'background: transparent',
+    );
+    expect(ruleBody(selectCss, '.cd-modal--drawer')).toContain('position: relative');
     expect(ruleBody(shared, '.cd-modal-overlay')).toContain('--cd-color-overlay');
     expect(ruleBody(shared, '.cd-modal')).toContain('--cd-panel-surface-raised');
     const workspace = read('src/components/SessionWorkspace/SessionWorkspace.module.css');

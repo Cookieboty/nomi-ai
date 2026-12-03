@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 
 /**
  * 「拖动收起 → 再次展开时才还原宽度」的统一实现。
@@ -23,7 +23,7 @@ import { useEffect, useRef } from 'react';
  */
 export function useRestoreOnReopen(open: boolean, restore?: () => void): void {
   const prev = useRef(open);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const reopened = open && !prev.current;
     prev.current = open;
     if (reopened) restore?.();

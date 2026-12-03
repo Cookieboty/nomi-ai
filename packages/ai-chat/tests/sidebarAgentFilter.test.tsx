@@ -450,6 +450,13 @@ describe('CLI 模式的 agent 视图条', () => {
     expect((r.getByTestId('agent-order-down-nomi') as HTMLButtonElement).disabled).toBe(true);
 
     const first = chipIds()[1]!.replace('agent-filter-', '');
+    // 紧跟常驻 Nomi 之后的第一个 CLI：上移按钮必须禁用且无法移越 Nomi
+    expect((r.getByTestId(`agent-order-up-${first}`) as HTMLButtonElement).disabled).toBe(true);
+    expect(moveAgentInStrip(['nomi', 'claude', 'codex'], 'claude', -1)).toEqual([
+      'nomi',
+      'claude',
+      'codex',
+    ]);
     fireEvent.click(r.getByTestId(`agent-order-down-${first}`));
     await waitFor(() => expect(chipIds()[1]).not.toBe(`agent-filter-${first}`));
     expect(chipIds()[0]).toBe('agent-filter-nomi');
@@ -521,5 +528,26 @@ describe('CLI 模式的 agent 视图条', () => {
     await waitFor(() =>
       expect(r2.getByTestId('agent-live-claude').getAttribute('data-live')).toBe('done'),
     );
+
+    // Nomi 提示灯不被更新的 CLI 会话误熄灭；委派子任务不点亮 CLI 图标
+    expect(
+      agentLive('nomi', [], {
+        running: new Set(),
+        outcomes: { n1: 'done' },
+        convs: [
+          { id: 'n1', backend: 'nomi', updatedAt: now - 5000 },
+          { id: 'c1', backend: 'claude', updatedAt: now },
+        ],
+      }),
+    ).toBe('done');
+    expect(
+      agentLive('claude', [
+        idleTab('d1', 'claude', {
+          status: 'running',
+          delegation: { by: 'nomi', goal: 'sub', approvals: { asked: 0, denied: 0, timedOut: 0 } },
+          updatedAt: now,
+        }),
+      ]),
+    ).toBe('');
   });
 });

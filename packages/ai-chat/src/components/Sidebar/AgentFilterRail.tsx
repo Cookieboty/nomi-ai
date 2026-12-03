@@ -86,7 +86,7 @@ export const AgentFilterRail: React.FC<{
     if (isPinnedAgent(b)) return;
     const i = visible.indexOf(b);
     const to = i + delta;
-    if (i < 0 || to < 0 || to >= visible.length) return;
+    if (i < 0 || to < 0 || to >= visible.length || isPinnedAgent(visible[to]!)) return;
     const next = [...visible];
     const [x] = next.splice(i, 1);
     next.splice(to, 0, x!);
@@ -112,7 +112,7 @@ export const AgentFilterRail: React.FC<{
           type="button"
           className={styles.menuIcon}
           aria-label={t('ui.chat-settings.move-agent-up', name)}
-          disabled={pinned || !shown || i === 0}
+          disabled={pinned || !shown || i <= 0 || isPinnedAgent(visible[i - 1]!)}
           data-testid={`agent-order-up-${b}`}
           onClick={() => move(b, -1)}
         >

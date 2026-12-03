@@ -2,7 +2,7 @@
  * 两条可拖动的分割线：对话列 | 中栏，对话区 | 右栏（改动 · 文件）。拖动时实时改宽度，松手记住，Esc 取消，双击复位。
  */
 import type React from 'react';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import {
   FILES_RAIL_W_COLLAPSE,
@@ -76,13 +76,17 @@ function useSplit(opts: {
   collapseBelow?: number;
 }): SplitWidth {
   const [width, setWidth] = useState(opts.read);
+  const stopRef = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => () => stopRef.current?.(), []);
   // 收起前的正常宽度：收起动画期间不还原（否则会先弹回全宽再滑走），只在下次展开时用 restore() 回来
   const remembered = useRef(width >= opts.min ? width : opts.read());
   const restore = useCallback(() => {
     setWidth(remembered.current);
   }, []);
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>, onCollapse?: () => void) => {
+    if (e.button !== 0) return;
     e.preventDefault();
+    stopRef.current?.();
     const startX = e.clientX;
     // 起点宽度：万一 width 还留着收起时的窄值，就按记住的正常宽度算
     const savedW = width >= opts.min ? width : remembered.current;
@@ -93,7 +97,7 @@ function useSplit(opts: {
     const canCollapse = !!(onCollapse && opts.collapseBelow);
     const floor = canCollapse ? 0 : opts.min;
     let collapsing = false;
-    startSplitDrag({
+    stopRef.current = startSplitDrag({
       el: e.currentTarget,
       pointerId: e.pointerId,
       onMove: (ev) => {
@@ -104,6 +108,7 @@ function useSplit(opts: {
         setWidth(next);
       },
       onEnd: (cancelled) => {
+        stopRef.current = undefined;
         if (cancelled) {
           setWidth(savedW);
           return;
@@ -144,18 +149,20 @@ function useChatColumnSplit(onCovered?: () => void): SplitRatio {
   });
   /** 收起前的正常比例：拖动收起后再次展开时用 restore() 回来 */
   const remembered = useRef(ratio);
+  const stopRef = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => () => stopRef.current?.(), []);
   const restore = useCallback(() => {
     setRatio(remembered.current);
     persistChatColumnRatio(remembered.current);
   }, []);
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>, onCollapse?: () => void) => {
+    if (e.button !== 0) return;
     const host = e.currentTarget.parentElement;
     if (!host) return;
     const hostW = host.getBoundingClientRect().width;
     if (hostW <= 0) return;
     e.preventDefault();
-    // 收起前的比例：收起过程中不还原（否则会先弹回全宽再滑走），下次展开时用 restore() 回来
-    remembered.current = ratio;
+    stopRef.current?.();
     const avail = Math.max(1, hostW - 1);
     // 对话列包在 .session-panes 里（与文件区并列的是这一层）：按它的宽度与最小宽度算比例
     const chatEl = host.querySelector<HTMLElement>(':scope > [data-testid="session-panes"]');
@@ -170,6 +177,8 @@ function useChatColumnSplit(onCovered?: () => void): SplitRatio {
     const minR = Math.max(CHAT_COL_RATIO_MIN, Math.min(0.5, chatMin / avail));
     const maxR = Math.min(CHAT_COL_RATIO_MAX, Math.max(0.5, 1 - sideMin / avail));
     const savedRatio = ratio;
+    // 收起前的比例：只记住合法区间的正常比例，退场动画期间再次按下不污染它
+    if (savedRatio > 0 && savedRatio <= maxR) remembered.current = savedRatio;
     const actualChatW = chatEl?.getBoundingClientRect().width ?? 0;
     // 「覆盖」状态下对话列是浮窗（宽度与分割线无关）：起点按 0 算，分割线就在最左，向右拖才展开
     const covered = savedRatio <= 0;
@@ -200,6 +209,11 @@ function useChatColumnSplit(onCovered?: () => void): SplitRatio {
       if (fired) return;
       fired = true;
       coveredHit = true;
+      if (raf) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
+      pendingX = null;
       delete host.dataset.coverArmed;
       // 全屏与对话列宽度无关：比例立刻回到拖动前的值，免得记下一个被压窄的分栏
       setRatio(savedRatio);
@@ -231,14 +245,17 @@ function useChatColumnSplit(onCovered?: () => void): SplitRatio {
       } else {
         delete host.dataset.coverArmed;
       }
-      // 往右：越过旁栏最小宽度后继续压，松手就收起整栏
+      // 往右：越过旁栏最小宽度即解除 min-width 限制（避免 300px→96px 闪跳）；到达收起线亮预告
       collapsing = canCollapse && next >= collapseLine;
-      if (collapsing) {
-        host.dataset.sideArmed = 'true';
+      if (canCollapse && next > maxR) {
         host.dataset.sideNarrow = 'true';
       } else {
-        delete host.dataset.sideArmed;
         delete host.dataset.sideNarrow;
+      }
+      if (collapsing) {
+        host.dataset.sideArmed = 'true';
+      } else {
+        delete host.dataset.sideArmed;
       }
       const clamped = Math.min(upperR, Math.max(minR, next));
       const rounded = Math.round(clamped * 10000) / 10000;
@@ -248,7 +265,7 @@ function useChatColumnSplit(onCovered?: () => void): SplitRatio {
     };
     let raf = 0;
     let pendingX: number | null = null;
-    startSplitDrag({
+    stopRef.current = startSplitDrag({
       el: e.currentTarget,
       pointerId: e.pointerId,
       // 每帧最多算一次：pointermove 在触控板 / 高刷屏上比刷新率还密，
@@ -264,6 +281,7 @@ function useChatColumnSplit(onCovered?: () => void): SplitRatio {
         if (!raf) run();
       },
       onEnd: (cancelled) => {
+        stopRef.current = undefined;
         // 松手前还压着的那一帧先落定，否则末尾几像素会丢
         if (!cancelled && !fired && pendingX !== null) apply(pendingX);
         if (raf) {
@@ -298,10 +316,14 @@ function useChatColumnSplit(onCovered?: () => void): SplitRatio {
         if (current > maxR) {
           const back = Math.round(maxR * 10000) / 10000;
           setRatio(back);
+          remembered.current = back;
           if (moved) persistChatColumnRatio(back);
           return;
         }
-        if (moved) persistChatColumnRatio(current);
+        if (moved) {
+          remembered.current = current;
+          persistChatColumnRatio(current);
+        }
       },
     });
   };

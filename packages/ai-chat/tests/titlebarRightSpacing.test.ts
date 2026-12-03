@@ -80,21 +80,25 @@ describe('titlebar 居中标题与左侧工具组的三个约束', () => {
   it('标题居中不能用 transform：它会成为后代 fixed 菜单的包含块，让菜单跑偏', () => {
     const title = appRule('.app-titlebar-title');
     expect(title).not.toContain('transform');
-    // left/right 锚在主会话列边界上 + width:fit-content + margin-inline:auto
-    expect(title).toContain('left: var(--titlebar-main-left');
-    expect(title).toMatch(/right: max\(var\(--titlebar-main-right/);
+    // left/right 锚在主会话列与左右工具边界上 + width:fit-content + margin-inline:auto
+    expect(title).toContain(
+      'left: max(var(--titlebar-main-left, 0px), var(--cd-titlebar-lead-right, 0px))',
+    );
+    expect(title).toMatch(/right: calc\( max\( var\(--titlebar-main-right/);
     expect(title).toContain('width: fit-content');
     expect(title).toContain('margin-inline: auto');
   });
 
-  it('标题只在自己的列里居中：不再按整窗宽度算可用宽度', () => {
+  it('标题只在自己的列里居中：同时让开左侧工具组与右侧操作区、不叠加重复内边距', () => {
     const title = appRule('.app-titlebar-title');
-    // 旧写法 `max-width: calc(100% - 2 * max(lead-right, actions-w))` 是以整条顶栏为基准
     expect(title).not.toContain('calc(100% - 2 * max(');
     expect(title).toContain('max-width: 100%');
-    // 右侧必须同时让开主会话列边界与操作区（文件栏收起时不钻到按钮底下）
-    expect(title).toMatch(
-      /right: max\(var\(--titlebar-main-right, 0px\), var\(--cd-titlebar-actions-w, 0px\)\)/,
+    // 右侧必须把主会话列边界 / 开关留白与操作区宽度相加
+    expect(title).toContain('var(--cd-titlebar-actions-w, 0px)');
+    expect(title).toContain('var(--cd-titlebar-rail-toggle-right, 0px)');
+    // Windows / Linux 不再给 .app-titlebar-main 叠加重复 padding-right（由 .app-titlebar-actions 统一让位）
+    expect(appCss).not.toMatch(
+      /html\[data-platform\]:not\(\[data-platform='darwin'\]\)\s*\.app-titlebar-main\s*\{[^}]*padding-right/,
     );
   });
 

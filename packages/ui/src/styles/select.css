@@ -281,10 +281,7 @@
 }
 
 /* 抽屉：从右侧滑出的快速视图 */
-.cd-modal-overlay--drawer {
-  justify-content: flex-end;
-  align-items: stretch;
-  padding: 0;
+html[data-chat-bg] .cd-modal-overlay--drawer {
   /*
    * 【抽屉不盖遮罩】打开右侧详情时不去暗整页，也看不到黑纱：
    *   · 遮罩本身透明，视觉上只剩右侧那一块玻璃详情；
@@ -294,7 +291,13 @@
    */
   background: transparent;
 }
+.cd-modal-overlay--drawer {
+  justify-content: flex-end;
+  align-items: stretch;
+  padding: 0;
+}
 .cd-modal--drawer {
+  position: relative;
   /* 宽度由 useDrawerResize 控（默认 560、最小 340、最大 92vw）；
      这里的值只是未传 drawerWidth 且 SSR 时的兑底 */
   width: min(560px, 92vw);

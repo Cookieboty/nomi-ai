@@ -46,6 +46,7 @@ import {
   type SideTabItem,
 } from '../../utils/sideTabs';
 import type { TerminalTabController } from '../../utils/terminalSplit';
+import { dismissPreviewChat } from '../PreviewChat/dismiss';
 import type { PreviewEntry, PreviewTabsControl } from '../ResourcePreview/ResourcePreview';
 import { CenterChangesHost, useChangesUi } from '../SessionWorkspace';
 import { SideChatPane } from '../SideChat';
@@ -334,7 +335,8 @@ export function useSideWorkspace(files: SideFiles) {
     (next: boolean) => {
       if (!pane) return;
       if (next === maximized) return;
-      const target = pane.active === CHANGES_SIDE_TAB ? CHANGES_SIDE_TAB : OPEN_FILE_SIDE_TAB;
+      const target =
+        pane.active && pane.active !== MAIN_SIDE_TAB ? pane.active : OPEN_FILE_SIDE_TAB;
       if (next) pane.toggleMaximized(target);
       else pane.restore();
     },
@@ -428,7 +430,7 @@ export function useSideWorkspaceKeys(model: SideWorkspaceModel) {
         m.close(item);
         return;
       }
-      // 文件标签和内置终端的 Esc 由各自面板处理，不抢先退出铺满
+      // 铺满时 Esc 处理：保留终端、内置预览与浮窗逐级收起链，不抢先退出全屏
       if (
         e.key === 'Escape' &&
         m.maximized &&
@@ -437,8 +439,21 @@ export function useSideWorkspaceKeys(model: SideWorkspaceModel) {
         !isTerminalKey(m.active) &&
         !target?.closest('[data-terminal-surface]')
       ) {
-        if (shouldIgnoreEscape(e)) return;
         if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+        // 若焦点在浮窗内或有展开/可见浮窗，优先走浮窗逐级收起
+        if (dismissPreviewChat()) {
+          e.preventDefault();
+          return;
+        }
+        if (target?.closest('[data-chat-covered]')) return;
+        if (
+          m.active === CHANGES_SIDE_TAB &&
+          document.querySelector(
+            '[data-testid="center-changes-pane"] [data-testid="resource-preview"]:not([hidden])',
+          )
+        )
+          return;
+        if (shouldIgnoreEscape(e)) return;
         e.preventDefault();
         m.restore();
       }

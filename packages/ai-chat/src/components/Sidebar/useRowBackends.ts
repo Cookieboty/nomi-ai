@@ -34,25 +34,43 @@ export function useRowBackends(
   store: Store,
 ): ReadonlyMap<string, ConversationBackend> {
   const [runtime, setRuntime] = useState<Readonly<Record<string, ConversationBackend>>>({});
+  const [rev, setRev] = useState(0);
+  // 任何会话列表或托管状态变更都递增 rev，让 managedKey 及时感知新接管或取消托管
+  useEffect(() => {
+    const bump = () => setRev((n) => n + 1);
+    window.addEventListener(CONVERSATIONS_CHANGED_EVENT, bump);
+    return () => window.removeEventListener(CONVERSATIONS_CHANGED_EVENT, bump);
+  }, []);
+
   // 只有被接管成 CLI 的 Nomi 会话要问运行时；拼成一个键，让 effect 只在「要查的集合」变了才重跑
-  const managedKey = items
-    .filter((x) => x.backend === 'nomi' && store?.isManaged?.(x.id))
-    .map((x) => x.id)
-    .join('\u0000');
+  const managedIds = useMemo(
+    () => items.filter((x) => x.backend === 'nomi' && store?.isManaged?.(x.id)).map((x) => x.id),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- rev 触发重新读取 store.isManaged 状态
+    [items, store, rev],
+  );
+  const managedKey = managedIds.join('\u0000');
 
   useEffect(() => {
-    // CLI 标签会话的底座就是它自己；没有契约的会话运行时（浏览器预览 / 旧内核）底座就是 Nomi 自己
-    if (!managedKey || !hasTransport()) return;
-    if (typeof api.conversations?.runtimeState !== 'function') return;
-    const ids = managedKey.split('\u0000');
+    const managedSet = new Set(managedIds);
+    // 取消托管后立刻清掉残留的旧底座映射，避免行首图标卡死
+    setRuntime((prev) => {
+      let changed = false;
+      const next: Record<string, ConversationBackend> = {};
+      for (const [k, v] of Object.entries(prev)) {
+        if (managedSet.has(k)) next[k] = v;
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+    if (!hasTransport()) return;
     let alive = true;
     const put = (id: string, backend: string) => {
       const backend2 = runtimeBackendToEndpoint(backend);
       setRuntime((prev) => (prev[id] === backend2 ? prev : { ...prev, [id]: backend2 }));
     };
     const load = () => {
-      for (const id of ids) {
-        // 已经不是托管会话了：底座就是 Nomi 自己，不必查运行时（查了也会报「不是托管会话」）
+      if (!managedKey || typeof api.conversations?.runtimeState !== 'function') return;
+      for (const id of managedIds) {
         if (store?.isManaged && !store.isManaged(id)) {
           if (alive) put(id, 'api');
           continue;
@@ -71,26 +89,29 @@ export function useRowBackends(
     const off =
       typeof api.on === 'function'
         ? api.on('conversations.runtimeChanged', (state) => {
-            if (!ids.includes(state.id)) return;
+            if (!managedSet.has(state.id) && !(store?.isManaged?.(state.id) ?? false)) return;
             setRuntime((prev) => {
               const backend = runtimeBackendToEndpoint(state.backend);
               return prev[state.id] === backend ? prev : { ...prev, [state.id]: backend };
             });
           })
         : () => undefined;
-    window.addEventListener(CONVERSATIONS_CHANGED_EVENT, load);
     return () => {
       alive = false;
       off();
-      window.removeEventListener(CONVERSATIONS_CHANGED_EVENT, load);
     };
-  }, [managedKey, store]);
+  }, [managedIds, managedKey, store, rev]);
 
   return useMemo(() => {
     const m = new Map<string, ConversationBackend>();
-    for (const x of items)
-      m.set(x.id, x.backend === 'nomi' ? (runtime[x.id] ?? 'nomi') : x.backend);
+    for (const x of items) {
+      const managed = x.backend === 'nomi' && (store?.isManaged?.(x.id) ?? false);
+      m.set(
+        x.id,
+        x.backend === 'nomi' ? (managed ? (runtime[x.id] ?? 'nomi') : 'nomi') : x.backend,
+      );
+    }
     return m;
     // items 变了或运行时结果变了才重建；行组件只拿自己那条字符串，不受 map 引用影响
-  }, [items, runtime]);
+  }, [items, runtime, store, rev]);
 }

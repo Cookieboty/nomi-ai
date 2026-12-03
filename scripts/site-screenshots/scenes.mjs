@@ -14,20 +14,16 @@ export function createHelpers(page, { chatPageUrl, llmBaseUrl, project, images =
     /** 重新打开对话窗口（内核状态保留） */
     async open() {
       await page.goto(chatPageUrl);
-      // 隔离环境没有 CLI 用量记录，侧栏底部的用量卡只会写「今日暂无用量」：官网图里不放空状态，也不造假用量
-      await page.addStyleTag({
-        content: '[data-testid="endpoint-info-card"]{display:none!important}',
-      });
       // 视图会恢复上次停留的页面（设置 / 任务 / 素材库），先回到对话：
-      // 设置页有「返回对话」；任务 / 素材库用左侧导航栏的「对话」
+      // 设置页有「返回对话」；任务 / 素材库用顶栏/胶囊的小房子开关（整页打开时点它直接返回对话）
       const back = page.getByRole('button', { name: '返回对话' });
-      const chats = page.getByTestId('nav-chats');
+      const pillHome = page.getByTestId('pill-sidebar-toggle');
       // 等任意一个出现：用 .or().first() 会取页面顺序里第一个（可能是被隐藏的导航按钮）
       const candidates = [
         page.getByRole('textbox', { name: '消息输入框' }),
         page.getByRole('button', { name: '跳过引导' }),
         back,
-        chats,
+        pillHome,
       ];
       const visible = async () => {
         for (const c of candidates)
@@ -62,9 +58,9 @@ export function createHelpers(page, { chatPageUrl, llmBaseUrl, project, images =
       const box = page.getByRole('textbox', { name: '消息输入框' });
       if (
         !(await box.isVisible().catch(() => false)) &&
-        (await chats.isVisible().catch(() => false))
+        (await pillHome.isVisible().catch(() => false))
       )
-        await chats.click();
+        await pillHome.click();
       if (
         !(await page
           .getByRole('button', { name: '跳过引导' })

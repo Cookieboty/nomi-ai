@@ -140,20 +140,22 @@ export class E2E {
     await expect(inCli).toBeVisible();
   }
 
-  /** 从「新建会话」菜单新建一个 Grok 会话（侧栏不再有端点图标列：项目树全项目唯一） */
+  /** 从「新建会话」菜单新建一个 Grok 会话（先进入 CLI 模式再从菜单选 Grok） */
   async openGrok(): Promise<void> {
     await this.waitSplash();
+    await this.enterCliMode();
     await this.page.getByRole('button', { name: '新建会话' }).click();
     await this.page.getByTestId('new-chat-grok').click();
     await expect(this.page.getByRole('button', { name: /^权限模式/ }).first()).toBeVisible();
   }
 
-  /** 新建一个空白 Grok 会话（当前端点是 Grok 时，侧栏「新建会话」建在 Grok 下） */
+  /** 新建一个空白 Grok 会话（CLI 模式下「新建会话」总打开菜单，从菜单选 Grok） */
   async newGrokSession(): Promise<void> {
     const history = this.page.getByRole('navigation', { name: '历史对话' });
     const fresh = history.getByRole('button', { name: /^Grok \d+$/ });
     const before = await fresh.count();
     await this.page.getByRole('button', { name: '新建会话' }).click();
+    await this.page.getByTestId('new-chat-grok').click();
     // 新会话出现在侧栏（「Grok 2」这类默认名），打开它
     await expect(fresh).toHaveCount(before + 1);
     await fresh.first().click();

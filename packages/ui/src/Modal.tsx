@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useId, useRef } from 'react';
+import React, { createContext, useContext, useEffect, useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
 
 import { cx } from './cx';
@@ -75,6 +75,7 @@ export const Modal: React.FC<ModalProps> = ({
   const host = useContext(ModalHostContext);
   const inline = host?.mode === 'inline';
   const dialogRef = useRef<HTMLDivElement>(null);
+  const pointerDownInsideRef = useRef(false);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   // 焦点进入 / Tab 循环 / Esc 关闭最上层 / 关闭后焦点归还
@@ -94,6 +95,12 @@ export const Modal: React.FC<ModalProps> = ({
     storageKey: drawerStorageKey,
     maxWidth: drawerMaxWidth,
   });
+  const prevOpenRef = useRef(open);
+  useEffect(() => {
+    const reopened = open && !prevOpenRef.current;
+    prevOpenRef.current = open;
+    if (reopened && host?.mode === 'drawer') drawerResize.restoreOnReopen();
+  }, [open, host?.mode, drawerResize.restoreOnReopen]);
 
   if (!open) return null;
   const body = (
@@ -127,7 +134,16 @@ export const Modal: React.FC<ModalProps> = ({
         layer === 'top' && 'cd-modal-overlay--top',
       )}
       data-testid={testId ? `${testId}-overlay` : undefined}
-      onClick={closeOnOverlay ? onClose : undefined}
+      onPointerDown={(e) => {
+        pointerDownInsideRef.current = e.target !== e.currentTarget;
+      }}
+      onClick={(e) => {
+        if (!closeOnOverlay) return;
+        const fromInside = pointerDownInsideRef.current;
+        pointerDownInsideRef.current = false;
+        // 若 pointerdown 从弹窗/手柄发起并拖到遮罩松手，不误关闭抽屉；同时兼容直接 click(overlay)
+        if (!fromInside && e.target === e.currentTarget) onClose();
+      }}
     >
       <div
         ref={dialogRef}

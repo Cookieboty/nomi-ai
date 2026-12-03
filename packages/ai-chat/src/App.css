@@ -701,30 +701,26 @@ html[data-platform='darwin'] .app-window-controls {
 html[data-platform='darwin'] .app-titlebar[data-sidebar='collapsed'] {
   --cd-titlebar-main-left: 116px;
 }
-/* Windows / Linux：右侧给窗口按钮留位（顶栏整宽居中，靠内边距让开） */
-html[data-platform]:not([data-platform='darwin']) .app-titlebar-main {
-  padding-right: calc(var(--cd-titlebar-window-controls-w, 140px) + var(--cd-space-2));
-}
-/*
- * 会话标题：在**主会话列**里居中（不是整条顶栏）。
- * 按整窗居中时，右侧中栏 / 文件栏一宽就把标题推去顶到操作区上（! 按钮压字）。
- * 用 usePanelColumns 实测量的列边界 --titlebar-main-left / --titlebar-main-right，
- * 窗口拖拽、侧栏开合、文件栏挤压时都跟着变。
- * 右侧取 max(主会话列右边界, 操作区宽度)：文件栏收起（main-right ≈ 0）时退回按操作区让位。
- * 居中不用 transform（会成为后代 fixed 菜单的包含块，菜单跑偏）；
- * left/right + fit-content + margin-inline:auto 不创建包含块。
- */
+/* 会话标题：在主会话列内按左右实测边界居中（避免 transform 破坏 fixed 菜单包含块）。 */
 .app-titlebar-title {
   position: absolute;
-  left: var(--titlebar-main-left, 0px);
-  right: max(var(--titlebar-main-right, 0px), var(--cd-titlebar-actions-w, 0px));
+  left: max(var(--titlebar-main-left, 0px), var(--cd-titlebar-lead-right, 0px));
+  right: calc(
+    max(
+        var(--titlebar-main-right, 0px),
+        calc(
+          var(--cd-titlebar-rail-toggle-right, 0px) + var(--cd-titlebar-rail-toggle-w, 0px) +
+            var(--cd-space-1)
+        )
+      ) +
+      var(--cd-titlebar-actions-w, 0px)
+  );
   margin-inline: auto;
   width: fit-content;
   display: flex;
   align-items: center;
   justify-content: center;
   min-width: 0;
-  /* 可用宽度已由 left/right 限定成主会话列，这里只需不溢出 */
   max-width: 100%;
 }
 .app-titlebar-session {
@@ -834,24 +830,7 @@ html[data-chat-bg] .files-rail {
 html[data-chat-bg] .app-titlebar {
   background: transparent;
 }
-/*
- * 图片主题：整条顶栏同样压一层玻璃——与上面的会话列表、「文件变更列表」同一套**四件套**：
- *   ① 45% 底色 --cd-overlay-surface
- *   ② 3px 毛玻璃 --cd-overlay-blur
- *   ③ 1px 描边 --cd-panel-border
- *   ④ 阴影 --cd-embed-shadow
- *
- * 同理走 ::after 伪元素：顶栏里 portal 进来的用户菜单、模型列表等浮层都是
- * position: fixed，直接给 .app-titlebar 加 backdrop-filter 会把它们从「相对视口」
- * 变成「相对顶栏」定位，弹层会整体偏位。
- *
- * 顶栏贴窗口上边，外投影只会往下溢出（视觉上就是顶栏下沿那道阴影边）；
- * 描边用 inset 画，不往外跑。
- *
- * 描边只画左 / 右 / 上三边：底边那条 1px 横线会正好压在会话列表顶上，
- * 看着就像「会话列表多了一条顶部边框」；顶部亮线由 --cd-embed-shadow 自带的
- * inset 0 1px 0 var(--cd-glass-edge) 负责，不需要再重复一道描边。
- */
+/* 图片主题：整条顶栏压一层四件套玻璃，走 ::after 防止 fixed 弹层偏位。 */
 html[data-chat-bg] .app-titlebar::after {
   content: '';
   position: absolute;
@@ -866,21 +845,24 @@ html[data-chat-bg] .app-titlebar::after {
     inset -1px 0 0 var(--cd-panel-border),
     var(--cd-embed-shadow, 0 0 #0000);
 }
-html[data-chat-bg] .center-changes-splitter::after,
+html[data-chat-bg] .center-changes-splitter {
+  background: var(--cd-panel-border);
+  transition: background-color var(--cd-duration-fast) var(--cd-ease);
+}
 html[data-chat-bg] .files-rail-splitter::after {
   inset: 0 2px;
   background: var(--cd-panel-border);
   opacity: 1;
   transition: background-color var(--cd-duration-fast) var(--cd-ease);
 }
-html[data-chat-bg] .center-changes-splitter:hover::after,
-html[data-chat-bg] .center-changes-splitter:active::after,
+html[data-chat-bg] .center-changes-splitter:hover,
+html[data-chat-bg] .center-changes-splitter:active,
 html[data-chat-bg] .files-rail-splitter:hover::after,
 html[data-chat-bg] .files-rail-splitter:active::after {
   background: color-mix(in srgb, var(--cd-color-accent-strong) 55%, transparent);
 }
 /* 图片主题下同样是「再往左就全屏」的预告色 */
-html[data-chat-bg] .main-content--with-changes[data-cover-armed] > .center-changes-splitter::after {
+html[data-chat-bg] .main-content--with-changes[data-cover-armed] > .center-changes-splitter {
   background: var(--cd-color-accent-strong);
 }
 html[data-chat-bg] .main-content--with-changes [data-testid='center-changes-pane'],
@@ -986,7 +968,7 @@ html[data-chat-bg] .main-content--with-changes [data-testid='center-preview-pane
 }
 
 @media (prefers-reduced-motion: reduce) {
-  html[data-chat-bg] .center-changes-splitter::after,
+  html[data-chat-bg] .center-changes-splitter,
   html[data-chat-bg] .files-rail-splitter::after {
     transition: none;
   }
@@ -1058,13 +1040,17 @@ html[data-chat-bg] .main-content--with-changes [data-testid='center-preview-pane
   height: min(70%, 48rem);
 }
 .main-content--with-changes[data-chat-covered]
+  > .session-panes:not([data-preview-chat-open])
+  .chat-column
+  > .chat-container,
+.main-content--with-changes[data-chat-covered]
   > .session-panes
-  > .chat-column
+  .chat-column
   > [data-testid='chat-header'],
-.main-content--with-changes[data-chat-covered] > .session-panes > .chat-column > .chat-session-bar {
+.main-content--with-changes[data-chat-covered] > .session-panes .chat-column > .chat-session-bar {
   display: none;
 }
-.main-content--with-changes[data-chat-covered] > .session-panes > .chat-column .input-container {
+.main-content--with-changes[data-chat-covered] > .session-panes .chat-column .input-container {
   flex: none;
   width: 100%;
   padding: 0;

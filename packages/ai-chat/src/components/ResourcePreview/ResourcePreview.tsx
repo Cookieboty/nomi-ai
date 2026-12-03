@@ -427,7 +427,7 @@ export const ResourcePreview: React.FC<{
           target instanceof Element &&
           (root.current?.contains(target) ||
             target.closest(
-              '[data-preview-chat-header], .main-content--resource-expanded > .chat-column',
+              '[data-preview-chat-header], .main-content--with-changes[data-chat-covered] .chat-column, .main-content--resource-expanded > .chat-column',
             ))
         );
       if (shouldIgnoreEscape(e, owns)) return;

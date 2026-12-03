@@ -164,5 +164,15 @@ describe('sidebar row backend icons', () => {
     await waitFor(() =>
       expect(activeRow(r).querySelector('[data-testid="endpoint-icon-codex"]')).toBeTruthy(),
     );
+
+    // 取消托管后：行首图标立即恢复为 Nomi
+    managed = [];
+    await act(async () => {
+      window.dispatchEvent(new Event('nomi:conversations-changed'));
+      await fake.settle();
+    });
+    await waitFor(() =>
+      expect(activeRow(r).querySelector('[data-testid="endpoint-icon-nomi"]')).toBeTruthy(),
+    );
   });
 });

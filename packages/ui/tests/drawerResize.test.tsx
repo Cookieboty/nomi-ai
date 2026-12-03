@@ -12,6 +12,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { Modal, ModalHostContext } from '../src/Modal';
 import { DRAWER_W_DEF, DRAWER_W_MIN, useDrawerResize } from '../src/useDrawerResize';
 
 afterEach(cleanup);
@@ -200,5 +201,37 @@ describe('右侧详情抽屉：宽度拖拽 + 拖动收起', () => {
     cap = 1000;
     drag(500, -400);
     expect(width()).toBe(1000);
+  });
+
+  it('拖宽松手落在遮罩上不会误关闭抽屉；拖动中卸载会清理 window 监听', () => {
+    const onClose = vi.fn();
+    render(
+      <ModalHostContext.Provider value={{ mode: 'drawer' }}>
+        <Modal open onClose={onClose} title="详情" data-testid="drawer">
+          body
+        </Modal>
+      </ModalHostContext.Provider>,
+    );
+    const resize = screen.getByTestId('drawer-resize');
+    const overlay = screen.getByTestId('drawer-overlay');
+    fireEvent.pointerDown(resize, { pointerId: 1, clientX: 500, button: 0 });
+    fireEvent.pointerUp(window, { pointerId: 1, clientX: 10 });
+    // 浏览器在最近公共祖先 overlay 上派发 click
+    fireEvent.click(overlay);
+    expect(onClose).not.toHaveBeenCalled();
+
+    // 直接在遮罩上按下再点击才关闭
+    fireEvent.pointerDown(overlay, { pointerId: 2, clientX: 10, button: 0 });
+    fireEvent.click(overlay);
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    // 拖动中卸载必须清理 window 上的 pointermove 监听
+    cleanup();
+    const removeSpy = vi.spyOn(window, 'removeEventListener');
+    const view = render(<Harness onCollapse={() => {}} />);
+    fireEvent.pointerDown(screen.getByTestId('handle'), { pointerId: 3, clientX: 500, button: 0 });
+    view.unmount();
+    expect(removeSpy).toHaveBeenCalledWith('pointermove', expect.any(Function));
+    removeSpy.mockRestore();
   });
 });
