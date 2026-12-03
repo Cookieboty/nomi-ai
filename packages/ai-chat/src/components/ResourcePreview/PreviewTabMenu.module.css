@@ -47,3 +47,11 @@
   background: var(--cd-color-border-subtle);
   flex-shrink: 0;
 }
+
+/* 自定义背景图：文件标签菜单是浮层（二级档 --cd-overlay-surface，不透明度 70%）。
+   blur 保留，透出底图的同时不至于透字。 */
+:global(html[data-chat-bg]) .menu {
+  background: var(--cd-overlay-surface);
+  backdrop-filter: var(--cd-overlay-blur);
+  -webkit-backdrop-filter: var(--cd-overlay-blur);
+}

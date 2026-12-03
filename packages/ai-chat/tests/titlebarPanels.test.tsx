@@ -475,7 +475,6 @@ it('tracks animation frames on docked sidebar-panel animationstart while ignorin
 
 it('omits empty center slot when maximized so sidebar toggle stays clickable while keeping workspace actions', () => {
   document.documentElement.dataset.platform = 'darwin';
-  const onToggleSidebar = vi.fn();
   const onWorkspaceAction = vi.fn();
   const Scene = ({
     maximized,
@@ -486,11 +485,7 @@ it('omits empty center slot when maximized so sidebar toggle stays clickable whi
   }) => (
     <TitlebarPanelsProvider>
       <div className="ai-chat-app">
-        <AppTitleBar
-          sidebarCollapsed={sidebarCollapsed}
-          centerOpen={!maximized}
-          onToggleSidebar={onToggleSidebar}
-        />
+        <AppTitleBar sidebarCollapsed={sidebarCollapsed} centerOpen={!maximized} />
         <div data-testid="main-workspace">
           <TitlebarContent name="center" enabled={!maximized}>
             <div data-testid="side-tab-strip-proxy">
@@ -519,9 +514,8 @@ it('omits empty center slot when maximized so sidebar toggle stays clickable whi
   fireEvent.click(restoreBtn);
   expect(onWorkspaceAction).toHaveBeenCalledTimes(1);
 
-  const toggleBtn = r.getByTestId('titlebar-sidebar-toggle');
-  fireEvent.click(toggleBtn);
-  expect(onToggleSidebar).toHaveBeenCalledTimes(1);
+  // 小房子（侧栏开合）已迁进侧栏顶部胶囊：顶栏里不再有它
+  expect(r.queryByTestId('titlebar-sidebar-toggle')).toBeNull();
 
   // 退出铺满后：标题栏重新渲染 center 槽位并接回标签栏 portal
   r.rerender(<Scene maximized={false} sidebarCollapsed />);
@@ -532,11 +526,11 @@ it('omits empty center slot when maximized so sidebar toggle stays clickable whi
   ).toBeTruthy();
 });
 
-it('excludes sideMax from AppTitleBar centerOpen and keeps fixed titlebar controls above columns', () => {
+it('顶栏不再承载中栏面板（centerOpen 恒为 false），固定控件仍压在列之上', () => {
   const appTsx = readFileSync(resolve(__dirname, '../src/App.tsx'), 'utf8');
-  expect(appTsx).toMatch(
-    /centerOpen=\{\s*!panels\.settings && !mainHidden && centerOpen && !sideMax\s*\}/,
-  );
+  // 标签栏改为排在会话标题下方自成一行（二级栏目），顶栏的 center / files 槽位都不再挂面板
+  expect(appTsx).toMatch(/centerOpen=\{false\}/);
+  expect(appTsx).toMatch(/filesOpen=\{false\}/);
 
   const readCss = (rel: string) =>
     readFileSync(resolve(__dirname, '..', rel), 'utf8')
@@ -554,18 +548,20 @@ it('excludes sideMax from AppTitleBar centerOpen and keeps fixed titlebar contro
     return Number(zMatch![1]);
   };
 
-  const toggleZ = zIndexOf(appCss, '.app-titlebar-toggle');
-  const leadZ = zIndexOf(appCss, '.app-titlebar-lead');
+  // 小房子 / 用户菜单 / 模式切换 / 负载监控已迁进侧栏顶部胶囊，顶栏只剩右侧的文件栏开关
   const railToggleZ = zIndexOf(panelsCss, '.app-titlebar-rail-toggle');
   const windowControlsZ = zIndexOf(appCss, '.app-window-controls');
 
-  expect(toggleZ).toBe(2);
-  expect(leadZ).toBe(2);
   expect(railToggleZ).toBe(2);
   expect(windowControlsZ).toBe(3);
-  expect(toggleZ).toBeLessThan(windowControlsZ);
-  expect(leadZ).toBeLessThan(windowControlsZ);
   expect(railToggleZ).toBeLessThan(windowControlsZ);
+
+  // 胶囊在侧栏内部，靠 .topPill 自己的层级压在会话列表之上（不再和窗口按钮抢顶栏那一行）
+  const sidebarCss = readCss('src/components/Sidebar/index.module.css');
+  const pillZ = /z-index:\s*(\d+)/.exec(
+    /(?:^|\})\s*\.topPill\s*\{([^}]*)\}/.exec(sidebarCss)?.[1] ?? '',
+  );
+  expect(pillZ, '.topPill 缺少 z-index').toBeTruthy();
 });
 
 it('measures split session panes across the whole session-panes container and ignores titlebar hover mutations', async () => {

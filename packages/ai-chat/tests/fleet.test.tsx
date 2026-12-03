@@ -558,7 +558,7 @@ describe('FleetIndicator', () => {
 });
 
 describe('FleetNav', () => {
-  it('keeps the navigation icon plain when load is critical', () => {
+  it('在用户菜单里不显示负载色块：要你处理用数量徽章，数量与负载都在提示与读屏文字里', () => {
     const { rerender } = render(
       <FleetNav
         collapsed
@@ -582,10 +582,12 @@ describe('FleetNav', () => {
       />,
     );
     expect(btn.querySelector('[data-load]')).toBeNull();
-    // 收起时要你处理的只是一个小圆点，数量在提示与读屏文字里
-    expect(screen.getByTestId('fleet-open-dot')).toBeTruthy();
-    expect(btn.textContent).not.toMatch(/\d/);
+    // 菜单项（plain）里不做折叠态的小圆点，直接显示数量徽章
+    expect(screen.queryByTestId('fleet-open-dot')).toBeNull();
+    expect(btn.textContent).toContain('1');
+    // 要你处理的数量与「负载很高」都在读屏文字里
     expect(btn.getAttribute('aria-label')).toContain('1');
+    expect(btn.getAttribute('aria-label')).toContain('负载很高');
   });
 });
 

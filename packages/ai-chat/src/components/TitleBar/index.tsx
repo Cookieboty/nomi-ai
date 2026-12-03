@@ -2,12 +2,10 @@ import { Icon, t } from '@nomi-ai/ui';
 import {
   IconCopy as Copy,
   IconMinus as Minus,
-  IconSquareRoundedChevronLeft as PanelLeftClose,
-  IconSquareRoundedChevronRight as PanelLeftOpen,
   IconSquare as Square,
   IconX as X,
 } from '@tabler/icons-react';
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 import { isGoHost } from '../../services/api';
 
@@ -36,11 +34,79 @@ export interface WailsWindow {
   Minimise(): Promise<void>;
   ToggleMaximise(): Promise<void>;
   IsMaximised(): Promise<boolean>;
+  /** Wails v3 运行时列出该方法时才是真的可用（旧版本没有，调了会抛） */
+  IsFullscreen?(): Promise<boolean>;
   Close(): Promise<void>;
   SetTitle?(title: string): Promise<void>;
 }
 export const wailsWindow = (): WailsWindow | null =>
   (window as unknown as { wails?: { Window?: WailsWindow } }).wails?.Window ?? null;
+
+/**
+ * macOS 全屏时红绿灯整组消失，顶栏左侧不能再按「78px 红绿灯位」留空——否则左边一片空白。
+ *
+ * 判据：原生全屏窗口会盖住菜单栏，高度达到「整屏高」；
+ * 而绿色按钮的普通最大化（zoom）只到「整屏高 − 菜单栏」。
+ * 所以边界就取菜单栏高度的一半：既不会被 1~2px 的取整 / 缩放误差误判成非全屏，
+ * 也不会把 zoom 当成全屏（那样红绿灯会被工具组盖住）。
+ * 结果写到 html[data-window-fullscreen]，CSS 据此收掉左侧留白。
+ */
+function useMacFullscreen(): void {
+  useEffect(() => {
+    const root = document.documentElement;
+    let disposed = false;
+    const write = (full: boolean) => {
+      if (disposed) return;
+      if (full) root.dataset.windowFullscreen = 'true';
+      else delete root.dataset.windowFullscreen;
+    };
+    /** 屏幕尺寸启发式：先同步写一次，保证首帧不留空 / 不压红绿灯 */
+    const guess = (): boolean => {
+      try {
+        if (root.dataset.platform !== 'darwin') return false;
+        const screenH = window.screen?.height || 0;
+        const availH = window.screen?.availHeight || 0;
+        // 菜单栏高度（全屏会盖住它，zoom 不会）；拿不到就按 2px 容差
+        const bar = screenH > availH ? screenH - availH : 0;
+        const tol = bar > 4 ? Math.floor(bar / 2) : 2;
+        // innerHeight 可能因滚动条 / 缩放略小，outerHeight 一并取较大者
+        const tall = Math.max(window.innerHeight || 0, window.outerHeight || 0);
+        return screenH > 0 && tall >= screenH - tol;
+      } catch {
+        return false;
+      }
+    };
+    const apply = () => {
+      const heuristic = guess();
+      write(heuristic);
+      // 宿主能直接答（Wails v3 有 Win.IsFullscreen）就以它为准：比屏幕尺寸猜准得多
+      try {
+        const win = wailsWindow();
+        if (!win?.IsFullscreen) return;
+        void win.IsFullscreen().then(
+          (full) => write(Boolean(full)),
+          () => write(heuristic),
+        );
+      } catch {
+        /* 旧运行时不支持：用启发式结果 */
+      }
+    };
+    apply();
+    // 全屏切换有约 0.5s 动画：resize 会在过程中多次触发，结束后再补一次保险
+    let timer = 0;
+    const schedule = () => {
+      apply();
+      window.clearTimeout(timer);
+      timer = window.setTimeout(apply, 600);
+    };
+    window.addEventListener('resize', schedule);
+    return () => {
+      disposed = true;
+      window.clearTimeout(timer);
+      window.removeEventListener('resize', schedule);
+    };
+  }, []);
+}
 
 /** Windows / Linux 的 Go 宿主：对话窗口无边框，双击标题栏空白处最大化 / 还原（同系统标题栏） */
 const onTitleBarDoubleClick = (e: React.MouseEvent) => {
@@ -110,50 +176,35 @@ export const AppTitleBar: React.FC<{
   filesOpen?: boolean;
   centerOpen?: boolean;
   layoutKey?: string;
-  onToggleSidebar: () => void;
+  /** 已废弃：小房子（会话栏开合）迁到侧栏顶部的胶囊里；保留字段避免调用方改动 */
+  onToggleSidebar?: () => void;
+  /**
+   * 顶栏最左侧的工具组（小房子 / 用户菜单 / 模式切换 / 负载监控）。
+   * 直接坐在顶栏上、不再是胶囊：mac 普通视窗让开红绿灯，全屏时红绿灯消失就不留空。
+   */
+  lead?: React.ReactNode;
   /** 对话卡片上方左侧：当前会话（工作区图标 + 名称）；新会话时为空 */
   title?: React.ReactNode;
   /** 分屏时直接铺在顶栏上的左右两格标题（替代默认单列 .app-titlebar-main） */
   splitTitle?: React.ReactNode;
   /** 对话卡片上方右侧：会话菜单「…」、工具栏开关 */
   trailing?: React.ReactNode;
-  /** 紧跟在侧栏收起按钮后面、任何页面都显示：Agent 看板的负载指示 */
-  lead?: React.ReactNode;
-  /** 最右边：Agents 模式 / CLI 模式切换 */
-  modeSwitch?: React.ReactNode;
 }> = ({
   sidebarCollapsed,
-  onToggleSidebar,
+  lead,
   title,
   splitTitle,
   trailing,
-  lead,
-  modeSwitch,
   filesOpen = false,
   centerOpen = false,
   layoutKey = '',
 }) => {
-  const labels = sidebarToggleLabels(sidebarCollapsed);
   const bar = useRef<HTMLDivElement>(null);
-  const leadRef = useRef<HTMLDivElement>(null);
   const railRef = useRef<HTMLDivElement>(null);
+  // 列边界 + 会话标题居中所需的两侧宽度，都在 usePanelColumns 这一个 hook 里
+  // 用一个 ResizeObserver 同步（--cd-titlebar-lead-right / --cd-titlebar-actions-w）。
   usePanelColumns(bar, `${sidebarCollapsed}:${filesOpen}:${centerOpen}:${layoutKey}`);
-  // 侧栏收起时会话名紧跟在收起按钮后面：量出 lead 的宽度，把会话名往右挪，免得被盖住
-  useLayoutEffect(() => {
-    const el = leadRef.current;
-    const host = bar.current;
-    if (!host) return;
-    if (!el) {
-      host.style.removeProperty('--cd-titlebar-lead-w');
-      return;
-    }
-    const sync = () => host.style.setProperty('--cd-titlebar-lead-w', `${el.offsetWidth}px`);
-    sync();
-    if (typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(sync);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [lead]);
+  useMacFullscreen();
   return (
     <div
       ref={bar}
@@ -165,18 +216,8 @@ export const AppTitleBar: React.FC<{
       data-split-panes={splitTitle ? 'true' : undefined}
       onDoubleClick={onTitleBarDoubleClick}
     >
-      <button
-        type="button"
-        className="app-titlebar-toggle"
-        onClick={onToggleSidebar}
-        aria-label={labels.label}
-        aria-pressed={!sidebarCollapsed}
-        data-testid="titlebar-sidebar-toggle"
-      >
-        <Icon icon={sidebarCollapsed ? PanelLeftOpen : PanelLeftClose} size={16} />
-      </button>
       {lead && (
-        <div ref={leadRef} className="app-titlebar-lead">
+        <div className="app-titlebar-lead" data-testid="titlebar-lead">
           {lead}
         </div>
       )}
@@ -208,7 +249,6 @@ export const AppTitleBar: React.FC<{
         {splitTitle && trailing}
         <TitlebarSlot name="workspace-actions" className="app-titlebar-slot" />
         <TitlebarSlot name="rail-toggle" className="app-titlebar-slot" />
-        {modeSwitch}
       </div>
       {isGoHost() && <WindowControls />}
     </div>

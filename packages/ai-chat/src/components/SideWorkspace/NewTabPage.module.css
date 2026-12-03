@@ -95,8 +95,8 @@
 }
 
 .searchWrap:focus-within {
-  border-color: var(--cd-color-accent-strong);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cd-color-accent-strong) 14%, transparent);
+  /* 聚焦也不再换边框色 / 加 3px 实色光圈：交给 cd-prism-ring 那圈 conic 流光。 */
+  border-color: var(--cd-color-border-strong);
 }
 
 .search {
@@ -224,6 +224,8 @@
 }
 
 .card {
+  /* cd-prism-ring 的定位基准（它用绝对定位铺成上一圈描边） */
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--cd-space-3);
@@ -244,9 +246,9 @@
 }
 
 .card:hover {
+  /* 悬停不再铺底色、也不换边框色：区分完全交给 cd-prism-ring 那圈流光。
+     底色会在胶囊里出现一块实心圆角块，与卡片形状叠在一起显得脏。 */
   transform: translateY(-1px);
-  border-color: color-mix(in srgb, var(--cd-color-accent-strong) 45%, var(--cd-color-border));
-  background: var(--cd-color-hover);
   box-shadow: var(--cd-shadow-sm);
 }
 
@@ -325,6 +327,54 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* 自定义背景图：整页压一层与文件预览同底的半透明深色（底图透出来，文字不直接压在图上），
+   滚动容器本身透明（不与页面叠成两层更深）；搜索框 / 卡片 / 建议列表在它上面再压一层。
+   --cd-color-hover 在图片主题下仍是实色，悬停改压 --cd-chat-hover-overlay，
+   避免在透明卡片上盖出不透明的方块。 */
+:global(html[data-chat-bg]) .page {
+  /* 图片主题：底色上提到整栏（SideWorkspace 的 .workspace 用了统一的图片底色令牌
+     --cd-panel-surface-sunken），这页自己不再叠一层同样的半透明，否则两层面叠起来变深。 */
+  background: transparent;
+}
+
+:global(html[data-chat-bg]) .scroll {
+  background: transparent;
+}
+
+:global(html[data-chat-bg]) .searchWrap,
+:global(html[data-chat-bg]) .card {
+  border-color: var(--cd-panel-border);
+  background: var(--cd-component-surface);
+}
+
+:global(html[data-chat-bg]) .searchHint,
+:global(html[data-chat-bg]) .cardIcon[data-tone='neutral'] {
+  border-color: var(--cd-panel-border);
+  background: var(--cd-component-surface);
+}
+
+:global(html[data-chat-bg]) .suggest {
+  border-color: var(--cd-panel-border);
+  background: var(--cd-component-surface);
+}
+
+:global(html[data-chat-bg]) .suggest button:hover,
+:global(html[data-chat-bg]) .suggest button[data-active] {
+  background: var(--cd-chat-hover-overlay);
+}
+
+:global(html[data-chat-bg]) .card:hover {
+  /* 图片主题：只让那圈 Prism Flow 亮起来（与标签栏 / API 密钥卡一个手感）。
+     上一版这里还叠了 --cd-chat-hover-overlay，卡片会变成一块深色板。 */
+  border-color: var(--cd-panel-border);
+  box-shadow: none;
+}
+
+:global(html[data-chat-bg]) .card:disabled:hover {
+  border-color: var(--cd-panel-border);
+  background: var(--cd-panel-surface-raised);
 }
 
 @media (prefers-reduced-motion: reduce) {

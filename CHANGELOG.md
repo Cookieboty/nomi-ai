@@ -7,6 +7,7 @@ All notable changes to Nomi. Generated from [changesets](.changeset/) by
 
 ### Features
 
+- **chat:** 侧栏删掉 52px 独立导航栏并将任务/看板/素材库/设置收进顶栏用户菜单；CLI 模式会话列表左侧新增竖排 agent 视图切换列（会话/项目树/历史/搜索按 agent 隔离）；下线端信息卡；变更摘要卡每行可「打开文件」，文件区铺满时对话收成浮窗；统一图片主题玻璃体系与侧栏/抽屉拖拽收起标准。 (`@nomi-ai/ai-chat` minor)
 - **mobile:** 新增「实验性功能」菜单与手机连接方式 Tabs，支持手机端底座切换、新建会话及重连上限控制 (`@nomi-ai/i18n` patch)
 - **mobile:** 重构手机端三栏架构与视觉排版，升级纯矢量启动动效与 Markdown 渲染，修复并发缓存与传输边界问题
 - **mobilecp:** 可选的自托管中继进入契约与设置页（默认关）。新增 `mobileCp.setRelay` (`@nomi-ai/contract` minor, `@nomi-ai/i18n` patch)

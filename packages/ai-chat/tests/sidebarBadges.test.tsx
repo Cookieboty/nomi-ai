@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Sidebar } from '../src/components/Sidebar';
 import sidebarStyles from '../src/components/Sidebar/index.module.css';
-import { setChatMode, visibleEndpoints } from '../src/services/chatPrefs';
+import { setChatMode, setAgentFilter } from '../src/services/chatPrefs';
 
 // 会话面板的收回动画比通用退出动画长（Sidebar 里 usePresence(…, 220)，和 .panel[data-closing] 的 0.2s 对齐）
 const PANEL_EXIT_MS = Math.max(EXIT_MS, 220);
@@ -55,9 +55,12 @@ afterEach(() => {
 });
 
 describe('Sidebar rows', () => {
-  it('the rail starts with 对话 (no logo); the panel top row is 新建会话 on the left and search on the right, no mode menu', async () => {
+  it('52px 导航栏已整条移除：面板顶行是 新建会话 + 搜索，没有 logo / 模式菜单 / 收起按钮', async () => {
     const props = { onToggle: vi.fn(), onNewChat: () => undefined };
     const view = render(<Sidebar {...props} collapsed={false} />);
+    // 导航栏（含「对话」入口）整条移除，任务 / 看板 / 素材库 / 设置都收进用户菜单
+    expect(view.queryByTestId('app-rail')).toBeNull();
+    expect(view.queryByTestId('nav-chats')).toBeNull();
     expect(view.queryByTestId('sidebar-toggle')).toBeNull();
     expect(view.queryByTestId('sidebar-brand-mark')).toBeNull();
     expect(view.queryByTestId('chat-mode-trigger')).toBeNull();
@@ -65,60 +68,32 @@ describe('Sidebar rows', () => {
     const buttons = Array.from(top.querySelectorAll('button'));
     expect(buttons[0]!.textContent).toBe('新建会话');
     expect(buttons[buttons.length - 1]!.getAttribute('data-testid')).toBe('sidebar-search-toggle');
-    expect(view.getByTestId('nav-chats').getAttribute('aria-current')).toBe('page');
-
-    view.rerender(<Sidebar {...props} collapsed />);
-    // 收起时先放完收回动画再卸载
-    await waitFor(() => expect(view.queryByTestId('sidebar-panel')).toBeNull());
-    expect(view.getByTestId('nav-chats')).toBeTruthy();
   });
 
-  it('collapsed: hovering 对话 on the rail floats the chat panel; leaving or Esc hides it', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    const view = render(
-      <Sidebar collapsed onToggle={() => undefined} onNewChat={() => undefined} />,
+  it('收起时胶囊仍然渲染并悬浮，点里面的小房子能展开；展开态胶囊跟着会话栏', async () => {
+    const onToggle = vi.fn();
+    const pill = (
+      <button type="button" data-testid="pill-sidebar-toggle">
+        home
+      </button>
     );
+    const view = render(
+      <Sidebar collapsed onToggle={onToggle} onNewChat={() => undefined} pill={pill} />,
+    );
+    // 收起：胶囊不随面板一起消失，改为悬浮在左上角固定位置
+    const top = view.getByTestId('sidebar-top-pill');
+    expect(top.hasAttribute('data-collapsed')).toBe(true);
+    expect(view.getByTestId('pill-sidebar-toggle')).toBeTruthy();
+    // 面板本身已退场
     expect(view.queryByTestId('sidebar-panel')).toBeNull();
-    fireEvent.mouseEnter(view.getByTestId('nav-chats'));
-    expect(view.getByTestId('sidebar-panel').getAttribute('data-floating')).toBe('true');
-    expect(view.getByTestId('chat-sidebar').classList.contains(sidebarStyles.collapsed)).toBe(true);
-    // 移出侧栏稍等一下才收起；中途回来不收
-    fireEvent.mouseLeave(view.getByTestId('chat-sidebar'));
-    fireEvent.mouseEnter(view.getByTestId('chat-sidebar'));
-    vi.advanceTimersByTime(400);
+    fireEvent.click(view.getByTestId('pill-sidebar-toggle'));
+
+    // 展开：胶囊不再悬浮，回到会话栏顶部那一行
+    view.rerender(
+      <Sidebar collapsed={false} onToggle={onToggle} onNewChat={() => undefined} pill={pill} />,
+    );
+    expect(view.getByTestId('sidebar-top-pill').hasAttribute('data-collapsed')).toBe(false);
     expect(view.getByTestId('sidebar-panel')).toBeTruthy();
-    fireEvent.mouseLeave(view.getByTestId('chat-sidebar'));
-    act(() => void vi.advanceTimersByTime(400));
-    // 收起退场期间必须保持浮层定位与 52px 侧栏宽度，绝不掉回文档流挤动右侧卡片
-    expect(view.getByTestId('sidebar-panel').hasAttribute('data-closing')).toBe(true);
-    expect(view.getByTestId('sidebar-panel').getAttribute('data-floating')).toBe('true');
-    expect(view.getByTestId('chat-sidebar').classList.contains(sidebarStyles.collapsed)).toBe(true);
-    act(() => void vi.advanceTimersByTime(PANEL_EXIT_MS));
-    expect(view.queryByTestId('sidebar-panel')).toBeNull();
-    fireEvent.mouseEnter(view.getByTestId('nav-chats'));
-    fireEvent.keyDown(window, { key: 'Escape' });
-    act(() => void vi.advanceTimersByTime(PANEL_EXIT_MS));
-    expect(view.queryByTestId('sidebar-panel')).toBeNull();
-    vi.useRealTimers();
-  });
-
-  it('floating state resets when sidebar expands, so collapsing again cleanly unmounts the panel', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    const props = { onToggle: () => undefined, onNewChat: () => undefined };
-    const view = render(<Sidebar {...props} collapsed />);
-    fireEvent.mouseEnter(view.getByTestId('nav-chats'));
-    expect(view.getByTestId('sidebar-panel').getAttribute('data-floating')).toBe('true');
-
-    // 浮层打开时展开侧栏，切为停靠面板
-    view.rerender(<Sidebar {...props} collapsed={false} />);
-    expect(view.getByTestId('sidebar-panel').hasAttribute('data-floating')).toBe(false);
-
-    // 再次收起后应正常退场并卸载，不残留上次的浮层 open 状态
-    view.rerender(<Sidebar {...props} collapsed />);
-    expect(view.getByTestId('sidebar-panel').hasAttribute('data-closing')).toBe(true);
-    act(() => void vi.advanceTimersByTime(PANEL_EXIT_MS));
-    expect(view.queryByTestId('sidebar-panel')).toBeNull();
-    vi.useRealTimers();
   });
 
   it('floating panel uses GPU-only keyframes without margin-right or clip-path', async () => {
@@ -136,42 +111,50 @@ describe('Sidebar rows', () => {
     expect(floatOut).not.toMatch(/margin-right|clip-path/);
   });
 
-  it('「全部」里所有会话都在行尾标一个灰色底座图标（Nomi 托管会按 runtimeBackend 展示）；标题前没有图标', async () => {
+  it('每行标题前常驻自己的底座图标（Nomi / 接管的 CLI），行尾不再重复标', async () => {
     const r = render(
       <Sidebar collapsed={false} onToggle={() => undefined} onNewChat={() => undefined} />,
     );
-    await waitFor(() => expect(r.getAllByTestId('history-item')).toHaveLength(5));
+    // 视图挂在 Nomi 上：先看 Nomi 那几行
+    await waitFor(() => expect(r.getAllByTestId('history-item')).toHaveLength(3));
     const rows = r.getAllByTestId('history-item');
-    const codex = rows.find((x) => x.getAttribute('data-conversation-id') === 'a')!;
-    const nomiApi = rows.find((x) => x.getAttribute('data-conversation-id') === 'b')!;
-    const nomiClaude = rows.find((x) => x.getAttribute('data-conversation-id') === 'b2')!;
-    const nomiOther = rows.find((x) => x.getAttribute('data-conversation-id') === 'b3')!;
-
-    const mark = codex.querySelector('[data-testid="thread-endpoint"]')!;
-    expect(mark.querySelector('[data-testid="endpoint-icon-codex"]')).toBeTruthy();
-    // 图标在标题之后（行尾）
-    const title = Array.from(codex.querySelectorAll('span')).find(
-      (x) => x.textContent === '修复登录',
+    expect(rows.every((x) => x.getAttribute('data-backend') === 'nomi')).toBe(true);
+    const lead = (row: HTMLElement) => row.querySelector('[data-testid="thread-backend"]')!;
+    const nomi = rows[0]!;
+    expect(lead(nomi).querySelector('[data-testid="endpoint-icon-nomi"]')).toBeTruthy();
+    // 图标在标题之前（行首）
+    const title = Array.from(nomi.querySelectorAll('span')).find(
+      (x) => x.textContent === '聊聊天气',
     )!;
-    expect(title.compareDocumentPosition(mark) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(
+      title.compareDocumentPosition(lead(nomi)) & Node.DOCUMENT_POSITION_PRECEDING,
+    ).toBeTruthy();
+    // 行尾不再重复标一次端点
+    expect(nomi.querySelector('[data-testid="thread-endpoint"]')).toBeNull();
 
-    expect(
-      nomiApi
-        .querySelector('[data-testid="thread-endpoint"]')
-        ?.querySelector('[data-testid="endpoint-icon-nomi"]'),
-    ).toBeTruthy();
-    expect(
-      nomiClaude
-        .querySelector('[data-testid="thread-endpoint"]')
-        ?.querySelector('[data-testid="endpoint-icon-claude"]'),
-    ).toBeTruthy();
-    expect(
-      nomiOther
-        .querySelector('[data-testid="thread-endpoint"]')
-        ?.querySelector('[data-testid="endpoint-icon-other"]'),
-    ).toBeTruthy();
-    expect(nomiClaude.getAttribute('data-backend')).toBe('nomi');
+    // CLI 行在各自的视图里，行首同样是自己的图标
+    for (const [backend, name] of [
+      ['codex', '修复登录'],
+      ['claude', '重构模块'],
+    ] as const) {
+      act(() => setAgentFilter(backend));
+      const row = await waitFor(() => {
+        const found = r.getAllByTestId('history-item').find((x) => x.textContent?.includes(name));
+        if (!found) throw new Error(`${backend} row not ready`);
+        return found;
+      });
+      expect(lead(row).querySelector(`[data-testid="endpoint-icon-${backend}"]`)).toBeTruthy();
+      expect(row.querySelector('[data-testid="thread-endpoint"]')).toBeNull();
+    }
+  });
 
+  it('行尾不再重复标端点；行内文字里没有端点名', async () => {
+    const r = render(
+      <Sidebar collapsed={false} onToggle={() => undefined} onNewChat={() => undefined} />,
+    );
+    await waitFor(() => expect(r.getAllByTestId('history-item')).toHaveLength(3));
+    const rows = r.getAllByTestId('history-item');
+    for (const row of rows) expect(row.querySelector('[data-testid="thread-endpoint"]')).toBeNull();
     // 去掉 svg 后，行内文本只有标题，没有文字徽标
     for (const row of rows) {
       const c = row.cloneNode(true) as HTMLElement;
@@ -180,127 +163,20 @@ describe('Sidebar rows', () => {
     }
   });
 
-  it('切到某个 CLI 端：行尾不标端点（都是同一个端）；切到 Nomi 端仍标出各自底座', async () => {
+  it('项目树全项目唯一：导航栏里没有端点图标列，也没有端点筛选', async () => {
     localStorage.setItem('ai-chat:conversationListView', 'by-endpoint');
     localStorage.setItem('ai-chat:endpointFilter', 'codex');
     const r = render(
       <Sidebar collapsed={false} onToggle={() => undefined} onNewChat={() => undefined} />,
     );
     await waitFor(() => r.getAllByTestId('history-item'));
-    expect(r.queryByTestId('thread-endpoint')).toBeNull();
-
-    cleanup();
-    localStorage.setItem('ai-chat:conversationListView', 'by-endpoint');
-    localStorage.setItem('ai-chat:endpointFilter', 'nomi');
-    const nomiView = render(
-      <Sidebar collapsed={false} onToggle={() => undefined} onNewChat={() => undefined} />,
-    );
-    await waitFor(() => expect(nomiView.getAllByTestId('history-item')).toHaveLength(3));
-    const rows = nomiView.getAllByTestId('history-item');
-    expect(
-      rows
-        .find((x) => x.getAttribute('data-conversation-id') === 'b')
-        ?.querySelector('[data-testid="endpoint-icon-nomi"]'),
-    ).toBeTruthy();
-    expect(
-      rows
-        .find((x) => x.getAttribute('data-conversation-id') === 'b2')
-        ?.querySelector('[data-testid="endpoint-icon-claude"]'),
-    ).toBeTruthy();
-  });
-
-  it('Agents 模式下也会为每条 Nomi 会话在行尾标出当前使用的底座图标', async () => {
-    setChatMode('normal');
-    const r = render(
-      <Sidebar collapsed={false} onToggle={() => undefined} onNewChat={() => undefined} />,
-    );
-    await waitFor(() => expect(r.getAllByTestId('history-item')).toHaveLength(3));
-    const rows = r.getAllByTestId('history-item');
-    expect(
-      rows
-        .find((x) => x.getAttribute('data-conversation-id') === 'b')
-        ?.querySelector('[data-testid="thread-endpoint"] [data-testid="endpoint-icon-nomi"]'),
-    ).toBeTruthy();
-    expect(
-      rows
-        .find((x) => x.getAttribute('data-conversation-id') === 'b2')
-        ?.querySelector('[data-testid="thread-endpoint"] [data-testid="endpoint-icon-claude"]'),
-    ).toBeTruthy();
-    expect(
-      rows
-        .find((x) => x.getAttribute('data-conversation-id') === 'b3')
-        ?.querySelector('[data-testid="thread-endpoint"] [data-testid="endpoint-icon-other"]'),
-    ).toBeTruthy();
-  });
-
-  it('endpoint filter chips are icon-only; name lives in the accessible label', async () => {
-    localStorage.setItem('ai-chat:conversationListView', 'by-endpoint');
-    const r = render(
-      <Sidebar collapsed={false} onToggle={() => undefined} onNewChat={() => undefined} />,
-    );
-    await waitFor(() => r.getByTestId('endpoint-filter-claude'));
-    expect(r.getByTestId('endpoint-filter-claude').getAttribute('aria-label')).toContain(
-      'Claude Code',
-    );
-    expect(r.getByTestId('endpoint-filter-claude').getAttribute('title')).toBeNull();
-    expect(r.getByTestId('endpoint-filter-claude').getAttribute('aria-label')).toContain(
-      'Claude Code',
-    );
-    expect(
-      r.getByTestId('endpoint-filter-claude').querySelector('[data-testid="endpoint-icon-claude"]'),
-    ).toBeTruthy();
-  });
-});
-
-describe('Sidebar 按端：显示哪些端点', () => {
-  it('visibleEndpoints：Nomi 总显示；显式显示 / 隐藏优先；没设置的装了或有对话才显示', () => {
-    const all = ['nomi', 'claude', 'codex', 'dsh', 'grok', 'gemini', 'kimi'] as const;
-    expect(visibleEndpoints(all, {}, { claude: 2 })).toEqual(['nomi', 'claude']);
-    expect(visibleEndpoints(all, { grok: 'show', claude: 'hide' }, { claude: 2 })).toEqual([
-      'nomi',
-      'grok',
-    ]);
-    // 刚装好、还没有对话的 CLI 也显示；显式隐藏的不显示
-    const installed = (b: string) => b === 'kimi' || b === 'dsh';
-    expect(visibleEndpoints(all, { dsh: 'hide' }, { claude: 2 }, installed)).toEqual([
-      'nomi',
-      'claude',
-      'kimi',
-    ]);
-  });
-
-  it('为 0 且没设置的 CLI 不出现；在设置里改成「显示」/「隐藏」即时生效并记住', async () => {
-    localStorage.setItem('ai-chat:conversationListView', 'by-endpoint');
-    const r = render(
-      <Sidebar collapsed={false} onToggle={() => undefined} onNewChat={() => undefined} />,
-    );
-    await waitFor(() => r.getByTestId('endpoint-filter-codex'));
-    expect(r.getByTestId('endpoint-filter-claude')).toBeTruthy();
-    for (const b of ['dsh', 'grok', 'gemini'])
-      expect(r.queryByTestId(`endpoint-filter-${b}`)).toBeNull();
-
-    fireEvent.click(r.getByTestId('endpoint-visibility'));
-    const menu = r.getByTestId('endpoint-visibility-menu');
-    expect(menu.textContent).not.toContain('Nomi');
-    expect(r.queryByTestId('endpoint-visibility-grok-auto')).toBeNull();
-    const toggle = r.getByTestId('endpoint-visibility-grok-toggle');
-    expect(toggle.getAttribute('aria-pressed')).toBe('false');
-    expect(r.getByTestId('endpoint-order-dsh').textContent).toContain('DeepSeek Harness');
-    expect(r.getByTestId('endpoint-order-grok').querySelectorAll('button')).toHaveLength(2);
-    fireEvent.click(toggle);
-    fireEvent.click(r.getByTestId('endpoint-visibility-codex-toggle'));
-    await waitFor(() => r.getByTestId('endpoint-filter-grok'));
+    expect(r.queryByTestId('endpoint-rail')).toBeNull();
     expect(r.queryByTestId('endpoint-filter-codex')).toBeNull();
-    expect(JSON.parse(localStorage.getItem('ai-chat:sidebarEndpoints') ?? '{}')).toEqual({
-      grok: 'show',
-      codex: 'hide',
-    });
-
-    // 同一个眼睛按钮切换为隐藏，设置持续保留。
-    fireEvent.click(r.getByTestId('endpoint-visibility-grok-toggle'));
-    await waitFor(() => expect(r.queryByTestId('endpoint-filter-grok')).toBeNull());
-
-    fireEvent.keyDown(window, { key: 'Escape' });
-    await waitFor(() => expect(r.queryByTestId('endpoint-visibility-menu')).toBeNull());
+    // 视图只挂在一个 agent 上（默认 Nomi）：列表里不会混进别的端的会话
+    expect(r.getAllByTestId('history-item').map((x) => x.getAttribute('data-backend'))).toEqual([
+      'nomi',
+      'nomi',
+      'nomi',
+    ]);
   });
 });

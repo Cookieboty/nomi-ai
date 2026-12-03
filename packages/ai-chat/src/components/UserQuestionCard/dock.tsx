@@ -1,6 +1,11 @@
 /**
  * 当前会话的问题卡：Nomi 对话按 conversationId，agent 标签按 tabId。
- * 挂载时补拉一次，之后跟 ai.userQuestion 走。
+ *
+ * 两条通道同时用，任何一条断着都能把卡弹出来：
+ *   · 事件 `ai.userQuestion`：及时（新卡 / 收起）
+ *   · `ai.userQuestion.pending` 轮询：兜底（传输重连、订阅丢失、事件帧丢了）
+ * 只「挂载时拉一次快照、之后靠事件」不行：连接一旦重连过，订阅会静默失效，
+ * 后端以为发出去了（delivered=true）而前端一条也收不到。
  *
  * - 补拉的快照可能比已收到的事件旧：快照回来之前的事件先攒着，快照装好后按顺序重放；
  *   收到过 closed 的卡记下来，旧快照不能把它复活（#360）。
@@ -55,6 +60,9 @@ export const applyQuestionEvent = (
 /** 失败后多久再补查一次 pending（断线重连期间会一直失败，到连上为止） */
 const RECHECK_MS = 3000;
 
+/** 轮询 pending 的间隔：事件通道没送到时的兜底（挂起的卡不多，一次查很轻） */
+const POLL_MS = 3000;
+
 export const UserQuestionDock: React.FC<{
   conversationId?: string;
   tabId?: string;
@@ -75,7 +83,10 @@ export const UserQuestionDock: React.FC<{
   /** 用一份 pending 快照对齐列表：只认快照里有、且没收到过 closed 的 */
   const installSnapshot = useCallback((list: UserQuestionRequest[], buffered: QuestionEvent[]) => {
     let next = list.filter((item) => !closedRef.current.has(item.id));
-    for (const ev of buffered) next = applyQuestionEvent(next, ev);
+    for (const ev of buffered) {
+      if (!ev.closed && closedRef.current.has(ev.id)) continue;
+      next = applyQuestionEvent(next, ev);
+    }
     setItems(next);
   }, []);
 
@@ -85,7 +96,12 @@ export const UserQuestionDock: React.FC<{
       recheckRef.current = null;
     }
     const buffered: QuestionEvent[] = [];
-    const off = api.on('ai.userQuestion', (payload) => buffered.push(payload as QuestionEvent));
+    const off = api.on('ai.userQuestion', (payload) => {
+      const ev = payload as QuestionEvent;
+      if (ev.closed) closedRef.current.add(ev.id);
+      else closedRef.current.delete(ev.id);
+      buffered.push(ev);
+    });
     void api.ai.userQuestion
       .pending()
       .then((list) => {
@@ -115,26 +131,42 @@ export const UserQuestionDock: React.FC<{
   useEffect(() => {
     if (!hasTransport()) return;
     aliveRef.current = true;
-    let snapshotDone = false;
-    const buffered: QuestionEvent[] = [];
+    /** 每次在途 pending() 各自拥有独立的局部缓冲，避免挂载期旧事件被后续轮询反复重放 */
+    const inFlightBuffers = new Set<QuestionEvent[]>();
+    let pulling = false;
     const off = api.on('ai.userQuestion', (payload) => {
       const ev = payload as QuestionEvent;
       if (ev.closed) closedRef.current.add(ev.id);
       else closedRef.current.delete(ev.id);
-      if (!snapshotDone) buffered.push(ev);
+      for (const buf of inFlightBuffers) buf.push(ev);
       setItems((list) => applyQuestionEvent(list, ev));
     });
-    void api.ai.userQuestion
-      .pending()
-      .then((list) => {
-        snapshotDone = true;
-        if (aliveRef.current) installSnapshot(list as UserQuestionRequest[], buffered);
-      })
-      .catch(() => {
-        snapshotDone = true;
-      });
+    /** 拉一次快照对齐列表：事件丢过也能靠它把卡补回来 */
+    const pull = () => {
+      if (pulling) return;
+      pulling = true;
+      const buffered: QuestionEvent[] = [];
+      inFlightBuffers.add(buffered);
+      void api.ai.userQuestion
+        .pending()
+        .then((list) => {
+          if (!aliveRef.current) return;
+          installSnapshot(list as UserQuestionRequest[], buffered);
+        })
+        .catch(() => {
+          // 还没连上：下一轮轮询接着试，卡先留着
+        })
+        .finally(() => {
+          pulling = false;
+          inFlightBuffers.delete(buffered);
+        });
+    };
+    pull();
+    const timer = window.setInterval(pull, POLL_MS);
     return () => {
       aliveRef.current = false;
+      window.clearInterval(timer);
+      inFlightBuffers.clear();
       if (recheckRef.current !== null) window.clearTimeout(recheckRef.current);
       off();
     };
@@ -142,6 +174,8 @@ export const UserQuestionDock: React.FC<{
 
   useEffect(() => {
     if (!items.length) return;
+    // 先对齐一次：卡片刚进来时不能拿挂载时的旧时间算剩余
+    setNow(Date.now());
     const id = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(id);
   }, [items.length]);

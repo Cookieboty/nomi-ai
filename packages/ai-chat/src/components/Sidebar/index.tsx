@@ -1,4 +1,3 @@
-import { byCli } from '@nomi-ai/cli-catalog';
 import { t, useLocale, usePresence } from '@nomi-ai/ui';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
@@ -18,7 +17,6 @@ import { useChatMode } from '../../hooks/useChatMode';
 import { useCliTabSync } from '../../hooks/useCliTabSync';
 import { useConversationListView } from '../../hooks/useConversationListView';
 import { useNewProject } from '../../hooks/useNewProject';
-import { orderEndpoints } from '../../services/chatPrefs';
 import { cliUpdateClient } from '../../services/cliUpdateClient';
 import {
   CONVERSATIONS_CHANGED_EVENT,
@@ -28,28 +26,36 @@ import { MAIN_TAB_ID, harnessClient, type HarnessTabMeta } from '../../services/
 import type { HistorySession } from '../../services/historyClient';
 import { useProjects, type Project } from '../../services/projects';
 import { formatCombo, useShortcutBindings } from '../../services/shortcuts';
-import { CONVERSATION_BACKENDS, type ConversationBackend } from '../../types/chat';
+import { type ConversationBackend } from '../../types/chat';
+import { CLI_BACKENDS } from '../../utils/endpointBadge';
 import { isSessionPaneDragging } from '../../utils/sessionPaneDrag';
 import type { SessionPaneSide } from '../../utils/sessionPanes';
 import { startupBrandIntro } from '../BrandIntro/state';
 import { GettingStarted } from '../GettingStarted';
 import type { SettingsSectionInput, SettingsTab } from '../SettingsView/sections';
 
+import { AgentFilterRail } from './AgentFilterRail';
+import {
+  agentLive,
+  agentMenuOrder,
+  resolveAgentStrip,
+  toggleAgentInStrip,
+  type AgentLive,
+} from './agentStrip';
 import styles from './index.module.css';
 import { sameMetaList } from './listEquality';
 import { NewChatButton } from './NewChatButton';
-import { useProjectGrouping, projectBackend, pinnedFirst } from './projectGrouping';
+import { useProjectGrouping, pinnedFirst } from './projectGrouping';
 import { NewProjectButton, OrganizeMenu, SECTION_WORKSPACES } from './ProjectGroups';
 import { useProjectPeekController } from './ProjectPeek';
 import { SearchIcon } from './searchSupport';
 import { useSessionPeekController } from './SessionPeek';
 import { SidebarOverlays } from './SidebarOverlays';
-import { SidebarRail } from './SidebarRail';
 import { SidebarThreads } from './SidebarThreads';
 import type { Meta } from './types';
-import { useFloatingPanel } from './useFloatingPanel';
+import { useRowBackends } from './useRowBackends';
 import { useSessionActions } from './useSessionActions';
-import { useSidebarEndpoints, useModeRedirect } from './useSidebarEndpoints';
+import { useModeRedirect } from './useSidebarEndpoints';
 import { useSidebarHistory } from './useSidebarHistory';
 import { useSidebarRename } from './useSidebarRename';
 import { useSidebarResize } from './useSidebarResize';
@@ -71,10 +77,12 @@ interface SidebarProps {
   onNotice?: (message: string) => void;
   /** 跳到设置的某个分区 / 标签：「按端」信息卡、「开始使用」清单 */
   onOpenSettings?: (section: SettingsSectionInput, tab?: SettingsTab) => void;
-  /** 侧栏底部的应用级入口（设置 / 知识 / 扩展 / 本机），由 App 传入 */
-  footer?: React.ReactNode;
+  /**
+   * 侧栏顶部的椭圆毛玻璃胶囊（小房子 / 用户菜单 / 模式切换 / 负载监控）。
+   * 放在会话栏内部而不是应用顶栏：展开时与会话栏同宽、跟随拖动；收起时悬浮在左上角固定位置。
+   */
+  pill?: React.ReactNode;
   /** 会话列表上方的固定入口（素材库），由 App 传入 */
-  topNav?: React.ReactNode;
   /** topNav 里的整页（任务 / 素材库）正打开着：会话行不再显示选中，免得侧栏同时亮两处 */
   pageOpen?: boolean;
   /** 点会话、新建会话、打开历史会话：先关掉 topNav 的整页，回到对话（点的就是当前会话也回去） */
@@ -111,8 +119,7 @@ const SidebarImpl: React.FC<SidebarProps> = ({
   onExportRequest,
   onNotice,
   onOpenSettings,
-  footer,
-  topNav,
+  pill,
   pageOpen,
   onLeavePage,
   onOpenTask,
@@ -153,27 +160,38 @@ const SidebarImpl: React.FC<SidebarProps> = ({
   const tabs = useHarnessTabs();
   const { isDev, isNormal } = useChatMode();
   const {
-    view: storedView,
-    setView,
-    endpointFilter,
-    setEndpointFilter,
-    endpointVisibility,
-    setEndpointVisibility,
-    endpointOrder,
-    setEndpointOrder,
     groupByWorkspace,
     setGroupByWorkspace,
     collapsedWorkspaces,
     setWorkspaceCollapsed,
     pinnedProjects,
     toggleProjectPin,
+    agentFilter,
+    setAgentFilter,
+    agentOrder,
+    setAgentOrder,
   } = useConversationListView();
-  // 普通模式只有 Nomi：视图固定为「全部」，但不改动已保存的选择，切回开发模式即恢复
-  const view = isNormal ? 'all' : storedView;
+  // CLI 模式：会话列表与项目树始终挂在「当前 agent」上（默认 Nomi），没有「全部」视图；
+  // 切回 Agents 模式不保留筛选（回到 Nomi 视图），偏好仍留着下次进 CLI 模式用
+  const activeAgent: ConversationBackend = !isDev ? 'nomi' : (agentFilter ?? 'nomi');
+  const agentFilterOn = useCallback(
+    (b: ConversationBackend) => setAgentFilter(isDev ? b : null),
+    [isDev, setAgentFilter],
+  );
   const bindings = useShortcutBindings();
   const [list, setList] = useState<Meta[]>([]);
   const [current, setCurrent] = useState<string | undefined>();
   const [bins, setBins] = useState<Record<string, string | null>>({});
+  // 条上/菜单里只放已装的 CLI（未安装的不展示也不可排序）；若当前视图恰好停在
+  // 一个已卸载的 agent（旧偏好），仍给它留一枚图标，否则没法切走
+  const installedClis = useMemo(
+    () => CLI_BACKENDS.filter((b) => typeof bins[b] === 'string'),
+    [bins],
+  );
+  const stripAgents = useMemo<readonly ConversationBackend[]>(() => {
+    const base: ConversationBackend[] = ['nomi', ...installedClis];
+    return base.includes(activeAgent) ? base : [...base, activeAgent];
+  }, [installedClis, activeAgent]);
   const [newMenu, setNewMenu] = useState(false);
   // anchor：从行内「更多」按钮打开时是那个按钮（再点它关掉菜单）；右键打开时没有
   const [ctx, setCtx] = useState<(MenuAt & { id: string }) | null>(null);
@@ -269,22 +287,12 @@ const SidebarImpl: React.FC<SidebarProps> = ({
       ? list.find((x) => x.tabId === activeTabId)?.id
       : current;
   const rowActiveId = pageOpen ? undefined : highlightId;
-  const float = useFloatingPanel(collapsed);
-  const resize = useSidebarResize(!collapsed);
-  // 会话面板收起时先放完收回动画再卸载，同时记住收起前是停靠还是浮层
-  const panelMode: 'docked' | 'floating' | null = !collapsed
-    ? 'docked'
-    : float.floating
-      ? 'floating'
-      : null;
-  const panelP = usePresence(panelMode, 220);
-  const isFloating = panelP.value === 'floating';
-  // 浮层里选了会话 / 新建了会话（高亮换了）：收起浮层
-  const [floatFor, setFloatFor] = useState(highlightId);
-  if (floatFor !== highlightId) {
-    setFloatFor(highlightId);
-    if (float.floating) float.hide();
-  }
+  // 每一行实际使用的 agent 底座（Nomi 对话可能被托管成 Claude Code / Codex…）：行标题左边常驻的图标
+  const store = ipc?.conversationStore?.();
+  // 会话面板左边缘拖到底（比最小宽度还窄）直接收起：与小房子 / 顶栏开关同一个状态
+  const resize = useSidebarResize(!collapsed, onToggle);
+  // 会话面板收起时先放完收回动画再卸载
+  const panelP = usePresence(collapsed ? null : 'docked', 220);
   // 普通模式：侧栏只列 Nomi 会话（CLI 标签仍在后台运行，切回开发模式即可看到）
   const navList = useMemo(() => {
     // 归档的对话不在侧栏显示（设置 → Nomi → 已归档的对话 里找回）
@@ -298,28 +306,73 @@ const SidebarImpl: React.FC<SidebarProps> = ({
     });
   }, [list, isNormal, tabById]);
 
-  const counts = useMemo(() => {
-    const c: Record<ConversationBackend, number> = { nomi: 0, ...byCli(() => 0) };
-    for (const x of navList) c[x.backend] = (c[x.backend] ?? 0) + 1;
-    return c;
-  }, [navList]);
-
   const startRename = useSidebarRename(collapsed, onToggle, highlightId, setRenamingId);
 
-  const visible = useMemo(() => {
-    if (view === 'by-endpoint') return navList.filter((x) => x.backend === endpointFilter);
-    return navList;
-  }, [navList, view, endpointFilter]);
+  // 全项目唯一：会话列表按当前 agent 隔离（CLI 模式没有「全部」，Agents 模式本来就是 Nomi）
+  const visible = useMemo(
+    () => navList.filter((m) => m.backend === activeAgent),
+    [navList, activeAgent],
+  );
+
+  // 当前在看的那条会话属于哪个 agent：左下角信息卡与图标条的选中项都跟着它走
+  const highlightBackend = useMemo(
+    () => navList.find((x) => x.id === highlightId)?.backend,
+    [navList, highlightId],
+  );
+  // 视图始终跟着当前在看的会话：打开 / 切到别的 agent 的会话时图标条自动选中它。
+  // 点图标只是换视图、不动会话，所以用「会话变了才同步」避开两边互相拉扯；
+  // 首次挂载也不覆盖存下来的偏好（不然每次开应用都被当前会话抢过去）。
+  const followedRef = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (!isDev || !highlightId || !highlightBackend) return;
+    if (followedRef.current === undefined) {
+      followedRef.current = highlightId;
+      return;
+    }
+    if (followedRef.current === highlightId) return;
+    followedRef.current = highlightId;
+    if (highlightBackend !== activeAgent) agentFilterOn(highlightBackend);
+  }, [isDev, highlightId, highlightBackend, activeAgent, agentFilterOn]);
 
   // 置顶不单独成组：置顶的会话排在所在项目（或「其他对话」、平铺列表）的最前面
   const ordered = useMemo(() => pinnedFirst(visible), [visible]);
+  // 行标题左侧常驻的底座图标：整张列表一次算好，行组件只读自己那一条
+  const backends = useRowBackends(ordered, store);
   const wsGroups = useProjectGrouping(
     ordered,
     projects,
     tabById,
     groupByWorkspace,
-    navList,
+    // 项目头上的会话数、空分组的更新时间全用本视图的会话（不混别的 agent 的数字）
+    visible,
     pinnedProjects,
+    // 每个 agent 的项目视图各自独立：名下没会话的项目不在这个视图里出现
+    isDev,
+  );
+  // 图标条上每一枚的会话数（用过滤前的全量算，切视图时数字不跳）
+  const agentCounts = useMemo(() => {
+    const out: Partial<Record<ConversationBackend, number>> = {};
+    for (const m of navList) out[m.backend] = (out[m.backend] ?? 0) + 1;
+    return out;
+  }, [navList]);
+  // 图标正下方的小提示灯：这个 agent 的会话活动（多个在跑时以最后有更新的那个为准）
+  const agentLives = useMemo(() => {
+    const out: Partial<Record<ConversationBackend, AgentLive>> = {};
+    const tabsNow = tabs.state?.tabs ?? [];
+    const nomiConvs = navList.filter((m) => m.backend === 'nomi');
+    for (const b of stripAgents)
+      out[b] = agentLive(b, tabsNow, { running: runningIds, outcomes, convs: nomiConvs });
+    return out;
+  }, [stripAgents, tabs.state, runningIds, outcomes, navList]);
+  // 条上显示哪几枚（Nomi 常驻第一枚 + 最多 4 个已装 CLI）与设置菜单的行顺序
+  const agentStrip = useMemo(
+    () => resolveAgentStrip(stripAgents, agentOrder, agentCounts, activeAgent),
+    [stripAgents, agentOrder, agentCounts, activeAgent],
+  );
+  // 菜单只列已装的（当前视图恰好停在已卸载的 agent 时只在条上留一枚，不进菜单）
+  const agentMenu = useMemo(
+    () => agentMenuOrder(['nomi', ...installedClis], agentStrip),
+    [installedClis, agentStrip],
   );
 
   const {
@@ -328,23 +381,18 @@ const SidebarImpl: React.FC<SidebarProps> = ({
     history,
     openSessionKeys,
     historyItems,
-    histScope,
-    histScopeSupported,
     histItems,
-    endpointActivity,
-    railEndpoints,
     histVisible,
     histScanning,
+    histHasMore,
+    histLoadMore,
   } = useSidebarHistory({
     isDev,
     list,
     bins,
     tabs,
-    view,
-    endpointFilter,
-    endpointVisibility,
-    endpointOrder,
-    counts,
+    // 本机历史 / 搜索结果也跟着顶部选中的 agent 隔离
+    activeAgent,
   });
 
   const {
@@ -449,10 +497,6 @@ const SidebarImpl: React.FC<SidebarProps> = ({
       void createFor('nomi');
       return;
     }
-    if (view === 'by-endpoint') {
-      void createFor(endpointFilter);
-      return;
-    }
     setNewMenu((v) => !v);
   };
 
@@ -465,23 +509,6 @@ const SidebarImpl: React.FC<SidebarProps> = ({
     },
     [openHistoryRaw, leaveRef],
   );
-
-  const { cardBackend, pickEndpoint, endpointTip } = useSidebarEndpoints({
-    tabs,
-    navList,
-    highlightId,
-    endpointFilter,
-    setEndpointFilter,
-    setView,
-    counts,
-    tabById,
-    histBackends,
-    historyItems,
-    cliMissing,
-    open,
-    createFor,
-    onLeavePage,
-  });
 
   useModeRedirect({ isDev, list, current, open, createFor });
 
@@ -503,8 +530,6 @@ const SidebarImpl: React.FC<SidebarProps> = ({
     canSearchMore,
   } = useSidebarSearch({
     isDev,
-    view,
-    endpointFilter,
     visible,
     tabById,
     ipc,
@@ -512,8 +537,6 @@ const SidebarImpl: React.FC<SidebarProps> = ({
     tabsKey,
     historyItems,
     openSessionKeys,
-    histScope,
-    histScopeSupported,
     open,
     openHistory,
   });
@@ -524,7 +547,7 @@ const SidebarImpl: React.FC<SidebarProps> = ({
     <NewChatButton
       label={newLabel}
       onClick={handleNewClick}
-      hasMenu={isDev && view === 'all'}
+      hasMenu={isDev}
       menuOpen={newMenu}
       menuP={newMenuP}
       menuRef={menuRef}
@@ -559,10 +582,6 @@ const SidebarImpl: React.FC<SidebarProps> = ({
     organize
   );
 
-  // Agents 模式、CLI「全部」视图、以及 CLI 按端筛选「Nomi」时，每条会话底座可能不同，均在行尾标出底座图标；
-  // 筛选单个 CLI 端时全列同端，不再重复标注。
-  const showEndpointIcon = view === 'all' || endpointFilter === 'nomi';
-
   // react-window 按浅比较 rowProps 决定是否重渲染行：对象本身也要稳定
   const rowProps = useMemo(
     () => ({
@@ -580,7 +599,7 @@ const SidebarImpl: React.FC<SidebarProps> = ({
       onMore: openMore,
       onPeek: handleSessionPeek,
       onDragPointerDown,
-      showIcon: showEndpointIcon,
+      backends,
     }),
     [
       ordered,
@@ -597,53 +616,39 @@ const SidebarImpl: React.FC<SidebarProps> = ({
       openMore,
       handleSessionPeek,
       onDragPointerDown,
-      showEndpointIcon,
+      backends,
     ],
   );
-  // 收起退场动画（panelP.closing）期间，停靠面板保持宽位放推拉退场；浮层始终保持 rail 52px 宽度
-  const railOnly = !panelP.value || isFloating || panelHidden;
+  // 收起退场动画（panelP.closing）期间，停靠面板保持宽位放推拉退场；浮层保持收起宽度。
+  // 52px 导航栏已整条移除：任务 / Agent 看板 / 素材库 / 设置收进顶栏的用户菜单，
+  // 会话栏开合改由顶栏的小房子控制，所以这里只剩「有没有会话面板」两态。
+  const collapsedOnly = !panelP.value || panelHidden;
+  // 打开设置时整页占满内容区、会话面板隐藏；但顶部胶囊必须留着（它是返回对话的唯一入口）
+  if (panelHidden && !pill) return null;
   return (
     <aside
-      className={`${styles.sidebar} ${railOnly ? styles.collapsed : ''}`}
+      className={`${styles.sidebar} ${collapsedOnly ? styles.collapsed : ''}`}
       data-testid="chat-sidebar"
+      // 有胶囊才给会话列表让出顶部那一行（桌面端胶囊在顶栏里，这里就不让了）
+      data-pill={pill ? '' : undefined}
       data-panel={collapsed || panelHidden ? undefined : 'open'} // 展开：与右边对话卡片拼成一张（App.css）
-      onMouseEnter={!panelHidden && float.floating ? float.cancelHide : undefined}
-      onMouseLeave={!panelHidden && collapsed ? float.scheduleHide : undefined}
     >
-      {!panelHidden && resize.splitter}
-      <SidebarRail
-        panelHidden={panelHidden}
-        collapsed={collapsed}
-        pageOpen={pageOpen}
-        topNav={topNav}
-        footer={footer}
-        showEndpoints={isDev}
-        view={view}
-        endpointFilter={endpointFilter}
-        railEndpoints={railEndpoints}
-        allEndpoints={orderEndpoints(CONVERSATION_BACKENDS, endpointActivity, endpointOrder)}
-        endpointActivity={endpointActivity}
-        endpointVisibility={endpointVisibility}
-        endpointOrder={endpointOrder}
-        cliMissing={cliMissing}
-        tipOf={endpointTip}
-        onShowFloat={float.show}
-        onLeavePage={() => leaveRef.current?.()}
-        onAll={() => setView('all')}
-        onPick={pickEndpoint}
-        onReorder={setEndpointOrder}
-        onVisibility={(b, v) => {
-          setEndpointVisibility(b, v);
-          // 隐藏了正在看的端点：回到「全部」，免得筛选停在看不见的端点上
-          if (v === 'hide' && b === endpointFilter && view === 'by-endpoint') setView('all');
-        }}
-      />
-      {panelP.value && (
+      {/* 顶部胶囊：展开时与会话栏同宽、跟着拖动；收起时悬浮在左上角固定位置 */}
+      {pill && (
         <div
-          className={`${styles.panel} ${isFloating ? styles.panelFloating : ''}`}
+          className={styles.topPill}
+          data-testid="sidebar-top-pill"
+          data-collapsed={collapsedOnly || undefined}
+        >
+          {pill}
+        </div>
+      )}
+      {!panelHidden && resize.splitter}
+      {!panelHidden && panelP.value && (
+        <div
+          className={styles.panel}
           data-testid="sidebar-panel"
           hidden={panelHidden}
-          data-floating={isFloating || undefined}
           data-closing={panelP.closing || undefined}
           aria-hidden={panelP.closing || undefined}
         >
@@ -661,90 +666,109 @@ const SidebarImpl: React.FC<SidebarProps> = ({
             </button>
           </div>
 
-          <nav
-            className={styles.threads}
-            aria-label={t('ui.chat-settings.history')}
-            data-testid="conversation-list"
-            onScroll={() => {
-              hideSessionPeek();
-              hideProjectPeek();
-            }}
-          >
-            {onOpenSettings && (
-              <GettingStarted
-                mode={isDev ? 'workbench' : 'assistant'}
-                hasChats={list.length > 0 || histItems.length > 0}
-                onOpenSettings={onOpenSettings}
-                onStart={handleNewClick}
+          {/* CLI 模式：agent 竖排 rail 固定在会话列表左侧（不做 52px 那条独立左侧边） */}
+          <div className={styles.listBody}>
+            {isDev && (
+              <AgentFilterRail
+                visible={agentStrip}
+                menuOrder={agentMenu}
+                active={activeAgent}
+                counts={agentCounts}
+                lives={agentLives}
+                customOrder={!!agentOrder}
+                onPick={agentFilterOn}
+                onReorder={setAgentOrder}
+                onToggle={(b, show) =>
+                  setAgentOrder(toggleAgentInStrip(stripAgents, agentStrip, b, show))
+                }
               />
             )}
-            {visible.length === 0 && !(histVisible && histItems.length > 0) && !histScanning && (
-              <div className={styles.empty} data-testid="conversation-list-empty">
-                {t('ui.chat-settings.no-past-conversations')}
-              </div>
-            )}
-            <SidebarThreads
-              grouped={wsGroups.grouped}
-              wsGroups={wsGroups}
-              collapsedWorkspaces={collapsedWorkspaces}
-              onToggleCollapsed={setWorkspaceCollapsed}
-              onNewIn={(g, b, p) =>
-                void createFor(
-                  b ?? projectBackend(g, isNormal, view, endpointFilter),
-                  g.project.id,
-                  p,
-                )
-              }
-              onEdit={(g) => {
+
+            <nav
+              className={styles.threads}
+              aria-label={t('ui.chat-settings.history')}
+              data-testid="conversation-list"
+              onScroll={() => {
+                hideSessionPeek();
                 hideProjectPeek();
-                setProjectDialog(g.project);
               }}
-              activeId={rowActiveId}
-              rows={rowProps}
-              headerActions={listActions}
-              isDev={isDev}
-              view={view}
-              bins={bins}
-              onProjectPeek={handleProjectPeek}
-              onHideProjectPeek={hideProjectPeek}
-              listLabel={t('ui.chat-settings.chats')}
-              listOpen={listOpen}
-              onToggleList={() => setWorkspaceCollapsed(SECTION_WORKSPACES, listOpen)}
-              ordered={ordered}
-              tabById={tabById}
-              runningIds={runningIds}
-              doneIds={doneIds}
-              outcomes={outcomes}
-              renamingId={renamingId}
-              showIcon={showEndpointIcon}
-              histVisible={histVisible}
-              histItems={histItems}
-              histScanning={histScanning}
-              openingKey={openingKey}
-              onOpenHistory={(h) => void openHistory(h)}
-              onHistMenu={(h, x, y, anchor) => {
-                setNewMenu(false);
-                setCtx(null);
-                // 再点同一个「更多」按钮：关掉菜单
-                setHistMenu((cur) =>
-                  anchor && cur?.anchor === anchor ? null : { h, x, y, anchor },
-                );
-              }}
-              histScope={histScope}
-              histScopeSupported={histScopeSupported}
-              hasMore={histScopeSupported && history.hasMore(histScope)}
-              historyLoading={history.loading}
-              onLoadMore={() => history.loadMore(histScope)}
-              onRefreshHistory={history.refresh}
-            />
-          </nav>
+            >
+              {onOpenSettings && (
+                <GettingStarted
+                  mode={isDev ? 'workbench' : 'assistant'}
+                  hasChats={list.length > 0 || histItems.length > 0}
+                  onOpenSettings={onOpenSettings}
+                  onStart={handleNewClick}
+                />
+              )}
+              {/* CLI 模式视图为空时不再写说明文字：这一列就是切换器，空着更安静；助手模式保留原来的空态 */}
+              {!isDev &&
+                visible.length === 0 &&
+                !(histVisible && histItems.length > 0) &&
+                !histScanning && (
+                  <div className={styles.empty} data-testid="conversation-list-empty">
+                    {t('ui.chat-settings.no-past-conversations')}
+                  </div>
+                )}
+              <SidebarThreads
+                grouped={wsGroups.grouped}
+                wsGroups={wsGroups}
+                collapsedWorkspaces={collapsedWorkspaces}
+                onToggleCollapsed={setWorkspaceCollapsed}
+                onNewIn={(g, b, p) =>
+                  void createFor(
+                    // 组内新建沿用本视图的 agent（组内指定了端时以它为准）
+                    b ?? activeAgent,
+                    g.project.id,
+                    p,
+                  )
+                }
+                onEdit={(g) => {
+                  hideProjectPeek();
+                  setProjectDialog(g.project);
+                }}
+                activeId={rowActiveId}
+                rows={rowProps}
+                headerActions={listActions}
+                isDev={isDev}
+                bins={bins}
+                onProjectPeek={handleProjectPeek}
+                onHideProjectPeek={hideProjectPeek}
+                listLabel={t('ui.chat-settings.chats')}
+                listOpen={listOpen}
+                onToggleList={() => setWorkspaceCollapsed(SECTION_WORKSPACES, listOpen)}
+                ordered={ordered}
+                tabById={tabById}
+                runningIds={runningIds}
+                doneIds={doneIds}
+                outcomes={outcomes}
+                renamingId={renamingId}
+                histVisible={histVisible}
+                histItems={histItems}
+                histScanning={histScanning}
+                openingKey={openingKey}
+                onOpenHistory={(h) => void openHistory(h)}
+                onHistMenu={(h, x, y, anchor) => {
+                  setNewMenu(false);
+                  setCtx(null);
+                  // 再点同一个「更多」按钮：关掉菜单
+                  setHistMenu((cur) =>
+                    anchor && cur?.anchor === anchor ? null : { h, x, y, anchor },
+                  );
+                }}
+                hasMore={histHasMore()}
+                historyLoading={history.loading}
+                onLoadMore={histLoadMore}
+                onRefreshHistory={history.refresh}
+              />
+            </nav>
+          </div>
         </div>
       )}
 
       <SidebarOverlays
         list={list}
         visible={visible}
-        navList={navList}
         tabById={tabById}
         runningIds={runningIds}
         doneIds={doneIds}
@@ -773,16 +797,7 @@ const SidebarImpl: React.FC<SidebarProps> = ({
         projectDialog={projectDialog}
         setProjectDialog={setProjectDialog}
         onProjectSaved={(p) =>
-          void createFor(
-            isNormal
-              ? 'nomi'
-              : view === 'by-endpoint'
-                ? endpointFilter
-                : cliMissing(cardBackend)
-                  ? 'nomi'
-                  : cardBackend,
-            p.id,
-          )
+          void createFor(isNormal || cliMissing(activeAgent) ? 'nomi' : activeAgent, p.id)
         }
         searchOpen={searchOpen}
         query={query}

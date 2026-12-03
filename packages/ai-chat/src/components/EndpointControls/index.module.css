@@ -116,3 +116,38 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/*
+ * 自定义背景图：项目 / 分支胶囊。
+ *
+ * 【只换质感，不动布局】位置、尺寸、圆角、内边距全部跟其它主题一致（
+ * 胶囊宽度由内容撑开、贴在输入框上方），图片主题下只把那一层「不透明的 prism 底」
+ * 换成玻璃四件套：45% 底 + 3px 毛玻璃 + 1px 描边 + 悬浮投影。
+ *
+ * 之前把底色画在 .contextBar（全宽容器）上，才变成了横贯的直角长条——这里是回归本意：
+ * 只给 .contextCapsule（内容宽小胶囊，自带 pill 圆角）加玻璃。
+ * 玻璃走 ::after：本体 border 在伪元素外面，那 1px 里没有底色，描边会浮起来。
+ */
+:global(html[data-chat-bg]) .contextCapsule {
+  position: relative;
+  z-index: 0;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+:global(html[data-chat-bg]) .contextCapsule::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
+  background: var(--cd-panel-surface-sunken);
+  backdrop-filter: var(--cd-overlay-blur, none);
+  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
+  box-shadow:
+    inset 0 0 0 1px var(--cd-panel-border),
+    var(--cd-embed-shadow, 0 0 #0000);
+}

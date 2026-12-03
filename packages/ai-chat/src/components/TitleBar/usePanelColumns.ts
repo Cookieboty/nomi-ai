@@ -82,6 +82,10 @@ export function usePanelColumns(ref: RefObject<HTMLDivElement | null>, key: stri
       const settingsMain = app.querySelector<HTMLElement>('.settings-workspace main');
       // 文件栏开关与工作区操作按钮绝对定位在标题栏右端，单独量出总宽度供左侧让位
       const railToggle = bar.querySelector<HTMLElement>('.app-titlebar-rail-toggle');
+      // 会话标题要在整条顶栏里绝对居中：量出左侧工具组右边缘与右侧操作区宽度，
+      // 写进 --cd-titlebar-lead-right / --cd-titlebar-actions-w，标题据此两侧对称让位。
+      const lead = bar.querySelector<HTMLElement>('.app-titlebar-lead');
+      const actions = bar.querySelector<HTMLElement>('.app-titlebar-actions');
 
       for (const el of [
         app,
@@ -95,6 +99,8 @@ export function usePanelColumns(ref: RefObject<HTMLDivElement | null>, key: stri
         settingsNav,
         settingsMain,
         railToggle,
+        lead,
+        actions,
       ]) {
         observeIfNeeded(el);
       }
@@ -141,6 +147,12 @@ export function usePanelColumns(ref: RefObject<HTMLDivElement | null>, key: stri
       setVar('--titlebar-files-left', `${right?.left ?? bounds.right}px`);
       setVar('--titlebar-files-w', `${right?.width ?? 0}px`);
       setVar('--cd-titlebar-rail-toggle-w', `${railToggle?.offsetWidth ?? 0}px`);
+      // 左侧工具组右边缘 / 右侧操作区宽度（标题居中用）
+      if (lead)
+        setVar('--cd-titlebar-lead-right', `${Math.round(lead.offsetLeft + lead.offsetWidth)}px`);
+      else setVar('--cd-titlebar-lead-right', '0px');
+      if (actions) setVar('--cd-titlebar-actions-w', `${Math.round(actions.offsetWidth)}px`);
+      else setVar('--cd-titlebar-actions-w', '0px');
       setVar('--titlebar-panel-edge', `${panelEdge}px`);
     };
 

@@ -91,3 +91,49 @@
     transform: none;
   }
 }
+
+/* 自定义背景图：欢迎页的示例问题卡（「打个招呼」「写一段代码」…）
+   与其它内嵌实体同一套——45% 底 + 3px 毛玻璃 + 1px 描边 + --cd-embed-shadow。
+   原来 background: transparent，是裸在底图上的幽灵按钮，与输入框那一族完全不同调。 */
+
+/*
+ * 欢迎页示例问题卡。
+ * 玻璃走 ::after：空态时 chat-container 虽然是 overflow: visible，但保持与其他内嵌卡一致的写法，
+ * 避免一有滚动就失效。（印证：消息区 scroll 容器内，本体 backdrop-filter 不生效。）
+ */
+:global(html[data-chat-bg]) .prompt {
+  position: relative;
+  z-index: 0;
+  background: transparent;
+  /* 四件套全在 ::after 上，本体只留文字色 */
+  border-color: transparent;
+  color: var(--cd-color-text);
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+:global(html[data-chat-bg]) .prompt::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
+  background: var(--cd-panel-surface-sunken);
+  backdrop-filter: var(--cd-embed-blur, none);
+  -webkit-backdrop-filter: var(--cd-embed-blur, none);
+  box-shadow:
+    inset 0 0 0 1px var(--cd-panel-border),
+    var(--cd-embed-shadow, 0 0 #0000);
+}
+/* hover 用轻蒙版，不再换成实色；否则玻璃面上会突然变一块实色 */
+:global(html[data-chat-bg]) .prompt:hover::after {
+  background: var(--cd-chat-hover-bg);
+}
+:global(html[data-chat-bg]) .prompt:hover {
+  border-color: var(--cd-color-accent-strong);
+  color: var(--cd-color-text);
+}
+:global(html[data-chat-bg]) .prompt:active::after {
+  background: var(--cd-control-active-bg);
+}

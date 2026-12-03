@@ -14,6 +14,11 @@ function Probe() {
     [width, setWidth] = useState(256);
   return (
     <div style={{ width: 1000 }}>
+      {/* 收起后目录整块不渲染（没有那条只带按钮的窄条），所以由外部按钮把它重新打开，
+          模拟真实场景里操作区的「文档目录」按钮 */}
+      <button type="button" data-testid="probe-reopen" onClick={() => setOpen(true)}>
+        reopen
+      </button>
       <DocumentOutline
         headings={[{ id: 'a', level: 2, text: label }]}
         active="a"
@@ -43,7 +48,7 @@ function setup() {
   return pane;
 }
 describe('Reversible, resizable document outline', () => {
-  it('uses collapse/expand icons, not a close X; keeps the rail available and restores width', () => {
+  it('取消时完全隐藏（不留窄条），再由外部按钮展开时恢复原宽度', () => {
     const pane = setup();
     expect(screen.getByTestId('preview-outline-toggle').textContent).not.toContain('×');
     expect(screen.getByRole('button', { name: label }).textContent).toBe(label);
@@ -51,28 +56,41 @@ describe('Reversible, resizable document outline', () => {
     fireEvent.keyDown(screen.getByTestId('preview-outline-splitter'), { key: 'ArrowRight' });
     expect(pane.style.width).toBe('288px');
     fireEvent.click(screen.getByTestId('preview-outline-toggle'));
+    // 收起后整块目录（含那条只带按钮的窄条）都不在了
     expect(screen.queryByTestId('preview-outline')).toBeNull();
-    expect(pane.dataset.collapsed).toBe('true');
-    fireEvent.click(screen.getByTestId('preview-outline-toggle'));
+    expect(screen.queryByTestId('preview-outline-pane')).toBeNull();
+    fireEvent.click(screen.getByTestId('probe-reopen'));
     expect(screen.getByTestId('preview-outline')).toBeTruthy();
-    expect(pane.style.width).toBe('288px');
+    expect(screen.getByTestId('preview-outline-pane').style.width).toBe('288px');
   });
-  it('drags wider, snaps left into a small rail, and drags right to expand again', () => {
+  it('拖动中跟着指针实时变宽变窄（不会中途自己收起），松手时窄于阀值才收起', () => {
     const pane = setup(),
       handle = screen.getByTestId('preview-outline-splitter');
     fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientX: 356 });
     fireEvent.pointerMove(window, { pointerId: 1, clientX: 480 });
     expect(pane.style.width).toBe('380px');
+    // 拖得很窄：一路跟到底，途中不移除
     fireEvent.pointerMove(window, { pointerId: 1, clientX: 150 });
-    expect(pane.dataset.collapsed).toBe('true');
+    expect(pane.style.width).toBe('50px');
+    expect(screen.getByTestId('preview-outline')).toBeTruthy();
+    // 还没松手就往右拖回来：照样叉活
     fireEvent.pointerMove(window, { pointerId: 1, clientX: 400 });
     expect(pane.style.width).toBe('300px');
-    expect(screen.getByTestId('preview-outline')).toBeTruthy();
     fireEvent.pointerUp(window, { pointerId: 1 });
+    // 松手后不再跟指针
     fireEvent.pointerMove(window, { pointerId: 1, clientX: 550 });
     expect(pane.style.width).toBe('300px');
+    // 再来一次：拖到很窄后松手 → 完全收起
+    fireEvent.pointerDown(screen.getByTestId('preview-outline-splitter'), {
+      button: 0,
+      pointerId: 2,
+      clientX: 400,
+    });
+    fireEvent.pointerMove(window, { pointerId: 2, clientX: 120 });
+    fireEvent.pointerUp(window, { pointerId: 2 });
+    expect(screen.queryByTestId('preview-outline-pane')).toBeNull();
   });
-  it('cancels a drag without losing the old width, and Home/End are reversible', () => {
+  it('取消拖动不丢原宽度，Home 也能收起且不留窄条', () => {
     const pane = setup(),
       handle = screen.getByTestId('preview-outline-splitter');
     fireEvent.pointerDown(handle, { button: 0, pointerId: 1 });
@@ -81,9 +99,11 @@ describe('Reversible, resizable document outline', () => {
     expect(pane.style.width).toBe('256px');
     expect(screen.getByTestId('preview-outline')).toBeTruthy();
     fireEvent.keyDown(handle, { key: 'Home' });
-    expect(pane.dataset.collapsed).toBe('true');
-    fireEvent.keyDown(handle, { key: 'End' });
-    expect(pane.style.width).toBe('480px');
+    expect(screen.queryByTestId('preview-outline-pane')).toBeNull();
+    fireEvent.click(screen.getByTestId('probe-reopen'));
+    expect(screen.getByTestId('preview-outline-pane').style.width).toBe('256px');
+    fireEvent.keyDown(screen.getByTestId('preview-outline-splitter'), { key: 'End' });
+    expect(screen.getByTestId('preview-outline-pane').style.width).toBe('480px');
   });
 });
 

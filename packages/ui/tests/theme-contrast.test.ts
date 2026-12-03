@@ -190,6 +190,8 @@ describe('no raw accent as text colour in component CSS', () => {
     const bad: string[] = [];
     const re = /^\s*color:\s*var\(--cd-color-accent(?:-2)?(?![\w-])/;
     for (const f of files) {
+      // 已经在工作区删掉的样式表不用检查（git ls-files 在删除还没暂存时仍会列出路径）
+      if (!fs.existsSync(repoPath(f))) continue;
       fs.readFileSync(repoPath(f), 'utf8')
         .split('\n')
         .forEach((line, i) => {

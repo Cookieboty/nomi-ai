@@ -59,7 +59,7 @@ const Rows: React.FC<{ items: readonly Meta[]; activeId?: string; rows: VirtualP
         onMore={rows.onMore}
         onPeek={rows.onPeek}
         onDragPointerDown={rows.onDragPointerDown}
-        showIcon={rows.showIcon}
+        backend={rows.backends?.get(c.id)}
       />
     ))}
   </>

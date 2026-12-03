@@ -76,6 +76,7 @@ export const FleetNav: React.FC<{
       badge={needsYou}
       count={running}
       onOpen={onOpen}
+      plain
       testId="fleet-open"
     />
   );

@@ -2,9 +2,8 @@ import React from 'react';
 import { List } from 'react-window';
 
 import type { ConvoOutcome } from '../../contexts/aiChatState';
-import type { ConversationListView } from '../../services/chatPrefs';
 import type { HarnessTabMeta } from '../../services/harnessClient';
-import type { HistoryBackend, HistorySession } from '../../services/historyClient';
+import type { HistorySession } from '../../services/historyClient';
 
 import styles from './index.module.css';
 import { LocalHistorySection, SECTION_LOCAL_HISTORY } from './LocalHistorySection';
@@ -26,7 +25,6 @@ interface SidebarThreadsProps {
   rows: VirtualProps;
   headerActions: React.ReactNode;
   isDev: boolean;
-  view: ConversationListView;
   bins: Record<string, string | null>;
   onProjectPeek?: Groups['onProjectPeek'];
   onHideProjectPeek?: Groups['onHideProjectPeek'];
@@ -41,15 +39,12 @@ interface SidebarThreadsProps {
   /** Nomi 会话最近一轮结束状态 */
   outcomes?: Readonly<Record<string, ConvoOutcome>>;
   renamingId: string | null;
-  showIcon: boolean;
   histVisible: boolean;
   histItems: HistorySession[];
   histScanning: boolean;
   openingKey: string | null;
   onOpenHistory: (h: HistorySession) => void;
   onHistMenu: (h: HistorySession, x: number, y: number, anchor?: HTMLElement) => void;
-  histScope: HistoryBackend | undefined;
-  histScopeSupported: boolean;
   hasMore: boolean;
   historyLoading: boolean;
   onLoadMore: () => void;
@@ -68,7 +63,6 @@ export const SidebarThreads: React.FC<SidebarThreadsProps> = ({
   rows,
   headerActions,
   isDev,
-  view,
   bins,
   onProjectPeek,
   onHideProjectPeek,
@@ -81,14 +75,12 @@ export const SidebarThreads: React.FC<SidebarThreadsProps> = ({
   doneIds,
   outcomes,
   renamingId,
-  showIcon,
   histVisible,
   histItems,
   histScanning,
   openingKey,
   onOpenHistory,
   onHistMenu,
-  histScopeSupported,
   hasMore,
   historyLoading,
   onLoadMore,
@@ -108,7 +100,7 @@ export const SidebarThreads: React.FC<SidebarThreadsProps> = ({
           activeId={activeId}
           rows={rows}
           headerActions={headerActions}
-          canPickBackend={isDev && view === 'all'}
+          canPickBackend={isDev}
           bins={bins}
           onProjectPeek={onProjectPeek}
           onHideProjectPeek={onHideProjectPeek}
@@ -144,7 +136,7 @@ export const SidebarThreads: React.FC<SidebarThreadsProps> = ({
             onMore={rows.onMore}
             onPeek={rows.onPeek}
             onDragPointerDown={rows.onDragPointerDown}
-            showIcon={showIcon}
+            backend={rows.backends?.get(c.id)}
           />
         ))}
       {!grouped && listOpen && ordered.length > 100 && (
@@ -172,7 +164,7 @@ export const SidebarThreads: React.FC<SidebarThreadsProps> = ({
           openingKey={openingKey}
           onOpen={onOpenHistory}
           onMenu={onHistMenu}
-          hasMore={histScopeSupported && hasMore}
+          hasMore={hasMore}
           loading={historyLoading}
           onLoadMore={onLoadMore}
           onRefresh={onRefreshHistory}

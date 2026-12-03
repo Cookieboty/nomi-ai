@@ -170,7 +170,18 @@
   width: 432px;
   max-width: min(92vw, 444px);
   max-height: min(76vh, 560px);
+  /*
+   * 【不能出现拖动条】原来是单写 `overflow-y: auto`：
+   *   · 另一轴是 visible 时会被计算成 auto，于是水平方向也能滚；
+   *   · 而 .popover::before（rim，inset: -1px）向四边各溢 1px、
+   *     .popover::after（悬停桥接区，top: 100% + 12px）向底部溢 12px，
+   *     两个“溢出”把容器撑出可滚区域 → 右侧竖条 + 底部横条同时出现。
+   * 现在：水平方向硬性 hidden；竖向保留滚动能力但彻底隐藏滚动条（内容真超长时仍能滚，只是不画轨道）；
+   * 另把 rim 改成 inset: 0（向内画 1px，视觉一致）以消除那 1px 的假溢出。
+   */
+  overflow-x: hidden;
   overflow-y: auto;
+  scrollbar-width: none;
   padding: 12px;
   border-radius: 18px;
   background: var(--cd-prism-glass-bg);
@@ -186,6 +197,13 @@
   animation: vialSpringIn 0.24s var(--cd-ease-spring);
 }
 
+/* 与上面的 scrollbar-width: none 配对：WebKit 内核不认标准属性，得单独关掉轨道 */
+.popover::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+  display: none;
+}
+
 .popover[data-single='true'] {
   width: 382px;
 }
@@ -193,7 +211,9 @@
 .popover::before {
   content: '';
   position: absolute;
-  inset: -1px;
+  /* 原来 inset: -1px：rim 向四边各溢 1px，配合 overflow 会撑出双向滚动条。
+     改成 0，rim 在内侧画 1px（padding: 1px + mask exclude），视觉一致。 */
+  inset: 0;
   border-radius: inherit;
   padding: 1px;
   background: radial-gradient(

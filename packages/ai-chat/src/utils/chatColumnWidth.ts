@@ -72,6 +72,29 @@ export const CHAT_COL_RATIO_DEFAULT = 0.5;
 export const CHAT_COL_RATIO_MIN = 0.2;
 export const CHAT_COL_RATIO_MAX = 0.8;
 
+/**
+ * 拖到最左边时旁栏铺满主区（对话列让位）：存成 0，对话列收起、变成可移动的浮窗。
+ * 不参与的端点：普通最小比例仍是 CHAT_COL_RATIO_MIN，只有明确覆盖（0）才特殊处理。
+ */
+export const CHAT_COL_RATIO_COVERED = 0;
+
+/** 拖动时落到这个比例以内就吸附成「覆盖」 */
+export const CHAT_COL_RATIO_COVER_SNAP = 0.06;
+
+/**
+ * 拖到离左边缘这么近（px）才把文件区铺满全屏。
+ * 以前用「对话列最小宽度」当触发线（clamp 后至少 20% 宽），分隔条才刚压到最小宽度就全屏，手还没拉到底；
+ * 现在改成按真实距离：指针要拖到距左边缘 96px 以内才触发，更贴近左边的会话栏。
+ */
+export const CHAT_COL_MAXIMIZE_NEAR_EDGE_PX = 96;
+
+/**
+ * 旁栏（右侧侧边工作区）窄于这个宽度就判为「要收起」：
+ * 松手后整栏隐藏，与文件列表向右拖隐是同一个手感（参考文档目录的收起）。
+ * 取值与文档目录的收起阈值一致，所以三处拖隐的「手感分界」是一致的。
+ */
+export const SIDE_PANE_COLLAPSE_PX = 96;
+
 export function clampChatColumnRatio(n: number): number {
   const clamped = Math.min(CHAT_COL_RATIO_MAX, Math.max(CHAT_COL_RATIO_MIN, n));
   return Math.round(clamped * 10000) / 10000;
@@ -81,7 +104,10 @@ export function readChatColumnRatio(): number {
   try {
     const raw = localStorage.getItem(CHAT_COL_RATIO_KEY);
     const n = raw === null || raw.trim() === '' ? NaN : Number(raw);
-    if (Number.isFinite(n)) return clampChatColumnRatio(n);
+    if (Number.isFinite(n)) {
+      if (n <= 0) return CHAT_COL_RATIO_COVERED;
+      return clampChatColumnRatio(n);
+    }
   } catch {
     /* ignore */
   }
@@ -90,7 +116,10 @@ export function readChatColumnRatio(): number {
 
 export function persistChatColumnRatio(r: number): void {
   try {
-    localStorage.setItem(CHAT_COL_RATIO_KEY, String(clampChatColumnRatio(r)));
+    localStorage.setItem(
+      CHAT_COL_RATIO_KEY,
+      String(r <= 0 ? CHAT_COL_RATIO_COVERED : clampChatColumnRatio(r)),
+    );
   } catch {
     /* ignore */
   }

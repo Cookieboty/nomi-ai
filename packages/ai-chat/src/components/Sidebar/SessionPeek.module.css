@@ -14,6 +14,13 @@
   box-shadow: var(--cd-shadow-md);
   pointer-events: none;
 }
+/* 自定义背景图：与模型浮层、文件浏览正文同底（二级档 --cd-overlay-surface，不透明度 70%），
+   不再用色板层的实色 surface-raised（图上是块不透的灰卡）。 */
+:global(html[data-chat-bg]) .peek {
+  background: var(--cd-overlay-surface);
+  backdrop-filter: var(--cd-overlay-blur);
+  -webkit-backdrop-filter: var(--cd-overlay-blur);
+}
 .peekTitle {
   overflow: hidden;
   font-size: var(--cd-font-size-sm);

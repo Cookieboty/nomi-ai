@@ -24,33 +24,43 @@ export const SideNavItem: React.FC<{
   badge?: number;
   onOpen: () => void;
   testId: string;
-}> = ({ icon, label, title, collapsed, active, count, badge, onOpen, testId }) => {
+  /**
+   * 不在侧栏窄条里用，而是放在弹出菜单里：不包 Tooltip（菜单行本身就有文字），
+   * 也不按 collapsed 变圆图标。
+   */
+  plain?: boolean;
+}> = ({ icon, label, title, collapsed, active, count, badge, onOpen, testId, plain }) => {
   const tip = title ?? label;
+  const row = (
+    <button
+      type="button"
+      className={styles.item}
+      data-collapsed={(!plain && collapsed) || undefined}
+      aria-current={active ? 'page' : undefined}
+      aria-label={tip}
+      role={plain ? 'menuitem' : undefined}
+      onClick={onOpen}
+      data-testid={testId}
+    >
+      <span className={styles.iconWrap}>
+        <Icon icon={icon} size="nav" className={styles.icon} />
+      </span>
+      {(!collapsed || plain) && <span className={styles.label}>{label}</span>}
+      {badge ? (
+        collapsed && !plain ? (
+          <span className={styles.dot} data-testid={`${testId}-dot`} aria-hidden />
+        ) : (
+          <span className={styles.badge}>{badge}</span>
+        )
+      ) : (
+        (!collapsed || plain) && !!count && <span className={styles.count}>{count}</span>
+      )}
+    </button>
+  );
+  if (plain) return row;
   return (
     <Tooltip placement="right" content={tip} className={styles.tipHost}>
-      <button
-        type="button"
-        className={styles.item}
-        data-collapsed={collapsed || undefined}
-        aria-current={active ? 'page' : undefined}
-        aria-label={tip}
-        onClick={onOpen}
-        data-testid={testId}
-      >
-        <span className={styles.iconWrap}>
-          <Icon icon={icon} size="nav" className={styles.icon} />
-        </span>
-        {!collapsed && <span className={styles.label}>{label}</span>}
-        {badge ? (
-          collapsed ? (
-            <span className={styles.dot} data-testid={`${testId}-dot`} aria-hidden />
-          ) : (
-            <span className={styles.badge}>{badge}</span>
-          )
-        ) : (
-          !collapsed && !!count && <span className={styles.count}>{count}</span>
-        )}
-      </button>
+      {row}
     </Tooltip>
   );
 };

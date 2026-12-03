@@ -62,3 +62,10 @@
 .floating .text {
   white-space: normal;
 }
+
+/* 自定义背景图：贴在输入框下沿的浮动提示压在对话内容之上，用二级（浮层）档。 */
+:global(html[data-chat-bg]) .floating {
+  background: var(--cd-overlay-surface);
+  backdrop-filter: var(--cd-overlay-blur);
+  -webkit-backdrop-filter: var(--cd-overlay-blur);
+}

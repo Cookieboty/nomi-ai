@@ -109,7 +109,9 @@ export const CliBody: React.FC<{
   messages: ConvMessage[];
   slash: SlashHook;
   transcriptView: TranscriptView;
-}> = ({ tabs, isDev, messages, slash, transcriptView }) => {
+  /** 项目的全部文件夹：变更摘要卡按文件所在的文件夹算相对路径 */
+  roots?: readonly string[] | null;
+}> = ({ tabs, isDev, messages, slash, transcriptView, roots }) => {
   const tab = tabs.activeTab!;
   const tabId = tab.id;
   const cwd = tab.cwd;
@@ -126,6 +128,7 @@ export const CliBody: React.FC<{
     void tabSource;
     return buildCliSlots({
       cwd,
+      roots,
       getTab,
       ...(isDev ? traceActions({ kind: 'cli', tabId }) : {}),
       errorActions: (m, { retry }) =>
@@ -133,7 +136,7 @@ export const CliBody: React.FC<{
           <GeminiTrustAction key={m.id} tabId={tabId} message={m} retry={retry} />
         ) : null,
     });
-  }, [tabId, cwd, isDev, tabBackend, tabSource, getTab]);
+  }, [tabId, cwd, roots, isDev, tabBackend, tabSource, getTab]);
   if (messages.length === 0 && !hasLive && slash.cards.length === 0 && tab.status === 'idle')
     return (
       <ConversationWelcome
@@ -176,10 +179,21 @@ export const ChatBody: React.FC<{
   sessionKey: string | null;
   /** 关联的项目主工作目录（非空时启用每轮工作区检查点恢复入口） */
   workspaceCwd?: string | null;
+  /** 项目的全部文件夹：变更摘要卡按文件所在的文件夹算相对路径 */
+  workspaceRoots?: readonly string[] | null;
   cliMessages: ConvMessage[];
   nomiMessages: ConvMessage[];
   slash: SlashHook;
-}> = ({ tabs, isDev, sessionKey, workspaceCwd, cliMessages, nomiMessages, slash }) => {
+}> = ({
+  tabs,
+  isDev,
+  sessionKey,
+  workspaceCwd,
+  workspaceRoots,
+  cliMessages,
+  nomiMessages,
+  slash,
+}) => {
   // Nomi 会话的链路追踪与导航演示：装了 agent 就有（与在哪个模式无关）
   const { hasAgents } = useChatMode();
   const [navDemoSessionKey, setNavDemoSessionKey] = useState<string | null | undefined>(undefined);
@@ -238,6 +252,7 @@ export const ChatBody: React.FC<{
         messages={displayCliMessages}
         slash={slash}
         transcriptView={transcriptView}
+        roots={workspaceRoots}
       />
     );
   if (displayNomiMessages.length === 0 && slash.cards.length === 0) return <NomiWelcome />;

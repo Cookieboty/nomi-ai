@@ -100,7 +100,6 @@ const ProjectPeekControlled: React.FC<{
 interface SidebarOverlaysProps {
   list: Meta[];
   visible: Meta[];
-  navList: Meta[];
   tabById: Map<string, HarnessTabMeta>;
   runningIds: Set<string>;
   /** 刚跑完一轮、还没点进去看的 Nomi 会话 id */
@@ -162,7 +161,6 @@ interface SidebarOverlaysProps {
 export const SidebarOverlays: React.FC<SidebarOverlaysProps> = ({
   list,
   visible,
-  navList,
   tabById,
   runningIds,
   doneIds,
@@ -336,7 +334,7 @@ export const SidebarOverlays: React.FC<SidebarOverlaysProps> = ({
         onOpenConv={(id) => (closeSearch(), void open(id))}
         onOpenHist={(h) => (closeSearch(), void openHistory(h))}
         onCtx={onCtx}
-        recent={navList.slice(0, 6)}
+        recent={visible.slice(0, 6)}
         newLabel={newLabel}
         newHint={newHint}
         onNew={onNew}

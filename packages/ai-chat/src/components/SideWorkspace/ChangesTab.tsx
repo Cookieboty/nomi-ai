@@ -4,6 +4,7 @@ import React, { useMemo } from 'react';
 
 import type { SplitWidth } from '../../app/useSplitWidths';
 import type { EmbeddedPreviewProps } from '../../hooks/useResourcePreview';
+import { useRestoreOnReopen } from '../../hooks/useRestoreOnReopen';
 import { FILES_RAIL_W_MAX, FILES_RAIL_W_MIN } from '../../services/filesRailPrefs';
 import type { ConvMessage } from '../../types/conversation';
 import { aggregateSessionChanges } from '../../utils/sessionChanges';
@@ -55,6 +56,8 @@ export const ChangesTab: React.FC<{
   const showTree = treeOpen || !preview;
   const treeP = usePresence(showTree, 190);
   const treeRendered = !!treeP.value;
+  // 收起后再展开时把目录栏宽度回到收起前的值（标准见 hooks/useRestoreOnReopen）
+  useRestoreOnReopen(showTree, railSplit.restore);
   const [wasTreeHidden, setWasTreeHidden] = React.useState(!showTree);
   if (!showTree && !wasTreeHidden) setWasTreeHidden(true);
   return (
@@ -80,7 +83,10 @@ export const ChangesTab: React.FC<{
         aria-valuenow={railSplit.width}
         aria-valuemin={FILES_RAIL_W_MIN}
         aria-valuemax={FILES_RAIL_W_MAX}
-        onPointerDown={railSplit.onPointerDown}
+        onPointerDown={(e) =>
+          // 没有预览时目录树常驻（showTree 恒 true）：不给收起回调，拖动钳在最小宽度
+          railSplit.onPointerDown(e, preview ? onToggleTree : undefined)
+        }
         onDoubleClick={railSplit.onDoubleClick}
         title={t('ui.session-workspace.drag-to-resize-chat-vs-workspace-double-click')}
       />

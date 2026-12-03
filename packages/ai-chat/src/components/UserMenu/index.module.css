@@ -1,0 +1,117 @@
+/* 顶栏的「用户」入口：触发器 + 下拉菜单（任务 / Agent 看板 / 素材库 / 设置） */
+
+.trigger {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--cd-control-h-ms);
+  height: var(--cd-control-h-ms);
+  padding: 0;
+  border: none;
+  border-radius: var(--cd-radius-md);
+  background: transparent;
+  color: var(--cd-color-text-muted);
+  cursor: pointer;
+  transition:
+    background-color var(--cd-duration-fast) var(--cd-ease),
+    color var(--cd-duration-fast) var(--cd-ease);
+  --wails-draggable: no-drag;
+}
+.trigger:hover,
+.trigger[data-open],
+.trigger[aria-expanded='true'] {
+  background: var(--cd-color-nav-bg);
+  color: var(--cd-color-text);
+}
+.trigger:active {
+  background: var(--cd-color-nav-pressed);
+}
+.trigger:focus-visible {
+  outline: 2px solid var(--cd-color-accent-strong);
+  outline-offset: 2px;
+}
+
+.menu {
+  position: fixed;
+  z-index: var(--cd-z-tooltip);
+  min-width: 200px;
+  max-width: 280px;
+  padding: var(--cd-space-1-5);
+  border: 1px solid var(--cd-panel-border);
+  border-radius: var(--cd-radius-lg);
+  background: var(--cd-chat-popover-bg);
+  /* 与其它浮层同一套：图片主题下 45% 底 + 3px 毛玻璃 + 半透明描边 + 投影。
+     之前只换了底色、漏了模糊，所以和模型列表 / 会话菜单的质感对不上。 */
+  backdrop-filter: var(--cd-overlay-blur, none);
+  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
+  box-shadow: var(--cd-embed-shadow, var(--cd-shadow-popover));
+  color: var(--cd-color-text);
+  display: flex;
+  flex-direction: column;
+  gap: var(--cd-space-0-5);
+}
+
+/* 菜单里的整页入口（任务 / Agent 看板 / 素材库）由 SideNavItem 以 plain 形态渲染，
+   这里把它的悬停底与字号对齐菜单行。 */
+.menu > :global(button) {
+  width: 100%;
+  justify-content: flex-start;
+}
+
+.divider {
+  height: 1px;
+  margin: var(--cd-space-1) 0;
+  background: var(--cd-color-border-subtle);
+}
+
+/* 设置行：与整页入口同一形态 */
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--cd-space-2);
+  width: 100%;
+  height: var(--cd-control-h-ms);
+  padding: 0 10px;
+  border: none;
+  border-radius: var(--cd-radius-md);
+  background: transparent;
+  color: var(--cd-color-text-muted);
+  font: inherit;
+  font-size: var(--cd-font-size-sm);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--cd-duration-fast) var(--cd-ease),
+    color var(--cd-duration-fast) var(--cd-ease);
+}
+.row:hover,
+.row[aria-current='page'] {
+  background: var(--cd-color-nav-bg);
+  color: var(--cd-color-text);
+}
+.row:active {
+  background: var(--cd-color-nav-pressed);
+}
+.row:focus-visible {
+  outline: 2px solid var(--cd-color-accent-strong);
+  outline-offset: 2px;
+}
+.rowIcon {
+  flex: none;
+  display: inline-flex;
+}
+.rowLabel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .trigger,
+  .row {
+    transition: none;
+  }
+}

@@ -78,6 +78,12 @@ export interface ActiveChatColumnProps {
   cliReadiness: ReturnType<typeof useCliTabReadiness>;
   inputModeProps: ReturnType<typeof useComposerModeProps>['inputModeProps'];
   setToast: (msg: string) => void;
+  /** 文件区拖到最左（覆盖对话区）：这一列变成浮窗，加上收放标记 */
+  covered?: boolean;
+  /** 浮窗收成右下角的按钮（文档全屏时默认） */
+  floatMinimized?: boolean;
+  /** 浮窗展开：显示会话内容与输入框 */
+  floatExpanded?: boolean;
 }
 
 export const ActiveChatColumn: React.FC<ActiveChatColumnProps> = ({
@@ -117,6 +123,9 @@ export const ActiveChatColumn: React.FC<ActiveChatColumnProps> = ({
   cliReadiness,
   inputModeProps,
   setToast,
+  covered = false,
+  floatMinimized = false,
+  floatExpanded = false,
 }) => {
   const chatColumnRef = useRef<HTMLDivElement>(null);
 
@@ -127,6 +136,9 @@ export const ActiveChatColumn: React.FC<ActiveChatColumnProps> = ({
       // 空会话：整块居中（欢迎区 + 输入框），见 App.css 的 [data-empty]
       empty={chatEmpty && mainShown}
       withSidePane={withSidePane}
+      covered={covered}
+      minimized={covered && floatMinimized}
+      expanded={covered && floatExpanded}
       minWidth={splitPanes ? 'var(--cd-chat-col-min-split)' : undefined}
     >
       {/* 桌面应用里会话名与工具在标题栏（与对话卡片对齐）；浏览器里没有标题栏，留一行顶栏 */}
@@ -153,6 +165,7 @@ export const ActiveChatColumn: React.FC<ActiveChatColumnProps> = ({
               isDev={isDev}
               sessionKey={sessionKey}
               workspaceCwd={rail.cwd}
+              workspaceRoots={rail.roots}
               cliMessages={cliConvMessages}
               nomiMessages={nomiMessages}
               slash={slash}
@@ -194,6 +207,8 @@ export const ActiveChatColumn: React.FC<ActiveChatColumnProps> = ({
           <MessageInput
             {...inputModeProps}
             disabled={sendMismatch}
+            floating={covered}
+            compact={covered}
             cwd={rail.cwd ?? undefined}
             roots={rail.roots}
             endpointTab={splitPanes ? activeCliTab : undefined}

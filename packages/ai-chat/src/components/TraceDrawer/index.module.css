@@ -799,3 +799,43 @@
     transition: none;
   }
 }
+
+/* 自定义背景图：运行轨迹整页不再压灰面，组件底统一用对话框底色令牌 --cd-component-surface
+   （= 图片主题下的模态 / 浮层那档实度，55% 的 surface 系列在内嵌块上会透字）；
+   整页外壳本身透明，只有 KPI 条 / 检查器 / 卡片这些块在上面压一层。 */
+:global(html[data-chat-bg]) .embedded {
+  background: transparent;
+}
+
+:global(html[data-chat-bg]) .mainPane,
+:global(html[data-chat-bg]) .inspector,
+:global(html[data-chat-bg]) .insightCard,
+:global(html[data-chat-bg]) .kpiStrip,
+:global(html[data-chat-bg]) .inspectorHead,
+:global(html[data-chat-bg]) .filterChip,
+:global(html[data-chat-bg]) .chipBadge,
+:global(html[data-chat-bg]) .breakdownBar {
+  border-color: var(--cd-panel-border);
+  background: var(--cd-component-surface);
+}
+
+:global(html[data-chat-bg]) .searchBox {
+  border-color: var(--cd-panel-border);
+  background: var(--cd-chat-hover-overlay);
+}
+
+:global(html[data-chat-bg]) .filterChip:hover,
+:global(html[data-chat-bg]) .iconActionBtn:hover,
+:global(html[data-chat-bg]) .searchStepBtn:hover:not(:disabled),
+:global(html[data-chat-bg]) .insightRow:hover,
+:global(html[data-chat-bg]) .listRow:hover {
+  background: var(--cd-chat-hover-overlay);
+}
+
+/* 自定义背景图：运行轨迹以抽屉形式盖在对话之上，外壳用二级（浮层）档；
+   .embedded 是嵌在侧边标签里的，属于一级（见文件前面的背景覆盖），这里不动。 */
+:global(html[data-chat-bg]) .modal {
+  background: var(--cd-overlay-surface);
+  backdrop-filter: var(--cd-overlay-blur);
+  -webkit-backdrop-filter: var(--cd-overlay-blur);
+}

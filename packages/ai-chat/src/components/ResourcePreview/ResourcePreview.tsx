@@ -6,6 +6,7 @@ import {
   IconGitCompare as GitCompareArrows,
   IconLayoutSidebarRightCollapse as SidebarCollapse,
   IconLayoutSidebarRightExpand as SidebarExpand,
+  IconListDetails as ListDetails,
   IconArrowsMinimize as Minimize2,
   IconPencil as Pencil,
   IconRefresh as RefreshCw,
@@ -83,12 +84,16 @@ interface ViewState {
   scroll: number;
   sourceScroll: number;
   anchor?: DocumentAnchor;
-  outline: boolean;
+  /**
+   * 文档目录是否展开。undefined = 跟模式默认：全屏时默认展、非全屏（嵌在侧边栏）时默认收。
+   * 用户手动开合过一次后就以这个值为准。
+   */
+  outline?: boolean;
   outlineWidth?: number;
   navigationSequence?: number;
   editing?: boolean;
 }
-const INITIAL: ViewState = { source: false, scroll: 0, sourceScroll: 0, outline: true };
+const INITIAL: ViewState = { source: false, scroll: 0, sourceScroll: 0 };
 const errorKey: Record<string, string> = {
   unavailable: 'ui.session-workspace.preview-error-unavailable',
   invalid: 'ui.session-workspace.preview-error-invalid',
@@ -206,6 +211,8 @@ export const ResourcePreview: React.FC<{
   const pendingNavigation =
     navigation && savedView.navigationSequence !== navigation.sequence ? navigation : undefined;
   const view = pendingNavigation ? { ...savedView, source: false } : savedView;
+  // 文档目录是否展开：用户手动开合过就听用户的；没动过时空屏默认展、非全屏默认收
+  const outlineOpen = view.outline ?? expanded;
   const onNavigated = useCallback(
     (top: number) => {
       if (!navigation) return;
@@ -420,7 +427,7 @@ export const ResourcePreview: React.FC<{
           target instanceof Element &&
           (root.current?.contains(target) ||
             target.closest(
-              '[data-preview-chat-header], .main-content--resource-expanded > .chat-column',
+              '[data-preview-chat-header], .main-content--with-changes[data-chat-covered] .chat-column, .main-content--resource-expanded > .chat-column',
             ))
         );
       if (shouldIgnoreEscape(e, owns)) return;
@@ -741,6 +748,7 @@ export const ResourcePreview: React.FC<{
               </button>
             </>
           )}
+          {/* 文件浏览时顶部常驻目录开关（铺满时也在，文件树要能随时收起）；文件标签菜单里也有一份 */}
           {onToggleTree && (
             <button
               type="button"
@@ -845,6 +853,22 @@ export const ResourcePreview: React.FC<{
             >
               <Icon icon={FileCode2} size={16} />
               {t(view.source ? 'ui.foundation.preview' : 'ui.session-workspace.preview-source')}
+            </button>
+          )}
+          {!activeDiff && result?.kind === 'markdown' && !view.source && !view.editing && (
+            <button
+              type="button"
+              data-testid="resource-preview-toggle-outline"
+              data-active={outlineOpen || undefined}
+              aria-pressed={outlineOpen}
+              aria-label={t(
+                outlineOpen
+                  ? 'ui.session-workspace.preview-hide-outline'
+                  : 'ui.session-workspace.preview-show-outline',
+              )}
+              onClick={() => guarded(() => updateView({ outline: !outlineOpen }))}
+            >
+              <Icon icon={ListDetails} size={16} />
             </button>
           )}
           {hideTabs && !activeDiff && (
@@ -1024,8 +1048,10 @@ export const ResourcePreview: React.FC<{
               documentPath={result.path}
               navigation={pendingNavigation}
               onNavigated={onNavigated}
-              outline={view.outline}
-              showOutlineControls={expanded}
+              outline={outlineOpen}
+              // Markdown 页都支持目录：全屏默认展、非全屏默认收，开合看上面的「文档目录」按钮。
+              // （不再用 expanded 卡它——否则非全屏时按钮点了也没反应）
+              showOutlineControls
               outlineWidth={view.outlineWidth}
               onOutlineWidthChange={(width) => updateView({ outlineWidth: width })}
               onOutlineChange={(v) => updateView({ outline: v })}

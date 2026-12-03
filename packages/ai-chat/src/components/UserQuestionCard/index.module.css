@@ -22,6 +22,30 @@
   outline: none;
 }
 
+/* 自定义背景图：整张卡走「毛玻璃四件套」——45% 底 + 3px 毛玻璃 + 1px 描边 + --cd-embed-shadow。
+   玻璃出口统一走 ::after：本体自己写 backdrop-filter 时，底色会先把对比度吃掉一半，
+   3px 模糊几乎不可见（与 MessageInput 的 .inputWrapper、变更卡同一套做法）。 */
+:global(html[data-chat-bg]) .card {
+  position: relative;
+  z-index: 0;
+  background: transparent;
+  border-color: var(--cd-panel-border);
+  box-shadow: var(--cd-embed-shadow, none);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+:global(html[data-chat-bg]) .card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
+  background: var(--cd-component-surface);
+  backdrop-filter: var(--cd-embed-blur, none);
+  -webkit-backdrop-filter: var(--cd-embed-blur, none);
+}
+
 .card:focus-visible {
   outline: 2px solid var(--cd-color-accent-strong);
   outline-offset: 2px;
@@ -89,6 +113,8 @@
   gap: var(--cd-space-1);
 }
 
+/* 选项：椭圆胶囊。平时无边框（用透明边占位，悬停时不跳）；
+ * 只有悬停 / 选中才出现高亮色调的描边，不铺底色、不出光圈。 */
 .option,
 .optionOn {
   display: flex;
@@ -97,24 +123,29 @@
   width: 100%;
   min-height: var(--cd-control-h-ms);
   margin: 0;
-  padding: var(--cd-space-1) var(--cd-space-2);
-  border-radius: var(--cd-radius-md);
+  padding: var(--cd-space-1) var(--cd-space-3);
+  border-radius: var(--cd-radius-full);
+  /* 透明描边而不是 border: none：否则悬停时多出 1px，整行会弹一下 */
   border: 1px solid transparent;
   background: transparent;
   color: var(--cd-color-text);
   text-align: left;
   cursor: pointer;
   font: inherit;
+  transition:
+    color var(--cd-duration-fast) var(--cd-ease),
+    border-color var(--cd-duration-fast) var(--cd-ease);
 }
 
+/* 悬停：出现一圈高亮色调的描边（比选中淡一档，两者能分清） */
 .option:hover {
-  background: var(--cd-color-hover);
+  border-color: color-mix(in srgb, var(--cd-color-accent-strong) 55%, transparent);
 }
 
+/* 选中：满强度的强调色描边 + 文字点亮，仍然不铺底色 */
 .optionOn {
-  background: var(--cd-color-accent-soft);
-  border-color: color-mix(in srgb, var(--cd-color-accent-strong) 38%, transparent);
-  box-shadow: var(--cd-prism-keycap-shadow);
+  border-color: var(--cd-color-accent-strong);
+  color: var(--cd-color-accent-strong);
 }
 
 .letter {
@@ -125,7 +156,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border-radius: var(--cd-radius-xs);
+  /* 胶囊里的字母键也做成小圆环，与胶囊形状同语言 */
+  border-radius: var(--cd-radius-full);
   background: var(--cd-prism-well-bg);
   border: 1px solid var(--cd-facet-border);
   box-shadow: var(--cd-prism-keycap-shadow);
@@ -133,6 +165,9 @@
   font-size: var(--cd-font-size-xs);
   font-weight: var(--cd-font-weight-bold);
   color: var(--cd-color-text-muted);
+  transition:
+    color var(--cd-duration-fast) var(--cd-ease),
+    border-color var(--cd-duration-fast) var(--cd-ease);
 }
 
 .optionOn .letter {
@@ -210,6 +245,16 @@
   color: var(--cd-color-text);
   font: inherit;
   font-size: var(--cd-font-size-sm);
+}
+
+/* 自定义背景图：「再补充一点」也是压在正文里的内嵌块，与卡片同一套四件套。
+   input 上不能靠 ::after 当出口（伪元素在表单控件里不可靠），玻璃直接写在自身。*/
+:global(html[data-chat-bg]) .details {
+  background: var(--cd-component-surface);
+  backdrop-filter: var(--cd-embed-blur, none);
+  -webkit-backdrop-filter: var(--cd-embed-blur, none);
+  border-color: var(--cd-panel-border);
+  box-shadow: var(--cd-embed-shadow, none);
 }
 
 .details::placeholder {

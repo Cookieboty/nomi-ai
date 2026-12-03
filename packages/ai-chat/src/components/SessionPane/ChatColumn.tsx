@@ -18,6 +18,12 @@ export interface ChatColumnProps {
   withSidePane?: boolean;
   /** 覆盖最小宽度（并排会话时每一列更窄） */
   minWidth?: string;
+  /** 文件区拖到最左（覆盖对话区）：对话列变成可移动的浮窗（App.css 的 [data-chat-covered]） */
+  covered?: boolean;
+  /** 浮窗收成右下角圆形按钮 */
+  minimized?: boolean;
+  /** 浮窗展开：显示会话内容与输入框 */
+  expanded?: boolean;
   children: React.ReactNode;
 }
 
@@ -31,6 +37,9 @@ export const ChatColumn: React.FC<ChatColumnProps> = ({
   empty,
   withSidePane,
   minWidth,
+  covered,
+  minimized,
+  expanded,
   children,
 }) => (
   <div
@@ -38,6 +47,8 @@ export const ChatColumn: React.FC<ChatColumnProps> = ({
     className={chatColumnClassName({ withSidePane })}
     data-testid={testId}
     data-empty={empty ? 'true' : undefined}
+    data-preview-chat-min={minimized || undefined}
+    data-preview-chat-open={expanded || undefined}
     hidden={hidden}
     style={
       minWidth ? { minWidth } : withSidePane ? { minWidth: 'var(--cd-chat-col-min)' } : undefined

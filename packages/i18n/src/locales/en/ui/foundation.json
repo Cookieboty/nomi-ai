@@ -183,6 +183,7 @@
   "ui.foundation.scanning-files": "Scanning files…",
   "ui.foundation.semantic-recall-on-top-of-keyword-bm25-search": "Semantic recall on top of keyword (BM25) search. Local Ollama recommended: ollama pull nomic-embed-text or bge-m3. Turning it on rebuilds the index.",
   "ui.foundation.server-url": "Server URL",
+  "ui.foundation.app-menu": "User menu",
   "ui.foundation.settings": "Settings",
   "ui.foundation.show-finished-reminders": "Show finished reminders",
   "ui.foundation.single-file": "Single file",

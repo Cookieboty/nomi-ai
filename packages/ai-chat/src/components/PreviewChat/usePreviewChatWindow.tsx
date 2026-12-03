@@ -22,11 +22,15 @@ const draftEmpty = (column: HTMLElement) =>
  * Positions the existing chat column; it never creates a second conversation/composer.
  * 文档全屏时默认收成右下角的按钮（minimized），点按钮或选区菜单「问助手」展开；
  * Esc 逐级收起：会话内容 → 输入框 → 按钮；点别处时，输入框是空的才收成按钮。
+ *
+ * `opts.onSelected` / `opts.workspaceCwd` 只在主窗口里用文件区覆盖对话区（data-chat-covered）时给：
+ * 那时对话列是浮窗，需要它的「切到另一个会话」下拉；预览要是给到了，浮窗顶栏就显示它。
+ * 不给时（独立渲染的预览 / 测试）浮窗只有一个按钮，不带会话切换。
  */
 export function usePreviewChatWindow(
   active: boolean,
-  onSelected: (scope: ResourceScope) => void,
-  workspaceCwd: string | null | undefined,
+  onSelected?: (scope: ResourceScope) => void,
+  workspaceCwd?: string | null,
 ) {
   const [expanded, setExpanded] = useState(false);
   const [minimized, setMinimized] = useState(true);
@@ -148,7 +152,8 @@ export function usePreviewChatWindow(
   const onPointerDown = useCallback(
     (event: React.PointerEvent<HTMLButtonElement>) => {
       if (event.button !== 0) return;
-      const column = event.currentTarget.closest<HTMLElement>('[data-testid="chat-column"]');
+      // ref 指向承载 float 定位的那一层：独立渲染时是对话列，主窗口里文件区覆盖时是 .session-panes
+      const column = ref.current;
       const host = column?.parentElement;
       if (!column || !host) return;
       event.preventDefault();
@@ -209,8 +214,8 @@ export function usePreviewChatWindow(
         onDrag={onPointerDown}
         onMoveKey={onMoveKey}
         onExpand={() => setExpanded(true)}
-        workspaceCwd={workspaceCwd}
-        onSelected={onSelected}
+        workspaceCwd={workspaceCwd ?? null}
+        onSelected={onSelected ?? (() => undefined)}
         onBusy={setBusy}
       />
     ) : null,

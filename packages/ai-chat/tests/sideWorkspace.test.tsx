@@ -563,36 +563,22 @@ describe('side tabs workspace', () => {
     expect(tabKeys()).toEqual(['nomi-task:k2', 'nomi-task:k1']);
   });
 
-  it('split right shows the main chat and the tab side by side; unsplit stays maximized', async () => {
+  it('分栏按钮已移除：右键菜单不再有「分栏」，铺满 / 还原仍可用', async () => {
     setup();
     mount(['k1', 'k2']);
     await waitFor(() => expect(tabKeys()).toHaveLength(2));
+    // 标签栏去掉与铺满冲突的「分栏」按钮，右键拆分入口一并移除
     fireEvent.contextMenu(tabByKey('nomi-task:k1'));
-    fireEvent.click(screen.getByTestId('side-tab-split'));
+    expect(screen.queryByTestId('side-tab-split')).toBeNull();
+    expect(screen.queryByTestId('side-tab-split-toggle')).toBeNull();
+    // 铺满：主会话收成浮窗，只显示右侧标签
+    fireEvent.doubleClick(tabButton('nomi-task:k1'));
     const main = screen.getByTestId('main-content');
     expect(main.dataset.sideMax).toBe('true');
-    expect(main.dataset.sideSplit).toBe('true');
-    expect(screen.getByTestId('chat-column').hidden).toBe(false);
     expect(paneFor('nomi-task:k1').hidden).toBe(false);
-    // 点主会话：退出拆分，只显示主会话
-    fireEvent.click(tabButton(MAIN_SIDE_TAB));
-    expect(paneFor('nomi-task:k1').hidden).toBe(true);
-    expect(screen.getByTestId('chat-column').hidden).toBe(false);
-    // 切到右侧标签：只显示右侧标签
-    fireEvent.click(tabButton('nomi-task:k2'));
-    expect(paneFor('nomi-task:k2').hidden).toBe(false);
-    expect(screen.getByTestId('chat-column').hidden).toBe(true);
-    // 再次点击拆分：恢复左右并排
-    fireEvent.click(screen.getByTestId('side-tab-split-toggle'));
-    expect(main.dataset.sideSplit).toBe('true');
-    expect(screen.getByTestId('chat-column').hidden).toBe(false);
-    // 拆分时 Esc = 回到分栏
-    fireEvent.click(screen.getByTestId('side-tab-split-toggle'));
-    expect(main.dataset.sideSplit).toBeUndefined();
-    expect(main.dataset.sideMax).toBe('true');
+    // Esc 回到分栏
     fireEvent.keyDown(document.body, { key: 'Escape' });
     expect(main.dataset.sideMax).toBeUndefined();
-    expect(main.dataset.sideSplit).toBeUndefined();
   });
 
   it('pops a tab out into its own window, hides it here until the window closes', async () => {
@@ -720,38 +706,28 @@ describe('side tabs workspace', () => {
         </HarnessTabsProvider>,
       );
 
-    it('puts the split-view tab strip in the desktop title bar, inline again when maximized, while keeping action icons pinned in the top titlebar', async () => {
+    it('标签栏排在会话标题下方，不再 portal 进顶栏；铺满与还原图标仍在操作区', async () => {
       document.documentElement.dataset.platform = 'darwin';
       setup();
       mountWithTitlebar(['k1']);
       await waitFor(() => expect(tabKeys()).toEqual(['nomi-task:k1']));
-      const slot = screen.getByTestId('titlebar').querySelector('[data-titlebar-slot="center"]')!;
-      const actionsSlot = screen
-        .getByTestId('titlebar')
-        .querySelector('[data-titlebar-slot="workspace-actions"]')!;
-      const workspace = screen.getByTestId('side-workspace');
-      // 分栏：标签栏在标题栏那一行，操作按钮固定在标题栏右侧槽位
-      await waitFor(() =>
-        expect(slot.querySelector('[data-testid="side-tab-strip"]')).toBeTruthy(),
-      );
-      expect(actionsSlot.querySelector('[data-testid="side-tab-maximize"]')).toBeTruthy();
-      expect(actionsSlot.querySelector('[data-testid="side-tab-split-toggle"]')).toBeTruthy();
-      expect(workspace.querySelector('[data-testid="side-tab-strip"]')).toBeNull();
-      // 拖动 / 双击 / 悬停这些交互仍在原组件上（portal 只换位置）
+      const titlebar = screen.getByTestId('titlebar');
+      // 顶栏两个面板槽位都不再挂标签栏（centerOpen / filesOpen 恒为 false）
+      expect(
+        titlebar.querySelector('[data-titlebar-slot="center"] [data-testid="side-tab-strip"]'),
+      ).toBeNull();
+      expect(
+        titlebar.querySelector('[data-titlebar-slot="files"] [data-testid="side-tab-strip"]'),
+      ).toBeNull();
+      // 标签栏留在工作区那一行（会话标题下方），操作区（铺满 / 还原）跟着它
+      expect(screen.queryAllByTestId('side-tab-strip').length).toBeGreaterThan(0);
+      expect(screen.queryAllByTestId('side-tab-actions').length).toBeGreaterThan(0);
+      // 双击标签：铺满；再双击：还原
       fireEvent.doubleClick(tabButton('nomi-task:k1'));
       expect(screen.getByTestId('main-content').dataset.sideMax).toBe('true');
-      // 铺满：标签栏回到整个对话区顶上（主会话也是一个标签），但拆分与还原全屏图标依然固定在顶部标题栏，不掉进下方 tabs
-      expect(slot.querySelector('[data-testid="side-tab-strip"]')).toBeNull();
-      const inlineStrip = screen
-        .getByTestId('main-content')
-        .querySelector(':scope > [data-testid="side-tab-strip"]')!;
-      expect(inlineStrip).toBeTruthy();
-      expect(inlineStrip.querySelector('[data-testid="side-tab-actions"]')).toBeNull();
-      expect(actionsSlot.querySelector('[data-testid="side-tab-maximize"]')).toBeTruthy();
-      expect(actionsSlot.querySelector('[data-testid="side-tab-split-toggle"]')).toBeTruthy();
       fireEvent.doubleClick(tabButton('nomi-task:k1'));
       await waitFor(() =>
-        expect(slot.querySelector('[data-testid="side-tab-strip"]')).toBeTruthy(),
+        expect(screen.getByTestId('main-content').dataset.sideMax).toBeUndefined(),
       );
     });
 

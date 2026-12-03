@@ -41,3 +41,13 @@
     padding-left: var(--cd-space-2);
   }
 }
+
+/* 自定义背景图：缺模型时的引导卡，与其它内嵌实体同一套——
+   45% 底（--cd-settings-card-bg 已指向它）+ 3px 毛玻璃 + 描边 + --cd-embed-shadow。
+   原来只有实色边框、没有毛玻璃与投影，放在输入框旁边显得「平」。 */
+:global(html[data-chat-bg]) .card {
+  border-color: var(--cd-panel-border);
+  box-shadow: var(--cd-embed-shadow, none);
+  backdrop-filter: var(--cd-overlay-blur, none);
+  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
+}

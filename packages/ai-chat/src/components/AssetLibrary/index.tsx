@@ -42,6 +42,7 @@ export const AssetLibraryNav: React.FC<{
     active={active}
     count={count}
     onOpen={onOpen}
+    plain
     testId="asset-library-open"
   />
 );

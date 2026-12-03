@@ -10,10 +10,8 @@ import { HarnessTabsProvider } from '../src/contexts/HarnessTabsContext';
 import {
   getCollapsedWorkspaces,
   getPinnedProjects,
+  setAgentFilter,
   setChatMode,
-  setConversationListView,
-  setEndpointFilter,
-  setEndpointVisibility,
   setGroupByWorkspace,
   setWorkspaceCollapsed,
 } from '../src/services/chatPrefs';
@@ -233,17 +231,13 @@ describe('pinnedFirst', () => {
 });
 
 describe('sidebar project groups', () => {
-  it('Nomi 对话按会话的项目、CLI 会话按标签的项目成组，每组默认 5 条，展开后显示全部', async () => {
+  it('只列当前 agent：空项目与其他 agent 的会话都不掺进来，每组默认 5 条', async () => {
     const r = mount();
     const groups = await r.findAllByTestId('workspace-group');
-    expect(groups.map((g) => g.getAttribute('data-project'))).toEqual([
-      'p_app',
-      'p_api',
-      'p_empty',
-    ]);
+    // p_app 里有 7 条 nomi 会话；p_api / p_empty 在这个 agent 名下没有会话 → 收起
+    expect(groups.map((g) => g.getAttribute('data-project'))).toEqual(['p_app']);
     const app = groups[0]!;
     expect(names(app)).toHaveLength(5);
-    expect(names(groups[1]!)).toEqual([expect.stringContaining('api via claude')]);
     // 分页：按钮写还剩几条；每点一次多 5 条，全部显示后变成「收起」
     expect(within(app).getByTestId('workspace-show-more').textContent).toBe('再显示 2 条');
     fireEvent.click(within(app).getByTestId('workspace-show-more'));
@@ -251,10 +245,25 @@ describe('sidebar project groups', () => {
     expect(within(app).getByTestId('workspace-show-more').textContent).toBe('收起');
     fireEvent.click(within(app).getByTestId('workspace-show-more'));
     expect(names(app)).toHaveLength(5);
-    // 没有项目的会话在「其他对话」里
+    // 没有项目的会话在「其他对话」里；claude 的会话不在这份视图
     expect(names(r.getByTestId('workspace-recent'))).toEqual([
       expect.stringContaining('loose chat'),
     ]);
+    expect(
+      r.getAllByTestId('history-item').some((x) => x.textContent?.includes('api via claude')),
+    ).toBe(false);
+
+    // 切到 claude 的视图：只剩它那一条
+    fireEvent.click(r.getByTestId('agent-filter-claude'));
+    await waitFor(() =>
+      expect(
+        r
+          .getAllByTestId('history-item')
+          .map((x) => x.textContent ?? '')
+          .join('|'),
+      ).toContain('api via claude'),
+    );
+    expect(r.getAllByTestId('history-item')).toHaveLength(1);
   });
 
   it('折叠项目会记住；关掉分组回到平铺列表', async () => {
@@ -267,34 +276,45 @@ describe('sidebar project groups', () => {
     fireEvent.click(r.getByTestId('organize-sidebar'));
     fireEvent.click(r.getByTestId('merged-list'));
     await waitFor(() => expect(r.queryByTestId('workspace-group')).toBeNull());
-    expect(r.getAllByTestId('history-item')).toHaveLength(9);
+    expect(r.getAllByTestId('history-item')).toHaveLength(8);
     setGroupByWorkspace(true);
   });
 
-  it('标题前不画端点图标；Agents 模式与 CLI「全部」均在行尾标出对应底座图标', async () => {
+  it('每行标题前常驻自己的底座图标（Nomi 对话就是 Nomi），行尾不再重复标', async () => {
     setChatMode('normal');
     const r = mount();
     const app = (await r.findAllByTestId('workspace-group'))[0]!;
     const row = app.querySelector('[data-testid="history-item"]')!;
-    expect(row.getAttribute('data-layout')).toBe('plain');
-    expect(row.querySelector('[data-testid="thread-endpoint"]')).toBeTruthy();
+    // 普通模式也一样：行首常驻 Nomi 自己的图标
+    expect(row.getAttribute('data-layout')).toBe('icon');
     expect(
-      row.querySelector('[data-testid="thread-endpoint"] [data-testid="endpoint-icon-nomi"]'),
+      row.querySelector('[data-testid="thread-backend"] [data-testid="endpoint-icon-nomi"]'),
     ).toBeTruthy();
+    expect(row.querySelector('[data-testid="thread-endpoint"]')).toBeNull();
     cleanup();
     setChatMode('dev');
     const d = mount();
     const groups = await d.findAllByTestId('workspace-group');
     const nomiRow = groups[0]!.querySelector('[data-testid="history-item"]')!;
     expect(
-      nomiRow.querySelector('[data-testid="thread-endpoint"] [data-testid="endpoint-icon-nomi"]'),
+      nomiRow.querySelector('[data-testid="thread-backend"] [data-testid="endpoint-icon-nomi"]'),
     ).toBeTruthy();
-    const claudeRow = groups[1]!.querySelector('[data-testid="history-item"]')!;
+    expect(nomiRow.querySelector('[data-testid="thread-endpoint"]')).toBeNull();
+    // CLI agent 的视图里也一样：行首是它自己的图标
+    fireEvent.click(d.getByTestId('agent-filter-claude'));
+    const claudeRow = await waitFor(() => {
+      const row = d
+        .getAllByTestId('history-item')
+        .find((x) => x.textContent?.includes('api via claude'));
+      if (!row) throw new Error('claude row not ready');
+      return row;
+    });
     expect(
       claudeRow.querySelector(
-        '[data-testid="thread-endpoint"] [data-testid="endpoint-icon-claude"]',
+        '[data-testid="thread-backend"] [data-testid="endpoint-icon-claude"]',
       ),
     ).toBeTruthy();
+    expect(claudeRow.querySelector('[data-testid="thread-endpoint"]')).toBeNull();
   });
 
   it('「项目」「最近」分区标题可以收起整个分区，并记住', async () => {
@@ -330,7 +350,6 @@ describe('sidebar project groups', () => {
   });
 
   it('新建失败时提示原因，不再静默', async () => {
-    setConversationListView('all');
     failCreate = true;
     mockIpc();
     const onNotice = vi.fn();
@@ -344,10 +363,10 @@ describe('sidebar project groups', () => {
         />
       </HarnessTabsProvider>,
     );
-    // 开发模式「全部」视图下点击项目上的「新建」弹出后端菜单，选 Claude Code 让它失败
+    // 开发模式下点项目上的「新建」弹出 agent 菜单，选 Claude Code 让它失败
     const groups = await r.findAllByTestId('workspace-group');
-    const api = groups.find((g) => g.dataset.project === 'p_api')!;
-    fireEvent.click(within(api).getByTestId('workspace-new-chat'));
+    const app = groups.find((g) => g.dataset.project === 'p_app')!;
+    fireEvent.click(within(app).getByTestId('workspace-new-chat'));
     const menu = await r.findByTestId('workspace-new-chat-menu');
     fireEvent.click(within(menu).getByTestId('new-chat-claude'));
     await waitFor(() =>
@@ -355,51 +374,30 @@ describe('sidebar project groups', () => {
     );
   });
 
-  it('按端筛选时仍展示全部共享项目；折叠的项目只写当前端的数，0 不写', async () => {
-    setConversationListView('by-endpoint');
-    setEndpointFilter('nomi');
+  it('项目树只列这个 agent 有会话的项目：没有会话的项目不出现', async () => {
     setWorkspaceCollapsed('p_app', true);
     const r = mount();
     await waitFor(() =>
-      expect(r.getAllByTestId('workspace-group').map((g) => g.dataset.project)).toEqual([
-        'p_app',
-        'p_api',
-        'p_empty',
-      ]),
+      expect(r.getAllByTestId('workspace-group').map((g) => g.dataset.project)).toEqual(['p_app']),
     );
     const app = r.getAllByTestId('workspace-group')[0]!;
+    // 折叠的项目写这个 agent 名下的会话数
     expect(within(app).getByTestId('workspace-toggle').textContent).toBe('app7');
-    const api = r.getAllByTestId('workspace-group')[1]!;
-    // Nomi 端下 p_api 只有 Claude 会话（Nomi 数为 0），仍展示项目头但不显示数字 0
-    expect(within(api).getByTestId('workspace-toggle').textContent).toBe('api');
+    // 空项目（p_api / p_empty）在筛选视图里不占位置
+    expect(r.queryByText('api')).toBeNull();
 
-    cleanup();
-    // 切到 Codex 端（全部项目在 Codex 端都还没有会话）：项目依然跨端可用，直接点击即可在该项目创建 Codex 会话
-    setEndpointVisibility('codex', 'show');
-    setEndpointFilter('codex');
-    const c = mount();
-    const codexGroups = await c.findAllByTestId('workspace-group');
-    expect(codexGroups.map((g) => g.dataset.project)).toEqual(['p_app', 'p_api', 'p_empty']);
-    fireEvent.click(within(codexGroups[0]!).getByTestId('workspace-new-chat'));
+    // 切到 claude：它名下的会话也是按项目归组的（只是只剩它自己那些）
+    fireEvent.click(r.getByTestId('agent-filter-claude'));
     await waitFor(() =>
-      expect(calls).toContainEqual([
-        'harness.tabCreate',
-        expect.objectContaining({ backend: 'codex', projectId: 'p_app' }),
-      ]),
+      expect(
+        r
+          .getAllByTestId('history-item')
+          .every((x) => (x.textContent ?? '').includes('api via claude')),
+      ).toBe(true),
     );
-
-    cleanup();
-    setConversationListView('all');
-    setWorkspaceCollapsed('p_empty', true);
-    const all = mount();
-    const empty = (await all.findAllByTestId('workspace-group')).find(
-      (g) => g.dataset.project === 'p_empty',
-    )!;
-    expect(within(empty).getByTestId('workspace-toggle').textContent).toBe('empty');
   });
 
-  it('开发模式「全部」下同一项目可跨多 CLI 创建会话，并汇总同一分组', async () => {
-    setConversationListView('all');
+  it('同一项目按 agent 分开看：新建沿用当前 agent，不跨端汇总', async () => {
     convs = [
       conv('n1', 'app nomi', 'nomi', 1, { projectId: 'p_app' }),
       conv('c2', 'app claude', 'claude', 2, { projectId: 'p_app', tabId: 't2' }),
@@ -407,15 +405,22 @@ describe('sidebar project groups', () => {
     ];
     mockIpc();
     const r = mount();
-    const groups = await r.findAllByTestId('workspace-group');
-    const app = groups.find((g) => g.dataset.project === 'p_app')!;
-    expect(names(app)).toEqual([
-      expect.stringContaining('app nomi'),
-      expect.stringContaining('app claude'),
-      expect.stringContaining('app codex'),
-    ]);
+    const app = (await r.findAllByTestId('workspace-group'))[0]!;
+    expect(app.dataset.project).toBe('p_app');
+    // 默认看 Nomi：同一个项目里只看得到 Nomi 那一条
+    expect(names(app)).toEqual([expect.stringContaining('app nomi')]);
 
-    fireEvent.click(within(app).getByTestId('workspace-new-chat'));
+    // 切到 codex：同一个 p_app，只列 codex 的会话
+    fireEvent.click(r.getByTestId('agent-filter-codex'));
+    await waitFor(() =>
+      expect(names(r.getAllByTestId('workspace-group')[0]!)).toEqual([
+        expect.stringContaining('app codex'),
+      ]),
+    );
+
+    fireEvent.click(
+      within(r.getAllByTestId('workspace-group')[0]!).getByTestId('workspace-new-chat'),
+    );
     const menu1 = await r.findByTestId('workspace-new-chat-menu');
     expect(within(menu1).queryByTestId('new-chat-project')).toBeNull();
     fireEvent.click(within(menu1).getByTestId('new-chat-codex'));
@@ -425,25 +430,19 @@ describe('sidebar project groups', () => {
         expect.objectContaining({ backend: 'codex', projectId: 'p_app' }),
       ]),
     );
-
-    fireEvent.click(within(app).getByTestId('workspace-new-chat'));
-    const menu2 = await r.findByTestId('workspace-new-chat-menu');
-    fireEvent.click(within(menu2).getByTestId('new-chat-claude'));
-    await waitFor(() =>
-      expect(calls).toContainEqual([
-        'harness.tabCreate',
-        expect.objectContaining({ backend: 'claude', projectId: 'p_app' }),
-      ]),
-    );
   });
 
-  it('切换到尚无会话的新 CLI 端自动建标签时，会衔接当前高亮会话所属项目', async () => {
-    setEndpointVisibility('grok', 'show');
+  it('导航栏没有端点图标：项目里新建会话直接建在该项目下', async () => {
     convs = [conv('n1', 'active nomi', 'nomi', 1, { projectId: 'p_app' })];
     mockIpc();
     const r = mount();
-    const grokChip = await r.findByTestId('endpoint-filter-grok');
-    fireEvent.click(grokChip);
+    expect(r.queryByTestId('endpoint-rail')).toBeNull();
+    const app = (await r.findAllByTestId('workspace-group')).find(
+      (g) => g.dataset.project === 'p_app',
+    )!;
+    fireEvent.click(within(app).getByTestId('workspace-new-chat'));
+    const menu = await r.findByTestId('workspace-new-chat-menu');
+    fireEvent.click(within(menu).getByTestId('new-chat-grok'));
     await waitFor(() =>
       expect(calls).toContainEqual([
         'harness.tabCreate',
@@ -454,12 +453,11 @@ describe('sidebar project groups', () => {
 
   it('进行中的会话只看行首状态点：行尾不写「进行中」，状态文字只给读屏', async () => {
     tabStatus = 'running';
+    // 视图挂在 claude 上（那条带 CLI 标签的会话才会出现）
+    setAgentFilter('claude');
     mockIpc();
     const r = mount();
-    const api = (await r.findAllByTestId('workspace-group')).find(
-      (g) => g.dataset.project === 'p_api',
-    )!;
-    const live = await within(api).findByTestId('thread-live');
+    const live = await r.findByTestId('thread-live');
     expect(live.textContent).toBe('进行中');
     expect(live.className).toMatch(/srOnly/);
   });
@@ -542,9 +540,7 @@ describe('project hover peek card & pinning', () => {
       PROJECTS[1]!,
       PROJECTS[2]!,
     ]);
-    // 切到 claude 单端视图：p_app 下虽然当前视图是 0 条 claude 会话，悬停卡片仍显示全部 7 次聊天
-    setConversationListView('by-endpoint');
-    setEndpointFilter('claude');
+    // 悬停卡片显示项目的全部聊天数
     const r = mount();
     const groups = await r.findAllByTestId('workspace-group');
     const app = groups.find((g) => g.dataset.project === 'p_app')!;
@@ -577,6 +573,13 @@ describe('project hover peek card & pinning', () => {
   });
 
   it('悬停卡片内可点击置顶项目（排到最前）或点击编辑项目（打开弹窗并关闭悬停卡）', async () => {
+    // 两个分区都放上会话：p_empty 在这个视图里才有实体
+    convs = [
+      ...convs,
+      conv('e1', 'empty chat', 'claude', 6, { projectId: 'p_empty', tabId: 't1' }),
+    ];
+    setAgentFilter('claude');
+    mockIpc();
     const r = mount();
     const groups = await r.findAllByTestId('workspace-group');
     const empty = groups.find((g) => g.dataset.project === 'p_empty')!;
@@ -599,7 +602,8 @@ describe('project hover peek card & pinning', () => {
     fireEvent.click(within(r.getByTestId('project-peek')).getByTestId('project-peek-pin'));
     await waitFor(() => {
       const ids = r.getAllByTestId('workspace-group').map((g) => g.dataset.project);
-      expect(ids).toEqual(['p_app', 'p_api', 'p_empty']);
+      // 取消置顶后回到按最近活动排序（p_api 比 p_empty 新）
+      expect(ids).toEqual(['p_api', 'p_empty']);
     });
     expect(getPinnedProjects().p_empty).toBeUndefined();
 
@@ -611,6 +615,9 @@ describe('project hover peek card & pinning', () => {
   });
 
   it('按 Escape 关闭项目悬停弹窗；相邻项目头之间切换无闪烁', async () => {
+    // p_api 也放一条会话，这样同一视图里有两个项目头
+    convs = [...convs, conv('b1', 'api chat', 'nomi', 4, { projectId: 'p_api' })];
+    mockIpc();
     const r = mount();
     const groups = await r.findAllByTestId('workspace-group');
     const headApp = within(groups[0]!).getByTestId('workspace-toggle').parentElement!;

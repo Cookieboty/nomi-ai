@@ -1,6 +1,7 @@
 import type { ClientAIClient } from '@nomi-ai/ai-sdk-client';
 import * as AISdkReact from '@nomi-ai/ai-sdk-client/react';
-import { t, usePresence } from '@nomi-ai/ui';
+import { Icon, t, usePresence } from '@nomi-ai/ui';
+import { IconSmartHome as House } from '@tabler/icons-react';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 
 import { ActiveChatColumn } from './app/ActiveChatColumn';
@@ -32,6 +33,7 @@ import { ModeSwitch } from './components/ModeSwitch';
 import { onboardingClient } from './components/Onboarding/client';
 import { OnboardingHost } from './components/Onboarding/host';
 import { PREVIEW_CHAT_OPEN } from './components/PreviewChat/dismiss';
+import { usePreviewChatWindow } from './components/PreviewChat/usePreviewChatWindow';
 import { ProviderLinkHost } from './components/ProviderLink';
 import { ReleaseNotesHost } from './components/ReleaseNotesModal';
 import { RestartUpdateButton } from './components/RestartUpdateButton';
@@ -63,9 +65,11 @@ import {
   WorkspacePanesProvider,
   type SubagentPaneActions,
 } from './components/SubagentPane';
+import { sidebarToggleLabels } from './components/TitleBar';
 import { AppTitleBar, hasAppTitleBar } from './components/TitleBar';
 import { TitlebarPanelsProvider } from './components/TitleBar/panels';
 import { SessionTools, TitleBarTitle } from './components/TitleBar/SessionTitle';
+import { UserMenu } from './components/UserMenu';
 import { AiChatContextProvider } from './contexts/AiChatContext';
 import type { AiChatState } from './contexts/AiChatContext';
 import {
@@ -94,6 +98,7 @@ import { useIslandOpenItem } from './hooks/useIslandOpenItem';
 import { useMainPages } from './hooks/useMainPages';
 import { useResourcePreview } from './hooks/useResourcePreview';
 import { useRestoreNomiOnMain } from './hooks/useRestoreNomiOnMain';
+import { useRestoreOnReopen } from './hooks/useRestoreOnReopen';
 import { useSemanticAura } from './hooks/useSemanticAura';
 import { useSessionComposerDrafts } from './hooks/useSessionComposerDrafts';
 import { useWorkspaceLayoutMotion } from './hooks/useTabMotion';
@@ -102,7 +107,7 @@ import { useWindowEvent } from './hooks/useWindowEvent';
 import { watchCliPresence } from './services/cliPresence';
 import { notifyConversationsChanged, type ConversationStore } from './services/conversationStore';
 import { watchNomiModel } from './services/nomiModel';
-import { CHAT_COL_RATIO_MAX, CHAT_COL_RATIO_MIN } from './utils/chatColumnWidth';
+import { CHAT_COL_RATIO_COVERED, CHAT_COL_RATIO_MAX } from './utils/chatColumnWidth';
 import { fromHarnessMessage, nomiConvMessages, settledNomiMessages } from './utils/convAdapters';
 import { aggregateSessionChanges } from './utils/sessionChanges';
 import { PANE_RATIO_MAX, PANE_RATIO_MIN } from './utils/sessionPanes';
@@ -118,7 +123,9 @@ const selectSettledNomi = (s: AiChatState) => settledNomiMessages(s.messages, se
  * 由 NomiConversation（app/ChatBody）自己订阅，App 与其余部分不跟着重渲染。
  */
 const AiChatContent: React.FC = () => {
-  const split = useSplitWidths();
+  // 分栏拖到最左：把文件区切全屏（旧行为是把对话列压成浮窗盖住主会话）
+  const maximizeSideRef = useRef<() => void>(() => undefined);
+  const split = useSplitWidths({ onSideMaximize: () => maximizeSideRef.current() });
   const { composerFill, workbench, closeWorkbench, closeDetail } = useChangesUi();
   const { actions } = useAiChatActions();
   const isLoading = useAiChatSelector(selectIsLoading);
@@ -232,6 +239,8 @@ const AiChatContent: React.FC = () => {
     closeEntries: resourcePreview.closeEntries,
     railSplit: split.filesRail,
   });
+  // 分割线拖到最左 → 文件区全屏（全屏里有「缩小」按钮回到侧边）
+  maximizeSideRef.current = () => side.setExpanded(true);
   useSideWorkspaceKeys(side);
   const selectionActions = useSelectionActions(side);
   // 选区菜单「问助手」往输入框里填引用：铺满时先切到主会话标签
@@ -440,6 +449,37 @@ const AiChatContent: React.FC = () => {
 
   // 详情与文件栏开关：桌面应用在标题栏右侧，更多操作与详细程度归入左侧标题下拉
   const titleBar = hasAppTitleBar();
+
+  /**
+   * 顶栏左侧工具组：小房子（会话栏开合）→ 用户菜单 → 模式切换 → 负载监控。
+   * 桌面端坐在顶栏上（有顶栏时不留胶囊底，靠顶栏自己的留白对齐红绿灯）；浏览器调试没有顶栏，
+   * 退回侧栏顶部那一行，保证这几个入口不会消失。
+   */
+  const sidebarLead = (
+    <>
+      <button
+        type="button"
+        className="app-titlebar-toggle"
+        // 在整页（设置 / 任务 / 素材库）里：先回到对话，再按状态开合会话栏
+        onClick={() => {
+          if (panels.settings || mainHidden) leaveSettingsPage();
+          else panels.toggleSidebar();
+        }}
+        aria-label={sidebarToggleLabels(panels.sidebarCollapsed).label}
+        aria-pressed={!panels.sidebarCollapsed}
+        data-testid="pill-sidebar-toggle"
+      >
+        <Icon icon={House} size={16} />
+      </button>
+      <UserMenu
+        nav={mainPages.topNav}
+        settingsActive={!!panels.settings}
+        onSettings={panels.openSettings}
+      />
+      <ModeSwitch />
+      {mainPages.fleetIndicator}
+    </>
+  );
   const sideMaximized = side.maximized;
   const restoreSide = side.restore;
   const toggleSidePane = useCallback(() => {
@@ -463,10 +503,27 @@ const AiChatContent: React.FC = () => {
   const centerOpen = side.open;
   const centerP = usePresence(centerOpen, 205);
   const centerRendered = !!centerP.value;
+  // 拖动收起后再次展开：把分栏比例回到收起前的值（标准见 hooks/useRestoreOnReopen）
+  useRestoreOnReopen(centerOpen, split.chatColumn.restore);
   const sideMax = centerOpen && side.maximized;
   // 铺满时向右拆分：左主会话、右当前标签，中间分割线
   const sideSplit = sideMax && side.split;
   const mainShown = !sideMax || sideSplit || side.active === MAIN_SIDE_TAB;
+  // 对话列脱离文档流、变成可移动的浮窗（文件区吃满主区）：
+  // - 文件区拖到最左（比例 0）；
+  // - 或者文件区已铺满、当前标签不是主会话（主会话被收起）——这时同样要给一个右下角的极简浮窗，
+  //   否则全屏看文件时根本没法继续对话。
+  const centerCovered = centerRendered && (sideMax ? !mainShown : split.chatColumn.ratio <= 0);
+  // 浮窗里带了预览区、用户在它的下拉里换了会话：切到那个会话（与预览区「回到原会话」同一条路）
+  const floatChatSelected = useCallback(
+    (scope: { id: string }) => {
+      const conversationId = scope.id.startsWith('nomi:') ? scope.id.slice('nomi:'.length) : '';
+      if (conversationId) void ipcClient?.switchConversation?.(conversationId);
+    },
+    [ipcClient],
+  );
+  // 浮窗收成右下角按钮（文档全屏时默认如此），点按钮 / 选区菜单「问助手」展开；Esc 逐级收起
+  const floatChat = usePreviewChatWindow(centerCovered, floatChatSelected, rail.cwd);
   const sessionTools = (
     <SessionTools
       messages={rail.messages}
@@ -527,8 +584,12 @@ const AiChatContent: React.FC = () => {
           <StartupReady />
           <AppTitleBar
             sidebarCollapsed={panels.sidebarCollapsed}
+            /* 顶栏只留会话标题与右侧的工具：标签栏（文件栏）排在会话标题下方自成一行（二级栏目），
+               右栏工具在面板自己头上；两者都不再 portal 进顶栏，顶栏也就不会和会话标题挤在一起。 */
             filesOpen={false}
-            centerOpen={!panels.settings && !mainHidden && centerOpen && !sideMax}
+            centerOpen={false}
+            lead={titleBar ? sidebarLead : undefined}
+            /* layoutKey 带上模式：切 Agents / CLI 时顶栏重挂一次（main 新增的模式语义） */
             layoutKey={`${panels.settings}:${openPage}:${sideMax}:${sideSplit}:${details?.visible}:${paneLayout.split}:${hasAgents}:${uiMode}`}
             onToggleSidebar={panels.toggleSidebar}
             title={
@@ -570,22 +631,19 @@ const AiChatContent: React.FC = () => {
                 </>
               ) : undefined
             }
-            lead={titleBar && !panels.settings ? mainPages.fleetIndicator : undefined}
-            modeSwitch={titleBar ? <ModeSwitch /> : undefined}
           />
           <Sidebar
             collapsed={panels.sidebarCollapsed}
             panelHidden={!!panels.settings}
+            pill={titleBar ? undefined : sidebarLead}
             onToggle={panels.toggleSidebar}
             onNewChat={handleNewChat}
             onForkRequest={commands.onForkRequest}
             onExportRequest={commands.onExportRequest}
             onNotice={setToast}
             onOpenSettings={panels.openSettings}
-            footer={panels.sidebarFooter}
             pageOpen={mainHidden || !!panels.settings}
             onLeavePage={leaveSettingsPage}
-            topNav={mainPages.topNav}
             onOpenTask={mainPages.openTask}
             onOpenAsset={mainPages.openAsset}
             onOpenToSide={sessionPanes?.openToSide}
@@ -602,6 +660,7 @@ const AiChatContent: React.FC = () => {
                 ref={mainContentRef}
                 className={`main-content${centerRendered ? ' main-content--with-changes' : ''}${sideMax ? ' main-content--side-max' : ''}${sideSplit ? ' main-content--side-split' : ''}`}
                 data-with-changes={centerOpen ? 'true' : undefined}
+                data-chat-covered={centerCovered ? 'true' : undefined}
                 data-side-max={sideMax ? 'true' : undefined}
                 data-side-main={sideMax && !sideSplit && mainShown ? 'true' : undefined}
                 style={
@@ -609,8 +668,8 @@ const AiChatContent: React.FC = () => {
                     ? ({ '--side-split': `${side.splitRatio * 100}%` } as React.CSSProperties)
                     : centerRendered && !sideMax
                       ? ({
-                          '--chat-col-grow': split.chatColumn.ratio,
-                          '--side-pane-grow': 1 - split.chatColumn.ratio,
+                          '--chat-col-grow': centerCovered ? 0 : split.chatColumn.ratio,
+                          '--side-pane-grow': centerCovered ? 1 : 1 - split.chatColumn.ratio,
                         } as React.CSSProperties)
                       : undefined
                 }
@@ -632,12 +691,19 @@ const AiChatContent: React.FC = () => {
                   data-testid="session-panes"
                   data-split={paneLayout.split ? 'true' : undefined}
                   data-with-changes={paneLayout.withSidePane ? 'true' : undefined}
-                  hidden={!mainShown}
+                  data-preview-chat-min={centerCovered && floatChat.minimized ? 'true' : undefined}
+                  data-preview-chat-open={centerCovered && floatChat.expanded ? 'true' : undefined}
+                  hidden={!mainShown && !centerCovered}
+                  ref={centerCovered ? floatChat.ref : undefined}
                   style={{
                     ...paneLayout.style,
+                    ...(centerCovered ? floatChat.style : {}),
                     ...(paneLayout.withSidePane ? { minWidth: 'var(--cd-chat-col-min)' } : {}),
                   }}
+                  {...(centerCovered ? floatChat.events : {})}
                 >
+                  {/* 文件区覆盖对话区时：浮窗顶栏（会话切换 / 收起 / 拖动） */}
+                  {centerCovered ? floatChat.header : null}
                   {paneLayout.columns.map((column, index) => {
                     const focused = column.focus;
                     const isEmptySplitPane = paneLayout.split && column.key === null;
@@ -652,7 +718,7 @@ const AiChatContent: React.FC = () => {
                     ) : focused ? (
                       <ActiveChatColumn
                         key="chat-column"
-                        hidden={!mainShown}
+                        hidden={!mainShown && !centerCovered}
                         withSidePane={paneLayout.withSidePane}
                         splitPanes={paneLayout.split}
                         mainShown={mainShown}
@@ -688,6 +754,9 @@ const AiChatContent: React.FC = () => {
                         cliReadiness={cliReadiness}
                         inputModeProps={inputModeProps}
                         setToast={setToast}
+                        covered={centerCovered}
+                        floatMinimized={floatChat.minimized}
+                        floatExpanded={floatChat.expanded}
                       />
                     ) : (
                       <PaneSessionView sessionKey={column.key}>
@@ -732,10 +801,18 @@ const AiChatContent: React.FC = () => {
                       data-testid="center-changes-splitter"
                       role="separator"
                       aria-orientation="vertical"
-                      aria-valuenow={Math.round(split.chatColumn.ratio * 100)}
-                      aria-valuemin={Math.round(CHAT_COL_RATIO_MIN * 100)}
+                      aria-valuenow={Math.round(
+                        (centerCovered ? CHAT_COL_RATIO_COVERED : split.chatColumn.ratio) * 100,
+                      )}
+                      aria-valuemin={Math.round(CHAT_COL_RATIO_COVERED * 100)}
                       aria-valuemax={Math.round(CHAT_COL_RATIO_MAX * 100)}
-                      onPointerDown={split.chatColumn.onPointerDown}
+                      onPointerDown={(ev) =>
+                        split.chatColumn.onPointerDown(
+                          ev,
+                          // 往右拖到旁栏比阈值还窄：收起整栏（与文件列表拖隐同一套手感）
+                          () => pane?.hidePane?.(),
+                        )
+                      }
                       onDoubleClick={split.chatColumn.onDoubleClick}
                       title={t('ui.session-workspace.drag-to-resize-chat-and-diff-double-click')}
                     />

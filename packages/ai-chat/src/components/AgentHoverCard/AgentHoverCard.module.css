@@ -16,6 +16,8 @@
   gap: 10px;
   max-width: calc(100vw - 16px);
   padding: var(--cd-space-3);
+  /* main 的光学界面结构（新描边档 / 16px 圆角 / 大阴影）+ 图片主题玻璃走 prism 令牌。
+     图片主题下 prism 令牌会在 tokens.css 里被覆盖回 45% + 3px 四件套，组件不用分支。 */
   border: 1px solid var(--cd-facet-border);
   border-radius: 16px;
   background: var(--cd-prism-glass-bg);

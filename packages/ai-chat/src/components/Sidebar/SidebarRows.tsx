@@ -10,7 +10,8 @@ import { type RowComponentProps } from 'react-window';
 import type { ConvoOutcome } from '../../contexts/aiChatState';
 import type { HarnessTabMeta } from '../../services/harnessClient';
 import type { HistorySession } from '../../services/historyClient';
-import { sessionEndpointKey } from '../../utils/endpointBadge';
+import type { ConversationBackend } from '../../types/chat';
+import { ENDPOINT_NAME } from '../../utils/endpointBadge';
 import { isImeComposing } from '../../utils/keyboard';
 import { useIsSessionDragging } from '../../utils/sessionPaneDrag';
 import { EndpointIcon } from '../EndpointIcon';
@@ -52,6 +53,25 @@ export function liveOf(tab: HarnessTabMeta | undefined): string {
   if (tab.background) return 'background';
   return tab.dormant ? 'dormant' : '';
 }
+
+/**
+ * 行标题左侧常驻的 agent 底座图标：跟随接管 / 切回底座换图形。
+ * 每一行都画自己那一行的底座，不再只在当前会话显示。
+ */
+const LeadBackendIcon: React.FC<{ backend: ConversationBackend | undefined }> = ({ backend }) => {
+  if (!backend) return null;
+  return (
+    <span
+      className={styles.threadLeadIcon}
+      data-testid="thread-backend"
+      data-endpoint={backend}
+      role="img"
+      aria-label={t('ui.cli-monitor.active-backend', ENDPOINT_NAME[backend])}
+    >
+      <EndpointIcon backend={backend} size={14} variant="color" decorative />
+    </span>
+  );
+};
 
 /** 行内操作的图标（描边，随文字色） */
 const PinIcon = () => <Icon icon={Pin} size={14} />;
@@ -131,10 +151,10 @@ const ThreadItemImpl: React.FC<{
   /** 按下拖出分屏 */
   onDragPointerDown?: (id: string, e: React.PointerEvent) => void;
   /**
-   * 行尾的端点品牌图标：在「全部」视图、Agents 模式或按端筛选 Nomi 时在行尾标出实际执行底座；
-   * 筛选单一独立 CLI 端时全列同端不重复标出。行首不画图标，所有标题左对齐（Codex 式）。
+   * 这一行实际使用的 agent 底座：每行标题左侧常驻它的图标，
+   * 换底座（接管 / 切回 Nomi）时图标跟着换。
    */
-  showIcon?: boolean;
+  backend?: ConversationBackend;
   style?: React.CSSProperties;
 }> = ({
   c,
@@ -151,7 +171,7 @@ const ThreadItemImpl: React.FC<{
   onMore,
   onPeek,
   onDragPointerDown,
-  showIcon = true,
+  backend,
   style,
 }) => {
   // 语言切换时重渲染：memo 挡住了根组件的更新，这里自己订阅（#140）
@@ -159,9 +179,9 @@ const ThreadItemImpl: React.FC<{
   const dragging = useIsSessionDragging(c.id);
   const cls = `${styles.thread} ${active ? styles.threadActive : ''}`;
   const live = rowLive(tab, running, done, outcome);
-  const layout = 'plain';
-  const displayBackend = sessionEndpointKey(c);
-  const endpointMark = showIcon;
+  // 每行标题左侧常驻自己的底座图标：一眼看出这行跑在哪个 agent 上（不再只给当前会话画）
+  const leadBackend = backend;
+  const layout = leadBackend ? 'icon' : 'plain';
   // 状态点不占列：压在行首内边距里，只有运行 / 新结果 / 出错时才看得见
   const lead = <span className={styles.dot} data-live={live || undefined} aria-hidden />;
   if (renaming) {
@@ -174,6 +194,7 @@ const ThreadItemImpl: React.FC<{
         data-backend={c.backend}
       >
         {lead}
+        <LeadBackendIcon backend={leadBackend} />
         <input
           className={styles.renameInput}
           data-testid="conversation-rename-input"
@@ -221,6 +242,7 @@ const ThreadItemImpl: React.FC<{
         data-conversation-id={c.id}
       >
         {lead}
+        <LeadBackendIcon backend={leadBackend} />
         <span className={styles.threadName}>
           {c.name ? t(c.name) : t('ui.chat-settings.new-chat')}
         </span>
@@ -242,24 +264,17 @@ const ThreadItemImpl: React.FC<{
                     : t('ui.foundation.done')}
           </span>
         )}
-        {/* 行尾：置顶标记（置顶的会话排在所在项目最前，没有单独的分组）+ 端点图标；悬停时让位给行内操作 */}
-        {endpointMark || c.pinnedAt ? (
+        {/* 行尾只剩置顶标记（底座图标常驻在行首，不再重复）；悬停时让位给行内操作 */}
+        {c.pinnedAt ? (
           <span className={styles.threadTail}>
-            {c.pinnedAt ? (
-              <span
-                className={styles.threadPin}
-                data-testid="thread-pinned"
-                title={t('ui.knowledge-local.pinned-state')}
-              >
-                <Icon icon={Pin} size={12} />
-                <span className={styles.srOnly}>{t('ui.knowledge-local.pinned-state')}</span>
-              </span>
-            ) : null}
-            {endpointMark ? (
-              <span className={styles.threadEp} data-testid="thread-endpoint" aria-hidden>
-                <EndpointIcon backend={displayBackend} size={12} variant="color" decorative />
-              </span>
-            ) : null}
+            <span
+              className={styles.threadPin}
+              data-testid="thread-pinned"
+              title={t('ui.knowledge-local.pinned-state')}
+            >
+              <Icon icon={Pin} size={12} />
+              <span className={styles.srOnly}>{t('ui.knowledge-local.pinned-state')}</span>
+            </span>
           </span>
         ) : (
           <span />
@@ -298,7 +313,8 @@ export type VirtualProps = {
   onMore: (id: string, anchor: HTMLElement) => void;
   onPeek?: (id: string, el: HTMLElement | null) => void;
   onDragPointerDown?: (id: string, e: React.PointerEvent) => void;
-  showIcon?: boolean;
+  /** 会话 id → 这一行实际使用的底座（行标题左侧常驻图标） */
+  backends?: ReadonlyMap<string, ConversationBackend>;
 };
 
 /** react-window 2 already memoizes rowComponent (shallow props compare); no extra memo here. */
@@ -319,7 +335,7 @@ export const VirtualRow = ({
   onMore,
   onPeek,
   onDragPointerDown,
-  showIcon,
+  backends,
   ariaAttributes,
 }: RowComponentProps<VirtualProps>) => {
   const c = items[index]!;
@@ -340,7 +356,7 @@ export const VirtualRow = ({
         onMore={onMore}
         onPeek={onPeek}
         onDragPointerDown={onDragPointerDown}
-        showIcon={showIcon}
+        backend={backends?.get(c.id)}
       />
     </div>
   );

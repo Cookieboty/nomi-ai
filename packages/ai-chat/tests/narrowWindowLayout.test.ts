@@ -1,7 +1,7 @@
 /**
  * 窗口窄于约 1240px 时四栏（侧栏 | 对话 | 中栏 | 右栏文件）不能横向溢出。
  * happy-dom 没有布局引擎，这里按 App.css 里声明的最小宽度公式算：每个窗口宽度下，
- * 侧栏（导航 52 + 会话面板，可拖 200–420，窄窗口封顶）+ 各栏最小宽度 + 分割线 / 边框，必须 ≤ 窗口宽度（对话窗最小宽度 760）。
+ * 侧栏（只剩会话面板，可拖 200–420，窄窗口封顶）+ 各栏最小宽度 + 分割线 / 边框，必须 ≤ 窗口宽度（对话窗最小宽度 760）。
  */
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -28,8 +28,8 @@ const app = [
   .map((f) => readFileSync(resolve(__dirname, f), 'utf8'))
   .join('\n');
 
-/** 导航 52 + 对话卡片右外边距 8 + 左右边框 2（再加会话面板宽度） */
-const SIDEBAR_FIXED = 62;
+/** 对话卡片右外边距 8 + 左右边框 2（再加会话面板宽度；52px 导航栏已移除） */
+const SIDEBAR_FIXED = 10;
 /** 两条分割线（各 5px）+ 中栏 / 右栏左边框（各 1px） */
 const CHROME = 12;
 const MIN_WINDOW = 760;
@@ -129,7 +129,7 @@ describe('窄窗口四栏不横向溢出', () => {
           const panelW = panelOf(userPanel, vw);
           const chatMin = minOf('--cd-chat-col-min', vw, userPanel);
           const centerMin = minOf('--cd-center-pane-min', vw, userPanel);
-          const cardW = vw - 52 - panelW - 2;
+          const cardW = vw - panelW - 2;
           const availMain = cardW - 1; // 扣 1px .center-changes-splitter
           const rawChat = availMain * ratio;
           const rawSide = availMain * (1 - ratio);

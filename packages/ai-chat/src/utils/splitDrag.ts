@@ -3,6 +3,11 @@
  * pointercancel（触摸被系统接管 / 窗口失焦等）不会再跟一个 pointerup，
  * 不处理会让监听器和拖拽状态一直留着，宽度跟着之后的任意指针移动。
  * onEnd 的 cancelled=true 时调用方应回到拖拽前的状态、不要持久化。
+ *
+ * ⚠️ 与 `packages/ui/src/splitDrag.ts` 同源、两份独立实现。
+ * 不合并成一份的原因：ai-chat 里大量测试 `vi.mock('@nomi-ai/ui')` 只返回 `{ t }`，
+ * 一旦从这里 re-export ui 包，那些测试的拖拽会全部变成 undefined（实测踩过）。
+ * 改动拖拽逻辑时两边一起改。
  */
 export function startSplitDrag(opts: {
   el: Element;

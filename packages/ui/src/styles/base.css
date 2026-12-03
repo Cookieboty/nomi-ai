@@ -1,4 +1,71 @@
 /* Nomi 共享组件样式（依赖 tokens.css）。类名统一 `cd-` 前缀。 */
+/*
+ * ---------- 边框光效（Prism Flow）通用类 ----------
+ *
+ * 与对话框输入框 `.inputWrapper::before` **完全同一套**：同一组令牌（--cd-prism-flow-1/2/3）、
+ * 同一个角度变量（--cd-flow-angle，@property 可插值）、同一个 8s 周期。
+ * 这是全应用「选中 / 悬停」的统一语言——新组件不要再各写一份 conic-gradient。
+ *
+ * 用法：
+ *   <div class="cd-prism-ring" />           宿主自己带 position: relative 与圆角（border-radius: inherit 跟随）
+ *   <div class="cd-prism-ring" data-prism-active="true" />   常驻（选中态）
+ *   悬停 / 聚焦自动生效，不用额外传标记
+ *
+ * 形制：1.5px 宽的环 —— mask + mask-composite: exclude 从一整块里掏出描边，**只描边不填色**
+ * （填色会在胶囊/卡片里出现实心块，也会与图片主题的 45% 底叠成 ≈70%，见设计文档 §0.3）。
+ * 节奏：默认 paused + opacity 0（不烧 GPU）；hover / focus / data-prism-active 才 running。
+ */
+.cd-prism-ring::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1.5px;
+  background: conic-gradient(
+    from var(--cd-flow-angle),
+    transparent 0deg,
+    var(--cd-prism-flow-1) 24deg,
+    var(--cd-prism-flow-2) 86deg,
+    var(--cd-prism-flow-3) 144deg,
+    transparent 196deg,
+    color-mix(in srgb, var(--cd-prism-flow-2) 48%, transparent) 248deg,
+    color-mix(in srgb, var(--cd-prism-flow-1) 52%, transparent) 294deg,
+    transparent 340deg
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 2;
+  opacity: 0;
+  transition: opacity var(--cd-duration-smooth) var(--cd-ease-out);
+  animation: cdPrismRingFlow 8s linear infinite;
+  animation-play-state: paused;
+}
+.cd-prism-ring:hover:not(:disabled)::before,
+.cd-prism-ring:focus-within::before,
+.cd-prism-ring[data-prism-active='true']::before {
+  opacity: 0.88;
+  animation-play-state: running;
+  animation-duration: 6s;
+}
+@keyframes cdPrismRingFlow {
+  to {
+    --cd-flow-angle: 360deg;
+  }
+}
+/* 降低动态偏好：不转角度，只留一圈静态描边 */
+@media (prefers-reduced-motion: reduce) {
+  .cd-prism-ring::before {
+    animation: none;
+    background: var(--cd-prism-flow-1);
+  }
+}
 /* ---------- Button / IconButton ---------- */
 .cd-btn {
   display: inline-flex;
@@ -336,8 +403,24 @@
   color: var(--cd-color-text);
   font-family: var(--cd-font-sans);
 }
-.cd-modal:not(.cd-modal--inline):not(.cd-modal--drawer) {
+.cd-modal:not(.cd-modal--inline) {
   background: var(--cd-modal-bg);
+  backdrop-filter: var(--cd-overlay-blur, none);
+  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
+}
+/*
+ * 抽屉（如「端详情 / 用量」）也算浮层：它会盖在对话之上，同样要毛玻璃。
+ * 以前这里把 --drawer 排除了，导致抽屉一直用一级底色，跟对话分不开。
+ * 模糊用 --cd-drawer-blur（10px）而不是浮层那档 3px：整屏高的竖条面积大，3px 看不出来。
+ *
+ * 选择器必须写两个类（`.cd-modal.cd-modal--drawer`）：上面那条是
+ * `.cd-modal:not(.cd-modal--inline)`，:not() 计一个类 → 特异性 0,2,0，
+ * 单写 `.cd-modal--drawer`（0,1,0）会被它压住，模糊就一直是 3px（实测踩过）。
+ */
+.cd-modal.cd-modal--drawer {
+  background: var(--cd-modal-bg);
+  backdrop-filter: var(--cd-drawer-blur, none);
+  -webkit-backdrop-filter: var(--cd-drawer-blur, none);
 }
 .cd-modal--lg {
   width: min(820px, 100%);
@@ -566,6 +649,8 @@
   border: 1px solid var(--cd-panel-border);
   border-radius: var(--cd-radius-sm);
   background: var(--cd-chat-popover-bg);
+  backdrop-filter: var(--cd-overlay-blur, none);
+  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
   box-shadow: var(--cd-shadow-md);
   color: var(--cd-color-text);
   font-size: var(--cd-font-size-xs);
@@ -621,6 +706,8 @@
   border: 1px solid var(--cd-panel-border);
   border-radius: var(--cd-radius-sm);
   background: var(--cd-chat-popover-bg);
+  backdrop-filter: var(--cd-overlay-blur, none);
+  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
   box-shadow: var(--cd-shadow-md);
   color: var(--cd-color-text);
   font: var(--cd-text-caption);
@@ -714,6 +801,8 @@
   border-left: 3px solid var(--cd-color-accent);
   border-radius: var(--cd-radius-md);
   background: var(--cd-chat-popover-bg);
+  backdrop-filter: var(--cd-overlay-blur, none);
+  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
   box-shadow: var(--cd-shadow-lg);
   color: var(--cd-color-text);
   font-size: var(--cd-font-size-sm);

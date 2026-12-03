@@ -280,3 +280,10 @@
   flex-wrap: wrap;
   gap: var(--cd-space-2);
 }
+
+/* 自定义背景图：运行时浮窗压在对话之上，用二级（浮层）档，避免透出下层文字。 */
+:global(html[data-chat-bg]) .dock {
+  background: var(--cd-overlay-surface);
+  backdrop-filter: var(--cd-overlay-blur);
+  -webkit-backdrop-filter: var(--cd-overlay-blur);
+}

@@ -262,7 +262,7 @@ export const NewTabPage: React.FC<{
 
           <div>
             <form
-              className={styles.searchWrap}
+              className={`${styles.searchWrap} cd-prism-ring`}
               onSubmit={(e) => {
                 e.preventDefault();
                 submit();
@@ -351,7 +351,7 @@ export const NewTabPage: React.FC<{
                       <button
                         key={action.id}
                         type="button"
-                        className={styles.card}
+                        className={`${styles.card} cd-prism-ring`}
                         data-testid={action.testId}
                         disabled={action.disabled}
                         onClick={action.onClick}

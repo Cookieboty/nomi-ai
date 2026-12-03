@@ -189,11 +189,13 @@ const CliQuotaFallbackAction: React.FC<{
 export function buildCliSlots(
   opts?: ConvSlots & {
     cwd?: string | null;
+    /** 项目的全部文件夹：变更摘要卡按文件所在的文件夹算相对路径 */
+    roots?: readonly string[] | null;
     tab?: HarnessTabMeta | null;
     getTab?: () => HarnessTabMeta | null;
   },
 ): ConvSlots {
-  const { cwd, tab, getTab, ...base } = opts ?? {};
+  const { cwd, roots, tab, getTab, ...base } = opts ?? {};
   return {
     ...base,
     errorActions: (m, ctx) => {
@@ -239,6 +241,7 @@ export function buildCliSlots(
             messageId={m.id}
             entries={entries}
             cwd={cwd}
+            roots={roots}
             sourceLabel={m.id.slice(0, 16)}
           />
         </>
