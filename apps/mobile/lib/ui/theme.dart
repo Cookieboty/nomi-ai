@@ -11,11 +11,15 @@ abstract final class BrandColors {
   static const cream = Color(0xFFFCEFE1);
 }
 
-/// 4/8 grid.
+/// 4/8 grid with fine 2/6/10/14 steps matching desktop spacing tokens.
 abstract final class Space {
+  static const double x0_5 = 2;
   static const double x1 = 4;
+  static const double x1_5 = 6;
   static const double x2 = 8;
+  static const double x2_5 = 10;
   static const double x3 = 12;
+  static const double x3_5 = 14;
   static const double x4 = 16;
   static const double x5 = 20;
   static const double x6 = 24;
@@ -60,17 +64,19 @@ abstract final class Motion {
 }
 
 abstract final class IconSizes {
+  static const double xs = 14;
   static const double sm = 16;
-  static const double md = 20;
-  static const double lg = 24;
+  static const double md = 18;
+  static const double lg = 20;
+  static const double xl = 24;
 }
 
 abstract final class Sizes {
-  static const double avatar = 44;
+  static const double avatar = 40;
   static const double rowMin = 72;
-  static const double groupedRow = 50;
-  static const double button = 50;
-  static const double buttonSm = 40;
+  static const double groupedRow = 48;
+  static const double button = 48;
+  static const double buttonSm = 38;
   static const double composerAction = 36;
   static const double hairline = 0.5;
 }
@@ -94,6 +100,7 @@ class NomiColors extends ThemeExtension<NomiColors> {
     required this.textTertiary,
     required this.separator,
     required this.border,
+    required this.cardBorder,
     required this.accent,
     required this.accentEnd,
     required this.onAccent,
@@ -122,6 +129,7 @@ class NomiColors extends ThemeExtension<NomiColors> {
   final Color textTertiary;
   final Color separator;
   final Color border;
+  final Color cardBorder; // subtle hairline facet border for cards and pills
   final Color accent; // sunset accent: emphasis, selection, primary buttons
   final Color accentEnd; // second stop of the accent fill (same as accent: flat like the desktop)
   final Color onAccent;
@@ -144,8 +152,17 @@ class NomiColors extends ThemeExtension<NomiColors> {
   LinearGradient get accentGradient =>
       LinearGradient(begin: Alignment.centerLeft, end: Alignment.centerRight, colors: [accent, accentEnd]);
 
+  /// Subtle near-surface shadow for list cards, chips and segmented controls.
+  List<BoxShadow> get subtleShadow => [
+    BoxShadow(
+      color: shadow.withValues(alpha: shadow.a * 0.45),
+      blurRadius: 8,
+      offset: const Offset(0, 2),
+    ),
+  ];
+
   /// Neutral card shadow after the desktop's shadow-md (a tight layer plus a wide soft one),
-  /// slightly smaller for phone-sized cards.
+  /// reserved for floating sheets, approval cards, and the composer pill.
   List<BoxShadow> get cardShadow => [
     BoxShadow(
       color: shadow.withValues(alpha: shadow.a * 0.55),
@@ -161,7 +178,6 @@ class NomiColors extends ThemeExtension<NomiColors> {
   // text / text-muted / text-subtle, separator ← border-subtle, border ← border, accent ← accent,
   // brand ← brand, onAccent / onBrand ← text-on-accent, accentSoft ← accent-soft,
   // accentText ← accent-strong, skeleton ← active.
-  // No page gradient or glow (bg-gradient = bg, app-glow none); shadows are the neutral shadow-md.
   static const light = NomiColors(
     bgTop: Color(0xFFF5F4EF),
     bgBottom: Color(0xFFF5F4EF),
@@ -173,9 +189,10 @@ class NomiColors extends ThemeExtension<NomiColors> {
     bubble: Color(0xFFEFEDE5),
     text: Color(0xFF262420),
     textSecondary: Color(0xFF5E5950),
-    textTertiary: Color(0xFF5C574F),
+    textTertiary: Color(0xFF7A7368),
     separator: Color(0xFFECE8DF),
     border: Color(0xFFE3DFD5),
+    cardBorder: Color(0xFFE6E2D8),
     accent: Color(0xFFA84A2D),
     accentEnd: Color(0xFFA84A2D),
     onAccent: Color(0xFFFFFFFF),
@@ -205,6 +222,7 @@ class NomiColors extends ThemeExtension<NomiColors> {
     textTertiary: Color(0xFF8E8E9A),
     separator: Color(0xFF19191F),
     border: Color(0xFF222228),
+    cardBorder: Color(0xFF1F1F27),
     accent: Color(0xFF68A2FF),
     accentEnd: Color(0xFF68A2FF),
     onAccent: Color(0xFF091326),
@@ -241,6 +259,7 @@ class NomiColors extends ThemeExtension<NomiColors> {
       textTertiary: l(textTertiary, other.textTertiary),
       separator: l(separator, other.separator),
       border: l(border, other.border),
+      cardBorder: l(cardBorder, other.cardBorder),
       accent: l(accent, other.accent),
       accentEnd: l(accentEnd, other.accentEnd),
       onAccent: l(onAccent, other.onAccent),
@@ -258,7 +277,8 @@ class NomiColors extends ThemeExtension<NomiColors> {
   }
 }
 
-/// Type scale (logical px, line height as a ratio). CJK needs ~1.5 for body text.
+/// Type scale (logical px, line height as a ratio). Restrained weights (400/500/600)
+/// aligned with the desktop optical typography.
 @immutable
 class NomiType extends ThemeExtension<NomiType> {
   const NomiType(this.c, {this.family, this.monoFamily = 'monospace', this.cjk = androidCjk});
@@ -286,19 +306,19 @@ class NomiType extends ThemeExtension<NomiType> {
     leadingDistribution: TextLeadingDistribution.even,
   );
 
-  TextStyle get display => _s(30, 1.2, FontWeight.w700, c.text, spacing: -0.4);
-  TextStyle get title => _s(22, 1.27, FontWeight.w700, c.text, spacing: -0.2);
-  TextStyle get headline => _s(17, 1.35, FontWeight.w600, c.text, spacing: -0.1);
-  TextStyle get body => _s(16, 1.55, FontWeight.w400, c.text);
-  TextStyle get bodyStrong => _s(16, 1.4, FontWeight.w600, c.text);
-  TextStyle get rowTitle => _s(16, 1.35, FontWeight.w500, c.text);
-  TextStyle get callout => _s(15, 1.45, FontWeight.w400, c.text);
-  TextStyle get subhead => _s(14, 1.4, FontWeight.w400, c.textSecondary);
-  TextStyle get footnote => _s(13, 1.35, FontWeight.w400, c.textSecondary);
-  TextStyle get caption => _s(12, 1.3, FontWeight.w500, c.textTertiary, spacing: 0.1);
-  TextStyle get label => _s(15, 1.2, FontWeight.w600, c.text);
+  TextStyle get display => _s(26, 1.24, FontWeight.w600, c.text, spacing: -0.4);
+  TextStyle get title => _s(20, 1.28, FontWeight.w600, c.text, spacing: -0.25);
+  TextStyle get headline => _s(16, 1.35, FontWeight.w600, c.text, spacing: -0.15);
+  TextStyle get body => _s(15, 1.60, FontWeight.w400, c.text);
+  TextStyle get bodyStrong => _s(15, 1.45, FontWeight.w600, c.text);
+  TextStyle get rowTitle => _s(15, 1.36, FontWeight.w500, c.text);
+  TextStyle get callout => _s(14, 1.48, FontWeight.w400, c.text);
+  TextStyle get subhead => _s(13.5, 1.42, FontWeight.w400, c.textSecondary);
+  TextStyle get footnote => _s(12.5, 1.38, FontWeight.w400, c.textSecondary);
+  TextStyle get caption => _s(11.5, 1.32, FontWeight.w500, c.textTertiary, spacing: 0.1);
+  TextStyle get label => _s(14, 1.25, FontWeight.w600, c.text);
   TextStyle get mono =>
-      TextStyle(fontFamily: monoFamily, fontFamilyFallback: cjk, fontSize: 13, height: 1.5, color: c.text);
+      TextStyle(fontFamily: monoFamily, fontFamilyFallback: cjk, fontSize: 13, height: 1.55, color: c.text);
 
   @override
   NomiType copyWith() => this;

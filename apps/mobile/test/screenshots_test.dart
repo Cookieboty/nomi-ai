@@ -401,12 +401,12 @@ void main() {
 
   testWidgets('agents', (t) async {
     final h = await boot(t, server: _moreSessions(), boundary: _shot, mascot: true);
-    await _tap(t, 'tab-agents');
+    await _tap(t, 'tab-sessions');
     await _snap(t, '07-agents-zh-light');
     await h.close(t);
     _dark(t);
     final h2 = await boot(t, server: _englishComputer(), language: 'en', boundary: _shot, mascot: true);
-    await _tap(t, 'tab-agents');
+    await _tap(t, 'tab-sessions');
     await _snap(t, '08-agents-en-dark');
     await h2.close(t);
   }, skip: _skip);
@@ -421,9 +421,9 @@ void main() {
     await _tap(t, 'start-sync');
     await _snap(t, '11-sync-zh-light');
     await _tap(t, 'page-back', 16);
-    await _tap(t, 'quick-assist');
+    await _tap(t, 'device-capsule');
     await _snap(t, '20-coming-soon-zh-light');
-    await _tap(t, 'page-back', 16);
+    await _tap(t, 'device-sheet-close');
     await _tap(t, 'tab-settings');
     await _tap(t, 'open-devices');
     await _snap(t, '10-devices-zh-light');
@@ -460,19 +460,19 @@ void main() {
 
   testWidgets('session + approval', (t) async {
     final h = await boot(t, server: _richComputer(), boundary: _shot, mascot: true);
-    await _tap(t, 'tab-agents');
+    await _tap(t, 'tab-sessions');
     await _tap(t, 'session-c:b');
     await _snap(t, '15-session-approval-zh-light');
     await h.close(t);
     _dark(t);
     final h2 = await boot(t, server: _richComputer(), boundary: _shot, mascot: true);
-    await _tap(t, 'tab-agents');
+    await _tap(t, 'tab-sessions');
     await _tap(t, 'session-c:b');
     await _snap(t, '16-session-approval-zh-dark');
     await h2.close(t);
     t.platformDispatcher.clearPlatformBrightnessTestValue();
     final h3 = await boot(t, server: _englishComputer(), language: 'en', boundary: _shot, mascot: true);
-    await _tap(t, 'tab-agents');
+    await _tap(t, 'tab-sessions');
     await _tap(t, 'session-c:b');
     await _snap(t, '17-session-approval-en-light');
     await h3.close(t);
@@ -480,7 +480,7 @@ void main() {
 
   testWidgets('session streaming with stop, tool expanded', (t) async {
     final h = await boot(t, server: _richComputer(approvals: false, streaming: true), boundary: _shot, mascot: true);
-    await _tap(t, 'tab-agents');
+    await _tap(t, 'tab-sessions');
     await _tap(t, 'session-c:b');
     await t.tap(find.text('Read  server/auth/pool.go'));
     await settle(t);
@@ -493,7 +493,7 @@ void main() {
 
   testWidgets('offline session and list', (t) async {
     final h = await boot(t, server: _richComputer(), boundary: _shot, mascot: true);
-    await _tap(t, 'tab-agents');
+    await _tap(t, 'tab-sessions');
     await _tap(t, 'session-c:b');
     h.dialer.directResults.clear();
     h.server.current!.drop();
@@ -510,18 +510,18 @@ void main() {
     final srv = fakeComputer();
     srv.handlers['sessions.list'] = (_) => {'sessions': []};
     final h = await boot(t, server: srv, boundary: _shot, mascot: true);
-    await _tap(t, 'tab-agents');
+    await _tap(t, 'tab-sessions');
     await _snap(t, '24-agents-empty-zh-light');
     await h.close(t);
 
     final h2 = await boot(t, reachable: false, boundary: _shot, mascot: true);
     expect(h2.client.phase, Phase.offline);
-    await _tap(t, 'tab-agents');
+    await _tap(t, 'tab-sessions');
     await _snap(t, '25-agents-unreachable-zh-light');
     await h2.close(t);
 
     final h3 = await boot(t, boundary: _shot, reachable: false, mascot: true);
-    await _tap(t, 'tab-agents');
+    await _tap(t, 'tab-sessions');
     // Hold the client in "connecting" to show the skeleton.
     h3.client.phase = Phase.connecting;
     h3.client.changed.notify();
@@ -535,7 +535,7 @@ void main() {
     final h = await boot(t, server: _moreSessions(), boundary: _shot);
     await _tap(t, 'tab-workbench');
     await _snap(t, '01-home-mascot-off-zh-light', 'v3b');
-    await _tap(t, 'tab-agents');
+    await _tap(t, 'tab-sessions');
     await _snap(t, '02-agents-mascot-off-zh-light', 'v3b');
     await _tap(t, 'tab-settings');
     await _snap(t, '03-me-mascot-off-zh-light', 'v3b');
@@ -553,7 +553,7 @@ void main() {
     await _snap(t, '07-devices-mascot-off-zh-light', 'v3b');
     await _tap(t, 'page-back', 16);
     await _tap(t, 'tab-workbench');
-    await _tap(t, 'quick-assist');
+    await _tap(t, 'device-capsule');
     await _snap(t, '08-coming-soon-mascot-off-zh-light', 'v3b');
     await h2.close(t);
     _dark(t);
@@ -571,7 +571,7 @@ void main() {
     final h2 = await boot(t, server: _everyAgent(), boundary: _shot);
     await _tap(t, 'tab-workbench');
     await _snap(t, '03-home-mascot-off-zh-light', 'v3c');
-    await _tap(t, 'tab-agents');
+    await _tap(t, 'tab-sessions');
     await _snap(t, '04-agents-icons-zh-light', 'v3c');
     await h2.close(t);
     _dark(t);
@@ -581,14 +581,14 @@ void main() {
     final h4 = await boot(t, server: _everyAgent(), language: 'en', boundary: _shot);
     await _tap(t, 'tab-workbench');
     await _snap(t, '06-home-mascot-off-en-dark', 'v3c');
-    await _tap(t, 'tab-agents');
+    await _tap(t, 'tab-sessions');
     await _snap(t, '05-agents-icons-en-dark', 'v3c');
     await h4.close(t);
   }, skip: _skip);
   // v3d (user, 11/29): session Markdown aligned with the desktop Agents conversation.
   testWidgets('v3d: session markdown', (t) async {
     Future<void> open() async {
-      await _tap(t, 'tab-agents');
+      await _tap(t, 'tab-sessions');
       await _tap(t, 'session-c:b');
     }
 
@@ -625,7 +625,7 @@ void main() {
 
   testWidgets('v3d: session markdown (English)', (t) async {
     Future<void> open() async {
-      await _tap(t, 'tab-agents');
+      await _tap(t, 'tab-sessions');
       await _tap(t, 'session-c:b');
     }
 
@@ -650,7 +650,7 @@ void main() {
   // v3e (user, 11/29): the desktop's light / dark themes instead of the warm draft.
   Future<void> v3eSet(WidgetTester t, String theme) async {
     Future<void> open() async {
-      await _tap(t, 'tab-agents');
+      await _tap(t, 'tab-sessions');
       await _tap(t, 'session-c:b');
     }
 
@@ -661,7 +661,7 @@ void main() {
     final h2 = await boot(t, server: _moreSessions(), boundary: _shot);
     await _tap(t, 'tab-workbench');
     await _snap(t, '02-home-zh-$theme', 'v3e');
-    await _tap(t, 'tab-agents');
+    await _tap(t, 'tab-sessions');
     await _snap(t, '03-agents-zh-$theme', 'v3e');
     await _tap(t, 'tab-settings');
     await _snap(t, '04-me-zh-$theme', 'v3e');
@@ -703,7 +703,7 @@ void main() {
     final h = await boot(t, server: srv, language: 'en', boundary: _shot);
     await _tap(t, 'tab-workbench');
     await _snap(t, '10-home-en-light', 'v3e');
-    await _tap(t, 'tab-agents');
+    await _tap(t, 'tab-sessions');
     await _tap(t, 'session-c:b');
     await _snap(t, '11-session-md-en-light', 'v3e');
     await h.close(t);
@@ -721,7 +721,7 @@ void main() {
     await _tap(t, 'page-back', 16);
     await _tap(t, 'tab-workbench');
     await _snap(t, '04-workbench-$language-$theme', 'v2s1');
-    await _tap(t, 'tab-agents');
+    await _tap(t, 'tab-sessions');
     await _snap(t, '05-agents-$language-$theme', 'v2s1');
     await _tap(t, 'tab-workbench');
     await _tap(t, 'quick-transfer');

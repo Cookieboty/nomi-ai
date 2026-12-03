@@ -4,19 +4,23 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/client.dart';
 import '../core/models.dart';
+import '../core/store.dart';
 import 'chrome.dart';
 import 'devices_screen.dart';
 import 'features_screen.dart';
 import 'format.dart';
+import 'icons.dart';
+import 'push_settings_screen.dart';
 import 'scope.dart';
-import 'sessions_screen.dart';
 import 'session_screen.dart';
+import 'sessions_screen.dart';
 import 'settings_screen.dart';
 import 'strings.dart';
 import 'theme.dart';
+import 'transfer_scope.dart';
 import 'widgets.dart';
 
-/// Pull sessions (and quietly the device list) from the computer; offline it nudges a reconnect.
+/// Pull sessions from the computer; offline it nudges a reconnect.
 Future<void> refreshAll(NomiClient c, {bool quiet = false}) async {
   if (c.phase != Phase.online) {
     if (!quiet) c.resume();
@@ -29,7 +33,8 @@ Future<void> refreshAll(NomiClient c, {bool quiet = false}) async {
   }
 }
 
-/// Four tabs: Chats, Workbench, Agents, Settings. Sessions still open full screen.
+/// Three tabs: Chats (with 4-state filter), Workbench (host overview & cross-device tools),
+/// and Settings. Secondary screens push full-screen without bottom tabs.
 class HomeShell extends StatefulWidget {
   const HomeShell({super.key});
   @override
@@ -38,6 +43,7 @@ class HomeShell extends StatefulWidget {
 
 class _HomeShellState extends State<HomeShell> {
   int _tab = 0;
+  AgentFilter _filter = AgentFilter.all;
   Timer? _poll;
 
   @override
@@ -54,64 +60,78 @@ class _HomeShellState extends State<HomeShell> {
 
   void _go(int i) => setState(() => _tab = i);
 
+  void _openSessions([AgentFilter? filter]) {
+    setState(() {
+      if (filter != null) _filter = filter;
+      _tab = 0;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = S.of(context);
+    final client = AppScope.of(context).client;
     return WarmScaffold(
       key: const Key('home'),
       body: IndexedStack(
         index: _tab,
         children: [
-          const SessionsTab(),
-          WorkbenchTab(onOpenAgents: () => _go(2), onOpenSessions: () => _go(0)),
-          const AgentsTab(),
+          SessionsTab(
+            filter: _filter,
+            onFilterChanged: (f) => setState(() => _filter = f),
+          ),
+          WorkbenchTab(onOpenSessions: _openSessions),
           const SettingsTab(),
         ],
       ),
-      bottom: BottomTabs(
-        index: _tab,
-        onTap: _go,
-        items: [
-          (
-            key: 'tab-sessions',
-            label: s.tabSessions,
-            icon: Icons.chat_bubble_outline_rounded,
-            selected: Icons.chat_bubble_rounded,
-          ),
-          (
-            key: 'tab-workbench',
-            label: s.tabWorkbench,
-            icon: Icons.home_outlined,
-            selected: Icons.home_rounded,
-          ),
-          (
-            key: 'tab-agents',
-            label: s.tabAgents,
-            icon: Icons.view_agenda_outlined,
-            selected: Icons.view_agenda_rounded,
-          ),
-          (
-            key: 'tab-settings',
-            label: s.tabSettings,
-            icon: Icons.tune_rounded,
-            selected: Icons.tune_rounded,
-          ),
-        ],
+      bottom: SignalBuilder(
+        signal: client.changed,
+        builder: (context) {
+          final hasPending = client.sessions.any((x) => x.needsYou);
+          return BottomTabs(
+            index: _tab,
+            onTap: _go,
+            items: [
+              (
+                key: 'tab-sessions',
+                label: s.tabSessions,
+                icon: NomiIconData.messageCircle,
+                selected: NomiIconData.messageCircle,
+                badge: hasPending,
+              ),
+              (
+                key: 'tab-workbench',
+                label: s.tabWorkbench,
+                icon: NomiIconData.layoutGrid,
+                selected: NomiIconData.layoutGrid,
+                badge: false,
+              ),
+              (
+                key: 'tab-settings',
+                label: s.tabSettings,
+                icon: NomiIconData.adjustmentsHorizontal,
+                selected: NomiIconData.adjustmentsHorizontal,
+                badge: false,
+              ),
+            ],
+          );
+        },
       ),
     );
   }
 }
 
 class WorkbenchTab extends StatelessWidget {
-  const WorkbenchTab({super.key, required this.onOpenAgents, required this.onOpenSessions});
-  final VoidCallback onOpenAgents;
-  final VoidCallback onOpenSessions;
+  const WorkbenchTab({super.key, required this.onOpenSessions});
+  final void Function([AgentFilter? filter]) onOpenSessions;
 
   @override
   Widget build(BuildContext context) {
     final client = AppScope.of(context).client;
+    final syncStore = TransferScope.maybeOf(context)?.syncStore;
     final s = S.of(context);
     final c = context.colors;
+    final t = context.type;
     return SafeArea(
       bottom: false,
       child: SignalBuilder(
@@ -120,11 +140,13 @@ class WorkbenchTab extends StatelessWidget {
           final online = client.phase == Phase.online;
           final sessions = client.sessions;
           final running = sessions.where((x) => x.status == SessionStatus.running && !x.needsYou).length;
-          final waiting = sessions.where((x) => x.needsYou).length;
-          final done = sessions.where((x) => x.status != SessionStatus.running && !x.needsYou).length;
+          final waitingList = sessions.where((x) => x.needsYou).toList();
+          final waiting = waitingList.length;
           final total = sessions.length;
-          final progress = total == 0 ? 0.0 : done / total;
-          final recent = [...sessions]..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+          final hid = client.conn == null ? '' : hostId(client.conn!);
+          final lastSync = hid.isEmpty ? null : syncStore?.of(hid);
+          final syncSubtitle = lastSync != null ? lastSyncStamp(s, lastSync.at) : s.syncSub;
+
           return RefreshIndicator(
             onRefresh: () => refreshAll(client),
             color: c.accent,
@@ -136,72 +158,83 @@ class WorkbenchTab extends StatelessWidget {
                 ShellHeader(
                   title: s.workbench,
                   onDeviceTap: () => showDeviceSheet(context),
-                  subtitle: Text.rich(
-                    TextSpan(
-                      style: context.type.footnote,
-                      children: [
-                        TextSpan(text: hostLabel(client, s), style: TextStyle(fontWeight: FontWeight.w700, color: c.text)),
-                        TextSpan(text: ' · ${s.mobileWorkspace}'),
-                      ],
-                    ),
+                  action: const ScanButton(),
+                  subtitle: Text(
+                    '${hostLabel(client, s)} · ${s.mobileWorkspace}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: t.footnote,
                   ),
                 ),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: Space.page),
                   child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       if (mascotOn(context)) ...[
                         const _WorkbenchMascot(),
-                        const SizedBox(height: Space.x4),
+                        const SizedBox(height: Space.x3),
                       ],
-                      _AgentsOverview(
+                      if (waiting > 0) ...[
+                        _PendingApprovalsBanner(
+                          count: waiting,
+                          onTap: () {
+                            if (waitingList.length == 1) {
+                              push(context, SessionScreen(summary: waitingList.first));
+                            } else {
+                              onOpenSessions(AgentFilter.confirm);
+                            }
+                          },
+                        ),
+                        const SizedBox(height: Space.x3_5),
+                      ],
+                      _HostOverviewCard(
+                        hostName: hostLabel(client, s),
                         running: running,
                         waiting: waiting,
-                        progress: progress,
+                        total: total,
                         cached: !online && sessions.isNotEmpty,
-                        onTap: onOpenAgents,
+                        onOpenRunning: () => onOpenSessions(AgentFilter.running),
+                        onOpenConfirm: () => onOpenSessions(AgentFilter.confirm),
+                        onOpenAll: () => onOpenSessions(AgentFilter.all),
+                        onOpenHost: () => push(context, const DeviceDetailScreen()),
                       ),
                       const SizedBox(height: Space.x5),
-                      SectionHeader(
-                        title: s.recentSessions,
-                        trailing: LinkText(key: const Key('view-all'), label: s.viewAll, onTap: onOpenSessions),
-                      ),
-                      if (recent.isEmpty)
-                        AppCard(child: Text(online ? s.noSessions : s.cannotReach, style: context.type.footnote))
-                      else
-                        for (final x in recent.take(2)) ...[
-                          _RecentRow(session: x),
-                          const SizedBox(height: Space.x2),
-                        ],
-                      const SizedBox(height: Space.x3),
                       SectionHeader(title: s.quickActionsGrid),
-                      Row(
+                      _ToolCard(
+                        key: const Key('quick-transfer'),
+                        icon: NomiIconData.fileUpload,
+                        title: s.quickTransfer,
+                        subtitle: s.transferCardSub,
+                        onTap: () => push(context, const FileTransferScreen()),
+                      ),
+                      const SizedBox(height: Space.x2_5),
+                      _ToolCard(
+                        key: const Key('quick-sync'),
+                        icon: NomiIconData.refresh,
+                        title: s.quickSync,
+                        subtitle: syncSubtitle,
+                        onTap: () => push(context, const TaskSyncScreen()),
+                      ),
+                      const SizedBox(height: Space.x5),
+                      GroupedSection(
+                        header: s.connectionAndAlerts,
+                        padded: false,
+                        inset: GroupedRow.iconInset,
                         children: [
-                          Expanded(
-                            child: _Quick(
-                              key: const Key('quick-transfer'),
-                              icon: Icons.drive_folder_upload_outlined,
-                              label: s.quickTransfer,
-                              onTap: () => push(context, const FileTransferScreen()),
-                            ),
+                          GroupedRow(
+                            key: const Key('wb-devices'),
+                            icon: NomiIconData.deviceLaptop,
+                            title: s.myDevices,
+                            subtitle: s.pairedHostsCount(client.pairedHosts.length),
+                            onTap: () => push(context, const MyDevicesScreen()),
                           ),
-                          const SizedBox(width: Space.x3),
-                          Expanded(
-                            child: _Quick(
-                              key: const Key('quick-assist'),
-                              icon: Icons.monitor_heart_outlined,
-                              label: s.quickAssist,
-                              onTap: () => showDeviceSheet(context),
-                            ),
-                          ),
-                          const SizedBox(width: Space.x3),
-                          Expanded(
-                            child: _Quick(
-                              key: const Key('quick-sync'),
-                              icon: Icons.sync_rounded,
-                              label: s.quickSync,
-                              onTap: () => push(context, const TaskSyncScreen()),
-                            ),
+                          GroupedRow(
+                            key: const Key('wb-push'),
+                            icon: NomiIconData.cloud,
+                            title: s.pushSettingsTitle,
+                            subtitle: s.pushSettingsSub,
+                            onTap: () => push(context, const PushSettingsScreen()),
                           ),
                         ],
                       ),
@@ -223,24 +256,75 @@ class _WorkbenchMascot extends StatelessWidget {
   Widget build(BuildContext context) {
     return const Align(
       alignment: Alignment.centerRight,
-      child: ArtImage(Art.homeMascot, width: 96, height: 96, circle: true, alignment: Alignment(0.3, 0)),
+      child: ArtImage(Art.homeMascot, width: 88, height: 88, circle: true, alignment: Alignment(0.3, 0)),
     );
   }
 }
 
-class _AgentsOverview extends StatelessWidget {
-  const _AgentsOverview({
+class _PendingApprovalsBanner extends StatelessWidget {
+  const _PendingApprovalsBanner({required this.count, required this.onTap});
+  final int count;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = S.of(context);
+    final c = context.colors;
+    final t = context.type;
+    return AppCard(
+      key: const Key('wb-pending-banner'),
+      onTap: onTap,
+      color: c.accentSoft,
+      borderColor: c.accent.withValues(alpha: 0.35),
+      padding: const EdgeInsets.symmetric(horizontal: Space.x3_5, vertical: Space.x3),
+      child: Row(
+        children: [
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(color: c.accent, borderRadius: BorderRadius.circular(Radii.sm)),
+            alignment: Alignment.center,
+            child: NomiIcon(NomiIconData.listCheck, size: IconSizes.md, color: c.onAccent),
+          ),
+          const SizedBox(width: Space.x3),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(s.pendingApprovalsBanner(count), style: t.bodyStrong.copyWith(color: c.accentText)),
+                const SizedBox(height: 1),
+                Text(s.pendingApprovalsTap, style: t.footnote),
+              ],
+            ),
+          ),
+          NomiIcon(NomiIconData.chevronRight, size: IconSizes.md, color: c.accentText),
+        ],
+      ),
+    );
+  }
+}
+
+class _HostOverviewCard extends StatelessWidget {
+  const _HostOverviewCard({
+    required this.hostName,
     required this.running,
     required this.waiting,
-    required this.progress,
-    required this.onTap,
-    this.cached = false,
+    required this.total,
+    required this.cached,
+    required this.onOpenRunning,
+    required this.onOpenConfirm,
+    required this.onOpenAll,
+    required this.onOpenHost,
   });
+  final String hostName;
   final int running;
   final int waiting;
-  final double progress;
+  final int total;
   final bool cached;
-  final VoidCallback onTap;
+  final VoidCallback onOpenRunning;
+  final VoidCallback onOpenConfirm;
+  final VoidCallback onOpenAll;
+  final VoidCallback onOpenHost;
 
   @override
   Widget build(BuildContext context) {
@@ -249,132 +333,164 @@ class _AgentsOverview extends StatelessWidget {
     final t = context.type;
     return AppCard(
       key: const Key('agents-card'),
-      onTap: onTap,
       padding: const EdgeInsets.all(Space.x4),
-      color: c.surface,
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Agents', style: t.bodyStrong.copyWith(fontWeight: FontWeight.w800)),
-                const SizedBox(height: Space.x3),
-                Row(
-                  children: [
-                    _Metric(key: const Key('wb-running-count'), value: running, label: s.runningLabel),
-                    const SizedBox(width: Space.x6),
-                    _Metric(key: const Key('wb-confirm-count'), value: waiting, label: s.confirmLabel),
-                  ],
-                ),
-                if (cached) ...[
-                  const SizedBox(height: Space.x2),
-                  Text(s.fromCache, style: t.caption),
+          InkWell(
+            onTap: onOpenHost,
+            borderRadius: BorderRadius.circular(Radii.sm),
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: Space.x3),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(hostName, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.headline),
+                        const SizedBox(height: 2),
+                        const StatusLine(),
+                      ],
+                    ),
+                  ),
+                  NomiIcon(NomiIconData.chevronRight, size: IconSizes.sm, color: c.textTertiary),
                 ],
-              ],
+              ),
             ),
           ),
-          CountRing(progress: progress),
+          Container(height: Sizes.hairline, color: c.separator),
+          const SizedBox(height: Space.x3),
+          Row(
+            children: [
+              Expanded(
+                child: _MetricTile(
+                  key: const Key('wb-running-count'),
+                  value: running,
+                  label: s.runningLabel,
+                  color: running > 0 ? c.success : c.text,
+                  onTap: onOpenRunning,
+                ),
+              ),
+              const SizedBox(width: Space.x2),
+              Expanded(
+                child: _MetricTile(
+                  key: const Key('wb-confirm-count'),
+                  value: waiting,
+                  label: s.confirmLabel,
+                  color: waiting > 0 ? c.accentText : c.text,
+                  onTap: onOpenConfirm,
+                ),
+              ),
+              const SizedBox(width: Space.x2),
+              Expanded(
+                child: _MetricTile(
+                  key: const Key('wb-total-count'),
+                  value: total,
+                  label: s.allSessionsLabel,
+                  color: c.text,
+                  onTap: onOpenAll,
+                ),
+              ),
+            ],
+          ),
+          if (cached) ...[
+            const SizedBox(height: Space.x2_5),
+            Text(s.fromCache, style: t.caption),
+          ],
         ],
       ),
     );
   }
 }
 
-class _Metric extends StatelessWidget {
-  const _Metric({super.key, required this.value, required this.label});
+class _MetricTile extends StatelessWidget {
+  const _MetricTile({
+    super.key,
+    required this.value,
+    required this.label,
+    required this.color,
+    required this.onTap,
+  });
   final int value;
   final String label;
+  final Color color;
+  final VoidCallback onTap;
+
   @override
   Widget build(BuildContext context) {
+    final c = context.colors;
     final t = context.type;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text('$value', style: t.title.copyWith(fontWeight: FontWeight.w800)),
-        const SizedBox(height: 2),
-        Text(label, style: t.caption),
-      ],
+    return Pressable(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(Radii.sm),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: Space.x2_5, vertical: Space.x2_5),
+        decoration: BoxDecoration(
+          color: c.surfaceMuted,
+          borderRadius: BorderRadius.circular(Radii.sm),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '$value',
+              style: t.title.copyWith(
+                color: color,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.caption),
+          ],
+        ),
+      ),
     );
   }
 }
 
-class _RecentRow extends StatelessWidget {
-  const _RecentRow({required this.session});
-  final SessionSummary session;
+class _ToolCard extends StatelessWidget {
+  const _ToolCard({
+    super.key,
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
+  final NomiIconData icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
   @override
   Widget build(BuildContext context) {
-    final s = S.of(context);
     final c = context.colors;
     final t = context.type;
-    final x = session;
     return AppCard(
-      key: Key('wb-session-${x.id}'),
-      onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => SessionScreen(summary: x))),
-      padding: const EdgeInsets.symmetric(horizontal: Space.x3, vertical: Space.x3),
+      onTap: onTap,
+      padding: const EdgeInsets.symmetric(horizontal: Space.x3_5, vertical: Space.x3),
       child: Row(
         children: [
-          AgentIcon(backend: x.backend, fallback: sessionIcon(x), size: 36),
+          Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(color: c.accentSoft, borderRadius: BorderRadius.circular(Radii.sm)),
+            alignment: Alignment.center,
+            child: NomiIcon(icon, size: IconSizes.md, color: c.accent),
+          ),
           const SizedBox(width: Space.x3),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        x.title.isEmpty ? s.untitled : x.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: t.rowTitle.copyWith(fontSize: 14, fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                    Text(listTime(s, x.updatedAt), style: t.caption.copyWith(color: c.accentText)),
-                  ],
-                ),
+                Text(title, style: t.rowTitle.copyWith(fontWeight: FontWeight.w600)),
                 const SizedBox(height: 2),
-                Text(
-                  statusLabel(s, x),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: t.footnote.copyWith(color: x.needsYou ? c.accentText : c.textSecondary),
-                ),
+                Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.footnote),
               ],
             ),
           ),
-        ],
-      ),
-    );
-  }
-}
-
-class _Quick extends StatelessWidget {
-  const _Quick({super.key, required this.icon, required this.label, required this.onTap});
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    return AppCard(
-      onTap: onTap,
-      padding: const EdgeInsets.symmetric(vertical: Space.x3, horizontal: Space.x2),
-      child: Column(
-        children: [
-          Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(color: c.accentSoft, borderRadius: BorderRadius.circular(Radii.sm)),
-            child: Icon(icon, size: IconSizes.md, color: c.accent),
-          ),
-          const SizedBox(height: Space.x2),
-          Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: context.type.caption.copyWith(color: c.text, fontWeight: FontWeight.w600),
-          ),
+          const SizedBox(width: Space.x2),
+          NomiIcon(NomiIconData.chevronRight, size: IconSizes.sm, color: c.textTertiary),
         ],
       ),
     );

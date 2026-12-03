@@ -7,8 +7,9 @@ import '../core/models.dart';
 import '../core/store.dart';
 import 'chrome.dart';
 import 'features_screen.dart';
-import 'pair_screen.dart';
 import 'format.dart';
+import 'icons.dart';
+import 'pair_screen.dart';
 import 'scope.dart';
 import 'session_screen.dart';
 import 'sessions_screen.dart';
@@ -60,15 +61,15 @@ class ComputerCard extends StatelessWidget {
         return AppCard(
           key: const Key('computer-card'),
           onTap: () => push(context, const DeviceDetailScreen()),
-          padding: const EdgeInsets.fromLTRB(Space.x4, Space.x4, Space.x1, Space.x4),
+          padding: const EdgeInsets.fromLTRB(Space.x3_5, Space.x3_5, Space.x1, Space.x3_5),
           child: Row(
             children: [
               Container(
-                width: 76,
-                height: 60,
+                width: 72,
+                height: 56,
                 decoration: BoxDecoration(color: c.surfaceSunken, borderRadius: BorderRadius.circular(Radii.md)),
                 alignment: Alignment.center,
-                child: LaptopArt(width: 56, lit: client.phase == Phase.online),
+                child: LaptopArt(width: 52, lit: client.phase == Phase.online),
               ),
               const SizedBox(width: Space.x3),
               Expanded(
@@ -102,7 +103,7 @@ class ComputerCard extends StatelessWidget {
               ),
               IconButton(
                 key: const Key('computer-more'),
-                icon: Icon(Icons.more_horiz_rounded, color: c.textSecondary),
+                icon: NomiIcon(NomiIconData.dots, size: IconSizes.md, color: c.textSecondary),
                 onPressed: () => _more(context),
               ),
             ],
@@ -124,13 +125,13 @@ class ComputerCard extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               ListTile(
-                leading: Icon(Icons.info_outline_rounded, color: c.accent),
+                leading: NomiIcon(NomiIconData.infoCircle, size: IconSizes.lg, color: c.accent),
                 title: Text(s.viewDetails),
                 onTap: () => Navigator.pop(context, 'details'),
               ),
               ListTile(
                 key: const Key('sheet-forget'),
-                leading: Icon(Icons.link_off_rounded, color: c.danger),
+                leading: NomiIcon(NomiIconData.linkOff, size: IconSizes.lg, color: c.danger),
                 title: Text(s.forget, style: TextStyle(color: c.danger)),
                 onTap: () => Navigator.pop(context, 'forget'),
               ),
@@ -148,7 +149,7 @@ class ComputerCard extends StatelessWidget {
   }
 }
 
-/// "My devices": the one paired computer, "+ Add device" (switches computer), and the guide.
+/// "My devices": the paired computers, "+ Add device", and the pairing guide.
 class MyDevicesScreen extends StatelessWidget {
   const MyDevicesScreen({super.key});
 
@@ -184,11 +185,11 @@ class MyDevicesScreen extends StatelessWidget {
                   key: const Key('add-device'),
                   onPressed: () => _add(context),
                   style: FilledButton.styleFrom(
-                    minimumSize: const Size(0, 36),
-                    padding: const EdgeInsets.symmetric(horizontal: Space.x4),
-                    textStyle: t.subhead.copyWith(fontWeight: FontWeight.w600),
+                    minimumSize: const Size(0, 34),
+                    padding: const EdgeInsets.symmetric(horizontal: Space.x3_5),
+                    textStyle: t.footnote.copyWith(fontWeight: FontWeight.w600),
                   ),
-                  icon: const Icon(Icons.add_rounded, size: IconSizes.sm),
+                  icon: NomiIcon(NomiIconData.plus, size: IconSizes.sm, color: c.onBrand),
                   label: Text(s.addDevice),
                 ),
               ],
@@ -202,7 +203,9 @@ class MyDevicesScreen extends StatelessWidget {
                     signal: AppScope.of(context).client.changed,
                     builder: (context) {
                       final client = AppScope.of(context).client;
-                      final others = client.pairedHosts.where((h) => client.conn == null || hostId(h) != hostId(client.conn!)).toList();
+                      final others = client.pairedHosts
+                          .where((h) => client.conn == null || hostId(h) != hostId(client.conn!))
+                          .toList();
                       if (others.isEmpty) return const SizedBox.shrink();
                       final s = S.of(context);
                       final c = context.colors;
@@ -216,7 +219,7 @@ class MyDevicesScreen extends StatelessWidget {
                                 padding: const EdgeInsets.only(bottom: Space.x3),
                                 child: AppCard(
                                   key: Key('paired-host-${hostId(h)}'),
-                                  padding: const EdgeInsets.fromLTRB(Space.x4, Space.x4, Space.x2, Space.x4),
+                                  padding: const EdgeInsets.fromLTRB(Space.x4, Space.x3_5, Space.x2, Space.x3_5),
                                   child: Row(
                                     children: [
                                       Expanded(
@@ -260,15 +263,10 @@ class MyDevicesScreen extends StatelessWidget {
                       );
                     },
                   ),
-                  const SizedBox(height: Space.x6),
-                  Container(
+                  const SizedBox(height: Space.x5),
+                  AppCard(
                     key: const Key('guide-card'),
-                    padding: const EdgeInsets.fromLTRB(Space.x5, Space.x5, Space.x3, Space.x4),
-                    decoration: BoxDecoration(
-                      color: c.surface, // flat like the desktop's cards (no accent wash)
-                      borderRadius: BorderRadius.circular(Radii.lg),
-                      boxShadow: c.cardShadow,
-                    ),
+                    padding: const EdgeInsets.fromLTRB(Space.x4, Space.x4, Space.x3_5, Space.x4),
                     child: Row(
                       children: [
                         Expanded(
@@ -278,38 +276,40 @@ class MyDevicesScreen extends StatelessWidget {
                               Text(s.guideTitle, style: t.headline),
                               const SizedBox(height: Space.x1),
                               Text(s.guideBody, style: t.footnote),
-                              const SizedBox(height: Space.x4),
+                              const SizedBox(height: Space.x3_5),
                               FilledButton(
                                 key: const Key('view-guide'),
                                 onPressed: () => push(context, const GuideScreen()),
                                 style: FilledButton.styleFrom(
-                                  minimumSize: const Size(0, 36),
-                                  padding: const EdgeInsets.only(left: Space.x4, right: Space.x2),
-                                  textStyle: t.subhead.copyWith(fontWeight: FontWeight.w600),
+                                  minimumSize: const Size(0, 34),
+                                  padding: const EdgeInsets.only(left: Space.x3_5, right: Space.x2),
+                                  textStyle: t.footnote.copyWith(fontWeight: FontWeight.w600),
                                 ),
                                 child: Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
                                     Text(s.viewGuide),
-                                    const Icon(Icons.chevron_right_rounded, size: IconSizes.md),
+                                    const SizedBox(width: 2),
+                                    NomiIcon(NomiIconData.chevronRight, size: IconSizes.sm, color: c.onBrand),
                                   ],
                                 ),
                               ),
                             ],
                           ),
                         ),
+                        const SizedBox(width: Space.x3),
                         if (mascotOn(context))
-                          const ArtImage(Art.devicesMascot, width: 104, height: 118, radius: Radii.lg, feather: 0.1)
+                          const ArtImage(Art.devicesMascot, width: 96, height: 108, radius: Radii.md, feather: 0.1)
                         else
                           Container(
-                            width: 52,
-                            height: 52,
+                            width: 48,
+                            height: 48,
                             decoration: BoxDecoration(
-                              color: c.surface,
+                              color: c.accentSoft,
                               borderRadius: BorderRadius.circular(Radii.md),
-                              boxShadow: c.cardShadow,
                             ),
-                            child: Icon(Icons.menu_book_rounded, color: c.accent, size: IconSizes.lg),
+                            alignment: Alignment.center,
+                            child: NomiIcon(NomiIconData.book, color: c.accent, size: IconSizes.xl),
                           ),
                       ],
                     ),
@@ -324,8 +324,8 @@ class MyDevicesScreen extends StatelessWidget {
   }
 }
 
-/// One computer in detail: state, metrics (not available yet), quick actions (coming soon),
-/// recent sessions, connection facts, paired phones and "Forget".
+/// One computer in detail: real state, quick actions (file transfer & task sync),
+/// connection facts, recent activity, paired phones and "Forget".
 class DeviceDetailScreen extends StatefulWidget {
   const DeviceDetailScreen({super.key});
   @override
@@ -368,16 +368,16 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                     children: [
                       Center(
                         child: Container(
-                          width: 200,
-                          height: 132,
+                          width: 184,
+                          height: 118,
                           decoration: BoxDecoration(
                             gradient: RadialGradient(colors: [c.surface, c.surface.withValues(alpha: 0)]),
                           ),
                           alignment: Alignment.center,
-                          child: LaptopArt(width: 150, lit: client.phase == Phase.online),
+                          child: LaptopArt(width: 136, lit: client.phase == Phase.online),
                         ),
                       ),
-                      const SizedBox(height: Space.x3),
+                      const SizedBox(height: Space.x2_5),
                       Center(child: Text(conn?.hostname ?? s.computer, style: t.title)),
                       const SizedBox(height: Space.x1),
                       Center(
@@ -393,27 +393,7 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                           ],
                         ),
                       ),
-                      const SizedBox(height: Space.x6),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: Space.page),
-                        child: Row(
-                          key: const Key('metrics'),
-                          children: [
-                            Expanded(
-                              child: _Metric(icon: Icons.memory_rounded, label: 'CPU'),
-                            ),
-                            const SizedBox(width: Space.x3),
-                            Expanded(
-                              child: _Metric(icon: Icons.storage_rounded, label: s.memory),
-                            ),
-                            const SizedBox(width: Space.x3),
-                            Expanded(
-                              child: _Metric(icon: Icons.wifi_rounded, label: s.network),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: Space.x6),
+                      const SizedBox(height: Space.x5),
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: Space.page),
                         child: SectionHeader(title: s.quickActions),
@@ -425,7 +405,7 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                             Expanded(
                               child: _Action(
                                 key: const Key('action-send-file'),
-                                icon: Icons.upload_file_rounded,
+                                icon: NomiIconData.fileUpload,
                                 label: s.sendFile,
                                 onTap: () => push(context, const FileTransferScreen()),
                               ),
@@ -433,37 +413,22 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                             const SizedBox(width: Space.x3),
                             Expanded(
                               child: _Action(
-                                icon: Icons.support_agent_rounded,
-                                label: s.quickAssist,
-                                comingSoon: true,
-                                onTap: () => push(
-                                  context,
-                                  ComingSoonScreen(title: s.quickAssist, icon: Icons.support_agent_rounded),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: Space.x3),
-                            Expanded(
-                              child: _Action(
-                                icon: Icons.desktop_windows_outlined,
-                                label: s.viewScreen,
-                                comingSoon: true,
-                                onTap: () => push(
-                                  context,
-                                  ComingSoonScreen(title: s.viewScreen, icon: Icons.desktop_windows_outlined),
-                                ),
+                                key: const Key('action-sync'),
+                                icon: NomiIconData.refresh,
+                                label: s.quickSync,
+                                onTap: () => push(context, const TaskSyncScreen()),
                               ),
                             ),
                           ],
                         ),
                       ),
-                      const SizedBox(height: Space.x6),
+                      const SizedBox(height: Space.x5),
                       GroupedSection(
                         header: s.recentActivity,
                         inset: Space.x4 + 36 + Space.x3,
                         children: [
                           if (recent.isEmpty) GroupedRow(title: s.noActivity, enabled: false),
-                          for (final x in recent.take(4))
+                          for (final x in recent.take(3))
                             _ActivityRow(
                               key: Key('activity-${x.id}'),
                               session: x,
@@ -481,7 +446,7 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                             child: Row(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Expanded(child: Text(s.fingerprint, style: t.body.copyWith(height: 1.3))),
+                                Expanded(child: Text(s.fingerprint, style: t.rowTitle.copyWith(height: 1.3))),
                                 Text(
                                   shortPin(conn?.tlsPin ?? ''),
                                   textAlign: TextAlign.right,
@@ -498,11 +463,11 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                         inset: GroupedRow.iconInset,
                         children: [
                           if (client.devices.isEmpty)
-                            GroupedRow(title: s.noDevices, icon: Icons.smartphone_rounded, enabled: false),
+                            GroupedRow(title: s.noDevices, icon: NomiIconData.deviceMobile, enabled: false),
                           for (final d in client.devices)
                             GroupedRow(
                               key: Key('device-${d.id}'),
-                              icon: Icons.smartphone_rounded,
+                              icon: NomiIconData.deviceMobile,
                               title: d.name.isEmpty ? d.id : d.name,
                               valueWidget: d.id == conn?.deviceId
                                   ? Container(
@@ -526,7 +491,7 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                         children: [
                           GroupedRow(
                             key: const Key('forget'),
-                            icon: Icons.link_off_rounded,
+                            icon: NomiIconData.linkOff,
                             title: s.forget,
                             destructive: true,
                             onTap: () => forgetComputer(context),
@@ -545,75 +510,37 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
   }
 }
 
-class _Metric extends StatelessWidget {
-  const _Metric({required this.icon, required this.label});
-  final IconData icon;
-  final String label;
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    final t = context.type;
-    return AppCard(
-      padding: const EdgeInsets.fromLTRB(Space.x3, Space.x3, Space.x3, Space.x3),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(icon, size: IconSizes.sm, color: c.accent),
-              const SizedBox(width: Space.x1),
-              Flexible(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: t.caption.copyWith(color: c.textSecondary),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: Space.x2),
-          Text('—', style: t.title.copyWith(color: c.textTertiary)),
-          const SizedBox(height: 2),
-          Text(S.of(context).comingSoon, style: t.caption),
-        ],
-      ),
-    );
-  }
-}
-
 class _Action extends StatelessWidget {
-  const _Action({super.key, required this.icon, required this.label, required this.onTap, this.comingSoon = false});
-  final IconData icon;
+  const _Action({super.key, required this.icon, required this.label, required this.onTap});
+  final NomiIconData icon;
   final String label;
   final VoidCallback onTap;
-  final bool comingSoon;
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
     final t = context.type;
     return AppCard(
       onTap: onTap,
-      padding: const EdgeInsets.symmetric(vertical: Space.x3 + 2, horizontal: Space.x2),
-      child: Column(
+      padding: const EdgeInsets.symmetric(vertical: Space.x3, horizontal: Space.x3),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
         children: [
           Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(color: c.surfaceMuted, borderRadius: BorderRadius.circular(Radii.md)),
-            child: Icon(icon, size: IconSizes.md, color: c.textTertiary),
+            width: 34,
+            height: 34,
+            decoration: BoxDecoration(color: c.accentSoft, borderRadius: BorderRadius.circular(Radii.sm)),
+            alignment: Alignment.center,
+            child: NomiIcon(icon, size: IconSizes.md, color: c.accent),
           ),
-          const SizedBox(height: Space.x2),
-          Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: t.subhead.copyWith(color: c.text, fontWeight: FontWeight.w500),
+          const SizedBox(width: Space.x2_5),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: t.rowTitle.copyWith(fontWeight: FontWeight.w600),
+            ),
           ),
-          if (comingSoon) ...[
-            const SizedBox(height: 2),
-            Text(S.of(context).comingSoon, style: t.caption),
-          ],
         ],
       ),
     );
@@ -637,7 +564,7 @@ class _ActivityRow extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: Space.x4, vertical: Space.x3),
         child: Row(
           children: [
-            AgentIcon(backend: x.backend, fallback: sessionIcon(x), size: 36),
+            AgentIcon(backend: x.backend, fallback: sessionIcon(x), size: 34),
             const SizedBox(width: Space.x3),
             Expanded(
               child: Column(
@@ -737,6 +664,7 @@ class _DeviceSheetState extends State<DeviceSheet> {
             decoration: BoxDecoration(
               color: c.surface,
               borderRadius: BorderRadius.circular(Radii.xl),
+              border: Border.all(color: c.cardBorder, width: 0.75),
               boxShadow: c.cardShadow,
             ),
             child: Column(
@@ -747,7 +675,7 @@ class _DeviceSheetState extends State<DeviceSheet> {
                   children: [
                     RoundIconButton(
                       key: const Key('device-sheet-close'),
-                      icon: Icons.close_rounded,
+                      icon: NomiIconData.x,
                       tooltip: s.back,
                       onPressed: () => Navigator.of(context).maybePop(),
                     ),
@@ -756,7 +684,7 @@ class _DeviceSheetState extends State<DeviceSheet> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(s.selectDevice, style: t.headline.copyWith(fontWeight: FontWeight.w800)),
+                          Text(s.selectDevice, style: t.headline),
                           const SizedBox(height: 2),
                           Text(s.selectDeviceSub, style: t.footnote),
                         ],
@@ -764,7 +692,7 @@ class _DeviceSheetState extends State<DeviceSheet> {
                     ),
                     Text(
                       s.devicesOnlineCount(selectable),
-                      style: t.caption.copyWith(color: selectable > 0 ? c.success : c.textSecondary, fontWeight: FontWeight.w700),
+                      style: t.caption.copyWith(color: selectable > 0 ? c.success : c.textSecondary, fontWeight: FontWeight.w600),
                     ),
                   ],
                 ),
@@ -796,7 +724,7 @@ class _DeviceSheetState extends State<DeviceSheet> {
                     padding: const EdgeInsets.symmetric(vertical: Space.x2),
                     child: Row(
                       children: [
-                        Icon(Icons.tune_rounded, size: IconSizes.sm, color: c.accentText),
+                        NomiIcon(NomiIconData.adjustmentsHorizontal, size: IconSizes.sm, color: c.accentText),
                         const SizedBox(width: Space.x2),
                         Expanded(child: Text(s.managePairing, style: t.footnote.copyWith(color: c.accentText))),
                         const ScanButton(),
@@ -842,22 +770,23 @@ class _DeviceOption extends StatelessWidget {
         borderRadius: BorderRadius.circular(Radii.md),
         child: Container(
           key: optionKey ?? (selected ? const Key('device-option-current') : null),
-          padding: const EdgeInsets.all(Space.x3 + 2),
+          padding: const EdgeInsets.all(Space.x3_5),
           decoration: BoxDecoration(
             color: selected ? c.accentSoft : c.bg,
             borderRadius: BorderRadius.circular(Radii.md),
-            border: Border.all(color: selected ? c.accent.withValues(alpha: 0.35) : c.border, width: selected ? 2 : 1),
+            border: Border.all(color: selected ? c.accent.withValues(alpha: 0.45) : c.cardBorder, width: selected ? 1.5 : 0.75),
           ),
           child: Row(
             children: [
               Container(
-                width: 40,
-                height: 40,
+                width: 38,
+                height: 38,
                 decoration: BoxDecoration(
                   color: selected ? c.accent : c.surfaceMuted,
                   borderRadius: BorderRadius.circular(Radii.xs + 2),
                 ),
-                child: Icon(Icons.laptop_mac_rounded, color: selected ? c.onAccent : c.text, size: IconSizes.md),
+                alignment: Alignment.center,
+                child: NomiIcon(NomiIconData.deviceLaptop, color: selected ? c.onAccent : c.text, size: IconSizes.md),
               ),
               const SizedBox(width: Space.x3),
               Expanded(
@@ -882,7 +811,8 @@ class _DeviceOption extends StatelessWidget {
                   borderRadius: BorderRadius.circular(6),
                   border: selected ? null : Border.all(color: c.border),
                 ),
-                child: selected ? Icon(Icons.check_rounded, size: 14, color: c.onAccent) : null,
+                alignment: Alignment.center,
+                child: selected ? NomiIcon(NomiIconData.check, size: IconSizes.xs, color: c.onAccent, strokeWidth: 2.2) : null,
               ),
             ],
           ),
@@ -891,5 +821,3 @@ class _DeviceOption extends StatelessWidget {
     );
   }
 }
-
-

@@ -23,13 +23,31 @@ class MemoryPrefsStore implements PrefsStore {
 class FilePrefsStore implements PrefsStore {
   FilePrefsStore(this.file);
   final File file;
+  int _tmpSeq = 0;
+  Future<void> _writeChain = Future<void>.value();
+
   @override
   Future<String?> read() async => await file.exists() ? file.readAsString() : null;
+
   @override
-  Future<void> write(String json) async {
-    final tmp = File('${file.path}.tmp');
-    await tmp.writeAsString(json, flush: true);
-    await tmp.rename(file.path);
+  Future<void> write(String json) {
+    final next = _writeChain.then((_) async {
+      await file.parent.create(recursive: true);
+      final tmp = File('${file.path}.tmp.${_tmpSeq++}');
+      try {
+        await tmp.writeAsString(json, flush: true);
+        await tmp.rename(file.path);
+      } on Object {
+        try {
+          if (await tmp.exists()) await tmp.delete();
+        } on Object {
+          // ignore cleanup error
+        }
+        rethrow;
+      }
+    });
+    _writeChain = next.then((_) {}, onError: (Object _) {});
+    return next;
   }
 }
 

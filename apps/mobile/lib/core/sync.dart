@@ -240,6 +240,7 @@ String resultPreview(List<HistoryMessage> messages, {int maxChars = 160}) {
     }
   }
   final text = last?.text.trim() ?? '';
-  if (text.length <= maxChars) return text;
-  return '${text.substring(0, maxChars).trim()}…';
+  final runes = text.runes;
+  if (runes.length <= maxChars) return text;
+  return '${String.fromCharCodes(runes.take(maxChars)).trim()}…';
 }

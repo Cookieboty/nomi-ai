@@ -8,6 +8,7 @@ All notable changes to Nomi. Generated from [changesets](.changeset/) by
 ### Features
 
 - **mobile:** 新增「实验性功能」菜单与手机连接方式 Tabs，支持手机端底座切换、新建会话及重连上限控制 (`@nomi-ai/i18n` patch)
+- **mobile:** 重构手机端三栏架构与视觉排版，升级纯矢量启动动效与 Markdown 渲染，修复并发缓存与传输边界问题
 - **mobilecp:** 可选的自托管中继进入契约与设置页（默认关）。新增 `mobileCp.setRelay` (`@nomi-ai/contract` minor, `@nomi-ai/i18n` patch)
 - **mobilecp:** 已鉴权连接上的双向文件传输（单文件 25 MiB）。 (`@nomi-ai/contract` patch, `@nomi-ai/i18n` patch)
 - **mobilecp:** 新增 `mobileCp.setAdvertisedHost`，配对链接可改用用户自备通道（Tailscale / Headscale / (`@nomi-ai/contract` patch)

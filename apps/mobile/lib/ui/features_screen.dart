@@ -14,6 +14,7 @@ import '../core/files.dart';
 import '../core/transfer_log.dart';
 import '../platform/transfer_picker.dart';
 import 'chrome.dart';
+import 'icons.dart';
 import 'pair_screen.dart';
 import 'scope.dart';
 import 'strings.dart';
@@ -304,10 +305,11 @@ class _FileTransferScreenState extends State<FileTransferScreen> {
                         child: Row(
                           children: [
                             Container(
-                              width: 40,
-                              height: 40,
-                              decoration: BoxDecoration(color: c.surfaceMuted, borderRadius: BorderRadius.circular(Radii.md)),
-                              child: Icon(Icons.history_rounded, size: IconSizes.md, color: c.textTertiary),
+                              width: 38,
+                              height: 38,
+                              decoration: BoxDecoration(color: c.surfaceMuted, borderRadius: BorderRadius.circular(Radii.sm)),
+                              alignment: Alignment.center,
+                              child: NomiIcon(NomiIconData.history, size: IconSizes.md, color: c.textTertiary),
                             ),
                             const SizedBox(width: Space.x3),
                             Expanded(child: Text(s.transferNone, style: t.footnote.copyWith(color: c.text))),
@@ -353,10 +355,11 @@ class _FileTransferScreenState extends State<FileTransferScreen> {
           child: Column(
             children: [
               Container(
-                width: 56,
-                height: 56,
+                width: 52,
+                height: 52,
                 decoration: BoxDecoration(color: c.accentSoft, shape: BoxShape.circle),
-                child: Icon(Icons.file_present_rounded, size: 28, color: c.accent),
+                alignment: Alignment.center,
+                child: NomiIcon(NomiIconData.fileUpload, size: IconSizes.xl, color: c.accent),
               ),
               const SizedBox(height: Space.x3),
               Text(s.pickFile, style: t.headline),
@@ -366,7 +369,7 @@ class _FileTransferScreenState extends State<FileTransferScreen> {
               GestureDetector(
                 key: const Key('transfer-pick-photo'),
                 onTap: online && active?.status != 'running' ? () => unawaited(_pick(photos: true)) : null,
-                child: Text(s.pickPhoto, style: t.caption.copyWith(color: c.accentText, fontWeight: FontWeight.w700)),
+                child: Text(s.pickPhoto, style: t.caption.copyWith(color: c.accentText, fontWeight: FontWeight.w600)),
               ),
               if (active != null && active.direction == 'send') _progressBlock(context, active, reduce: reduce),
             ],
@@ -395,17 +398,18 @@ class _FileTransferScreenState extends State<FileTransferScreen> {
               child: Column(
                 children: [
                   Container(
-                    width: 56,
-                    height: 56,
+                    width: 52,
+                    height: 52,
                     decoration: BoxDecoration(color: c.accentSoft, shape: BoxShape.circle),
-                    child: Icon(Icons.download_rounded, size: 28, color: c.accent),
+                    alignment: Alignment.center,
+                    child: NomiIcon(NomiIconData.download, size: IconSizes.xl, color: c.accent),
                   ),
                   const SizedBox(height: Space.x3),
                   Text(s.receiveFromComputer, style: t.headline),
                   const SizedBox(height: Space.x1),
                   Text(online ? s.receiveHint : s.transferNeedLink, textAlign: TextAlign.center, style: t.footnote),
                   const SizedBox(height: Space.x2),
-                  Text(s.refreshList, style: t.caption.copyWith(color: c.accentText, fontWeight: FontWeight.w700)),
+                  Text(s.refreshList, style: t.caption.copyWith(color: c.accentText, fontWeight: FontWeight.w600)),
                   if (active != null && active.direction == 'receive') _progressBlock(context, active, reduce: MediaQuery.disableAnimationsOf(context)),
                 ],
               ),
@@ -478,7 +482,7 @@ class _FileTransferScreenState extends State<FileTransferScreen> {
               rec.status == 'running' ? '${s.transferProgress(formatFileSize(rec.received), formatFileSize(rec.size))} · $label' : label,
               key: Key('transfer-status-${rec.status}'),
               textAlign: TextAlign.center,
-              style: t.caption.copyWith(color: rec.status == 'failed' ? c.danger : c.text, fontWeight: rec.status == 'delivered' ? FontWeight.w700 : FontWeight.w500),
+              style: t.caption.copyWith(color: rec.status == 'failed' ? c.danger : c.text, fontWeight: rec.status == 'delivered' ? FontWeight.w600 : FontWeight.w500),
             ),
           ),
         ],
@@ -504,17 +508,18 @@ class _RecentTile extends StatelessWidget {
       'failed' => rec.error.isEmpty ? s.transferFailed : rec.error,
       _ => rec.direction == 'receive' ? s.transferReceiving : s.transferSending,
     };
-    final icon = rec.direction == 'receive' ? Icons.download_rounded : Icons.upload_rounded;
+    final icon = rec.direction == 'receive' ? NomiIconData.download : NomiIconData.upload;
     final color = rec.status == 'failed' ? c.danger : rec.status == 'delivered' ? c.accent : c.textSecondary;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: Space.x4, vertical: Space.x3),
       child: Row(
         children: [
           Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(color: c.surfaceMuted, borderRadius: BorderRadius.circular(Radii.md)),
-            child: Icon(icon, size: IconSizes.md, color: color),
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(color: c.surfaceMuted, borderRadius: BorderRadius.circular(Radii.sm)),
+            alignment: Alignment.center,
+            child: NomiIcon(icon, size: IconSizes.md, color: color),
           ),
           const SizedBox(width: Space.x3),
           Expanded(
@@ -549,10 +554,11 @@ class _RemoteTile extends StatelessWidget {
         child: Row(
           children: [
             Container(
-              width: 40,
-              height: 40,
-              decoration: BoxDecoration(color: c.surfaceMuted, borderRadius: BorderRadius.circular(Radii.md)),
-              child: Icon(Icons.insert_drive_file_rounded, size: IconSizes.md, color: c.accent),
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(color: c.surfaceMuted, borderRadius: BorderRadius.circular(Radii.sm)),
+              alignment: Alignment.center,
+              child: NomiIcon(NomiIconData.file, size: IconSizes.md, color: c.accent),
             ),
             const SizedBox(width: Space.x3),
             Expanded(
@@ -565,7 +571,7 @@ class _RemoteTile extends StatelessWidget {
                 ],
               ),
             ),
-            Icon(Icons.download_rounded, size: IconSizes.md, color: c.textSecondary),
+            NomiIcon(NomiIconData.download, size: IconSizes.md, color: c.textSecondary),
           ],
         ),
       ),
@@ -807,9 +813,9 @@ class _TaskSyncScreenState extends State<TaskSyncScreen> {
     final host = hostLabel(client, s);
     final online = client.phase == Phase.online;
     final items = [
-      (s.syncTasks, s.syncTasksNote, Icons.sync_rounded, const Key('sync-tasks')),
-      (s.syncHistory, s.syncHistoryNote, Icons.chat_bubble_outline_rounded, const Key('sync-history')),
-      (s.syncFiles, s.syncFilesNote, Icons.folder_open_rounded, const Key('sync-files')),
+      (s.syncTasks, s.syncTasksNote, NomiIconData.refresh, const Key('sync-tasks')),
+      (s.syncHistory, s.syncHistoryNote, NomiIconData.messageCircle, const Key('sync-history')),
+      (s.syncFiles, s.syncFilesNote, NomiIconData.folderOpen, const Key('sync-files')),
     ];
     final btnLabel = _label.isEmpty ? s.startSync : _label;
     final lastLine = lastSyncStamp(s, _last?.at ?? 0);
@@ -830,7 +836,7 @@ class _TaskSyncScreenState extends State<TaskSyncScreen> {
                   children: [
                     Row(
                       children: [
-                        Text(s.syncScope, style: t.caption.copyWith(fontWeight: FontWeight.w800)),
+                        Text(s.syncScope, style: t.caption.copyWith(fontWeight: FontWeight.w600)),
                         const Spacer(),
                         Text(s.syncSelected(_selected, 3), style: t.caption),
                       ],
@@ -954,7 +960,8 @@ class _TaskSyncScreenState extends State<TaskSyncScreen> {
                             borderRadius: BorderRadius.circular(6),
                             border: checked ? null : Border.all(color: c.border, width: 1.4),
                           ),
-                          child: checked ? Icon(Icons.check_rounded, size: 14, color: c.onAccent) : null,
+                          alignment: Alignment.center,
+                          child: checked ? NomiIcon(NomiIconData.check, size: IconSizes.xs, color: c.onAccent, strokeWidth: 2.2) : null,
                         ),
                       ],
                     ),
@@ -981,7 +988,7 @@ class _SyncCard extends StatelessWidget {
   final Key itemKey;
   final String title;
   final String note;
-  final IconData icon;
+  final NomiIconData icon;
   final bool checked;
   final VoidCallback onTap;
 
@@ -992,21 +999,22 @@ class _SyncCard extends StatelessWidget {
     return AppCard(
       key: itemKey,
       onTap: onTap,
-      padding: const EdgeInsets.all(Space.x3 + 2),
+      padding: const EdgeInsets.all(Space.x3_5),
       child: Row(
         children: [
           Container(
             width: 36,
             height: 36,
-            decoration: BoxDecoration(color: c.surfaceMuted, borderRadius: BorderRadius.circular(Radii.xs + 2)),
-            child: Icon(icon, size: IconSizes.md, color: c.text),
+            decoration: BoxDecoration(color: c.surfaceMuted, borderRadius: BorderRadius.circular(Radii.sm)),
+            alignment: Alignment.center,
+            child: NomiIcon(icon, size: IconSizes.md, color: c.text),
           ),
           const SizedBox(width: Space.x3),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(title, style: t.rowTitle.copyWith(fontWeight: FontWeight.w700)),
+                Text(title, style: t.rowTitle.copyWith(fontWeight: FontWeight.w600)),
                 const SizedBox(height: 2),
                 Text(note, style: t.footnote),
               ],
@@ -1021,7 +1029,8 @@ class _SyncCard extends StatelessWidget {
               borderRadius: BorderRadius.circular(6),
               border: checked ? null : Border.all(color: c.border, width: 1.4),
             ),
-            child: checked ? Icon(Icons.check_rounded, size: 14, color: c.onAccent) : null,
+            alignment: Alignment.center,
+            child: checked ? NomiIcon(NomiIconData.check, size: IconSizes.xs, color: c.onAccent, strokeWidth: 2.2) : null,
           ),
         ],
       ),
@@ -1041,15 +1050,15 @@ class _SyncIcon extends StatelessWidget {
       height: 18,
       child: switch (phase) {
         _SyncPhase.running => reduce
-            ? Icon(Icons.sync_rounded, size: 16, color: color)
+            ? NomiIcon(NomiIconData.refresh, size: IconSizes.sm, color: color)
             : SizedBox(
                 width: 16,
                 height: 16,
                 child: CircularProgressIndicator(strokeWidth: 2.2, color: color),
               ),
-        _SyncPhase.done => Icon(Icons.check_rounded, size: 18, color: color, key: const Key('sync-check')),
-        _SyncPhase.failed => Icon(Icons.error_outline_rounded, size: 18, color: color, key: const Key('sync-error')),
-        _SyncPhase.idle => Icon(Icons.sync_rounded, size: 16, color: color),
+        _SyncPhase.done => NomiIcon(NomiIconData.check, size: IconSizes.md, color: color, key: const Key('sync-check')),
+        _SyncPhase.failed => NomiIcon(NomiIconData.alertCircle, size: IconSizes.md, color: color, key: const Key('sync-error')),
+        _SyncPhase.idle => NomiIcon(NomiIconData.refresh, size: IconSizes.sm, color: color),
       },
     );
   }
@@ -1123,7 +1132,7 @@ class GeneralScreen extends StatelessWidget {
                             title: label,
                             onTap: () => scope.prefs.setLanguage(value),
                             trailing: scope.prefs.language == value
-                                ? Icon(Icons.check_rounded, size: IconSizes.md, color: c.accent)
+                                ? NomiIcon(NomiIconData.check, size: IconSizes.md, color: c.accent, strokeWidth: 2.0)
                                 : const SizedBox(width: IconSizes.md),
                           ),
                       ],

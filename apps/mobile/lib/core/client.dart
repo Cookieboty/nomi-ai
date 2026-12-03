@@ -396,41 +396,54 @@ class NomiClient {
   /// Probe non-current computers (direct only; never over the relay, so a mailbox is not stolen).
   /// Reachability of the current computer follows [phase] / [route].
   Future<void> refreshHostReach() async {
-    for (final h in List<ConnInfo>.from(_book.hosts)) {
-      final id = hostId(h);
-      if (conn != null && hostId(conn!) == id) {
-        hostReach[id] = phase == Phase.online ? (route == 'relay' ? 'relay' : 'online') : (phase == Phase.connecting ? '' : 'offline');
-        continue;
-      }
-      var reached = false;
-      Object? err;
-      try {
-        final link = await dialer.direct(host: h.host, port: h.port, pin: h.tlsPin, token: h.token);
-        await link.close();
-        reached = true;
-      } on Object catch (e) {
-        err = e;
-      }
-      if (!reached && !_isAuth(err)) {
-        for (final cand in matchCandidates(await discover(), h)) {
-          try {
-            final link = await dialer.direct(host: cand.host, port: cand.port, pin: h.tlsPin, token: h.token);
-            await link.close();
-            _book.put(h.copyWith(host: cand.host, port: cand.port));
-            await _save();
-            reached = true;
-            break;
-          } on Object {
-            // try the next candidate
+    Future<List<DiscoveryCandidate>>? discovered;
+    Future<List<DiscoveryCandidate>> getDiscovered() => discovered ??= discover();
+    var mutated = false;
+
+    await Future.wait(
+      List<ConnInfo>.from(_book.hosts).map((h) async {
+        final id = hostId(h);
+        if (conn != null && hostId(conn!) == id) {
+          hostReach[id] = phase == Phase.online ? (route == 'relay' ? 'relay' : 'online') : (phase == Phase.connecting ? '' : 'offline');
+          return;
+        }
+        var reached = false;
+        Object? err;
+        try {
+          final link = await dialer.direct(host: h.host, port: h.port, pin: h.tlsPin, token: h.token);
+          await link.close();
+          reached = true;
+        } on Object catch (e) {
+          err = e;
+        }
+        if (!reached && !_isAuth(err)) {
+          for (final cand in matchCandidates(await getDiscovered(), h)) {
+            try {
+              final link = await dialer.direct(host: cand.host, port: cand.port, pin: h.tlsPin, token: h.token);
+              await link.close();
+              if (_book.hosts.any((x) => hostId(x) == id)) {
+                _book.put(h.copyWith(host: cand.host, port: cand.port));
+                mutated = true;
+              }
+              reached = true;
+              break;
+            } on Object {
+              // try the next candidate
+            }
           }
         }
-      }
-      if (reached) {
-        hostReach[id] = 'online';
-      } else {
-        final r = h.relay;
-        hostReach[id] = (r != null && r.url.isNotEmpty) ? 'relay' : 'offline';
-      }
+        if (!_book.hosts.any((x) => hostId(x) == id)) return;
+        if (reached) {
+          hostReach[id] = 'online';
+        } else {
+          final r = h.relay;
+          hostReach[id] = (r != null && r.url.isNotEmpty) ? 'relay' : 'offline';
+        }
+      }),
+    );
+
+    if (mutated && _book.hosts.isNotEmpty) {
+      await _save();
     }
     changed.notify();
   }

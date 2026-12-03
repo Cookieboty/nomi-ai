@@ -136,7 +136,7 @@ class _SocketLink implements Link {
 
 /// Phone side of the relay protocol (see relaylink.js; same steps).
 class RelayLink implements Link {
-  RelayLink._(this._ws, this._session);
+  RelayLink._(this._ws, this._session, this._ownClient);
 
   static Future<RelayLink> open(
       {required RelayCreds relay,
@@ -152,10 +152,20 @@ class RelayLink implements Link {
     final protos = [relayProtocol, 'nomi-relay-role.phone', 'nomi-relay-auth.${ids.relayAuth}'];
     if (relay.access.isNotEmpty) protos.add('nomi-relay-access.${relay.access}');
     final url = '${relay.url.replaceAll(RegExp(r'/+$'), '')}$relayPath${ids.mailboxId}';
+    final ownClient = client == null ? HttpClient() : null;
     WebSocket ws;
+    var timedOut = false;
+    final connectFuture = WebSocket.connect(url, protocols: protos, customClient: client ?? ownClient);
     try {
-      ws = await WebSocket.connect(url, protocols: protos, customClient: client).timeout(timeout);
+      ws = await connectFuture.timeout(timeout, onTimeout: () {
+        timedOut = true;
+        throw RpcError('UNREACHABLE', 'cannot reach the relay');
+      });
     } on Object {
+      ownClient?.close(force: true);
+      if (timedOut) {
+        unawaited(connectFuture.then((lateWs) => lateWs.close(), onError: (Object _) {}));
+      }
       throw RpcError('UNREACHABLE', 'cannot reach the relay');
     }
     final hs = newHandshake(rolePhone);
@@ -180,7 +190,7 @@ class RelayLink implements Link {
         if (peer.role != roleDesktop) return;
         session = await RelaySession.create(
             relayKey: key, role: rolePhone, desktopSalt: peer.salt, phoneSalt: hs.salt, mailboxId: relay.mailbox);
-        link = RelayLink._(ws, session!);
+        link = RelayLink._(ws, session!, ownClient);
         link!._sendNow(jsonEncode({
           'v': 1,
           'id': 'relay-auth',
@@ -242,12 +252,14 @@ class RelayLink implements Link {
       return l;
     } on Object {
       await sub.cancel();
+      ownClient?.close(force: true);
       rethrow;
     }
   }
 
   final WebSocket _ws;
   final RelaySession _session;
+  final HttpClient? _ownClient;
   StreamSubscription<dynamic>? _sub;
   final _out = StreamController<String>.broadcast();
   var _sendChain = Future<void>.value();
@@ -293,5 +305,6 @@ class RelayLink implements Link {
     _finish();
     await _sub?.cancel();
     await _ws.close();
+    _ownClient?.close(force: false);
   }
 }

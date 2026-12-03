@@ -266,11 +266,8 @@ Future<void> openSessions(WidgetTester t) async {
   await settle(t);
 }
 
-/// Switch to the Agents tab.
-Future<void> openAgents(WidgetTester t) async {
-  await t.tap(find.byKey(const Key('tab-agents')));
-  await settle(t);
-}
+/// Switch to the Chats tab (which includes the 4-state agent filter).
+Future<void> openAgents(WidgetTester t) => openSessions(t);
 
 /// Backward-compatible alias: session-list tests now live on the Chats tab.
 Future<void> openTasks(WidgetTester t) => openSessions(t);

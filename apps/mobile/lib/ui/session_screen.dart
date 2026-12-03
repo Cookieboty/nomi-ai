@@ -8,6 +8,7 @@ import '../core/errors.dart';
 import '../core/models.dart';
 import '../core/session_stream.dart';
 import 'chrome.dart';
+import 'icons.dart';
 import 'markdown.dart';
 import 'runtime_sheet.dart';
 import 'scope.dart';
@@ -216,7 +217,7 @@ class _SessionScreenState extends State<SessionScreen> {
           leading: IconButton(
             key: const Key('page-back'),
             tooltip: s.back,
-            icon: const Icon(Icons.arrow_back_rounded),
+            icon: NomiIcon(NomiIconData.arrowLeft, size: IconSizes.lg, color: context.colors.text),
             onPressed: () => Navigator.of(context).maybePop(),
           ),
           title: Row(
@@ -264,21 +265,21 @@ class _SessionScreenState extends State<SessionScreen> {
                     borderRadius: BorderRadius.circular(Radii.pill),
                     child: Container(
                       key: const Key('runtime-switch-chip'),
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      padding: const EdgeInsets.symmetric(horizontal: Space.x2_5, vertical: Space.x1_5),
                       decoration: BoxDecoration(
                         color: context.colors.surface,
                         borderRadius: BorderRadius.circular(Radii.pill),
-                        border: Border.all(color: context.colors.border),
+                        border: Border.all(color: context.colors.cardBorder, width: 0.75),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Text(
                             label,
-                            style: t.caption.copyWith(color: context.colors.text, fontWeight: FontWeight.w700),
+                            style: t.caption.copyWith(color: context.colors.text, fontWeight: FontWeight.w600),
                           ),
                           const SizedBox(width: 2),
-                          Icon(Icons.expand_more_rounded, size: 15, color: context.colors.textSecondary),
+                          NomiIcon(NomiIconData.chevronDown, size: IconSizes.xs, color: context.colors.textSecondary),
                         ],
                       ),
                     ),
@@ -306,9 +307,9 @@ class _SessionScreenState extends State<SessionScreen> {
                       SignalBuilder(
                         signal: _client!.changed,
                         builder: (context) => _client!.phase == Phase.offline && !stream.live
-                            ? EmptyState(icon: Icons.cloud_off_rounded, title: s.noCache, body: s.noCacheBody)
+                            ? EmptyState(icon: NomiIconData.cloudOff, title: s.noCache, body: s.noCacheBody)
                             : EmptyState(
-                                icon: Icons.chat_bubble_outline_rounded,
+                                icon: NomiIconData.messageCircle,
                                 title: s.emptySession,
                                 body: s.emptySessionBody,
                               ),
@@ -413,8 +414,8 @@ class _BackToLatest extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.arrow_downward_rounded, size: IconSizes.sm, color: c.text),
-              const SizedBox(width: Space.x1 + 2),
+              NomiIcon(NomiIconData.arrowDown, size: IconSizes.sm, color: c.text),
+              const SizedBox(width: Space.x1_5),
               Text(
                 S.of(context).backToLatest,
                 style: t.footnote.copyWith(color: c.text, fontWeight: FontWeight.w600),
@@ -679,10 +680,10 @@ class _MessageTileState extends State<MessageTile> {
                       ),
                     ),
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: Space.x4, vertical: Space.x2 + 2),
+                      padding: const EdgeInsets.symmetric(horizontal: Space.x3_5, vertical: Space.x2_5),
                       child: LinkifiedText(
                         [m.text, if (imgs.isNotEmpty) imgs].join('\n'),
-                        style: t.body.copyWith(height: 1.45),
+                        style: t.body.copyWith(height: 1.52),
                       ),
                     ),
                   ),
@@ -697,10 +698,24 @@ class _MessageTileState extends State<MessageTile> {
           ),
         );
       case 'assistant':
+        final (:body, :traces) = splitAssistantTrace(m.text);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            MarkdownView(text: m.text, streaming: m.partial),
+            if (body.isNotEmpty) MarkdownView(text: body, streaming: m.partial),
+            if (traces.isNotEmpty) ...[
+              if (body.isNotEmpty) const SizedBox(height: Space.x2),
+              for (var i = 0; i < traces.length; i++) ...[
+                if (i > 0) const SizedBox(height: Space.x1_5),
+                switch (traces[i]) {
+                  AssistantThinkingTrace(:final text) => ThinkingTile(text: text),
+                  AssistantToolTrace(:final header, :final status, :final output) => ToolRow(
+                      text: output.isEmpty ? header : '$header\n$output',
+                      status: status,
+                    ),
+                },
+              ],
+            ],
             if (imgs.isNotEmpty) ...[const SizedBox(height: Space.x2), Text(imgs, style: t.footnote)],
           ],
         );
@@ -718,22 +733,186 @@ class _MessageTileState extends State<MessageTile> {
   }
 }
 
-IconData toolIcon(String name) {
-  final n = name.toLowerCase();
-  if (n.startsWith('bash') || n.startsWith('shell') || n.startsWith('run')) return Icons.terminal_rounded;
-  if (n.startsWith('read') || n.startsWith('view') || n.startsWith('open')) return Icons.description_outlined;
-  if (n.startsWith('edit') || n.startsWith('write') || n.startsWith('patch')) return Icons.edit_outlined;
-  if (n.startsWith('grep') || n.startsWith('search') || n.startsWith('find') || n.startsWith('glob')) {
-    return Icons.search_rounded;
+sealed class AssistantTraceItem {
+  const AssistantTraceItem();
+}
+
+final class AssistantThinkingTrace extends AssistantTraceItem {
+  const AssistantThinkingTrace(this.text);
+  final String text;
+}
+
+final class AssistantToolTrace extends AssistantTraceItem {
+  const AssistantToolTrace({required this.header, required this.status, this.output = ''});
+  final String header;
+  final String status; // 'running' | 'error' | 'done'
+  final String output;
+}
+
+final _fenceRe = RegExp(r'^ {0,3}(`{3,}|~{3,})');
+final _toolTraceRe = RegExp(r'^🔧\s+(.+?)\s+(…|✓|✗)\s*$');
+final _thinkingTraceRe = RegExp(r'^💭\s+(.+)$');
+
+/// Splits trailing CLI thinking (`💭 ...`) and tool (`🔧 ... ✓/✗/…`) trace blocks emitted
+/// by the desktop adapter out of an assistant message body for collapsible rendering.
+({String body, List<AssistantTraceItem> traces}) splitAssistantTrace(String raw) {
+  if (!raw.contains('🔧') && !raw.contains('💭')) {
+    return (body: raw, traces: const []);
   }
-  if (n.startsWith('web') || n.startsWith('fetch')) return Icons.public_rounded;
-  return Icons.build_outlined;
+  final lines = raw.replaceAll(RegExp(r'\r\n?'), '\n').split('\n');
+  var inFence = false;
+  var firstTraceLine = -1;
+  for (var i = 0; i < lines.length; i++) {
+    final l = lines[i];
+    if (_fenceRe.hasMatch(l)) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence) continue;
+    if (_toolTraceRe.hasMatch(l) || _thinkingTraceRe.hasMatch(l)) {
+      firstTraceLine = i;
+      break;
+    }
+  }
+  if (firstTraceLine < 0) return (body: raw, traces: const []);
+
+  final items = <AssistantTraceItem>[];
+  var i = firstTraceLine;
+  while (i < lines.length) {
+    final l = lines[i];
+    if (l.trim().isEmpty) {
+      i++;
+      continue;
+    }
+    final tm = _thinkingTraceRe.firstMatch(l);
+    if (tm != null) {
+      items.add(AssistantThinkingTrace(tm[1]!.trim()));
+      i++;
+      continue;
+    }
+    final toolM = _toolTraceRe.firstMatch(l);
+    if (toolM != null) {
+      final header = toolM[1]!.trim();
+      final mark = toolM[2]!;
+      final status = switch (mark) {
+        '…' => 'running',
+        '✗' => 'error',
+        _ => 'done',
+      };
+      i++;
+      final outLines = <String>[];
+      while (i < lines.length) {
+        final next = lines[i];
+        if (_toolTraceRe.hasMatch(next) || _thinkingTraceRe.hasMatch(next)) break;
+        outLines.add(next);
+        i++;
+      }
+      final output = outLines.join('\n').trim();
+      items.add(AssistantToolTrace(header: header, status: status, output: output));
+      continue;
+    }
+    // Unexpected non-trace block after a marker: keep raw text untouched to avoid dropping prose.
+    return (body: raw, traces: const []);
+  }
+  if (items.isEmpty) return (body: raw, traces: const []);
+  final body = lines.sublist(0, firstTraceLine).join('\n').trimRight();
+  return (body: body, traces: items);
+}
+
+NomiIconData toolIcon(String name) {
+  final n = name.toLowerCase();
+  if (n.startsWith('bash') || n.startsWith('shell') || n.startsWith('run')) return NomiIconData.terminal2;
+  if (n.startsWith('read') || n.startsWith('view') || n.startsWith('open')) return NomiIconData.fileText;
+  if (n.startsWith('edit') || n.startsWith('write') || n.startsWith('patch')) return NomiIconData.pencil;
+  if (n.startsWith('grep') || n.startsWith('search') || n.startsWith('find') || n.startsWith('glob')) {
+    return NomiIconData.search;
+  }
+  if (n.startsWith('web') || n.startsWith('fetch')) return NomiIconData.world;
+  return NomiIconData.tool;
+}
+
+/// Collapsible thinking trace pill from CLI sessions.
+class ThinkingTile extends StatefulWidget {
+  const ThinkingTile({super.key, required this.text});
+  final String text;
+  @override
+  State<ThinkingTile> createState() => _ThinkingTileState();
+}
+
+class _ThinkingTileState extends State<ThinkingTile> {
+  bool _open = false;
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final t = context.type;
+    final s = S.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        InkWell(
+          key: const Key('thinking-tile'),
+          borderRadius: BorderRadius.circular(Radii.sm),
+          onTap: () => setState(() => _open = !_open),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: Space.x2_5, vertical: Space.x1_5),
+            decoration: BoxDecoration(
+              color: c.surfaceMuted.withValues(alpha: 0.75),
+              borderRadius: BorderRadius.circular(Radii.sm),
+              border: Border.all(color: c.cardBorder, width: 0.6),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                NomiIcon(NomiIconData.bulb, size: IconSizes.xs, color: c.textSecondary),
+                const SizedBox(width: Space.x1_5),
+                Text(s.thinkingLabel, style: t.caption.copyWith(color: c.textSecondary, fontWeight: FontWeight.w600)),
+                const SizedBox(width: Space.x1_5),
+                Flexible(
+                  child: Text(
+                    widget.text,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: t.caption.copyWith(color: c.textTertiary),
+                  ),
+                ),
+                const SizedBox(width: Space.x1),
+                AnimatedRotation(
+                  turns: _open ? 0.5 : 0,
+                  duration: Motion.fast,
+                  child: NomiIcon(NomiIconData.chevronDown, size: IconSizes.xs, color: c.textTertiary),
+                ),
+              ],
+            ),
+          ),
+        ),
+        AnimatedSize(
+          duration: Motion.normal,
+          curve: Motion.curve,
+          alignment: Alignment.topLeft,
+          child: _open
+              ? Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(top: Space.x1, bottom: Space.x1),
+                  padding: const EdgeInsets.all(Space.x3),
+                  decoration: BoxDecoration(
+                    color: c.surfaceSunken,
+                    borderRadius: BorderRadius.circular(Radii.sm),
+                    border: Border.all(color: c.cardBorder, width: 0.6),
+                  ),
+                  child: Text(widget.text, style: t.footnote.copyWith(color: c.textSecondary)),
+                )
+              : const SizedBox(width: double.infinity),
+        ),
+      ],
+    );
+  }
 }
 
 /// One quiet line per tool call (principle 6); tap to see the full text.
 class ToolRow extends StatefulWidget {
-  const ToolRow({super.key, required this.text});
+  const ToolRow({super.key, required this.text, this.status});
   final String text;
+  final String? status;
   @override
   State<ToolRow> createState() => _ToolRowState();
 }
@@ -750,6 +929,16 @@ class _ToolRowState extends State<ToolRow> {
     final rest = widget.text.contains('\n') ? widget.text.substring(widget.text.indexOf('\n') + 1) : '';
     final markdown =
         rest.trim().isNotEmpty && RegExp(r'^\W*(task|agent|subagent)\b', caseSensitive: false).hasMatch(first);
+    final statusGlyph = switch (widget.status) {
+      'running' => SizedBox(
+          width: 12,
+          height: 12,
+          child: CircularProgressIndicator(strokeWidth: 1.6, color: c.accent),
+        ),
+      'error' => NomiIcon(NomiIconData.x, size: IconSizes.xs, color: c.danger),
+      'done' => NomiIcon(NomiIconData.check, size: IconSizes.xs, color: c.success),
+      _ => null,
+    };
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -757,25 +946,29 @@ class _ToolRowState extends State<ToolRow> {
           borderRadius: BorderRadius.circular(Radii.sm),
           onTap: more ? () => setState(() => _open = !_open) : null,
           child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: Space.x3, vertical: Space.x1 + 2),
+            padding: const EdgeInsets.symmetric(horizontal: Space.x2_5, vertical: Space.x1_5),
             decoration: BoxDecoration(
-              color: c.surface.withValues(alpha: 0.7),
+              color: c.surface,
               borderRadius: BorderRadius.circular(Radii.sm),
+              border: Border.all(color: c.cardBorder, width: 0.6),
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(toolIcon(first), size: IconSizes.sm, color: c.accent),
+                NomiIcon(toolIcon(first), size: IconSizes.xs, color: c.accent),
                 const SizedBox(width: Space.x2),
                 Flexible(
                   child: Text(first, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.footnote),
                 ),
-                if (more)
+                if (statusGlyph != null) ...[const SizedBox(width: Space.x1_5), statusGlyph],
+                if (more) ...[
+                  const SizedBox(width: Space.x1),
                   AnimatedRotation(
                     turns: _open ? 0.5 : 0,
                     duration: Motion.fast,
-                    child: Icon(Icons.expand_more_rounded, size: IconSizes.sm, color: c.textTertiary),
+                    child: NomiIcon(NomiIconData.chevronDown, size: IconSizes.xs, color: c.textTertiary),
                   ),
+                ],
               ],
             ),
           ),
@@ -789,7 +982,11 @@ class _ToolRowState extends State<ToolRow> {
                   width: double.infinity,
                   margin: const EdgeInsets.only(top: Space.x1, bottom: Space.x1),
                   padding: const EdgeInsets.all(Space.x3),
-                  decoration: BoxDecoration(color: c.surface, borderRadius: BorderRadius.circular(Radii.sm)),
+                  decoration: BoxDecoration(
+                    color: c.surfaceSunken,
+                    borderRadius: BorderRadius.circular(Radii.sm),
+                    border: Border.all(color: c.cardBorder, width: 0.6),
+                  ),
                   child: markdown
                       ? Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -799,7 +996,7 @@ class _ToolRowState extends State<ToolRow> {
                             MarkdownView(text: rest, style: t.callout),
                           ],
                         )
-                      : Text(widget.text, style: t.mono.copyWith(color: c.textSecondary)),
+                      : Text(rest.trim().isNotEmpty ? rest : widget.text, style: t.mono.copyWith(color: c.textSecondary)),
                 )
               : const SizedBox(width: double.infinity),
         ),
@@ -859,11 +1056,12 @@ class ApprovalCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Container(
-                  width: 36,
-                  height: 36,
+                  width: 34,
+                  height: 34,
                   decoration: BoxDecoration(color: c.accentSoft, borderRadius: BorderRadius.circular(Radii.sm)),
-                  child: Icon(
-                    a.isPlan ? Icons.checklist_rounded : toolIcon(a.toolName),
+                  alignment: Alignment.center,
+                  child: NomiIcon(
+                    a.isPlan ? NomiIconData.listCheck : toolIcon(a.toolName),
                     size: IconSizes.md,
                     color: c.accent,
                   ),
@@ -895,7 +1093,7 @@ class ApprovalCard extends StatelessWidget {
               const SizedBox(height: Space.x3),
               Container(
                 width: double.infinity,
-                padding: const EdgeInsets.symmetric(horizontal: Space.x3, vertical: Space.x2 + 2),
+                padding: const EdgeInsets.symmetric(horizontal: Space.x3, vertical: Space.x2_5),
                 decoration: BoxDecoration(color: c.surfaceMuted, borderRadius: BorderRadius.circular(Radii.sm)),
                 child: a.isPlan
                     ? ConstrainedBox(
@@ -909,7 +1107,7 @@ class ApprovalCard extends StatelessWidget {
                         a.summary,
                         maxLines: 4,
                         overflow: TextOverflow.ellipsis,
-                        style: t.mono.copyWith(fontSize: 13.5),
+                        style: t.mono.copyWith(fontSize: 13),
                       ),
               ),
             ],
@@ -922,7 +1120,7 @@ class ApprovalCard extends StatelessWidget {
               ),
             ],
             if (a.id != 'pending-plan') ...[
-              const SizedBox(height: Space.x4),
+              const SizedBox(height: Space.x3_5),
               Row(
                 children: [
                   Expanded(
@@ -1003,7 +1201,7 @@ class Composer extends StatelessWidget {
               minimumSize: const Size.square(Sizes.composerAction),
               padding: EdgeInsets.zero,
             ),
-            icon: const Icon(Icons.stop_rounded, size: IconSizes.md),
+            icon: NomiIcon(NomiIconData.playerStop, size: IconSizes.sm, color: c.onBrand),
           )
         : IconButton(
             key: const Key('composer-send'),
@@ -1018,16 +1216,22 @@ class Composer extends StatelessWidget {
               minimumSize: const Size.square(Sizes.composerAction),
               padding: EdgeInsets.zero,
             ),
-            icon: const Icon(Icons.arrow_upward_rounded, size: IconSizes.md),
+            icon: NomiIcon(
+              NomiIconData.arrowUp,
+              size: IconSizes.md,
+              color: canSend ? c.onAccent : c.surface,
+              strokeWidth: 2.0,
+            ),
           );
     return Padding(
       padding: const EdgeInsets.fromLTRB(Space.x3, Space.x1, Space.x3, Space.x3),
       child: Container(
         constraints: const BoxConstraints(minHeight: Space.x12),
-        padding: const EdgeInsets.fromLTRB(Space.x4, Space.x1 + 2, Space.x1 + 2, Space.x1 + 2),
+        padding: const EdgeInsets.fromLTRB(Space.x4, Space.x1_5, Space.x1_5, Space.x1_5),
         decoration: BoxDecoration(
           color: c.surface,
           borderRadius: BorderRadius.circular(Radii.xl),
+          border: Border.all(color: c.cardBorder, width: 0.75),
           boxShadow: c.cardShadow,
         ),
         child: Row(
@@ -1035,14 +1239,14 @@ class Composer extends StatelessWidget {
           children: [
             Expanded(
               child: Padding(
-                padding: const EdgeInsets.only(bottom: Space.x2 - 1),
+                padding: const EdgeInsets.only(bottom: Space.x1_5),
                 child: TextField(
                   key: const Key('composer'),
                   controller: controller,
                   enabled: online,
                   minLines: 1,
                   maxLines: 6,
-                  style: t.body.copyWith(height: 1.4),
+                  style: t.body.copyWith(height: 1.42),
                   textInputAction: TextInputAction.newline,
                   decoration: InputDecoration(
                     hintText: online ? s.composerHint : s.composerOffline,

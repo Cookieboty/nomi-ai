@@ -4,6 +4,7 @@ import '../core/client.dart';
 import 'chrome.dart';
 import 'devices_screen.dart';
 import 'features_screen.dart';
+import 'icons.dart';
 import 'prefs.dart';
 import 'push_settings_screen.dart';
 import 'scope.dart';
@@ -11,7 +12,7 @@ import 'strings.dart';
 import 'theme.dart';
 import 'widgets.dart';
 
-/// The Settings tab: appearance, pairing, optional reminders, this phone.
+/// The Settings tab: compact 3-column appearance selector, pairing, reminders, this phone.
 class SettingsTab extends StatelessWidget {
   const SettingsTab({super.key});
 
@@ -49,13 +50,18 @@ class SettingsTab extends StatelessWidget {
             children: [
               ShellHeader(
                 title: s.settings,
-                subtitle: Text(s.settingsSubtitle, style: t.footnote),
+                subtitle: Text(
+                  s.settingsSubtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: t.footnote,
+                ),
                 onDeviceTap: () => showDeviceSheet(context),
               ),
               if (mascotOn(context))
                 const Padding(
                   padding: EdgeInsets.only(bottom: Space.x3),
-                  child: Center(child: ArtImage(Art.homeMascot, width: 88, height: 88, circle: true)),
+                  child: Center(child: ArtImage(Art.homeMascot, width: 84, height: 84, circle: true)),
                 ),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: Space.page),
@@ -64,22 +70,26 @@ class SettingsTab extends StatelessWidget {
                   builder: (context) => Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(s.appearanceTheme, style: t.caption.copyWith(fontWeight: FontWeight.w800, letterSpacing: 0.4)),
-                      const SizedBox(height: Space.x2),
-                      _ThemeGrid(prefs: scope.prefs),
+                      Padding(
+                        padding: const EdgeInsets.only(left: Space.x1, bottom: Space.x2),
+                        child: Text(
+                          s.appearanceTheme,
+                          style: t.footnote.copyWith(fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      _ThemeRow(prefs: scope.prefs),
                       const SizedBox(height: Space.x5),
-                      Text(s.preferences, style: t.caption.copyWith(fontWeight: FontWeight.w800, letterSpacing: 0.4)),
-                      const SizedBox(height: Space.x2),
                     ],
                   ),
                 ),
               ),
               GroupedSection(
+                header: s.preferences,
                 inset: GroupedRow.iconInset,
                 children: [
                   GroupedRow(
                     key: const Key('open-devices'),
-                    icon: Icons.laptop_mac_rounded,
+                    icon: NomiIconData.deviceLaptop,
                     title: s.connectedComputers,
                     value: host,
                     subtitle: online ? '${routeText(s, client, short: true)} · ${s.managePairing}' : s.managePairing,
@@ -95,7 +105,7 @@ class SettingsTab extends StatelessWidget {
                     signal: scope.prefs.changed,
                     builder: (context) => GroupedRow(
                       key: const Key('reminders-row'),
-                      icon: Icons.notifications_none_rounded,
+                      icon: NomiIconData.bell,
                       title: s.taskReminders,
                       subtitle: s.taskRemindersSub,
                       onTap: () => scope.prefs.setTaskReminders(!scope.prefs.taskReminders),
@@ -109,7 +119,7 @@ class SettingsTab extends StatelessWidget {
                   ),
                   GroupedRow(
                     key: const Key('open-push-settings'),
-                    icon: Icons.cloud_outlined,
+                    icon: NomiIconData.cloud,
                     title: s.pushSettingsTitle,
                     subtitle: s.pushSettingsSub,
                     onTap: () => push(context, const PushSettingsScreen()),
@@ -123,7 +133,7 @@ class SettingsTab extends StatelessWidget {
                     signal: scope.prefs.changed,
                     builder: (context) => GroupedRow(
                       key: const Key('mascot-row'),
-                      icon: Icons.face_retouching_natural_outlined,
+                      icon: NomiIconData.moodSmile,
                       title: s.showMascot,
                       trailing: Switch.adaptive(
                         key: const Key('mascot-switch'),
@@ -136,7 +146,7 @@ class SettingsTab extends StatelessWidget {
                   ),
                   GroupedRow(
                     key: const Key('open-general'),
-                    icon: Icons.translate_rounded,
+                    icon: NomiIconData.language,
                     title: s.language,
                     value: scope.prefs.language.isEmpty
                         ? s.followSystem
@@ -150,20 +160,20 @@ class SettingsTab extends StatelessWidget {
                 children: [
                   GroupedRow(
                     key: const Key('open-about'),
-                    icon: Icons.info_outline_rounded,
+                    icon: NomiIconData.infoCircle,
                     title: s.aboutNomi,
                     onTap: () => push(context, const AboutScreen()),
                   ),
                   GroupedRow(
                     key: const Key('open-help'),
-                    icon: Icons.help_outline_rounded,
+                    icon: NomiIconData.helpCircle,
                     title: s.help,
                     onTap: () => push(context, const GuideScreen()),
                   ),
                 ],
               ),
               Padding(
-                padding: const EdgeInsets.fromLTRB(Space.page, Space.x3, Space.page, 0),
+                padding: const EdgeInsets.fromLTRB(Space.page, Space.x2, Space.page, 0),
                 child: OutlinedButton.icon(
                   key: const Key('revoke'),
                   onPressed: online ? () => _revoke(context) : null,
@@ -172,7 +182,7 @@ class SettingsTab extends StatelessWidget {
                     side: BorderSide(color: online ? c.danger.withValues(alpha: 0.35) : c.border),
                     minimumSize: const Size(double.infinity, Sizes.button),
                   ),
-                  icon: const Icon(Icons.phonelink_erase_rounded, size: IconSizes.md),
+                  icon: NomiIcon(NomiIconData.deviceMobileOff, size: IconSizes.md, color: online ? c.danger : c.textTertiary),
                   label: Text(s.revokeThisPhone),
                 ),
               ),
@@ -192,55 +202,43 @@ class SettingsTab extends StatelessWidget {
   }
 }
 
-class _ThemeGrid extends StatelessWidget {
-  const _ThemeGrid({required this.prefs});
+class _ThemeRow extends StatelessWidget {
+  const _ThemeRow({required this.prefs});
   final Prefs prefs;
 
   @override
   Widget build(BuildContext context) {
     final s = S.of(context);
-    return Column(
+    return Row(
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: _ThemeTile(
-                key: const Key('theme-light'),
-                mode: 'light',
-                title: s.themeLight,
-                subtitle: s.themeLightSub,
-                badge: prefs.themeMode == 'light' ? s.themeCurrent : null,
-                selected: prefs.themeMode == 'light',
-                icon: Icons.light_mode_outlined,
-                onTap: () => prefs.setThemeMode('light'),
-              ),
-            ),
-            const SizedBox(width: Space.x3),
-            Expanded(
-              child: _ThemeTile(
-                key: const Key('theme-dark'),
-                mode: 'dark',
-                title: s.themeDark,
-                subtitle: s.themeDarkSub,
-                badge: prefs.themeMode == 'dark' ? s.themeCurrent : null,
-                selected: prefs.themeMode == 'dark',
-                icon: Icons.dark_mode_outlined,
-                onTap: () => prefs.setThemeMode('dark'),
-              ),
-            ),
-          ],
+        Expanded(
+          child: _ThemeTile(
+            key: const Key('theme-light'),
+            title: s.themeLight,
+            selected: prefs.themeMode == 'light',
+            icon: NomiIconData.sun,
+            onTap: () => prefs.setThemeMode('light'),
+          ),
         ),
-        const SizedBox(height: Space.x3),
-        _ThemeTile(
-          key: const Key('theme-system'),
-          mode: '',
-          title: s.themeSystem,
-          subtitle: s.themeSystemSub,
-          badge: prefs.themeMode.isEmpty ? s.themeCurrent : null,
-          selected: prefs.themeMode.isEmpty,
-          icon: Icons.smartphone_rounded,
-          wide: true,
-          onTap: () => prefs.setThemeMode(''),
+        const SizedBox(width: Space.x2_5),
+        Expanded(
+          child: _ThemeTile(
+            key: const Key('theme-dark'),
+            title: s.themeDark,
+            selected: prefs.themeMode == 'dark',
+            icon: NomiIconData.moon,
+            onTap: () => prefs.setThemeMode('dark'),
+          ),
+        ),
+        const SizedBox(width: Space.x2_5),
+        Expanded(
+          child: _ThemeTile(
+            key: const Key('theme-system'),
+            title: s.themeSystem,
+            selected: prefs.themeMode.isEmpty,
+            icon: NomiIconData.deviceMobile,
+            onTap: () => prefs.setThemeMode(''),
+          ),
         ),
       ],
     );
@@ -250,23 +248,15 @@ class _ThemeGrid extends StatelessWidget {
 class _ThemeTile extends StatelessWidget {
   const _ThemeTile({
     super.key,
-    required this.mode,
     required this.title,
-    required this.subtitle,
-    required this.badge,
     required this.selected,
     required this.icon,
     required this.onTap,
-    this.wide = false,
   });
-  final String mode;
   final String title;
-  final String subtitle;
-  final String? badge;
   final bool selected;
-  final IconData icon;
+  final NomiIconData icon;
   final VoidCallback onTap;
-  final bool wide;
 
   @override
   Widget build(BuildContext context) {
@@ -278,64 +268,39 @@ class _ThemeTile extends StatelessWidget {
       child: AnimatedContainer(
         duration: Motion.of(context, Motion.fast),
         curve: Motion.fluid,
-        padding: const EdgeInsets.all(Space.x3 + 2),
+        padding: const EdgeInsets.symmetric(horizontal: Space.x2_5, vertical: Space.x3),
         decoration: BoxDecoration(
-          color: c.surface,
+          color: selected ? c.accentSoft : c.surface,
           borderRadius: BorderRadius.circular(Radii.md),
-          border: Border.all(color: selected ? c.accent : c.border, width: selected ? 2 : 1),
-          boxShadow: c.cardShadow,
+          border: Border.all(color: selected ? c.accent : c.cardBorder, width: selected ? 1.5 : 0.75),
+          boxShadow: selected ? null : c.subtleShadow,
         ),
-        child: wide
-            ? Row(
-                children: [
-                  _orb(c, icon),
-                  const SizedBox(width: Space.x3),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(title, style: t.rowTitle.copyWith(fontWeight: FontWeight.w700)),
-                        const SizedBox(height: 2),
-                        Text(subtitle, style: t.footnote),
-                      ],
-                    ),
-                  ),
-                  _badge(c, t, badge, selected),
-                ],
-              )
-            : Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      _orb(c, icon),
-                      const Spacer(),
-                      _badge(c, t, badge, selected),
-                    ],
-                  ),
-                  const SizedBox(height: Space.x3),
-                  Text(title, style: t.rowTitle.copyWith(fontWeight: FontWeight.w800)),
-                  const SizedBox(height: 2),
-                  Text(subtitle, style: t.footnote, maxLines: 2),
-                ],
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 30,
+              height: 30,
+              decoration: BoxDecoration(
+                color: selected ? c.accent : c.surfaceMuted,
+                shape: BoxShape.circle,
               ),
+              alignment: Alignment.center,
+              child: NomiIcon(icon, size: IconSizes.sm, color: selected ? c.onAccent : c.textSecondary),
+            ),
+            const SizedBox(height: Space.x2),
+            Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: t.footnote.copyWith(
+                color: selected ? c.accentText : c.text,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+              ),
+            ),
+          ],
+        ),
       ),
-    );
-  }
-
-  Widget _orb(NomiColors c, IconData icon) => Container(
-    width: 28,
-    height: 28,
-    decoration: BoxDecoration(color: c.surfaceMuted, shape: BoxShape.circle),
-    child: Icon(icon, size: 16, color: c.text),
-  );
-
-  Widget _badge(NomiColors c, NomiType t, String? text, bool on) {
-    if (text == null || text.isEmpty) return const SizedBox.shrink();
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-      decoration: BoxDecoration(color: on ? c.accentSoft : c.surfaceMuted, borderRadius: BorderRadius.circular(Radii.pill)),
-      child: Text(text, style: t.caption.copyWith(color: on ? c.accentText : c.textTertiary, fontWeight: FontWeight.w700)),
     );
   }
 }

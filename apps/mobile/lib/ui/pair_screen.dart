@@ -7,6 +7,7 @@ import '../core/discovery.dart';
 import '../core/errors.dart';
 import '../core/short_code.dart';
 import 'format.dart';
+import 'icons.dart';
 import 'scope.dart';
 import 'strings.dart';
 import 'theme.dart';
@@ -197,7 +198,7 @@ class PairScreenState extends State<PairScreen> {
           children: [
             const NomiLogo(height: 38),
             SizedBox(height: h < 700 ? Space.x5 : Space.x8),
-            Text(s.welcomeTitle, key: const Key('welcome-title'), style: t.display.copyWith(fontSize: 30, height: 1.3)),
+            Text(s.welcomeTitle, key: const Key('welcome-title'), style: t.display.copyWith(fontSize: 28, height: 1.28)),
             const SizedBox(height: Space.x3),
             Text(s.welcomeSub, style: t.callout.copyWith(color: c.textSecondary, letterSpacing: 0.2)),
             Expanded(
@@ -246,7 +247,7 @@ class PairScreenState extends State<PairScreen> {
                 padding: const EdgeInsets.only(right: Space.x3),
                 child: RoundIconButton(
                   key: const Key('pair-back'),
-                  icon: Icons.arrow_back_rounded,
+                  icon: NomiIconData.arrowLeft,
                   tooltip: s.back,
                   onPressed: _busy ? null : () => setState(() => _welcome = true),
                 ),
@@ -305,7 +306,7 @@ class PairScreenState extends State<PairScreen> {
         PrimaryButton(
           key: const Key('pair-scan'),
           label: s.scan,
-          icon: Icons.qr_code_scanner_rounded,
+          icon: NomiIconData.qrcode,
           busy: _busy,
           onPressed: _scan,
         ),
@@ -378,7 +379,7 @@ class PairScreenState extends State<PairScreen> {
           IconButton(
             tooltip: s.pasteFromClipboard,
             onPressed: _fromClipboard,
-            icon: Icon(Icons.content_paste_rounded, size: IconSizes.md, color: c.textSecondary),
+            icon: NomiIcon(NomiIconData.clipboard, size: IconSizes.md, color: c.textSecondary),
           ),
         ],
       ),
@@ -411,7 +412,7 @@ class PairSteps extends StatelessWidget {
                     decoration: BoxDecoration(color: c.accentSoft, shape: BoxShape.circle),
                     child: Text(
                       '${i + 1}',
-                      style: t.footnote.copyWith(color: c.accentText, fontWeight: FontWeight.w700, height: 1),
+                      style: t.footnote.copyWith(color: c.accentText, fontWeight: FontWeight.w600, height: 1),
                     ),
                   ),
                   const SizedBox(width: Space.x3),
@@ -620,7 +621,7 @@ class _AddComputerScreenState extends State<AddComputerScreen> {
                         PrimaryButton(
                           key: const Key('pair-scan'),
                           label: s.scan,
-                          icon: Icons.qr_code_scanner_rounded,
+                          icon: NomiIconData.qrcode,
                           busy: _busy,
                           onPressed: _scan,
                         ),

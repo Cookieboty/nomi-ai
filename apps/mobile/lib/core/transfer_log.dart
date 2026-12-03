@@ -90,6 +90,8 @@ class TransferLog {
   final String? path;
   List<TransferRecord> items;
   static const _keep = 50;
+  int _tmpSeq = 0;
+  Future<void> _writeChain = Future<void>.value();
 
   Future<void> load() async {
     final p = path;
@@ -118,13 +120,27 @@ class TransferLog {
     await _flush();
   }
 
-  Future<void> _flush() async {
+  Future<void> _flush() {
     final p = path;
-    if (p == null) return;
-    final f = File(p);
-    await f.parent.create(recursive: true);
-    final tmp = File('$p.tmp');
-    await tmp.writeAsString(jsonEncode(items.map((e) => e.toJson()).toList()), flush: true);
-    await tmp.rename(p);
+    if (p == null) return Future<void>.value();
+    final body = jsonEncode(items.map((e) => e.toJson()).toList());
+    final next = _writeChain.then((_) async {
+      final f = File(p);
+      await f.parent.create(recursive: true);
+      final tmp = File('$p.tmp.${_tmpSeq++}');
+      try {
+        await tmp.writeAsString(body, flush: true);
+        await tmp.rename(p);
+      } on Object {
+        try {
+          if (await tmp.exists()) await tmp.delete();
+        } on Object {
+          // ignore cleanup error
+        }
+        rethrow;
+      }
+    });
+    _writeChain = next.then((_) {}, onError: (Object _) {});
+    return next;
   }
 }

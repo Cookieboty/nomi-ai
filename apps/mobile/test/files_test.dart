@@ -1,11 +1,14 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nomi_mobile/core/client.dart';
 import 'package:nomi_mobile/core/errors.dart';
 import 'package:nomi_mobile/core/files.dart';
+import 'package:nomi_mobile/core/models.dart';
 import 'package:nomi_mobile/core/store.dart';
+import 'package:nomi_mobile/platform/file_cache.dart';
 
 import 'fake_files.dart';
 import 'fake_server.dart';
@@ -111,6 +114,33 @@ void main() {
       expect(ticks, isNotEmpty);
       expect(ticks.last, body.length);
       await client.dispose();
+    });
+
+    test('cleanFileName preserves complete CJK rune on exact byte boundary and caps oversized ext', () {
+      // 58 * 3 = 174 bytes + '.txt' (4 bytes) = 178 <= 180; 60 * 3 + 4 = 184 -> keeps 58 CJK runes without dropping the 58th.
+      final exact = cleanFileName('${'汉' * 60}.txt');
+      expect(exact, '${'汉' * 58}.txt');
+      expect(utf8.encode(exact!).length, lessThanOrEqualTo(fileMaxName));
+
+      final hugeExt = cleanFileName('a.${'测' * 70}');
+      expect(hugeExt, isNotNull);
+      expect(utf8.encode(hugeExt!).length, lessThanOrEqualTo(fileMaxName));
+    });
+
+    test('FileCache serializes concurrent writes without temp file collisions', () async {
+      final dir = await Directory.systemTemp.createTemp('nomi_cache_race_');
+      addTearDown(() async {
+        if (await dir.exists()) await dir.delete(recursive: true);
+      });
+      final cache = FileCache(dir);
+      await Future.wait([
+        for (var i = 0; i < 12; i++)
+          cache.saveSessions([
+            SessionSummary(id: 'c:$i', title: 'S$i', status: SessionStatus.idle, updatedAt: i),
+          ]),
+      ]);
+      final loaded = await cache.loadSessions();
+      expect(loaded, hasLength(1));
     });
   });
 }

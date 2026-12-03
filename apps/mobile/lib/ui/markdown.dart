@@ -7,16 +7,18 @@ import 'package:markdown/markdown.dart' as md;
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'icons.dart';
 import 'md/highlight.dart';
+import 'md/math.dart';
 import 'md/policy.dart';
 import 'strings.dart';
 import 'theme.dart';
 
 // Session Markdown, aligned with the desktop Agents conversation (packages/ai-chat
-// Conversation/Markdown.tsx): GFM tables / task lists / strikethrough / literal links, headings
-// one level down, no raw HTML (only a bare <br> becomes a line break), link and image protocol
-// allowlists, highlighted fenced code with a copy button, and streaming split into chunks so
-// finished chunks are not parsed or laid out again per token.
+// Conversation/Markdown.tsx): GFM tables / task lists / strikethrough / literal links, GFM alerts,
+// lightweight math rendering, headings one level down, no raw HTML (only bare <br>), allowlists,
+// diff line highlighting, collapsible long code with word-wrap & inline copy feedback, and
+// chunked streaming cache.
 
 /// Opens an allowed link outside the app. Tests replace it.
 Future<void> Function(Uri uri) openExternalLink = (uri) async {
@@ -109,6 +111,7 @@ List<md.Node> parseMarkdown(String text) => md.Document(
     md.SetextHeaderSyntax(),
     md.HeaderSyntax(),
     md.FencedCodeBlockSyntax(),
+    MathBlockSyntax(),
     md.TableSyntax(),
     md.CodeBlockSyntax(),
     md.BlockquoteSyntax(),
@@ -118,8 +121,8 @@ List<md.Node> parseMarkdown(String text) => md.Document(
     md.LinkReferenceDefinitionSyntax(),
     md.ParagraphSyntax(),
   ],
-  inlineSyntaxes: [_InlineHtmlDrop(), md.StrikethroughSyntax(), _LiteralLinkSyntax()],
-).parse(text);
+  inlineSyntaxes: [_InlineHtmlDrop(), md.StrikethroughSyntax(), _LiteralLinkSyntax(), InlineMathSyntax()],
+).parse(stripReportTags(text));
 
 // Settled chunks are parsed once (LRU by characters, like the desktop's chunk cache).
 final _parsed = <String, List<md.Node>>{};
@@ -138,6 +141,15 @@ List<md.Node> _parseCached(String text, bool settled) {
     _parsedChars -= k.length;
   }
   return nodes;
+}
+
+@visibleForTesting
+int get markdownAstCacheSize => _parsed.length;
+
+@visibleForTesting
+void clearMarkdownAstCache() {
+  _parsed.clear();
+  _parsedChars = 0;
 }
 
 // ---- view ----
@@ -217,6 +229,7 @@ class _MarkdownViewState extends State<MarkdownView> {
       final last = i == texts.length - 1;
       final open = streaming && last && hasOpenFence(texts[i]);
       final cursor = streaming && last;
+      final settled = !streaming || !last;
       final prev = i < _chunks.length ? _chunks[i] : null;
       // Same text and flags: reuse the very same widget so Flutter skips rebuilding it.
       if (prev != null &&
@@ -224,10 +237,10 @@ class _MarkdownViewState extends State<MarkdownView> {
           prev.open == open &&
           prev.cursor == cursor &&
           prev.style == style &&
-          prev.settled == !last) {
+          prev.settled == settled) {
         next.add(prev);
       } else {
-        next.add(_Chunk(key: ValueKey(i), text: texts[i], open: open, cursor: cursor, settled: !last, style: style));
+        next.add(_Chunk(key: ValueKey(i), text: texts[i], open: open, cursor: cursor, settled: settled, style: style));
       }
     }
     _chunks = next;
@@ -302,7 +315,7 @@ class _ChunkState extends State<_Chunk> {
 }
 
 const _blockTags = {
-  'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'pre', 'blockquote', 'ul', 'ol', 'li', 'hr', 'table', //
+  'p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'pre', 'math-block', 'blockquote', 'ul', 'ol', 'li', 'hr', 'table', //
 };
 
 bool _isBlock(md.Node n) => n is md.Element && _blockTags.contains(n.tag);
@@ -329,6 +342,8 @@ md.Element? _cursorTarget(List<md.Node> nodes) {
   return null;
 }
 
+final _alertPattern = RegExp(r'^\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*(?:\n|$)', caseSensitive: false);
+
 class _Builder {
   _Builder(BuildContext context, this.base, this.recognizers, {required this.open})
     : c = context.colors,
@@ -343,11 +358,11 @@ class _Builder {
   md.Element? cursorAt;
   bool cursorPlaced = false;
 
-  double get _size => base.fontSize ?? 16;
+  double get _size => base.fontSize ?? 15;
 
   TextSpan cursorSpan() => TextSpan(
     text: ' ●',
-    style: TextStyle(color: c.textTertiary, fontSize: 11),
+    style: TextStyle(color: c.accent, fontSize: 10),
   );
 
   Widget _rich(List<InlineSpan> spans, TextStyle style, {bool cursor = false}) {
@@ -413,19 +428,10 @@ class _Builder {
         var text = code.textContent;
         if (text.endsWith('\n')) text = text.substring(0, text.length - 1);
         return CodeBlock(code: text, language: lang, highlight: !open);
+      case 'math-block':
+        return _MathBlock(tex: el.textContent);
       case 'blockquote':
-        final qs = st.copyWith(color: c.textSecondary);
-        return Container(
-          padding: const EdgeInsets.only(left: Space.x3),
-          decoration: BoxDecoration(
-            border: Border(left: BorderSide(color: c.border, width: 3)),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: Space.x2,
-            children: blocks(kids, parent: el, style: qs, depth: depth),
-          ),
-        );
+        return _blockquote(el, st, depth);
       case 'hr':
         return Divider(height: Space.x4, thickness: 1, color: c.separator);
       case 'ul' || 'ol':
@@ -434,6 +440,79 @@ class _Builder {
         return _table(el, st);
     }
     return null;
+  }
+
+  Widget _blockquote(md.Element el, TextStyle st, int depth) {
+    final kids = el.children ?? const <md.Node>[];
+    final parsed = _extractAlert(kids);
+    if (parsed != null) {
+      final (kind, bodyNodes) = parsed;
+      final (color, bg, icon, label) = switch (kind) {
+        'TIP' => (c.success, c.success.withValues(alpha: 0.08), NomiIconData.bulb, s.alertTip),
+        'IMPORTANT' => (c.accentText, c.accentSoft, NomiIconData.sparkles, s.alertImportant),
+        'WARNING' => (c.warning, c.warning.withValues(alpha: 0.1), NomiIconData.alertTriangle, s.alertWarning),
+        'CAUTION' => (c.danger, c.dangerSoft, NomiIconData.alertCircle, s.alertCaution),
+        _ => (c.accentText, c.accentSoft, NomiIconData.infoCircle, s.alertNote),
+      };
+      return Container(
+        key: ValueKey('md-alert-${kind.toLowerCase()}'),
+        padding: const EdgeInsets.symmetric(horizontal: Space.x3, vertical: Space.x2_5),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(Radii.sm),
+          border: Border(left: BorderSide(color: color, width: 3)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: Space.x1_5,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                NomiIcon(icon, size: IconSizes.sm, color: color),
+                const SizedBox(width: Space.x1_5),
+                Text(label, style: st.copyWith(fontSize: _size * 0.92, fontWeight: FontWeight.w600, color: color)),
+              ],
+            ),
+            ...blocks(bodyNodes, parent: el, style: st.copyWith(color: c.text), depth: depth),
+          ],
+        ),
+      );
+    }
+
+    final qs = st.copyWith(color: c.textSecondary);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: Space.x3, vertical: Space.x2),
+      decoration: BoxDecoration(
+        color: c.surfaceMuted.withValues(alpha: 0.55),
+        borderRadius: const BorderRadius.only(
+          topRight: Radius.circular(Radii.xs),
+          bottomRight: Radius.circular(Radii.xs),
+        ),
+        border: Border(left: BorderSide(color: c.textTertiary.withValues(alpha: 0.45), width: 3)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: Space.x2,
+        children: blocks(kids, parent: el, style: qs, depth: depth),
+      ),
+    );
+  }
+
+  (String, List<md.Node>)? _extractAlert(List<md.Node> kids) {
+    if (kids.isEmpty) return null;
+    final first = kids.first;
+    if (first is! md.Element || first.tag != 'p') return null;
+    final pKids = first.children;
+    if (pKids == null || pKids.isEmpty || pKids.first is! md.Text) return null;
+    final txt = (pKids.first as md.Text).text;
+    final m = _alertPattern.firstMatch(txt);
+    if (m == null) return null;
+    final kind = m[1]!.toUpperCase();
+    final remainder = txt.substring(m.end);
+    final newPKids = <md.Node>[if (remainder.isNotEmpty) md.Text(remainder), ...pKids.skip(1)];
+    final newKids = <md.Node>[if (newPKids.isNotEmpty) md.Element('p', newPKids), ...kids.skip(1)];
+    return (kind, newKids);
   }
 
   Widget _list(md.Element el, TextStyle st, int depth) {
@@ -451,11 +530,11 @@ class _Builder {
       if (box != null) {
         final checked = box.attributes['checked'] == 'true';
         marker = Padding(
-          padding: EdgeInsets.only(top: (_size * 1.55 - 18) / 2),
-          child: Icon(
-            checked ? Icons.check_box_rounded : Icons.check_box_outline_blank_rounded,
+          padding: EdgeInsets.only(top: ((_size * (st.height ?? 1.55)) - IconSizes.md) / 2),
+          child: NomiIcon(
+            checked ? NomiIconData.squareCheck : NomiIconData.square,
             key: ValueKey(checked ? 'md-task-done' : 'md-task-todo'),
-            size: 18,
+            size: IconSizes.md,
             color: checked ? c.accent : c.textTertiary,
           ),
         );
@@ -470,7 +549,7 @@ class _Builder {
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            SizedBox(width: ordered ? Space.x6 + 4 : Space.x5 + 2, child: marker),
+            SizedBox(width: ordered ? Space.x6 + 2 : Space.x5 + 2, child: marker),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, spacing: Space.x1, children: body),
             ),
@@ -481,7 +560,7 @@ class _Builder {
     return Column(
       key: ValueKey(box(el) ? 'md-task-list' : (ordered ? 'md-ol' : 'md-ul')),
       crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: Space.x1 + 2,
+      spacing: Space.x1_5,
       children: items,
     );
   }
@@ -510,7 +589,8 @@ class _Builder {
     collect(el, false);
     if (rows.isEmpty) return const SizedBox.shrink();
     final cols = rows.map((r) => r.$2.length).reduce((a, b) => a > b ? a : b);
-    final cs = st.copyWith(fontSize: _size * 0.94, height: 1.45);
+    final cs = st.copyWith(fontSize: _size * 0.92, height: 1.45);
+    final headStyle = cs.copyWith(fontSize: _size * 0.85, fontWeight: FontWeight.w600, color: c.textSecondary);
     TableRow row((bool, List<md.Element>) r) {
       final (head, cells) = r;
       return TableRow(
@@ -519,11 +599,11 @@ class _Builder {
           for (var i = 0; i < cols; i++)
             Container(
               constraints: const BoxConstraints(maxWidth: 260),
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              padding: const EdgeInsets.symmetric(horizontal: Space.x3, vertical: Space.x2),
               child: i < cells.length
                   ? Text.rich(
-                      TextSpan(children: inline(cells[i].children ?? const [], cs)),
-                      style: head ? cs.copyWith(fontWeight: FontWeight.w600) : cs,
+                      TextSpan(children: inline(cells[i].children ?? const [], head ? headStyle : cs)),
+                      style: head ? headStyle : cs,
                       textAlign: switch (cells[i].attributes['align'] ?? cells[i].attributes['style']) {
                         'center' || 'text-align: center' => TextAlign.center,
                         'right' || 'text-align: right' => TextAlign.right,
@@ -536,13 +616,21 @@ class _Builder {
       );
     }
 
-    return SingleChildScrollView(
-      key: const ValueKey('md-table'),
-      scrollDirection: Axis.horizontal,
-      child: Table(
-        defaultColumnWidth: const IntrinsicColumnWidth(),
-        border: TableBorder.all(color: c.separator, width: 1, borderRadius: BorderRadius.circular(Radii.xs)),
-        children: [for (final r in rows) row(r)],
+    return Container(
+      decoration: BoxDecoration(
+        color: c.surface,
+        borderRadius: BorderRadius.circular(Radii.sm),
+        border: Border.all(color: c.cardBorder, width: 0.8),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: SingleChildScrollView(
+        key: const ValueKey('md-table'),
+        scrollDirection: Axis.horizontal,
+        child: Table(
+          defaultColumnWidth: const IntrinsicColumnWidth(),
+          border: TableBorder(horizontalInside: BorderSide(color: c.separator, width: 0.6)),
+          children: [for (final r in rows) row(r)],
+        ),
       ),
     );
   }
@@ -583,9 +671,21 @@ class _Builder {
               style: st.copyWith(
                 fontFamily: t.mono.fontFamily,
                 fontFamilyFallback: t.mono.fontFamilyFallback,
-                fontSize: (st.fontSize ?? _size) * 0.875,
-                backgroundColor: c.text.withValues(alpha: 0.075),
+                fontSize: (st.fontSize ?? _size) * 0.88,
+                backgroundColor: c.surfaceMuted,
+                color: rec == null ? c.accentText : st.color,
+              ),
+            ),
+          );
+        case 'math-inline':
+          out.add(
+            TextSpan(
+              text: formatLatex(n.textContent),
+              recognizer: rec,
+              style: st.copyWith(
+                fontStyle: FontStyle.italic,
                 color: rec == null ? c.text : st.color,
+                letterSpacing: 0.2,
               ),
             ),
           );
@@ -627,6 +727,81 @@ class _Builder {
   }
 }
 
+class _MathBlock extends StatefulWidget {
+  const _MathBlock({required this.tex});
+  final String tex;
+
+  @override
+  State<_MathBlock> createState() => _MathBlockState();
+}
+
+class _MathBlockState extends State<_MathBlock> {
+  bool _copied = false;
+  Timer? _timer;
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _copy() async {
+    await Clipboard.setData(ClipboardData(text: widget.tex));
+    if (!mounted) return;
+    _timer?.cancel();
+    setState(() => _copied = true);
+    _timer = Timer(const Duration(milliseconds: 1500), () {
+      if (mounted) setState(() => _copied = false);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final t = context.type;
+    final s = S.of(context);
+    final formatted = formatLatex(widget.tex);
+    return Container(
+      key: const ValueKey('md-math-block'),
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: c.surfaceSunken,
+        borderRadius: BorderRadius.circular(Radii.md),
+        border: Border.all(color: c.cardBorder, width: 0.8),
+      ),
+      child: Stack(
+        children: [
+          Center(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.fromLTRB(Space.x4, Space.x3_5, Space.x10, Space.x3_5),
+              child: Text(
+                formatted,
+                style: t.body.copyWith(fontSize: 16, fontStyle: FontStyle.italic, letterSpacing: 0.3, color: c.text),
+              ),
+            ),
+          ),
+          Positioned(
+            top: 4,
+            right: 4,
+            child: IconButton(
+              key: const ValueKey('md-math-copy'),
+              tooltip: _copied ? s.copied : s.copy,
+              visualDensity: VisualDensity.compact,
+              onPressed: _copy,
+              icon: NomiIcon(
+                _copied ? NomiIconData.check : NomiIconData.copy,
+                size: IconSizes.xs,
+                color: _copied ? c.success : c.textTertiary,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 // ---- images ----
 
 /// Markdown image with the desktop's allowlist and placeholders. Tap to view larger.
@@ -635,17 +810,21 @@ class MarkdownImage extends StatelessWidget {
   final String src;
   final String alt;
 
-  Widget _note(BuildContext context, String key, IconData icon, String text) {
+  Widget _note(BuildContext context, String key, NomiIconData icon, String text) {
     final c = context.colors;
     return Container(
       key: ValueKey(key),
-      padding: const EdgeInsets.symmetric(horizontal: Space.x2, vertical: 2),
-      decoration: BoxDecoration(color: c.surfaceMuted, borderRadius: BorderRadius.circular(Radii.xs)),
+      padding: const EdgeInsets.symmetric(horizontal: Space.x2, vertical: 3),
+      decoration: BoxDecoration(
+        color: c.surfaceMuted,
+        borderRadius: BorderRadius.circular(Radii.xs),
+        border: Border.all(color: c.cardBorder, width: 0.6),
+      ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 14, color: c.textTertiary),
-          const SizedBox(width: Space.x1),
+          NomiIcon(icon, size: IconSizes.xs, color: c.textTertiary),
+          const SizedBox(width: Space.x1_5),
           Flexible(
             child: Text(text, style: context.type.footnote, maxLines: 2, overflow: TextOverflow.ellipsis),
           ),
@@ -660,11 +839,11 @@ class MarkdownImage extends StatelessWidget {
     final safe = sanitizeImgSrc(src);
     if (safe.isEmpty) {
       return isLocalImagePath(src)
-          ? _note(context, 'md-img-local', Icons.image_not_supported_outlined, s.mdImageLocal(src.trim()))
-          : _note(context, 'md-img-unsupported', Icons.link_off_rounded, s.mdImageUnsupported);
+          ? _note(context, 'md-img-local', NomiIconData.photoOff, s.mdImageLocal(src.trim()))
+          : _note(context, 'md-img-unsupported', NomiIconData.linkOff, s.mdImageUnsupported);
     }
     Widget failed(BuildContext context, Object _, StackTrace? _) =>
-        _note(context, 'md-img-failed', Icons.broken_image_outlined, s.mdImageFailed);
+        _note(context, 'md-img-failed', NomiIconData.photoOff, s.mdImageFailed);
     final lower = safe.toLowerCase();
     final ImageProvider provider;
     if (lower.startsWith('data:image/')) {
@@ -679,7 +858,7 @@ class MarkdownImage extends StatelessWidget {
       provider = NetworkImage(safe);
     } else {
       // blob: / chat-asset:// point at the desktop's own resources; the phone cannot load them.
-      return _note(context, 'md-img-remote', Icons.computer_rounded, s.mdImageOnComputer);
+      return _note(context, 'md-img-remote', NomiIconData.deviceLaptop, s.mdImageOnComputer);
     }
     final image = Image(
       key: const ValueKey('md-img'),
@@ -710,7 +889,7 @@ class MarkdownImage extends StatelessWidget {
 
 // ---- code ----
 
-class CodeBlock extends StatelessWidget {
+class CodeBlock extends StatefulWidget {
   const CodeBlock({super.key, required this.code, this.language = '', this.highlight = true});
   final String code;
   final String language;
@@ -719,61 +898,266 @@ class CodeBlock extends StatelessWidget {
   final bool highlight;
 
   @override
+  State<CodeBlock> createState() => _CodeBlockState();
+}
+
+class _CodeBlockState extends State<CodeBlock> {
+  static const _collapseLineLimit = 18;
+  bool _copied = false;
+  bool _wrap = false;
+  bool _expanded = false;
+  Timer? _copyTimer;
+
+  @override
+  void dispose() {
+    _copyTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _copy() async {
+    await Clipboard.setData(ClipboardData(text: widget.code));
+    if (!mounted) return;
+    _copyTimer?.cancel();
+    setState(() => _copied = true);
+    _copyTimer = Timer(const Duration(milliseconds: 1500), () {
+      if (mounted) setState(() => _copied = false);
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
     final c = context.colors;
     final t = context.type;
     final s = S.of(context);
-    final lang = language.trim();
-    final tokens = highlight ? highlightTokens(lang, code) : null;
-    final mono = t.mono.copyWith(fontSize: 13.5, height: 1.55);
-    final body = tokens == null
-        ? Text(code, key: const ValueKey('md-code-plain'), style: mono)
-        : Text.rich(
-            TextSpan(
-              children: [for (final tk in tokens) TextSpan(text: tk.text, style: hlStyle(c, tk.scope))],
-            ),
-            key: const ValueKey('md-code-hl'),
-            style: mono,
+    final lang = widget.language.trim();
+    final lowerLang = lang.toLowerCase();
+    final isDiff = widget.highlight && (lowerLang == 'diff' || lowerLang == 'patch');
+    final isMermaid = lowerLang == 'mermaid';
+    final lines = widget.code.isEmpty ? 0 : '\n'.allMatches(widget.code).length + 1;
+    final collapsible = widget.highlight && lines > _collapseLineLimit;
+    final mono = t.mono.copyWith(fontSize: 13, height: 1.55);
+
+    Widget body;
+    if (isDiff) {
+      body = _DiffCodeBody(code: widget.code, style: mono, wrap: _wrap);
+    } else {
+      final tokens = widget.highlight ? highlightTokens(lang, widget.code) : null;
+      body = tokens == null
+          ? Text(
+              widget.code,
+              key: const ValueKey('md-code-plain'),
+              style: mono,
+              softWrap: _wrap,
+            )
+          : Text.rich(
+              TextSpan(
+                children: [for (final tk in tokens) TextSpan(text: tk.text, style: hlStyle(c, tk.scope))],
+              ),
+              key: const ValueKey('md-code-hl'),
+              style: mono,
+              softWrap: _wrap,
+            );
+    }
+
+    Widget content = _wrap
+        ? Padding(
+            padding: const EdgeInsets.fromLTRB(Space.x3, Space.x2_5, Space.x3, Space.x3),
+            child: SizedBox(width: double.infinity, child: body),
+          )
+        : SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.fromLTRB(Space.x3, Space.x2_5, Space.x3, Space.x3),
+            child: body,
           );
+
+    if (collapsible && !_expanded) {
+      content = Stack(
+        alignment: Alignment.bottomCenter,
+        children: [
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 300),
+            child: SingleChildScrollView(physics: const NeverScrollableScrollPhysics(), child: content),
+          ),
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            height: 48,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [c.surfaceSunken.withValues(alpha: 0), c.surfaceSunken],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+
     return Container(
       width: double.infinity,
       decoration: BoxDecoration(
         color: c.surfaceSunken,
         borderRadius: BorderRadius.circular(Radii.md),
-        border: Border.all(color: c.separator, width: Sizes.hairline * 2),
+        border: Border.all(color: c.cardBorder, width: 0.8),
       ),
+      clipBehavior: Clip.antiAlias,
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(Space.x3, Space.x1, Space.x1, 0),
+          Container(
+            padding: const EdgeInsets.fromLTRB(Space.x3, Space.x1, Space.x1_5, Space.x1),
+            decoration: BoxDecoration(
+              color: c.surfaceMuted.withValues(alpha: 0.5),
+              border: Border(bottom: BorderSide(color: c.separator, width: 0.6)),
+            ),
             child: Row(
               children: [
-                Expanded(child: Text(lang.isEmpty ? s.code : lang, style: t.caption)),
-                IconButton(
+                if (isMermaid) ...[
+                  NomiIcon(NomiIconData.gitBranch, size: IconSizes.xs, color: c.accentText),
+                  const SizedBox(width: Space.x1_5),
+                ],
+                Expanded(
+                  child: Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          lang.isEmpty ? s.code : lang,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: t.caption.copyWith(color: c.textSecondary, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      if (lines >= 4) ...[
+                        const SizedBox(width: Space.x1_5),
+                        Text('· ${s.codeLines(lines)}', style: t.caption.copyWith(color: c.textTertiary)),
+                      ],
+                    ],
+                  ),
+                ),
+                InkWell(
+                  key: const Key('md-wrap'),
+                  borderRadius: BorderRadius.circular(Radii.xs),
+                  onTap: () => setState(() => _wrap = !_wrap),
+                  child: Padding(
+                    padding: const EdgeInsets.all(Space.x1_5),
+                    child: NomiIcon(
+                      NomiIconData.textWrap,
+                      size: IconSizes.xs,
+                      color: _wrap ? c.accentText : c.textTertiary,
+                    ),
+                  ),
+                ),
+                InkWell(
                   key: const ValueKey('md-copy'),
-                  tooltip: s.copy,
-                  visualDensity: VisualDensity.compact,
-                  iconSize: IconSizes.sm,
-                  onPressed: () async {
-                    await Clipboard.setData(ClipboardData(text: code));
-                    if (context.mounted) {
-                      ScaffoldMessenger.of(context)
-                          .showSnackBar(SnackBar(content: Text(s.copied), duration: const Duration(seconds: 1)));
-                    }
-                  },
-                  icon: Icon(Icons.content_copy_rounded, color: c.textTertiary),
+                  borderRadius: BorderRadius.circular(Radii.xs),
+                  onTap: _copy,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: Space.x1_5, vertical: Space.x1),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        NomiIcon(
+                          _copied ? NomiIconData.check : NomiIconData.copy,
+                          size: IconSizes.xs,
+                          color: _copied ? c.success : c.textTertiary,
+                        ),
+                        if (_copied) ...[
+                          const SizedBox(width: Space.x1),
+                          Text(s.copied, style: t.caption.copyWith(color: c.success, fontWeight: FontWeight.w600)),
+                        ],
+                      ],
+                    ),
+                  ),
                 ),
               ],
             ),
           ),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.fromLTRB(Space.x3, 0, Space.x3, Space.x3),
-            child: body,
-          ),
+          content,
+          if (collapsible)
+            InkWell(
+              key: const Key('md-code-expand'),
+              onTap: () => setState(() => _expanded = !_expanded),
+              child: Container(
+                padding: const EdgeInsets.symmetric(vertical: Space.x2),
+                decoration: BoxDecoration(
+                  border: Border(top: BorderSide(color: c.separator, width: 0.6)),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    NomiIcon(
+                      _expanded ? NomiIconData.chevronsUp : NomiIconData.chevronsDown,
+                      size: IconSizes.xs,
+                      color: c.accentText,
+                    ),
+                    const SizedBox(width: Space.x1),
+                    Text(
+                      _expanded ? s.codeCollapse : s.codeExpand(lines),
+                      style: t.caption.copyWith(color: c.accentText, fontWeight: FontWeight.w600),
+                    ),
+                  ],
+                ),
+              ),
+            ),
         ],
       ),
+    );
+  }
+}
+
+class _DiffCodeBody extends StatelessWidget {
+  const _DiffCodeBody({required this.code, required this.style, required this.wrap});
+  final String code;
+  final TextStyle style;
+  final bool wrap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final lines = code.split('\n');
+    return Column(
+      key: const ValueKey('md-code-hl'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (final line in lines) _diffLine(c, line),
+      ],
+    );
+  }
+
+  Widget _diffLine(NomiColors c, String line) {
+    final isAdd = line.startsWith('+') && !line.startsWith('+++');
+    final isDel = line.startsWith('-') && !line.startsWith('---');
+    final isHunk = line.startsWith('@@');
+    final isMeta = line.startsWith('+++') || line.startsWith('---') || line.startsWith('diff ');
+    final Color? bg = isAdd
+        ? c.success.withValues(alpha: 0.13)
+        : isDel
+        ? c.danger.withValues(alpha: 0.13)
+        : isHunk
+        ? c.accentSoft
+        : null;
+    final Color fg = isAdd
+        ? c.success
+        : isDel
+        ? c.danger
+        : isHunk
+        ? c.accentText
+        : isMeta
+        ? c.textSecondary
+        : c.text;
+    return Container(
+      key: isAdd ? const ValueKey('md-diff-add') : (isDel ? const ValueKey('md-diff-del') : null),
+      width: wrap ? double.infinity : null,
+      padding: const EdgeInsets.symmetric(horizontal: Space.x1, vertical: 1),
+      decoration: bg == null ? null : BoxDecoration(color: bg, borderRadius: BorderRadius.circular(3)),
+      child: Text(line, softWrap: wrap, style: style.copyWith(color: fg)),
     );
   }
 }

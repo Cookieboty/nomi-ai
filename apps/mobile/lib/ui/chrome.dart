@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/client.dart';
 import '../core/models.dart';
+import 'icons.dart';
 import 'scope.dart';
 import 'strings.dart';
 import 'theme.dart';
@@ -79,11 +80,11 @@ class SlidingSegmented extends StatelessWidget {
       decoration: BoxDecoration(
         color: c.surfaceMuted,
         borderRadius: BorderRadius.circular(Radii.sm),
-        border: Border.all(color: c.border),
+        border: Border.all(color: c.cardBorder, width: 0.75),
       ),
       child: LayoutBuilder(
         builder: (context, box) {
-          final thumbW = (box.maxWidth - 0) / n;
+          final thumbW = box.maxWidth / n;
           return Stack(
             alignment: Alignment.centerLeft,
             children: [
@@ -98,7 +99,8 @@ class SlidingSegmented extends StatelessWidget {
                   decoration: BoxDecoration(
                     color: c.surface,
                     borderRadius: BorderRadius.circular(7),
-                    boxShadow: c.cardShadow,
+                    border: Border.all(color: c.cardBorder, width: 0.5),
+                    boxShadow: c.subtleShadow,
                   ),
                 ),
               ),
@@ -111,14 +113,14 @@ class SlidingSegmented extends StatelessWidget {
                         child: Container(
                           key: i < keys.length ? keys[i] : Key('segment-$i'),
                           alignment: Alignment.center,
-                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6.5),
                           child: Text(
                             labels[i],
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: t.caption.copyWith(
                               color: i == index ? c.accentText : c.textSecondary,
-                              fontWeight: i == index ? FontWeight.w800 : FontWeight.w600,
+                              fontWeight: i == index ? FontWeight.w600 : FontWeight.w500,
                             ),
                           ),
                         ),
@@ -134,7 +136,8 @@ class SlidingSegmented extends StatelessWidget {
   }
 }
 
-/// Top-of-page chrome: device capsule, Nomi wordmark, large title, subtitle, optional action.
+/// Compact two-tier top chrome: device capsule + trailing action (or subtle Nomi mark), then
+/// title & subtitle below.
 class ShellHeader extends StatelessWidget {
   const ShellHeader({
     super.key,
@@ -152,31 +155,33 @@ class ShellHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = context.type;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(Space.page, Space.x2, Space.page, Space.x3),
+      padding: const EdgeInsets.fromLTRB(Space.page, Space.x2, Space.page, Space.x2_5),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              DeviceCapsule(onTap: onDeviceTap),
-              const Spacer(),
-              Text('Nomi', style: t.headline.copyWith(fontWeight: FontWeight.w800)),
+              Flexible(child: DeviceCapsule(onTap: onDeviceTap)),
+              const SizedBox(width: Space.x2),
+              if (action != null)
+                action!
+              else
+                Opacity(
+                  opacity: 0.85,
+                  child: NomiMark(size: 22, onDark: Theme.of(context).brightness == Brightness.dark),
+                ),
             ],
           ),
-          const SizedBox(height: Space.x4),
+          const SizedBox(height: Space.x2_5),
           Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
             children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(title, style: t.title.copyWith(fontWeight: FontWeight.w800, fontSize: 26, height: 1.15)),
-                    if (subtitle != null) ...[const SizedBox(height: 2), subtitle!],
-                  ],
-                ),
-              ),
-              ?action,
+              Text(title, style: t.title),
+              if (subtitle != null) ...[
+                const SizedBox(width: Space.x2_5),
+                Expanded(child: subtitle!),
+              ],
             ],
           ),
         ],
@@ -208,57 +213,69 @@ class DeviceCapsule extends StatelessWidget {
           borderRadius: BorderRadius.circular(Radii.pill),
           child: Container(
             key: const Key('device-capsule'),
-            padding: const EdgeInsets.fromLTRB(10, 6, 8, 6),
+            height: 32,
+            padding: const EdgeInsets.fromLTRB(Space.x2_5, 0, Space.x2, 0),
             decoration: BoxDecoration(
               color: c.surface,
               borderRadius: BorderRadius.circular(Radii.pill),
-              border: Border.all(color: c.border),
-              boxShadow: c.cardShadow,
+              border: Border.all(color: c.cardBorder, width: 0.75),
+              boxShadow: c.subtleShadow,
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Dot(color: dotColor, size: 8),
-                const SizedBox(width: 6),
-                Icon(Icons.laptop_mac_rounded, size: 14, color: c.accentText),
-                const SizedBox(width: 6),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 200),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Flexible(
-                        child: Text(
-                          hostLabel(client, s),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: t.caption.copyWith(color: c.text, fontWeight: FontWeight.w700),
+                Dot(color: dotColor, size: 7),
+                const SizedBox(width: Space.x1_5),
+                NomiIcon(NomiIconData.deviceLaptop, size: IconSizes.xs, color: c.accentText),
+                const SizedBox(width: Space.x1_5),
+                Flexible(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 190),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          flex: 2,
+                          child: Text(
+                            hostLabel(client, s),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: t.caption.copyWith(color: c.text, fontWeight: FontWeight.w600),
+                          ),
                         ),
-                      ),
-                      if (online) ...[
-                        Text(' · ', style: t.caption.copyWith(color: c.textTertiary)),
-                        Text(
-                          routeText(s, client, short: true),
-                          key: const Key('device-capsule-route'),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: t.caption.copyWith(color: c.textSecondary, fontWeight: FontWeight.w600),
-                        ),
-                      ] else if (offline) ...[
-                        Text(' · ', style: t.caption.copyWith(color: c.textTertiary)),
-                        Text(
-                          s.offlineShort,
-                          key: const Key('device-capsule-offline'),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: t.caption.copyWith(color: c.danger, fontWeight: FontWeight.w600),
-                        ),
+                        if (online) ...[
+                          Text(' · ', style: t.caption.copyWith(color: c.textTertiary)),
+                          Flexible(
+                            child: Text(
+                              routeText(s, client, short: true),
+                              key: const Key('device-capsule-route'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: t.caption.copyWith(color: c.textSecondary, fontWeight: FontWeight.w500),
+                            ),
+                          ),
+                        ] else if (offline) ...[
+                          Text(' · ', style: t.caption.copyWith(color: c.textTertiary)),
+                          Flexible(
+                            child: Text(
+                              s.offlineShort,
+                              key: const Key('device-capsule-offline'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: t.caption.copyWith(color: c.danger, fontWeight: FontWeight.w500),
+                            ),
+                          ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
                 ),
-                const SizedBox(width: 2),
-                Icon(open ? Icons.expand_less_rounded : Icons.expand_more_rounded, size: 16, color: c.textTertiary),
+                const SizedBox(width: Space.x0_5),
+                NomiIcon(
+                  open ? NomiIconData.chevronUp : NomiIconData.chevronDown,
+                  size: IconSizes.xs,
+                  color: c.textTertiary,
+                ),
               ],
             ),
           ),
@@ -396,7 +413,7 @@ class CountRing extends StatelessWidget {
           Text(
             label ?? '${(p * 100).round()}%',
             key: const Key('workbench-ring'),
-            style: t.caption.copyWith(color: c.accentText, fontWeight: FontWeight.w800),
+            style: t.caption.copyWith(color: c.accentText, fontWeight: FontWeight.w600),
           ),
         ],
       ),
@@ -433,7 +450,7 @@ class _RingPainter extends CustomPainter {
 /// Primary pill used for「新建会话」and similar.
 class HeaderAction extends StatelessWidget {
   const HeaderAction({super.key, required this.icon, required this.label, required this.onTap});
-  final IconData icon;
+  final NomiIconData icon;
   final String label;
   final VoidCallback onTap;
 
@@ -445,14 +462,15 @@ class HeaderAction extends StatelessWidget {
       onTap: onTap,
       borderRadius: BorderRadius.circular(Radii.pill),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        height: 32,
+        padding: const EdgeInsets.symmetric(horizontal: Space.x3),
         decoration: BoxDecoration(color: c.accent, borderRadius: BorderRadius.circular(Radii.pill)),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 14, color: c.onAccent),
-            const SizedBox(width: 4),
-            Text(label, style: t.caption.copyWith(color: c.onAccent, fontWeight: FontWeight.w700)),
+            NomiIcon(icon, size: IconSizes.xs, color: c.onAccent, strokeWidth: 2.0),
+            const SizedBox(width: Space.x1),
+            Text(label, style: t.caption.copyWith(color: c.onAccent, fontWeight: FontWeight.w600)),
           ],
         ),
       ),

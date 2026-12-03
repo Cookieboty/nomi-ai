@@ -58,7 +58,7 @@ Future<bool> wipeIfFreshInstall(SecretStore secrets, Directory appData) async {
     had = await secrets.read(storageKey) != null;
     if (had) await secrets.delete(storageKey);
   } on Object {
-    had = false;
+    return false;
   }
   await appData.create(recursive: true);
   await marker.writeAsString('1', flush: true);

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/errors.dart';
 import '../core/models.dart';
 import '../core/session_stream.dart';
+import 'icons.dart';
 import 'scope.dart';
 import 'session_screen.dart';
 import 'strings.dart';
@@ -61,7 +62,7 @@ Future<void> showNewSessionSheet(BuildContext context) async {
       context,
       ComingSoonScreen(
         title: s.newSession,
-        icon: Icons.add_comment_outlined,
+        icon: NomiIconData.messagePlus,
         body: s.newSessionSoon,
       ),
     );
@@ -233,6 +234,7 @@ class _RuntimePickerSheetState extends State<_RuntimePickerSheet> {
         decoration: BoxDecoration(
           color: c.surface,
           borderRadius: BorderRadius.circular(Radii.xl),
+          border: Border.all(color: c.cardBorder, width: 0.75),
           boxShadow: c.cardShadow,
         ),
         child: SingleChildScrollView(
@@ -244,7 +246,7 @@ class _RuntimePickerSheetState extends State<_RuntimePickerSheet> {
                 children: [
                   RoundIconButton(
                     key: const Key('runtime-sheet-close'),
-                    icon: Icons.close_rounded,
+                    icon: NomiIconData.x,
                     tooltip: s.back,
                     onPressed: () => Navigator.of(context).maybePop(),
                   ),
@@ -255,7 +257,7 @@ class _RuntimePickerSheetState extends State<_RuntimePickerSheet> {
                       children: [
                         Text(
                           widget.isCreate ? s.newSession : s.switchRuntimeTitle,
-                          style: t.headline.copyWith(fontWeight: FontWeight.w800),
+                          style: t.headline,
                         ),
                         const SizedBox(height: 2),
                         Text(
@@ -323,7 +325,7 @@ class _RuntimePickerSheetState extends State<_RuntimePickerSheet> {
                 ],
                 if (showProjects) ...[
                   const SizedBox(height: Space.x2),
-                  Text(s.runtimeProjectTitle, style: t.caption.copyWith(fontWeight: FontWeight.w700, color: c.textSecondary)),
+                  Text(s.runtimeProjectTitle, style: t.caption.copyWith(fontWeight: FontWeight.w600, color: c.textSecondary)),
                   const SizedBox(height: Space.x2),
                   if (info.projects.isEmpty)
                     Notice(key: const Key('runtime-no-project'), text: s.runtimeNeedsProject, danger: true)
@@ -407,7 +409,7 @@ class _RuntimeRow extends StatelessWidget {
               children: [
                 AgentIcon(
                   backend: option.id,
-                  fallback: Icons.smart_toy_outlined,
+                  fallback: NomiIconData.robot,
                   size: 36,
                 ),
                 const SizedBox(width: Space.x3),
@@ -428,7 +430,7 @@ class _RuntimeRow extends StatelessWidget {
                     ],
                   ),
                 ),
-                if (selected) Icon(Icons.check_circle_rounded, color: c.accent, size: 20),
+                if (selected) NomiIcon(NomiIconData.circleCheck, color: c.accent, size: IconSizes.lg),
               ],
             ),
           ),
@@ -463,7 +465,7 @@ class _ProjectRow extends StatelessWidget {
           ),
           child: Row(
             children: [
-              Icon(Icons.folder_outlined, size: 18, color: selected ? c.accentText : c.textSecondary),
+              NomiIcon(NomiIconData.folder, size: IconSizes.md, color: selected ? c.accentText : c.textSecondary),
               const SizedBox(width: Space.x3),
               Expanded(
                 child: Column(
@@ -477,7 +479,7 @@ class _ProjectRow extends StatelessWidget {
                   ],
                 ),
               ),
-              if (selected) Icon(Icons.check_rounded, color: c.accent, size: 18),
+              if (selected) NomiIcon(NomiIconData.check, color: c.accent, size: IconSizes.md, strokeWidth: 2.0),
             ],
           ),
         ),

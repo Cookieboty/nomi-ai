@@ -9,6 +9,8 @@ class SyncStore {
 
   final String? path;
   final Map<String, SyncReport> _byHost;
+  int _tmpSeq = 0;
+  Future<void> _writeChain = Future<void>.value();
 
   SyncReport? of(String hostId) => _byHost[hostId];
 
@@ -29,14 +31,28 @@ class SyncStore {
     }
   }
 
-  Future<void> save(String hostId, SyncReport report) async {
+  Future<void> save(String hostId, SyncReport report) {
     _byHost[hostId] = report;
     final p = path;
-    if (p == null) return;
-    final f = File(p);
-    await f.parent.create(recursive: true);
-    final tmp = File('$p.tmp');
-    await tmp.writeAsString(jsonEncode(_byHost.map((k, v) => MapEntry(k, v.toJson()))), flush: true);
-    await tmp.rename(p);
+    if (p == null) return Future<void>.value();
+    final body = jsonEncode(_byHost.map((k, v) => MapEntry(k, v.toJson())));
+    final next = _writeChain.then((_) async {
+      final f = File(p);
+      await f.parent.create(recursive: true);
+      final tmp = File('$p.tmp.${_tmpSeq++}');
+      try {
+        await tmp.writeAsString(body, flush: true);
+        await tmp.rename(p);
+      } on Object {
+        try {
+          if (await tmp.exists()) await tmp.delete();
+        } on Object {
+          // ignore cleanup error
+        }
+        rethrow;
+      }
+    });
+    _writeChain = next.then((_) {}, onError: (Object _) {});
+    return next;
   }
 }

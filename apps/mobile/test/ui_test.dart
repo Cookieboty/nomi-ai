@@ -8,6 +8,7 @@ import 'package:nomi_mobile/core/store.dart';
 import 'package:nomi_mobile/ui/markdown.dart';
 import 'package:nomi_mobile/ui/session_screen.dart';
 import 'package:nomi_mobile/ui/features_screen.dart';
+import 'package:nomi_mobile/ui/icons.dart';
 import 'package:nomi_mobile/ui/prefs.dart';
 import 'package:nomi_mobile/ui/theme.dart';
 import 'package:nomi_mobile/ui/widgets.dart';
@@ -456,7 +457,7 @@ void main() {
       expect(find.text('Revoke this phone'), findsOneWidget);
       await openSessions(t);
       expect(find.text('Direct · local network'), findsOneWidget);
-      expect(find.textContaining('Needs you'), findsOneWidget);
+      expect(find.text('Needs you'), findsOneWidget);
       await h.close(t);
     });
 
@@ -519,7 +520,7 @@ void main() {
               body: Column(
                 children: [
                   for (final b in cases.keys)
-                    AgentIcon(key: Key('tile-$b'), backend: b, fallback: Icons.chat_bubble_outline_rounded),
+                    AgentIcon(key: Key('tile-$b'), backend: b, fallback: NomiIconData.messageCircle),
                 ],
               ),
             ),
@@ -572,17 +573,16 @@ void main() {
       expect(old.taskReminders, isFalse);
     });
 
-    testWidgets('workbench counts agents and opens the Agents tab', (t) async {
+    testWidgets('workbench counts agents and filters sessions tab', (t) async {
       final h = await boot(t);
       await openWorkbench(t);
       expect(find.byKey(const Key('wb-running-count')), findsOneWidget);
       expect(find.descendant(of: find.byKey(const Key('wb-running-count')), matching: find.text('1')), findsOneWidget);
       expect(find.descendant(of: find.byKey(const Key('wb-confirm-count')), matching: find.text('1')), findsOneWidget);
-      await t.tap(find.byKey(const Key('agents-card')));
+      expect(find.byKey(const Key('wb-pending-banner')), findsOneWidget);
+      await t.tap(find.byKey(const Key('wb-running-count')));
       await settle(t);
-      expect(find.byKey(const Key('agents-list')), findsOneWidget);
-      await t.tap(find.byKey(const Key('filter-running')));
-      await settle(t);
+      expect(find.byKey(const Key('session-list')), findsOneWidget);
       expect(find.byKey(const Key('session-c:a')), findsNothing);
       expect(find.byKey(const Key('session-c:b')), findsNothing);
       expect(find.byKey(const Key('session-t:c')), findsOneWidget);
@@ -597,18 +597,10 @@ void main() {
       await h.close(t);
     });
 
-    testWidgets('placeholders stay honest: assist opens the device sheet; transfer does not invent files', (t) async {
+    testWidgets('workbench exposes real tools and device detail stays honest', (t) async {
       final h = await boot(t);
       await openWorkbench(t);
-      await t.tap(find.byKey(const Key('quick-assist')));
-      await settle(t);
-      expect(find.byKey(const Key('device-sheet')), findsOneWidget);
-      expect(find.text('切换当前工作空间关联的主机'), findsOneWidget);
-      expect(find.text('MacBook Pro'), findsNothing);
-      expect(find.text('Windows PC'), findsNothing);
-      expect(find.text('Mac mini'), findsNothing);
-      await t.tap(find.byKey(const Key('device-sheet-close')));
-      await settle(t, 16);
+      expect(find.byKey(const Key('quick-assist')), findsNothing);
       await t.tap(find.byKey(const Key('quick-transfer')));
       await settle(t);
       expect(find.textContaining('文件传输即将支持'), findsNothing);
@@ -621,7 +613,9 @@ void main() {
       await settle(t);
       await t.tap(find.byKey(const Key('computer-card')));
       await settle(t);
-      expect(find.descendant(of: find.byKey(const Key('metrics')), matching: find.text('—')), findsNWidgets(3));
+      expect(find.byKey(const Key('action-send-file')), findsOneWidget);
+      expect(find.byKey(const Key('action-sync')), findsOneWidget);
+      expect(find.byKey(const Key('metrics')), findsNothing);
       await h.close(t);
     });
 
@@ -765,12 +759,12 @@ void main() {
       await h.close(t);
     });
 
-    testWidgets('four-tab bar, device sheet, new-session entry and theme tiles', (t) async {
+    testWidgets('three-tab bar, device sheet, new-session entry and theme tiles', (t) async {
       final h = await boot(t);
       expect(find.byKey(const Key('tab-sessions')), findsOneWidget);
       expect(find.byKey(const Key('tab-workbench')), findsOneWidget);
-      expect(find.byKey(const Key('tab-agents')), findsOneWidget);
       expect(find.byKey(const Key('tab-settings')), findsOneWidget);
+      expect(find.byKey(const Key('tab-agents')), findsNothing);
       expect(find.byKey(const Key('tab-home')), findsNothing);
       expect(find.byKey(const Key('tab-tasks')), findsNothing);
       expect(find.byKey(const Key('tab-me')), findsNothing);
@@ -1073,6 +1067,38 @@ void main() {
       await t.tap(find.byKey(const Key('composer-send')));
       await settle(t, 12);
       expect(find.textContaining('请先配置模型'), findsOneWidget);
+      await h.close(t);
+    });
+
+    testWidgets('assistant trailing thinking and tool trace collapse cleanly', (t) async {
+      final srv = fakeComputer();
+      srv.handlers['sessions.history'] = (p) => {
+            'session': {'id': p['sessionId'], 'status': 'idle'},
+            'events': [
+              {
+                'id': 'm1',
+                'role': 'assistant',
+                'text': '已经排查完成。\n\n💭 先检查连接池上限与超时配置\n🔧 Read server/auth/pool.go ✓\nvar Max = 16',
+              },
+            ],
+            'approvals': [],
+            'watermark': 1,
+          };
+      srv.handlers['sessions.subscribe'] = (p) => {
+            'session': {'id': p['sessionId'], 'status': 'idle'},
+            'watermark': 1,
+          };
+      final h = await boot(t, server: srv);
+      await openTasks(t);
+      await t.tap(find.byKey(const Key('session-c:a')));
+      await settle(t, 12);
+      expect(find.text('已经排查完成。'), findsOneWidget);
+      expect(find.byKey(const Key('thinking-tile')), findsOneWidget);
+      expect(find.text('Read server/auth/pool.go'), findsOneWidget);
+      expect(find.text('var Max = 16'), findsNothing);
+      await t.tap(find.text('Read server/auth/pool.go'));
+      await settle(t);
+      expect(find.text('var Max = 16'), findsOneWidget);
       await h.close(t);
     });
   });

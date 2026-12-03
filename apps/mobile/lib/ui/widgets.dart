@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/client.dart';
 import 'brand_svgs.dart';
+import 'icons.dart';
 import 'scope.dart';
 import 'strings.dart';
 import 'theme.dart';
@@ -138,7 +139,7 @@ class MeAvatar extends StatelessWidget {
               decoration: BoxDecoration(color: c.brand, shape: BoxShape.circle),
               child: Text(
                 initial!,
-                style: TextStyle(color: c.onBrand, fontSize: size * 0.4, fontWeight: FontWeight.w700, height: 1),
+                style: TextStyle(color: c.onBrand, fontSize: size * 0.4, fontWeight: FontWeight.w600, height: 1),
               ),
             ),
     );
@@ -327,7 +328,7 @@ class Bone extends StatelessWidget {
 /// optional action.
 class EmptyState extends StatelessWidget {
   const EmptyState({super.key, required this.icon, required this.title, this.body, this.action, this.tone, this.art});
-  final IconData icon;
+  final NomiIconData icon;
   final String title;
   final String? body;
   final Widget? action;
@@ -346,21 +347,28 @@ class EmptyState extends StatelessWidget {
             if (art != null && mascotOn(context))
               Container(
                 padding: const EdgeInsets.all(3),
-                decoration: BoxDecoration(color: c.surface, shape: BoxShape.circle, boxShadow: c.cardShadow),
-                child: ArtImage(art!, width: 112, height: 112, circle: true, alignment: const Alignment(0.3, 0)),
+                decoration: BoxDecoration(
+                  color: c.surface,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: c.cardBorder, width: 0.75),
+                  boxShadow: c.subtleShadow,
+                ),
+                child: ArtImage(art!, width: 108, height: 108, circle: true, alignment: const Alignment(0.3, 0)),
               )
             else
               Container(
-                width: Space.x16,
-                height: Space.x16,
+                width: 56,
+                height: 56,
                 decoration: BoxDecoration(
                   color: c.surface,
-                  borderRadius: BorderRadius.circular(Radii.lg),
-                  boxShadow: c.cardShadow,
+                  borderRadius: BorderRadius.circular(Radii.md),
+                  border: Border.all(color: c.cardBorder, width: 0.75),
+                  boxShadow: c.subtleShadow,
                 ),
-                child: Icon(icon, size: 28, color: tone ?? c.accent),
+                alignment: Alignment.center,
+                child: NomiIcon(icon, size: IconSizes.xl, color: tone ?? c.accent),
               ),
-            const SizedBox(height: Space.x5),
+            const SizedBox(height: Space.x4),
             Text(title, textAlign: TextAlign.center, style: t.headline),
             if (body != null) ...[
               const SizedBox(height: Space.x2),
@@ -379,29 +387,33 @@ class Notice extends StatelessWidget {
   const Notice({super.key, required this.text, this.danger = false, this.icon});
   final String text;
   final bool danger;
-  final IconData? icon;
+  final NomiIconData? icon;
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
     final fg = danger ? c.danger : c.accentText;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: Space.x4, vertical: Space.x3),
+      padding: const EdgeInsets.symmetric(horizontal: Space.x3_5, vertical: Space.x3),
       decoration: BoxDecoration(
         color: danger ? c.dangerSoft : c.accentSoft,
         borderRadius: BorderRadius.circular(Radii.md),
+        border: Border.all(
+          color: (danger ? c.danger : c.accent).withValues(alpha: 0.16),
+          width: 0.75,
+        ),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Padding(
-            padding: const EdgeInsets.only(top: 2),
-            child: Icon(
-              icon ?? (danger ? Icons.error_outline_rounded : Icons.info_outline_rounded),
+            padding: const EdgeInsets.only(top: 1),
+            child: NomiIcon(
+              icon ?? (danger ? NomiIconData.alertCircle : NomiIconData.infoCircle),
               size: IconSizes.md,
               color: fg,
             ),
           ),
-          const SizedBox(width: Space.x3),
+          const SizedBox(width: Space.x2_5),
           Expanded(
             child: Text(text, style: context.type.callout.copyWith(color: fg)),
           ),
@@ -471,7 +483,7 @@ class WarmScaffold extends StatelessWidget {
   );
 }
 
-/// White card: large radius, the desktop's neutral shadow, no border.
+/// White card: crisp facet hairline border, subtle shadow (or elevated shadow when floating).
 class AppCard extends StatelessWidget {
   const AppCard({
     super.key,
@@ -480,12 +492,16 @@ class AppCard extends StatelessWidget {
     this.onTap,
     this.radius = Radii.lg,
     this.color,
+    this.borderColor,
+    this.elevated = false,
   });
   final Widget child;
   final EdgeInsets padding;
   final VoidCallback? onTap;
   final double radius;
   final Color? color;
+  final Color? borderColor;
+  final bool elevated;
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
@@ -494,7 +510,12 @@ class AppCard extends StatelessWidget {
       enabled: onTap != null,
       onTap: onTap,
       child: DecoratedBox(
-        decoration: BoxDecoration(color: color ?? c.surface, borderRadius: r, boxShadow: c.cardShadow),
+        decoration: BoxDecoration(
+          color: color ?? c.surface,
+          borderRadius: r,
+          border: Border.all(color: borderColor ?? c.cardBorder, width: 0.75),
+          boxShadow: elevated ? c.cardShadow : c.subtleShadow,
+        ),
         child: Material(
           type: MaterialType.transparency,
           borderRadius: r,
@@ -575,7 +596,7 @@ class PageHeader extends StatelessWidget {
               IconButton(
                 key: const Key('page-back'),
                 tooltip: S.of(context).back,
-                icon: const Icon(Icons.arrow_back_rounded),
+                icon: NomiIcon(NomiIconData.arrowLeft, size: IconSizes.lg, color: context.colors.text),
                 onPressed: () => Navigator.of(context).maybePop(),
               ),
               const SizedBox(width: Space.x1),
@@ -601,8 +622,8 @@ class PageHeader extends StatelessWidget {
 
 /// A round white icon button with a soft shadow (scan, more, close).
 class RoundIconButton extends StatelessWidget {
-  const RoundIconButton({super.key, required this.icon, required this.onPressed, this.tooltip, this.size = 40});
-  final IconData icon;
+  const RoundIconButton({super.key, required this.icon, required this.onPressed, this.tooltip, this.size = 38});
+  final NomiIconData icon;
   final VoidCallback? onPressed;
   final String? tooltip;
   final double size;
@@ -614,14 +635,19 @@ class RoundIconButton extends StatelessWidget {
       child: Container(
         width: size,
         height: size,
-        decoration: BoxDecoration(color: c.surface, shape: BoxShape.circle, boxShadow: c.cardShadow),
+        decoration: BoxDecoration(
+          color: c.surface,
+          shape: BoxShape.circle,
+          border: Border.all(color: c.cardBorder, width: 0.75),
+          boxShadow: c.subtleShadow,
+        ),
         child: Material(
           type: MaterialType.transparency,
           shape: const CircleBorder(),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onTap: onPressed,
-            child: Icon(icon, size: IconSizes.md, color: c.text),
+            child: Center(child: NomiIcon(icon, size: IconSizes.md, color: c.text)),
           ),
         ),
       ),
@@ -632,13 +658,15 @@ class RoundIconButton extends StatelessWidget {
 /// Scan-to-pair from anywhere: the result goes through the app's link handler, which asks
 /// before replacing the current computer.
 class ScanButton extends StatelessWidget {
-  const ScanButton({super.key});
+  const ScanButton({super.key, this.size = 36});
+  final double size;
   @override
   Widget build(BuildContext context) {
     final scope = AppScope.of(context);
     return RoundIconButton(
       key: const Key('scan-button'),
-      icon: Icons.qr_code_scanner_rounded,
+      icon: NomiIconData.qrcode,
+      size: size,
       tooltip: S.of(context).scanCode,
       onPressed: () async {
         final raw = await Navigator.of(context)
@@ -656,7 +684,7 @@ class SectionHeader extends StatelessWidget {
   final Widget? trailing;
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(Space.x1, 0, Space.x1, Space.x3),
+    padding: const EdgeInsets.fromLTRB(Space.x1, 0, Space.x1, Space.x2_5),
     child: Row(
       children: [
         Expanded(child: Text(title, style: context.type.headline)),
@@ -683,7 +711,7 @@ class LinkText extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(label, style: context.type.footnote),
-            Icon(Icons.chevron_right_rounded, size: IconSizes.sm, color: c.textSecondary),
+            NomiIcon(NomiIconData.chevronRight, size: IconSizes.xs, color: c.textSecondary),
           ],
         ),
       ),
@@ -791,7 +819,7 @@ class GroupedRow extends StatelessWidget {
     this.subtitle,
   });
   final String title;
-  final IconData? icon;
+  final NomiIconData? icon;
   final String? value;
   final Widget? valueWidget;
   final Widget? trailing;
@@ -824,7 +852,8 @@ class GroupedRow extends StatelessWidget {
                     color: destructive ? c.dangerSoft : c.accentSoft,
                     borderRadius: BorderRadius.circular(Radii.sm),
                   ),
-                  child: Icon(icon, size: 18, color: !enabled ? c.textTertiary : (destructive ? c.danger : c.accent)),
+                  alignment: Alignment.center,
+                  child: NomiIcon(icon!, size: IconSizes.md, color: !enabled ? c.textTertiary : (destructive ? c.danger : c.accent)),
                 ),
                 const SizedBox(width: Space.x3),
               ],
@@ -833,7 +862,7 @@ class GroupedRow extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(title, style: t.body.copyWith(color: fg, height: 1.3)),
+                    Text(title, style: t.rowTitle.copyWith(color: fg, height: 1.32)),
                     if (subtitle != null) ...[const SizedBox(height: 2), Text(subtitle!, style: t.footnote)],
                   ],
                 ),
@@ -857,7 +886,7 @@ class GroupedRow extends StatelessWidget {
               if (trailing != null) ...[const SizedBox(width: Space.x2), trailing!],
               if (onTap != null && trailing == null && !destructive && enabled) ...[
                 const SizedBox(width: Space.x1),
-                Icon(Icons.chevron_right_rounded, size: IconSizes.md, color: c.textTertiary),
+                NomiIcon(NomiIconData.chevronRight, size: IconSizes.sm, color: c.textTertiary),
               ],
             ],
           ),
@@ -879,7 +908,7 @@ class PrimaryButton extends StatelessWidget {
     this.arrow = false,
   });
   final String label;
-  final IconData? icon;
+  final NomiIconData? icon;
   final VoidCallback? onPressed;
   final bool busy;
   final bool arrow;
@@ -906,11 +935,11 @@ class PrimaryButton extends StatelessWidget {
                   key: const ValueKey('label'),
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (icon != null) ...[Icon(icon, size: IconSizes.md), const SizedBox(width: Space.x2)],
+                    if (icon != null) ...[NomiIcon(icon!, size: IconSizes.md, color: c.onBrand), const SizedBox(width: Space.x2)],
                     Text(label),
                     if (arrow) ...[
                       const SizedBox(width: Space.x2),
-                      const Icon(Icons.arrow_forward_rounded, size: IconSizes.md),
+                      NomiIcon(NomiIconData.arrowRight, size: IconSizes.md, color: c.onBrand),
                     ],
                   ],
                 ),
@@ -934,7 +963,7 @@ class GradientButton extends StatelessWidget {
   final VoidCallback? onPressed;
   final bool busy;
   final double height;
-  final IconData? icon;
+  final NomiIconData? icon;
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
@@ -964,7 +993,7 @@ class GradientButton extends StatelessWidget {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         if (icon != null) ...[
-                          Icon(icon, size: IconSizes.md, color: c.onAccent),
+                          NomiIcon(icon!, size: IconSizes.md, color: c.onAccent),
                           const SizedBox(width: Space.x2),
                         ],
                         Text(label, style: t.label.copyWith(color: c.onAccent)),
@@ -1026,7 +1055,7 @@ class AgentIcon extends StatelessWidget {
     this.size = Sizes.avatar,
   });
   final String backend;
-  final IconData fallback;
+  final NomiIconData fallback;
   final Color? dot;
   final Key? dotKey;
   final double size;
@@ -1049,7 +1078,7 @@ class AgentIcon extends StatelessWidget {
     } else if (nomi) {
       glyph = NomiMark(key: const Key('agent-brand-nomi'), size: size * 0.66);
     } else {
-      glyph = Icon(fallback, key: const Key('agent-brand-generic'), size: IconSizes.md, color: c.textSecondary);
+      glyph = NomiIcon(fallback, key: const Key('agent-brand-generic'), size: IconSizes.md, color: c.textSecondary);
     }
     return SizedBox(
       width: size,
@@ -1060,22 +1089,23 @@ class AgentIcon extends StatelessWidget {
           Container(
             decoration: BoxDecoration(
               color: nomi ? BrandColors.cream : c.surfaceMuted,
-              borderRadius: BorderRadius.circular(Radii.md),
+              borderRadius: BorderRadius.circular(Radii.sm + 2),
+              border: nomi ? null : Border.all(color: c.cardBorder, width: 0.6),
             ),
             alignment: Alignment.center,
             child: glyph,
           ),
           if (dot != null)
             Positioned(
-              right: -3,
-              bottom: -3,
+              right: -2,
+              bottom: -2,
               child: Container(
                 key: dotKey,
-                width: 14,
-                height: 14,
+                width: 13,
+                height: 13,
                 decoration: BoxDecoration(color: c.surface, shape: BoxShape.circle),
                 alignment: Alignment.center,
-                child: Dot(color: dot!, size: 9),
+                child: Dot(color: dot!, size: 8),
               ),
             ),
         ],
@@ -1256,12 +1286,12 @@ class PhoneArt extends StatelessWidget {
   }
 }
 
-/// Four-item bottom navigation. The selected icon sits in a soft accent orb.
+/// Bottom navigation bar: crisp top hairline, capsule highlight for active tab, optional dot badge.
 class BottomTabs extends StatelessWidget {
   const BottomTabs({super.key, required this.index, required this.onTap, required this.items});
   final int index;
   final ValueChanged<int> onTap;
-  final List<({String key, String label, IconData icon, IconData selected})> items;
+  final List<({String key, String label, NomiIconData icon, NomiIconData? selected, bool badge})> items;
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
@@ -1269,14 +1299,14 @@ class BottomTabs extends StatelessWidget {
     final sel = c.brand;
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: c.surface.withValues(alpha: 0.96),
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(Radii.lg)),
-        boxShadow: [BoxShadow(color: c.shadow, blurRadius: 20, spreadRadius: -3, offset: const Offset(0, -4))],
+        color: c.surface,
+        border: Border(top: BorderSide(color: c.separator, width: Sizes.hairline)),
+        boxShadow: [BoxShadow(color: c.shadow.withValues(alpha: c.shadow.a * 0.35), blurRadius: 12, offset: const Offset(0, -2))],
       ),
       child: SafeArea(
         top: false,
         child: SizedBox(
-          height: 64,
+          height: 58,
           child: Row(
             children: [
               for (var i = 0; i < items.length; i++)
@@ -1284,7 +1314,7 @@ class BottomTabs extends StatelessWidget {
                   child: InkResponse(
                     key: Key(items[i].key),
                     onTap: () => onTap(i),
-                    radius: 36,
+                    radius: 32,
                     child: Semantics(
                       selected: i == index,
                       button: true,
@@ -1292,34 +1322,50 @@ class BottomTabs extends StatelessWidget {
                         mainAxisAlignment: MainAxisAlignment.center,
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          AnimatedScale(
-                            scale: i == index ? 1 : 0.96,
-                            duration: Motion.of(context, Motion.fast),
-                            curve: Motion.spring,
-                            child: AnimatedContainer(
-                              duration: Motion.of(context, Motion.fast),
-                              curve: Motion.spring,
-                              width: 28,
-                              height: 28,
-                              decoration: BoxDecoration(
-                                color: i == index ? c.accentSoft : Colors.transparent,
-                                shape: BoxShape.circle,
+                          Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              AnimatedContainer(
+                                duration: Motion.of(context, Motion.fast),
+                                curve: Motion.spring,
+                                width: 44,
+                                height: 26,
+                                decoration: BoxDecoration(
+                                  color: i == index ? c.accentSoft : Colors.transparent,
+                                  borderRadius: BorderRadius.circular(Radii.pill),
+                                ),
+                                alignment: Alignment.center,
+                                child: NomiIcon(
+                                  i == index ? (items[i].selected ?? items[i].icon) : items[i].icon,
+                                  size: IconSizes.md,
+                                  color: i == index ? sel : c.textTertiary,
+                                  strokeWidth: i == index ? 2.0 : 1.75,
+                                ),
                               ),
-                              child: Icon(
-                                i == index ? items[i].selected : items[i].icon,
-                                size: IconSizes.md,
-                                color: i == index ? sel : c.textTertiary,
-                              ),
-                            ),
+                              if (items[i].badge)
+                                Positioned(
+                                  right: 4,
+                                  top: 1,
+                                  child: Container(
+                                    width: 7,
+                                    height: 7,
+                                    decoration: BoxDecoration(
+                                      color: c.accent,
+                                      shape: BoxShape.circle,
+                                      border: Border.all(color: c.surface, width: 1.2),
+                                    ),
+                                  ),
+                                ),
+                            ],
                           ),
-                          const SizedBox(height: 1),
+                          const SizedBox(height: 2),
                           Text(
                             items[i].label,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: t.caption.copyWith(
                               color: i == index ? sel : c.textTertiary,
-                              fontWeight: i == index ? FontWeight.w700 : FontWeight.w500,
+                              fontWeight: i == index ? FontWeight.w600 : FontWeight.w500,
                               fontSize: 11,
                               height: 1.15,
                             ),
@@ -1339,9 +1385,9 @@ class BottomTabs extends StatelessWidget {
 
 /// Full page for an entry the backend does not support yet: mascot, title, one line, back.
 class ComingSoonScreen extends StatelessWidget {
-  const ComingSoonScreen({super.key, required this.title, this.icon = Icons.hourglass_top_rounded, this.body});
+  const ComingSoonScreen({super.key, required this.title, this.icon = NomiIconData.hourglass, this.body});
   final String title;
-  final IconData icon;
+  final NomiIconData icon;
   final String? body;
   @override
   Widget build(BuildContext context) {
@@ -1363,10 +1409,16 @@ class ComingSoonScreen extends StatelessWidget {
                     children: [
                       if (!mascotOn(context))
                         Container(
-                          width: 96,
-                          height: 96,
-                          decoration: BoxDecoration(color: c.surface, shape: BoxShape.circle, boxShadow: c.cardShadow),
-                          child: Icon(icon, size: 40, color: c.accent),
+                          width: 80,
+                          height: 80,
+                          decoration: BoxDecoration(
+                            color: c.surface,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: c.cardBorder, width: 0.75),
+                            boxShadow: c.subtleShadow,
+                          ),
+                          alignment: Alignment.center,
+                          child: NomiIcon(icon, size: 32, color: c.accent),
                         )
                       else
                         Stack(
@@ -1381,8 +1433,8 @@ class ComingSoonScreen extends StatelessWidget {
                               ),
                               child: const ArtImage(
                                 Art.homeMascot,
-                                width: 128,
-                                height: 128,
+                                width: 120,
+                                height: 120,
                                 circle: true,
                                 alignment: Alignment(0.3, 0),
                               ),
@@ -1391,19 +1443,21 @@ class ComingSoonScreen extends StatelessWidget {
                               right: -4,
                               bottom: 4,
                               child: Container(
-                                width: 40,
-                                height: 40,
+                                width: 38,
+                                height: 38,
                                 decoration: BoxDecoration(
                                   color: c.surface,
                                   shape: BoxShape.circle,
-                                  boxShadow: c.cardShadow,
+                                  border: Border.all(color: c.cardBorder, width: 0.75),
+                                  boxShadow: c.subtleShadow,
                                 ),
-                                child: Icon(icon, size: IconSizes.md, color: c.accent),
+                                alignment: Alignment.center,
+                                child: NomiIcon(icon, size: IconSizes.md, color: c.accent),
                               ),
                             ),
                           ],
                         ),
-                      const SizedBox(height: Space.x6),
+                      const SizedBox(height: Space.x5),
                       Text(s.comingSoon, style: t.title),
                       const SizedBox(height: Space.x2),
                       Text(body ?? s.comingSoonBody, textAlign: TextAlign.center, style: t.subhead),

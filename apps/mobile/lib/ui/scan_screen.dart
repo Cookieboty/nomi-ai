@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import 'format.dart';
+import 'icons.dart';
 import 'strings.dart';
 import 'theme.dart';
 
@@ -60,7 +61,7 @@ class _ScanScreenState extends State<ScanScreen> {
               child: IconButton(
                 tooltip: s.cancel,
                 onPressed: () => Navigator.of(context).pop(),
-                icon: const Icon(Icons.close_rounded, color: fg),
+                icon: const NomiIcon(NomiIconData.x, size: IconSizes.lg, color: fg),
               ),
             ),
             const Spacer(),

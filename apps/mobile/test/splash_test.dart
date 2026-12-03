@@ -15,32 +15,6 @@ void main() {
           .widget<Opacity>(
             find
                 .ancestor(
-                  of: find.byKey(const Key('launch-mark')),
-                  matching: find.byType(Opacity),
-                )
-                .first,
-          )
-          .opacity,
-      1,
-    );
-    expect(
-      t
-          .widget<Opacity>(
-            find
-                .ancestor(
-                  of: find.byKey(const Key('launch-character')),
-                  matching: find.byType(Opacity),
-                )
-                .first,
-          )
-          .opacity,
-      0,
-    );
-    expect(
-      t
-          .widget<Opacity>(
-            find
-                .ancestor(
                   of: find.byKey(const Key('launch-wordmark')),
                   matching: find.byType(Opacity),
                 )
@@ -55,7 +29,7 @@ void main() {
     );
   });
 
-  testWidgets('settled lockup shows the character and official wordmark', (
+  testWidgets('settled lockup shows the mark and official letters', (
     t,
   ) async {
     await t.pumpWidget(_wrap(const LaunchSplashView(reveal: 1), dark: true));
@@ -63,19 +37,7 @@ void main() {
       t.widget<ColoredBox>(find.byKey(const Key('launch-plate'))).color,
       BrandPlate.ink,
     );
-    expect(
-      t
-          .widget<Opacity>(
-            find
-                .ancestor(
-                  of: find.byKey(const Key('launch-character')),
-                  matching: find.byType(Opacity),
-                )
-                .first,
-          )
-          .opacity,
-      1,
-    );
+    expect(find.byKey(const Key('launch-mark')), findsOneWidget);
     expect(
       t
           .widget<Opacity>(
@@ -88,19 +50,6 @@ void main() {
           )
           .opacity,
       1,
-    );
-    expect(
-      t
-          .widget<Opacity>(
-            find
-                .ancestor(
-                  of: find.byKey(const Key('launch-mark')),
-                  matching: find.byType(Opacity),
-                )
-                .first,
-          )
-          .opacity,
-      0,
     );
   });
 
@@ -115,7 +64,7 @@ void main() {
           .widget<Opacity>(
             find
                 .ancestor(
-                  of: find.byKey(const Key('launch-character')),
+                  of: find.byKey(const Key('launch-wordmark')),
                   matching: find.byType(Opacity),
                 )
                 .first,
@@ -136,31 +85,20 @@ void main() {
     await t.pump();
     expect(find.byKey(const Key('launch-splash')), findsOneWidget);
     expect(find.byKey(const Key('launch-mark')), findsOneWidget);
-    // Mid-reveal: character is coming in, mark has not fully left.
-    await t.pump(const Duration(milliseconds: 160));
-    final char = t
+    // Mid-reveal: wordmark is fading in while mark stays visible.
+    await t.pump(const Duration(milliseconds: 220));
+    final word = t
         .widget<Opacity>(
           find
               .ancestor(
-                of: find.byKey(const Key('launch-character')),
+                of: find.byKey(const Key('launch-wordmark')),
                 matching: find.byType(Opacity),
               )
               .first,
         )
         .opacity;
-    final mark = t
-        .widget<Opacity>(
-          find
-              .ancestor(
-                of: find.byKey(const Key('launch-mark')),
-                matching: find.byType(Opacity),
-              )
-              .first,
-        )
-        .opacity;
-    expect(char, greaterThan(0));
-    expect(char, lessThan(1));
-    expect(mark, greaterThan(0));
+    expect(word, greaterThan(0));
+    expect(word, lessThan(1));
     await t.pump(LaunchTiming.total);
     await t.pump(); // status listener / setState
     expect(find.byKey(const Key('launch-splash')), findsNothing);

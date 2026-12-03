@@ -19,9 +19,7 @@
   - `app.dart`：一条导航栈；没凭据时是配对页，有就是会话列表；`nomi-phone://pair` 深链接（app_links，
     冷启动的那条也收得到）；回到前台立刻重连。已配对时再打开配对链接会先问要不要换电脑。
   - `pair_screen.dart` / `scan_screen.dart`：扫码（mobile_scanner）、粘贴链接、深链接，以及输入短码（同一局域网，经 mDNS 找到电脑；电脑确认这台手机后才下发凭据）。错误用人话说。
-  - `sessions_screen.dart`：四栏里的「会话」页。顶栏是设备胶囊（打开选择设备抽屉）、「当前设备的对话记录」和
-    「新建会话」入口（协议尚未支持，标即将支持）；「置顶重点」列出进行中 / 待确认的会话，「最近时间流」是其余会话。
-    状态行仍在标题下方（直连 · 局域网 / 你的通道 / 本机，经中继 · 端到端加密，离线 · 倒计时与「重试」）。
+  - `sessions_screen.dart`：底栏第一栏「会话」。顶栏是设备胶囊（打开选择设备抽屉）、「会话」与「新建会话」入口（接通 `sessions.runtimes` / `sessions.create`）；内置四态分段筛选「全部 / 运行中 / 待确认 / 已完成」，全部视图下「置顶重点」列出进行中 / 待确认会话，保留真实 Agent 图标；状态行常驻标题下方（直连 · 局域网 / 你的通道 / 本机，经中继 · 端到端加密，离线 · 倒计时与「重试」）。
   - `session_screen.dart`：倒序虚拟列表，用户消息靠右浅底气泡、助手全宽、工具调用一行可展开、系统消息居中小字；往上翻时
     流式消息不推动视图（`_AnchorPhysics` 同帧补偿）；流式输出时只有那一行重绘
     （按消息的修订号）；离开底部出现「回到最新」；审批卡固定在输入框上方（拒绝描边、批准实心，计划只能拒绝，
@@ -45,11 +43,8 @@
     放在 App 数据目录，不进钥匙串。
 - 配色（2026-11-29 用户要求）：`theme.dart` 的 `NomiColors.light` / `.dark` 就是桌面默认的 `light` / `dark`（`packages/ui/src/tokens.css`），
   纯色底，主按钮是桌面 primary（浅 `#9d3f29` 白字 / 深 `#f08a5d` 深色字），阴影是中性黑；不再用暖色稿。
-- 第四版（2026-11-30，v2 信息架构）：底栏四栏「会话 / 工作台 / Agents / 设置」。`home_screen.dart`（外壳与工作台）、
-  `sessions_screen.dart`（会话列表与 Agents 四态筛选）、`settings_screen.dart`（外观三选、连接的电脑、任务提醒、诺米形象）、
-  `devices_screen.dart`（选择设备抽屉、我的设备、设备详情）、`features_screen.dart`（文件传输与任务同步为结构占位，标即将支持）、
-  `chrome.dart`（设备胶囊、滑动胶囊、按压缩放、三点呼吸态、环形进度）。主题色仍是桌面 light / dark，不采用设计稿焦糖/杏色。
-  「远程协助」只打开选择设备抽屉，不做远程桌面。
+- 第五版（三栏架构与视觉 / Markdown / 启动动效升级）：底栏精简为三栏「会话 / 工作台 / 设置」，移除冗余的 `Agents` 独立栏与假占位指标，统一改用基于 Tabler Icons（MIT）的 1.75px 线性图标 `icons.dart` 与收敛的字重/切面边框令牌。`home_screen.dart`（三栏外壳与跨端工作台：待审批速达、主机状态与会话跳转指标、文件传输、任务同步、设备与推送入口）、`sessions_screen.dart`（会话列表与四态筛选）、`settings_screen.dart`（一行三列外观切换、连接的电脑、任务提醒、后台推送、诺米形象）、`devices_screen.dart`（选择设备抽屉、我的设备、设备详情）、`features_screen.dart`（`files.*` 双向文件传输与 `WorkspaceSync` 离线快照同步）。
+- `lib/ui/md/math.dart` + `markdown.dart`：新增 GFM Alerts（`[!NOTE]` 等）、`diff` 围栏逐行高亮、超长代码块折叠与自动换行、原位复制反馈、桌面级纯横线表格、轻量 LaTeX 数学公式与会话内 `💭` / `🔧` 轨迹折叠块，并修复了单段定稿消息未命中 AST 缓存的问题。
 - `assets/placeholder/`：**占位素材**，从设计稿裁出（欢迎页插画、三个小人物、头像），自带桃色底，不是透明图；
   正式发布前必须换成正式稿。人物插画默认只在欢迎页显示，其余页面由「通用设置 → 显示诺米形象」开关控制（默认关闭，存在 `prefs.json`）。Logo 已换成正式品牌标，不再用占位图。
 - `lib/ui/brand_svgs.dart`：**生成文件**（`scripts/brand/build-mobile-icons.py`），内含 Nomi 标 / 字标（`docs/brand`，MIT）
@@ -84,10 +79,7 @@
 - 启动画面：Android `launch_background`（官方奶油 / 墨色底板 `#FCEFE1` / `#33291F` + 居中 N 标，`drawable-night-*` 是奶油色 N），
   Android 12+ 系统闪屏底色与图标（`values-v31`，图标也用 N 标，避免跳到启动器图标再跳到 Flutter）；
   iOS `LaunchImage`（浅 / 深两套）+ `LaunchBackground` 颜色。与 Flutter 冷启动动画的首帧对齐。
-- Flutter 冷启动动画（`lib/ui/splash.dart`）：约 1.5 秒，官方半身立绘（`assets/brand/nomi-halfbody.webp`，由
-  `scripts/brand/build-mobile-splash.py` 从 `docs/brand/reference/nomi-clean-halfbody.jpg` 抠透明底并加底部柔边，不重绘）
-  与官方英文字标 **Nomi** 入场；关闭动画时只显示静态锁紧构图。右上角有「跳过」按钮，可立刻进入欢迎页或首页；配对 / 提醒深链接也会立刻结束动画，不会卡在启动屏。
-  这属于首页初始化，启动动画里可以使用官方角色，不受用户的吉祥物开关影响；动画结束后仍维持「默认关闭吉祥物（欢迎页除外）」。
+- Flutter 冷启动动画（`lib/ui/splash.dart`）：约 0.86 秒纯矢量品牌徽标动效，承接原生首帧（奶油 / 墨色底板 + 居中 88pt 波浪 N 标与星光）后，叠加暖橙光晕与四芒星弹性绽放，下方展开官方英文字标 **Nomi** 锁紧，并平滑过渡融入应用主页底色；关闭动画时直接展示静态锁紧构图并短暂停留。右上角有「跳过」胶囊按钮；配对 / 提醒深链接也会立刻结束动画。
 - 不改 N 的颜色、不旋转、不拉伸、不加描边阴影、不拆星光。
 
 ## 构建与测试（Linux 盒子上）

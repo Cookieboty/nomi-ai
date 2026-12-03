@@ -20,6 +20,22 @@ const fileMaxChunk = 64 * 1024;
 
 const fileMaxName = 180;
 
+List<int> _trimUtf8Prefix(List<int> bytes, int maxBytes) {
+  if (maxBytes <= 0) return const [];
+  if (bytes.length <= maxBytes) return bytes;
+  var end = maxBytes;
+  // Only back off when the cut lands in the middle of a multi-byte UTF-8 sequence.
+  if ((bytes[end] & 0xc0) == 0x80) {
+    while (end > 0 && (bytes[end - 1] & 0xc0) == 0x80) {
+      end--;
+    }
+    if (end > 0 && bytes[end - 1] >= 0x80) {
+      end--;
+    }
+  }
+  return bytes.sublist(0, end);
+}
+
 /// Same rules as Go `CleanFileName`. Returns null when the name is rejected.
 String? cleanFileName(String raw) {
   var s = raw.trim().replaceAll('\\', '/');
@@ -46,15 +62,9 @@ String? cleanFileName(String raw) {
     final ext = dot > 0 ? s.substring(dot) : '';
     final extBytes = utf8.encode(ext);
     if (extBytes.length >= fileMaxName) {
-      s = utf8.decode(bytes.sublist(0, fileMaxName), allowMalformed: true);
+      s = utf8.decode(_trimUtf8Prefix(bytes, fileMaxName)).trim();
     } else {
-      var head = bytes.sublist(0, fileMaxName - extBytes.length);
-      while (head.isNotEmpty && (head.last & 0xc0) == 0x80) {
-        head = head.sublist(0, head.length - 1);
-      }
-      if (head.isNotEmpty && head.last >= 0x80) {
-        head = head.sublist(0, head.length - 1);
-      }
+      final head = _trimUtf8Prefix(bytes, fileMaxName - extBytes.length);
       s = utf8.decode(head).trim() + ext;
     }
     if (s.isEmpty || s == '.' || s == '..') return null;

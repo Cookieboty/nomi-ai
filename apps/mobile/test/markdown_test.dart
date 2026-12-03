@@ -280,5 +280,50 @@ void main() {
       expect(text, contains('。 [x](javascript:y)'));
       expect(spans(t).where((s) => s.recognizer != null), hasLength(2));
     });
+
+    testWidgets('single-chunk settled messages populate AST cache', (t) async {
+      clearMarkdownAstCache();
+      await show(t, '这是一段单独的完整回复。', streaming: false);
+      expect(markdownAstCacheSize, 1);
+    });
+
+    testWidgets('long code block collapses and expands, wrap toggle works', (t) async {
+      final longCode = List.generate(24, (i) => 'final line$i = $i;').join('\n');
+      await show(t, '```dart\n$longCode\n```');
+      expect(find.byKey(const Key('md-code-expand')), findsOneWidget);
+      expect(find.textContaining('展开全部'), findsOneWidget);
+      await t.tap(find.byKey(const Key('md-code-expand')));
+      await t.pump();
+      expect(find.text('收起代码'), findsOneWidget);
+      await t.tap(find.byKey(const Key('md-wrap')));
+      await t.pump();
+      expect(t.takeException(), isNull);
+    });
+
+    testWidgets('diff fences render highlighted add/delete rows', (t) async {
+      await show(t, '```diff\n@@ -1,2 +1,2 @@\n-oldLine()\n+newLine()\n```');
+      expect(find.byKey(const ValueKey('md-diff-add')), findsOneWidget);
+      expect(find.byKey(const ValueKey('md-diff-del')), findsOneWidget);
+    });
+
+    testWidgets('GFM alerts render styled callouts', (t) async {
+      await show(t, '> [!NOTE]\n> 注意检查证书指纹\n\n> [!WARNING]\n> 操作不可逆');
+      expect(find.byKey(const ValueKey('md-alert-note')), findsOneWidget);
+      expect(find.byKey(const ValueKey('md-alert-warning')), findsOneWidget);
+      expect(find.text('提示'), findsOneWidget);
+      expect(find.text('注意'), findsOneWidget);
+    });
+
+    testWidgets('math expressions render cleanly without false-positive currency', (t) async {
+      await show(t, r'价格从 $100 到 $200 不等。公式 $E = mc^2$ 与：' '\n\n' r'$$\sum_{i=1}^{n} \alpha_i \le \infty$$');
+      expect(find.byKey(const ValueKey('md-math-block')), findsOneWidget);
+      final text = plain(t);
+      expect(text, contains(r'$100'));
+      expect(text, contains(r'$200'));
+      expect(text, contains('E = mc²'));
+      expect(text, contains('∑'));
+      expect(text, contains('α'));
+      expect(text, contains('∞'));
+    });
   });
 }
