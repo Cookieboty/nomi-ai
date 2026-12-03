@@ -2,7 +2,7 @@
 import { FloatingTip, t } from '@nomi-ai/ui';
 import React, { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 
-import styles from './index.module.css';
+import styles from './QuickNav.module.css';
 
 /** 快捷导航只显示助手回复的摘要，避免悬停卡片展开整段 Markdown / 代码内容。 */
 export function summarizeAssistantText(text: string, maxLength = 220): string {

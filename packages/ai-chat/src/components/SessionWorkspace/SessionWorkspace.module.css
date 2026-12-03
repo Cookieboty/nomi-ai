@@ -838,32 +838,96 @@
 }
 
 /* 自定义背景图：摘要卡 / 行级 Diff 与文件预览同底（半透明表面 + 描边） */
-:global(html[data-chat-bg]) .turnCard,
 :global(html[data-chat-bg]) .turnCardIcon,
-:global(html[data-chat-bg]) .turnPrimary,
 :global(html[data-chat-bg]) .turnInlineBlock {
   border-color: var(--cd-panel-border);
 }
 /* 用 border-color 不要改成 border：这条基础已有 border，重写完整 border 会改变排版。
    注意 .turnPrimary 是卡里的按钮（TurnEditSummaryCard.tsx 里嵌在 .turnCard 内），
-   不能再叠一层浮层投影（会变成双重阴影），只给轻的那档。 */
+   不能再叠一层浮层投影（会变成双重阴影），只给轻的那档。
+
+   ⚠️ 玻璃写在 ::after 伪元素上，不是直接给 .turnCard 加 backdrop-filter。
+   原因：同一套写法在顶栏 / 会话列表上看得见模糊，直接写在卡片上却看不见——
+   本项目的 WebKit 宿主里，元素自身的 backdrop-filter 在滚动容器内不稳定，
+   而伪元素（无子元素、独立图层）一直正常。全项目统一走伪元素。 */
 :global(html[data-chat-bg]) .turnCard {
-  background: var(--cd-panel-surface-sunken);
-  box-shadow: var(--cd-embed-shadow, none);
-  backdrop-filter: var(--cd-overlay-blur, none);
-  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
+  position: relative;
+  z-index: 0;
+  background: transparent;
+  /* 描边与投影都交给 ::after（同「文件变更浮窗」），本体清零避免描边浮在玻璃外 */
+  border-color: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
-:global(html[data-chat-bg]) .turnPrimary {
+:global(html[data-chat-bg]) .turnCard::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
   background: var(--cd-panel-surface-sunken);
-  box-shadow: var(--cd-shadow-sm, none);
-  backdrop-filter: var(--cd-overlay-blur, none);
-  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
+  backdrop-filter: var(--cd-embed-blur, none);
+  -webkit-backdrop-filter: var(--cd-embed-blur, none);
+  box-shadow:
+    inset 0 0 0 1px var(--cd-panel-border),
+    var(--cd-embed-shadow, 0 0 #0000);
+}
+/*
+ * 「已编辑 N 个文件」有两种行样式，图片主题下统一成**干净的无边框无底色**那种：
+ *   · 文件数 < 4 → 可展开行 .turnInlineBlock（每行一圈 1px 边框 + 6px 圆角）
+ *   · 文件数 ≥ 4 → 紧凑列表 .turnFileRow（纯文本行，无边框）
+ * 卡片外层已经有一层玻璃了，行上再叠自己的底色/边框就是「额外的深色行」。
+ *
+ * ⚠️ 这里曾经有两段同名覆盖，后面的 `.turnInlineToggle { background: var(--cd-panel-surface-sunken) }`
+ * 把前面的 `transparent` 又改回去了，于是行上仍然是一块深色底。改这里时只保留**一段**。
+ * 用 border-color: transparent 而不是 border: none——后者会把尺寸改小 2px、行高跳动。
+ */
+:global(html[data-chat-bg]) .turnInlineBlock {
+  border-color: transparent;
+  border-radius: 0;
 }
 :global(html[data-chat-bg]) .turnInlineToggle {
-  background: var(--cd-panel-surface-sunken);
-  backdrop-filter: var(--cd-overlay-blur, none);
-  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
-  box-shadow: var(--cd-shadow-sm, none);
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+:global(html[data-chat-bg]) .turnInlineBody {
+  border-top-color: var(--cd-panel-border);
+}
+/*
+ * 卡内按钮（查看变更 / 撤销…）。
+ * 同理玻璃走 ::after：本体上的 backdrop-filter 在 scroll 容器里不生效。
+ */
+:global(html[data-chat-bg]) .turnPrimary {
+  position: relative;
+  z-index: 0;
+  background: transparent;
+  /* 描边交给 ::after；它是卡内按钮，不叠外投影（会变双重阴影） */
+  border-color: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+/*
+ * .turnPrimary 是「已编辑 N 个文件」卡里那一行（嵌在 .turnCard 内），.turnCard 已经有一层 45% 的玻璃。
+ * 它自己再叠一层 45% 就是嵌套叠加（≈70%），显示成一条发黑的行——用户明确不要「额外的深色行」。
+ * 所以这里只留边框 + 投影的点击区感知，底色只在 hover 时给一层轻蒙版。
+ */
+:global(html[data-chat-bg]) .turnPrimary::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--cd-panel-border);
+}
+:global(html[data-chat-bg]) .turnPrimary:hover::after {
+  background: var(--cd-chat-hover-bg);
 }
 
 /* —— 完整变更工作台 —— */

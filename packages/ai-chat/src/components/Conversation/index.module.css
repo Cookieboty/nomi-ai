@@ -32,6 +32,21 @@
     transparent 100%
   );
 }
+/*
+ * ⚠️ 图片主题必须去掉这层 mask。
+ *
+ * `mask-image` 会让元素成为 **backdrop root**（与 filter / opacity<1 / isolation:isolate 同类），
+ * 而 `backdrop-filter` 只能采样到**最近的 backdrop root 之内**的内容。
+ * 背景图是 portal 到 body 的 fixed 层，被 .scroll 的 mask 挡在外面，
+ * 于是所有内嵌元素的毛玻璃“模糊了空气”—— CSS 算出来是 blur(10px)，画面上什么也没模糊。
+ * 这就是“内嵌元素都没有毛玻璃、内容没有模糊度”的根因。
+ *
+ * 代价：会丢掉上下 18px 的滚动淡出。淡出本质上就是对内容做 mask，与毛玻璃不可兼得。
+ */
+:global(html[data-chat-bg]) .scroll {
+  -webkit-mask-image: none;
+  mask-image: none;
+}
 .root:has(.quickNav) .scroll {
   padding-left: 52px;
 }
@@ -45,96 +60,6 @@
 }
 
 /* 统一会话快捷导航：主会话、侧边会话和子代理都由 ConversationView 渲染。 */
-.quickNav {
-  position: absolute;
-  top: 50%;
-  left: 12px;
-  z-index: 2;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  max-height: min(65%, 420px);
-  padding: 4px 0;
-  overflow-y: auto;
-  transform: translateY(-50%);
-  scrollbar-width: none;
-}
-.quickNav::-webkit-scrollbar {
-  display: none;
-}
-.quickNavItem {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: flex-start;
-  width: 34px;
-  height: 14px;
-  margin: -3px 0;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  cursor: pointer;
-}
-.quickNavLine {
-  display: block;
-  width: var(--quick-nav-width, 18px);
-  height: 2px;
-  border-radius: var(--cd-radius-full);
-  background: var(--cd-color-border-strong);
-  opacity: 0.72;
-  transform-origin: left center;
-  transform: scaleX(var(--quick-nav-sx, 1)) scaleY(var(--quick-nav-sy, 1));
-  transition:
-    transform var(--cd-duration-fast) var(--cd-ease),
-    background var(--cd-duration-fast) var(--cd-ease),
-    opacity var(--cd-duration-fast) var(--cd-ease);
-}
-.quickNavItem:hover .quickNavLine {
-  background: var(--cd-color-text);
-  opacity: 1;
-}
-.quickNavItem[data-in-view='true'] .quickNavLine {
-  background: var(--cd-color-accent-strong);
-  opacity: 1;
-}
-.quickNav[data-hovered='true'] .quickNavItem[data-in-view='true'] .quickNavLine {
-  background: var(--cd-color-border-strong);
-  opacity: 0.72;
-}
-.quickNav[data-hovered='true'] .quickNavItem:hover .quickNavLine {
-  background: var(--cd-color-text);
-  opacity: 1;
-}
-.quickNavItem:focus-visible {
-  outline: 2px solid var(--cd-color-accent-strong);
-  outline-offset: 2px;
-  border-radius: var(--cd-radius-xs);
-}
-.quickNavTip {
-  display: flex;
-  flex-direction: column;
-  gap: var(--cd-space-1-5);
-  width: min(360px, calc(100vw - 32px));
-  max-width: min(360px, calc(100vw - 32px));
-  padding: var(--cd-space-3) var(--cd-space-4);
-  border-radius: var(--cd-radius-lg);
-  font-size: var(--cd-font-size-sm);
-  line-height: 1.5;
-  letter-spacing: normal;
-}
-.quickNavTipTitle {
-  color: var(--cd-color-text-muted);
-  font-size: var(--cd-font-size-sm);
-  font-weight: var(--cd-font-weight-bold);
-}
-.quickNavTipText {
-  max-height: 220px;
-  overflow: auto;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  color: var(--cd-color-text);
-}
 @container conversation (max-width: 560px) {
   .root:has(.quickNav) .scroll {
     padding-left: 44px;
@@ -156,15 +81,21 @@
   gap: var(--cd-space-3);
   min-width: 0;
 }
-/* 已完成的轮次：先隔离布局与样式；仅在支持滚动锚定（overflow-anchor）的引擎启用 content-visibility，
-   避免 WKWebView（Safari）无滚动锚定时因 400px 估算高度与真实高度差导致视口跳动 */
+/* 已完成的轮次：先隔离布局与样式；仅在支持滚动锚定（overflow-anchor）的引擎启用 content-visibility， 避免 WKWebView（Safari）无滚动锚定时因 400px 估算高度与真实高度差导致视口跳动 */
 .turnDone {
   contain: layout style;
+}
+/* 图片主题：关闭 content-visibility。它离屏时隐含 contain: paint → 形成 backdrop root， 而这里正好包着「已处理 N 步」「已编辑 N 个文件」这些卡片。代价是少了屏外不渲染。 */
+:global(html[data-chat-bg]) .turnDone {
+  content-visibility: visible;
 }
 @supports (overflow-anchor: auto) {
   .turnDone {
     content-visibility: auto;
     contain-intrinsic-size: auto 400px;
+  }
+  :global(html[data-chat-bg]) .turnDone {
+    content-visibility: visible;
   }
 }
 
@@ -1021,49 +952,61 @@
   color: var(--cd-color-text-subtle);
   transition: transform var(--cd-duration-fast) var(--cd-ease);
 }
-/* 自定义背景图：「已处理 N · M 步」折叠条与文件浏览正文同底（一级档 --cd-panel-surface-sunken，不透明度 45%），
-   透出底图纹理又不至于透字。悬停只换文字色，底不变，避免整条在图上忽明忽暗。 */
-/* 自定义背景图：用户气泡与模型列表那类浮层同一套「悬浮」观感——
-   1px `--cd-panel-border` 描边 + `--cd-embed-shadow` 投影 + 45% 底 + 3px 毛玻璃。
-   （base 里没有 border，所以这里是完整声明；全局 * { box-sizing: border-box }，不会撑大气泡。） */
-:global(html[data-chat-bg]) .userBubble {
-  border: 1px solid var(--cd-panel-border);
-  box-shadow: var(--cd-embed-shadow, none);
-  backdrop-filter: var(--cd-overlay-blur, none);
-  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
+/* 自定义背景图：「已处理 N · M 步」折叠条与文件浏览正文同底（一级档 --cd-panel-surface-sunken，不透明度 45%）， 透出底图纹理又不至于透字。悬停只换文字色，底不变，避免整条在图上忽明忽暗。 */
+/* 自定义背景图：用户气泡——1px `--cd-panel-border` 描边 + `--cd-embed-shadow` 投影 + 45% 底 + 毛玻璃。
+   玻璃走 ::after（与顶栏 / 会话列表 / 变更卡统一；元素自身的 backdrop-filter 在本项目宿主里不稳定）。
+   全局 `* { box-sizing: border-box }`，加 border 不会撑大气泡。 */
+/*
+ * 图片主题：正文内嵌实体的**四件套全部挂在 ::after 上**，本体一律清零。
+ *
+ * 为什么不让「本体 border + ::after 底色」各管一半：
+ *   ::after 的 inset: 0 从 padding box 起算，本体的 1px border 在它外面，
+ *   那 1px 里**没有玻璃底色**——描边像浮在玻璃外面的一圈线，中间露出细缝。
+ *   标准参考物「文件变更浮窗」的边框和底色在同一个盒子里，边缘是齐的。
+ * 描边用 inset box-shadow 画在 ::after 内 1px，圆角靠 border-radius: inherit 对齐。
+ * border-color 用 transparent 而不是 border: none —— 保留宽度，避免尺寸/行高跳 2px。
+ */
+:global(html[data-chat-bg])
+  :is(
+    .userBubble,
+    .minimalHeader,
+    .minimalHeader:has(> .minimalToggle:hover),
+    .minimalSteps[data-open='true'],
+    .permSource,
+    .noticeBar,
+    .bgList,
+    .permSummaryWrap,
+    .editBox,
+    .jump,
+    .handoffBtn,
+    .bgToggle
+  ) {
+  position: relative;
+  z-index: 0;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 
-:global(html[data-chat-bg]) .minimalHeader,
-:global(html[data-chat-bg]) .minimalHeader:has(> .minimalToggle:hover) {
-  background: var(--cd-panel-surface-sunken);
-  backdrop-filter: var(--cd-overlay-blur, none);
-  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
-  /* 描边 + 投影要写在同一个 box-shadow 里（后者会覆盖前者）：
-     inset 那条是 1px 描边（它只有 min-height，真加 border 会凭空高 2px 让行高跳），
-     外面那条是 --cd-embed-shadow，跟模型列表浮层同一份值。 */
-  box-shadow:
-    inset 0 0 0 1px var(--cd-panel-border),
-    var(--cd-embed-shadow, 0 0 #0000);
+/* 展开后整张卡的描边由 .minimalSteps[data-open] 的 ::after 负责，
+   卡里的折叠头不能再铺一层底（父级已经 45%，再叠一层 = 70%）。 */
+:global(html[data-chat-bg]) .minimalSteps[data-open='true'] .minimalHeader::after {
+  background: transparent;
+  box-shadow: none;
 }
 
-/* 自定义背景图：展开后**整体**作为一张卡片（header + body 一体），而不是“头一个圆角框、身体啥也没有”。
-   否则展开后那整片正文与工具行就直接压在底图上，透字、与折叠头也不同族。
-   四件套与浮层一致：45% 底 + 3px 毛玻璃 + 1px 描边 + --cd-embed-shadow。
-   注意：glass 放在 .minimalSteps（非滚动容器）而不是 .minimalBody（滚动容器）上，
-   避开了在滚动容器上做 backdrop-filter 时滚动过程中的重绘与闪烁。 */
+/* 自定义背景图：展开后**整体**一张卡片（header + body 一体），四件套与浮层一致。 玻璃放在 .minimalSteps（非滚动容器）而不是 .minimalBody（滚动容器），避开滚动重绘闪烁。 */
 :global(html[data-chat-bg]) .minimalSteps[data-open='true'] {
+  position: relative;
+  z-index: 0;
   border-radius: var(--cd-radius-md);
-  background: var(--cd-panel-surface-sunken);
-  backdrop-filter: var(--cd-overlay-blur, none);
-  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
-  box-shadow:
-    inset 0 0 0 1px var(--cd-panel-border),
-    var(--cd-embed-shadow, 0 0 #0000);
   /* 底部留一点，让最后一行不贴着圆角 */
   padding-bottom: var(--cd-space-1);
 }
-/* 展开时折叠头不再自铺一层底（父级已经铺了，两层叠起来会变成 ~70% 的实色块），
-   hover 改用轻蒙版，保留反馈又不叠实。 */
+
+/* 展开时折叠头不再自铺一层底（父级已经铺了，两层叠起来会变成 ~70% 的实色块）， hover 改用轻蒙版，保留反馈又不叠实。 */
 :global(html[data-chat-bg]) .minimalSteps[data-open='true'] .minimalHeader {
   background: transparent;
   box-shadow: none;
@@ -1131,52 +1074,90 @@
 /* 自定义背景图：对话区里的内嵌块（权限摘要 / 提示条 / 编辑框 / 手接管与后台任务条 / 回到底部）
    统一成与「文件改动浮窗」同一套：45% 底 + 3px 毛玻璃 + 1px 描边。
    悬停用 --cd-chat-hover-bg / --cd-chat-hover-overlay，避免在透明块上盖出不透明方块。 */
-:global(html[data-chat-bg]) .permSource,
-:global(html[data-chat-bg]) .noticeBar,
-:global(html[data-chat-bg]) .bgList {
-  border: 1px solid var(--cd-panel-border);
-  background: var(--cd-panel-surface-sunken);
-  box-shadow: var(--cd-embed-shadow, none);
-  backdrop-filter: var(--cd-overlay-blur, none);
-  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
+/* 权限摘要 / 编辑框。 注意 .editArea 是 **textarea**，伪元素在表单控件上不渲染，所以它的玻璃放在包裹层 .editBox 上； .permSummaryWrap 是 div，可以直接用 ::after。 */
+:global(html[data-chat-bg]) .editArea {
+  border-color: transparent;
+  background: transparent;
 }
 
-:global(html[data-chat-bg]) .permSummaryWrap,
-:global(html[data-chat-bg]) .editArea {
-  border: 1px solid var(--cd-panel-border);
-  background: var(--cd-panel-surface-sunken);
-  box-shadow: var(--cd-embed-shadow, none);
-  backdrop-filter: var(--cd-overlay-blur, none);
-  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
+/* 编辑区整体就是一张玻璃卡（textarea 透明，文字直接坐在玻璃上） */
+:global(html[data-chat-bg]) .editBox {
+  border-radius: var(--cd-radius-md);
+  padding: var(--cd-space-1);
 }
 
 :global(html[data-chat-bg]) .permSummaryFade {
   background: linear-gradient(to bottom, transparent, var(--cd-panel-surface-sunken));
 }
 
-:global(html[data-chat-bg]) .jump {
-  border-color: var(--cd-panel-border);
-  background: var(--cd-chat-popover-bg);
-  backdrop-filter: var(--cd-overlay-blur, none);
-  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
-  box-shadow: var(--cd-shadow-md);
-}
+/* 回到底部 / 手接管 / 背景切换这些浮动小件：同样在 scroll 容器内，玻璃走 ::after */
 
-:global(html[data-chat-bg]) .jump:hover {
+:global(html[data-chat-bg]) .jump:hover::after {
   background: var(--cd-chat-hover-bg);
 }
 
-:global(html[data-chat-bg]) .handoffBtn,
-:global(html[data-chat-bg]) .bgToggle {
-  border: 1px solid var(--cd-panel-border);
-  background: var(--cd-panel-surface);
-  backdrop-filter: var(--cd-overlay-blur, none);
-  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
-  box-shadow: var(--cd-shadow-sm, none);
-}
-
-:global(html[data-chat-bg]) .handoffBtn:hover:not(:disabled),
-:global(html[data-chat-bg]) .bgToggle:hover {
+:global(html[data-chat-bg]) :is(.handoffBtn:hover:not(:disabled), .bgToggle:hover) {
   border-color: var(--cd-color-accent-strong);
+}
+:global(html[data-chat-bg]) :is(.handoffBtn:hover:not(:disabled), .bgToggle:hover)::after {
   background: var(--cd-chat-hover-bg);
+}
+
+/*
+ * 正文内嵌元素的毛玻璃（统一出口）。必须走 ::after：.chat-container 是滚动容器，
+ * 本项目 WebKit 宿主里滚动容器内元素自身的 backdrop-filter 不重新采样背后内容
+ * （实测：气泡走 ::after 可见，工具卡/编辑框写本体无反应；.input-container 在容器外写本体就正常）。
+ * ::after + z-index:-1 自成合成层，才会采到背景图。底色由各元素自己的 ::after 规则补。
+ */
+:global(html[data-chat-bg])
+  :is(
+    .userBubble,
+    .minimalHeader,
+    .minimalHeader:has(> .minimalToggle:hover),
+    .minimalSteps[data-open='true'],
+    .permSource,
+    .noticeBar,
+    .bgList,
+    .permSummaryWrap,
+    .editBox,
+    .jump,
+    .handoffBtn,
+    .bgToggle
+  )::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
+  backdrop-filter: var(--cd-embed-blur, none);
+  -webkit-backdrop-filter: var(--cd-embed-blur, none);
+  /* 四件套里的 ③ 描边 + ④ 投影：跟底色、模糊同在一个 ::after 上，边缘才和玻璃齐平。 */
+  box-shadow:
+    inset 0 0 0 1px var(--cd-panel-border),
+    var(--cd-embed-shadow, 0 0 #0000);
+}
+:global(html[data-chat-bg])
+  :is(
+    .minimalSteps[data-open='true'],
+    .permSource,
+    .noticeBar,
+    .bgList,
+    .permSummaryWrap,
+    .editBox
+  )::after {
+  background: var(--cd-panel-surface-sunken);
+}
+:global(html[data-chat-bg]) :is(.minimalHeader, .minimalHeader:has(> .minimalToggle:hover))::after {
+  background: var(--cd-panel-surface-sunken);
+  border-radius: var(--cd-radius-md);
+}
+:global(html[data-chat-bg]) .userBubble::after {
+  background: var(--cd-chat-user-bg);
+}
+:global(html[data-chat-bg]) .jump::after {
+  background: var(--cd-chat-popover-bg);
+}
+:global(html[data-chat-bg]) :is(.handoffBtn, .bgToggle)::after {
+  background: var(--cd-panel-surface);
 }

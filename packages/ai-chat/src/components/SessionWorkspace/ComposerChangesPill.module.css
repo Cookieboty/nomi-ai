@@ -103,10 +103,13 @@
 }
 
 /* 自定义背景图：「N 个文件已更改」的文件列表浮层（body portal，悬停在 pill 上弹出），
-   盖在对话之上，用二级浮层档（45% + 深毛玻璃）。 */
+   盖在对话之上，用二级浮层档（45% + 3px 毛玻璃 + --cd-embed-shadow 投影）。
+   基础样式的 --cd-shadow-popover 在浅色主题下只有 4~8%，压在底图上几乎看不见阴影，
+   所以这里显式换成图片主题那一档更重的 --cd-embed-shadow。 */
 :global(html[data-chat-bg]) .composerChangesPopover {
   border-color: var(--cd-panel-border);
   background: var(--cd-overlay-surface);
+  box-shadow: var(--cd-embed-shadow, none);
   backdrop-filter: var(--cd-overlay-blur, none);
   -webkit-backdrop-filter: var(--cd-overlay-blur, none);
 }

@@ -261,14 +261,16 @@
 }
 
 /* 自定义背景图：侧栏左下角的「按端」信息卡（图标 + API 密钥 + 今日花费）也是正文里的实体，
-   与用户气泡 / 变更卡 / 模型列表浮层同一套四件套：
-   45% 底 + 3px 毛玻璃 + 1px `--cd-panel-border` 描边 + `--cd-embed-shadow` 投影。
-   卡片本身已是 position: relative，内部那两个 absolute 的折叠 / 刷新按钮不受 backdrop-filter 影响。 */
+   与用户气泡 / 变更卡同一套四件套：
+   45% 底 + 10px 毛玻璃（--cd-embed-blur）+ 1px `--cd-panel-border` 描边 + `--cd-embed-shadow` 投影。
+   卡片本身已是 position: relative，内部那两个 absolute 的折叠 / 刷新按钮不受 backdrop-filter 影响。
+   注意毛玻璃要用 --cd-embed-blur（10px）：它是压在底图上的实体，
+   浮层那档 3px 被 45% 底色揩掉一半对比度后压根看不见。 */
 :global(html[data-chat-bg]) .card {
   border-color: var(--cd-panel-border);
   background: var(--cd-component-surface);
-  backdrop-filter: var(--cd-overlay-blur, none);
-  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
+  backdrop-filter: var(--cd-embed-blur, none);
+  -webkit-backdrop-filter: var(--cd-embed-blur, none);
   box-shadow: var(--cd-embed-shadow, none);
 }
 /* hover / 聚焦保留原来的加深反馈（半透明边框令牌，不退回实色） */

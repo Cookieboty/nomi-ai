@@ -652,11 +652,27 @@
   -webkit-backdrop-filter: var(--cd-overlay-blur);
 }
 
-/* 自定义背景图：输入框本体也是正文里的实体，与模型列表浮层同一套——
-   45% 底（--cd-chat-input-bg 已指向它） + 3px 毛玻璃 + `--cd-panel-border` 边 + `--cd-embed-shadow` 投影。 */
-:global(html[data-chat-bg]) .inputWrapper {
+/* 自定义背景图：输入框本体也是正文里的实体，与气泡/工具卡同一套——
+   45% 底（--cd-chat-input-bg 已指向它） + 10px 毛玻璃 + `--cd-panel-border` 边 + `--cd-embed-shadow` 投影。
+   玻璃出口统走 ::after：本体自己写 backdrop-filter 时，底色会先把对比度吃掉一半，
+   3px 模糊直接不可见（欢迎页尤其明显：一整块压在底图上，看着就是一块深色板）。 */
+:global(html[data-chat-bg]) .inputWrapper:not(.floating) {
+  position: relative;
+  z-index: 0;
+  background: transparent;
   border-color: var(--cd-panel-border);
   box-shadow: var(--cd-embed-shadow, none);
-  backdrop-filter: var(--cd-overlay-blur, none);
-  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+:global(html[data-chat-bg]) .inputWrapper:not(.floating)::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
+  background: var(--cd-chat-input-bg);
+  backdrop-filter: var(--cd-embed-blur, none);
+  -webkit-backdrop-filter: var(--cd-embed-blur, none);
 }

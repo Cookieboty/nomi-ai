@@ -831,7 +831,34 @@ html[data-chat-bg] {
    * 要整体调节：只改下面这个 45%（一级）与 --cd-overlay-surface 的 70%（二级）。
    * 改完必须重建 ui 包 + **重启 dev**（dist 的变更不会 HMR）。
    */
-  --cd-color-surface: color-mix(in srgb, var(--cd-color-bg-subtle) 45%, transparent);
+  /*
+   * 【玻璃基色 --cd-glass-base】
+   *
+   * **用纯黑，不用中性灰**。这是去「脏灰」的根本：
+   * 中性灰（如曾经的 #313131）叠在任何彩色画面上都会**去饱和**——底下再鲜的底图也会糊成灰雾。
+   * 纯黑不引入色相，只做「压暗」；暗得多深靠不透明度控制，视觉上是「玻璃」而不是「灰板」。
+   *
+   * 【图片主题没有深浅之分】不管当前是哪个主题（light / sunset / dark / …），
+   * 只要上了自定义背景图，玻璃就是同一套值——主题的明暗令牌在这里没有意义，
+   * 因为看到的明暗完全由**用户自己那张底图**决定。所以这里**不按 data-theme 分支**。
+   */
+  /*
+   * 【玻璃基色 --cd-glass-base】用主题自己的中性灰（bg-subtle 那一档）。
+   *
+   * 试过纯黑、试过提亮灰、试过纯白，最终回到中性灰：
+   *   · 纯黑：浮在彩色底图上是一块暗罩，顶栏与会话列表显得很突兀；
+   *   · 纯白：洗白、对比度下降，文字边缘发虚；
+   *   · 提亮的中性灰（#313131）：因为比 bg-subtle 亮，又被反馈「偏灰」。
+   * 中性灰与主题同源，不会跟底图抢戏，也不会像纯黑/纯白那样形成明显的明度断层。
+   */
+  --cd-glass-base: var(--cd-color-bg-subtle);
+  /*
+   * 【玻璃底色】中性灰 45%。
+   *
+   * 45% 是最初那版的数值（那时还没有毛玻璃），是这套界面看着最自然的档位：
+   * 看得出是一块面、底图也还认得出，不会像 26% 那样发飘、也不会像高不透明度那样成色块。
+   */
+  --cd-color-surface: color-mix(in srgb, var(--cd-glass-base) 45%, transparent);
   --cd-color-surface-raised: var(--cd-color-surface);
   --cd-color-surface-sunken: var(--cd-color-surface);
   /* 面板 / 内嵌块全部指回一级值（不再各自写一遍 alpha，避免双重混合后变得过度透底） */
@@ -842,15 +869,24 @@ html[data-chat-bg] {
   --cd-panel-blur: none;
   /*
    * 【正文内嵌实体的“悬浮”观感】
-   * 与模型列表那类浮层完全一致：同样 1px `--cd-panel-border` 描边 + 同样的投影
-   * （= --cd-shadow-popover，也就是 --cd-shadow-md）。
-   * 用在：用户气泡 / 变更卡 / 折叠条 / 工具卡 / 输入框 / 文件改动胶囊 / 权限摘要。
+   * 1px `--cd-panel-border` 描边 + 投影。标准参考：变更页的「文件变更列表」浮层。
+   *
+   * 阴影不直接接 --cd-shadow-popover（= --cd-shadow-md）：那一档在浅色主题下只有
+   * rgba(0,0,0,0.04~0.08)，而图片主题的底图明暗不定，压在图上基本看不见“阴影边”。
+   * 这里单独给图片主题一档更重的值（对齐「文件变更列表」的 32% 黑）：
+   * 贴边的小阴影给边缘轮廓，大半径的散开阴影给悬浮感。
+   * 用在：用户气泡 / 变更卡 / 折叠条 / 工具卡 / 输入框 / 文件改动胶囊 / 权限摘要 / 端信息卡。
    * 小控件（手接管按钮 / 背景切换 / 内层折叠开关）用 --cd-shadow-sm，不用这个。
    */
-  --cd-embed-shadow: var(--cd-shadow-popover);
+  --cd-embed-shadow:
+    /* 顶部 1px 亮边（玻璃边缘接光）——直接并进投影里，
+       这样所有用 --cd-embed-shadow 的地方都自动带上「玻璃厚度」，不用逐个组件补。 */
+    inset 0 1px 0 var(--cd-glass-edge, transparent),
+    0 1px 3px color-mix(in srgb, #000 30%, transparent),
+    0 10px 26px -6px color-mix(in srgb, #000 38%, transparent);
   /*
    * 【正文内嵌块】用户气泡 / 变更卡 / 折叠条 / 权限摘要 等压在正文里的实体：
-   * 不单开令牌，直接用二级的 --cd-overlay-blur（3px）。
+   * 用 --cd-embed-blur（10px），不用浮层那档 3px —— 理由见下面 --cd-embed-blur 的注释。
    * 注意：**不要**给整个对话列（.chat-column）加模糊——面积太大，糊了发虚又耗性能；
    * 只作用于一个个内嵌块。
    */
@@ -871,7 +907,33 @@ html[data-chat-bg] {
    */
   --cd-overlay-surface: var(--cd-color-surface);
   /* 二级毛玻璃：3px 刚好把下层文字糊成色块，底图纹理基本不受影响。 */
-  --cd-overlay-blur: blur(3px) saturate(115%);
+  /*
+   * 【毛玻璃光学】中性灰 45% + 3px 模糊。**不带 saturate，不带 brightness**。
+   *
+   * 中性灰本身就是中间调，不需要像纯黑那样补亮度，也不需要像纯白那样压亮度；
+   * 而 saturate 会推艳**文字背后的颜色**、压低文字与背景的色相差异，读起来发糊，所以一直不用。
+   *
+   * 调节口诀：
+   *   显得**太实/太闷** → 降不透明度（45% → 38%）
+   *   显得**太透/飘** → 升不透明度（45% → 52%）
+   *   显得**太糊** → blur 降到 2px（别再高）
+   */
+  /*
+   * 【内嵌卡片的毛玻璃】与浮层同档：3px。
+   *
+   * 历史误判已作废：曾经实测「内嵌块 3px 看不出、10px 才看得出」，但那是在
+   * `.scroll` 的 mask 建立 backdrop root、模糊**从未真正生效**的前提下得出的 ——
+   * 那时任何 px 都一样不糊。去掉 mask（见文档 §0.4）之后，3px 在内嵌块上是看得见的。
+   * 现在两档数值一致，保留独立令牌只为以后能单独调其中一类。
+   */
+  --cd-embed-blur: blur(3px);
+  --cd-overlay-blur: blur(3px);
+  /*
+   * 【玻璃边缘高光】表面顶部 1px 的亮线，模拟玻璃边缘接光。
+   * 它是「看起来像块玻璃」而不是「一块半透明色」的关键细节；已并入 --cd-embed-shadow，
+   * 所以用那个投影的元素都自带这道亮边：亮边（上）+ 轮廓（四周）+ 投影（下）三样合起来才有厚度。
+   */
+  --cd-glass-edge: color-mix(in srgb, white 16%, transparent);
   --cd-modal-bg: var(--cd-overlay-surface);
   /* 图片主题下「组件底色」的唯一出口（一级：直接压在底图上的内嵌块 / 卡片 / 工具条 / 输入框） */
   --cd-component-surface: var(--cd-color-surface);
