@@ -372,3 +372,168 @@ func TestAntigravityDefaultAutoFallsBackToAcceptEditsAndSyncsAvailableModes(t *t
 		t.Fatalf("session/set_mode sequence = %v, want [auto accept-edits]", lines)
 	}
 }
+
+func TestAntigravityInplaceModelSwitchReusesWarmRuntimeAndEmitsCatalog(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell wrapper fixture")
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cli.ClearLocalAuthCache("")
+	t.Cleanup(func() { cli.ClearLocalAuthCache("") })
+
+	dir := t.TempDir()
+	proj := filepath.Join(dir, "proj")
+	cfg := filepath.Join(dir, "cfg")
+	rpcLog := filepath.Join(dir, "rpc.log")
+	modelLog := filepath.Join(dir, "set_model.log")
+	for _, d := range []string{proj, cfg} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("GO_ACP_HELPER_MODE", "stream_agy")
+	t.Setenv("GO_ACP_RPC_LOG", rpcLog)
+	t.Setenv("GO_ACP_SET_MODEL_LOG", modelLog)
+	wrapper := filepath.Join(dir, "acp-cli")
+	script := fmt.Sprintf("#!/bin/sh\nexec %q -test.run=^TestHelperAcpProcess$\n", exe)
+	if err := os.WriteFile(wrapper, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	var (
+		mu           sync.Mutex
+		curModel     = "gemini-4-neon"
+		curEffort    = "medium"
+		emittedCount int
+		emittedCh    = make(chan string, 4)
+	)
+	f := New("antigravity", func(string) (Config, error) {
+		mu.Lock()
+		m, e := curModel, curEffort
+		mu.Unlock()
+		return Config{
+			BackendID:  "antigravity",
+			Executable: wrapper,
+			Cwd:        proj,
+			ConfigDir:  cfg,
+			Model:      m,
+			Effort:     e,
+			OnModelCatalog: func(backend, _ string, catalog *util.Obj) {
+				mu.Lock()
+				emittedCount++
+				mu.Unlock()
+				emittedCh <- backend + ":" + util.Stringify(catalog)
+			},
+		}, nil
+	})
+	defer f.Release("conv-agy-inplace")
+
+	t1, err := f.Target("conv-agy-inplace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if t1.Env.Model != "cli-default" || t1.EffectiveModel() != "gemini-4-neon" {
+		t.Fatalf("t1 Env.Model=%q EffectiveModel=%q, want cli-default / gemini-4-neon", t1.Env.Model, t1.EffectiveModel())
+	}
+
+	r1 := t1.Runtime.(*Runtime)
+	runTurn := func(tok cr.AttemptToken, sid string) {
+		t.Helper()
+		done := make(chan cr.Event, 2)
+		sub := r1.Start(context.Background(), cr.RuntimeRequest{
+			Token:           tok,
+			NativeSessionID: sid,
+			Plan:            cr.Plan{ID: "p-" + tok.AttemptID, RequestBody: "hello"},
+		}, func(e cr.Event) error {
+			if e.Kind == cr.EventCompleted || e.Kind == cr.EventFailed {
+				done <- e
+			}
+			return nil
+		})
+		if sub.Kind != cr.SubmitAccepted {
+			t.Fatalf("Start(%s) = %+v", tok.AttemptID, sub)
+		}
+		select {
+		case last := <-done:
+			if last.Kind != cr.EventCompleted {
+				t.Fatalf("Start(%s) terminal = %+v, want EventCompleted", tok.AttemptID, last)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("Start(%s) timed out waiting for EventCompleted", tok.AttemptID)
+		}
+	}
+
+	tok1 := cr.AttemptToken{ConversationID: "conv-agy-inplace", AttemptID: "a1", Generation: 1}
+	rec1 := r1.Recover(context.Background(), cr.RecoveryRequest{Token: tok1})
+	if rec1.Kind != cr.RecoveryNew || rec1.NativeSessionID == "" {
+		t.Fatalf("rec1 = %+v, want RecoveryNew", rec1)
+	}
+
+	select {
+	case msg := <-emittedCh:
+		if !strings.HasPrefix(msg, "antigravity:") || !strings.Contains(msg, `"gemini-4-neon"`) {
+			t.Fatalf("unexpected OnModelCatalog payload: %s", msg)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for OnModelCatalog callback")
+	}
+	runTurn(tok1, rec1.NativeSessionID)
+
+	// 同会话切换到同一基础模型的另一思考深度变体：CompatibilityKey 不变，直接复用同一 Runtime。
+	mu.Lock()
+	curEffort = "high"
+	mu.Unlock()
+	t2, err := f.Target("conv-agy-inplace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if t2.Identity.Key(t2.Env) != t1.Identity.Key(t1.Env) {
+		t.Fatalf("inplace effort switch changed CompatibilityKey")
+	}
+	if t2.Runtime.(*Runtime) != r1 {
+		t.Fatal("expected same cached *Runtime instance for inplace model/effort switch")
+	}
+	tok2 := cr.AttemptToken{ConversationID: "conv-agy-inplace", AttemptID: "a2", Generation: 2}
+	rec2 := r1.Recover(context.Background(), cr.RecoveryRequest{
+		Token:    tok2,
+		Previous: cr.Binding{ID: "b1", CompatKey: t2.Identity.Key(t2.Env), NativeSessionID: rec1.NativeSessionID, Status: cr.StatusIdle},
+	})
+	if rec2.Kind != cr.RecoveryResumed || rec2.NativeSessionID != rec1.NativeSessionID {
+		t.Fatalf("rec2 = %+v, want warm RecoveryResumed on %q", rec2, rec1.NativeSessionID)
+	}
+	runTurn(tok2, rec1.NativeSessionID)
+
+	// 切回默认模型（cli-default）：同样原地切回目录默认模型 auto。
+	mu.Lock()
+	curModel = ""
+	curEffort = ""
+	mu.Unlock()
+	t3, err := f.Target("conv-agy-inplace")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if t3.EffectiveModel() != "cli-default" {
+		t.Fatalf("t3 EffectiveModel = %q, want cli-default", t3.EffectiveModel())
+	}
+	tok3 := cr.AttemptToken{ConversationID: "conv-agy-inplace", AttemptID: "a3", Generation: 3}
+	rec3 := r1.Recover(context.Background(), cr.RecoveryRequest{
+		Token:    tok3,
+		Previous: cr.Binding{ID: "b1", CompatKey: t3.Identity.Key(t3.Env), NativeSessionID: rec1.NativeSessionID, Status: cr.StatusIdle},
+	})
+	if rec3.Kind != cr.RecoveryResumed || rec3.NativeSessionID != rec1.NativeSessionID {
+		t.Fatalf("rec3 = %+v, want warm RecoveryResumed on %q", rec3, rec1.NativeSessionID)
+	}
+
+	rawRPC, _ := os.ReadFile(rpcLog)
+	if initCount := strings.Count(string(rawRPC), `"method":"initialize"`); initCount != 1 {
+		t.Fatalf("expected exactly 1 initialize (zero cold restarts), got %d:\n%s", initCount, string(rawRPC))
+	}
+	rawModels, _ := os.ReadFile(modelLog)
+	gotModels := strings.Fields(string(rawModels))
+	if !slices.Equal(gotModels, []string{"gemini-4-neon-medium", "gemini-4-neon-high", "auto"}) {
+		t.Fatalf("session/set_model log = %v, want [gemini-4-neon-medium gemini-4-neon-high auto]", gotModels)
+	}
+}

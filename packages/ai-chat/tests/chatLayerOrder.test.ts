@@ -10,6 +10,12 @@ import { repoPath } from '@nomi-ai/repo-paths';
 import { describe, expect, it } from 'vitest';
 
 const read = (rel: string) => readFileSync(resolve(__dirname, '..', rel), 'utf8');
+/**
+ * 把 CSS 源文的空白归一化成长度为 1 的单个空格。
+ * prettier 会按行宽折行（长选择器、长 box-shadow 都会被拆行），
+ * 原来直接对源文写 `[^\n]*` 的断言会因为一次提交时的自动格式化集体失效——排版变化不该让测试变红。
+ */
+const squash = (css: string) => css.replace(/\s+/g, ' ');
 const app = read('src/App.css');
 const tokens = readFileSync(repoPath('packages/ui/src/tokens.css'), 'utf8');
 
@@ -174,18 +180,22 @@ describe('全局背景层', () => {
     expect(embedRule).toContain('backdrop-filter: none');
     // 玻璃走 ::after 层（与顶栏 / 会话列表 / 变更卡统一）：
     // 直接写在元素自身上的 backdrop-filter 在 .chat-container（滚动容器）里不重新采样，看不见模糊。
-    const glassRule = conv.slice(
-      conv.indexOf(':is(.userBubble'),
-      conv.indexOf('backdrop-filter', conv.indexOf(':is(.userBubble')),
-    );
-    expect(glassRule).toContain('.minimalSteps[data-open=\'true\']');
-    expect(glassRule).toContain('.editBox');
+    // 注：选择器会被 prettier 按行宽折行，所以不能假定 `:is(.userBubble` 在同一行，
+    // 这里按「:is( … 下一个 {」截取整段选择器。
+    // 找出「包含 .editBox 的那条 :is(...)::after 玻璃规则」，不依赖折行与位置
+    const glassSel = [...conv.matchAll(/:is\(([\s\S]*?)\)::after \{/g)]
+      .map((m) => m[1] ?? '')
+      .find((sel) => sel.includes('.editBox'));
+    expect(glassSel).toBeDefined();
+    expect(glassSel).toContain('.minimalSteps[data-open=\'true\']');
+    expect(glassSel).toContain('.userBubble');
     expect(conv).toMatch(/backdrop-filter: var\(--cd-embed-blur/);
     // 底色各自覆盖，气泡用 --cd-chat-user-bg
     expect(conv).toMatch(/data-chat-bg\]\) \.userBubble::after \{[^}]*--cd-chat-user-bg/);
-    // 与模型列表浮层同一套：描边（inset 1px）+ 投影都要在 ::after 上，缺投影会「平」
+    // 与模型列表浮层同一套：描边（inset 1px）+ 投影都要在 ::after 上，缺投影会「平」。
+    // 注：prettier 会把长 box-shadow 拆成多行，正则必须允许换行。
     expect(conv).toMatch(
-      /backdrop-filter: var\(--cd-embed-blur[\s\S]{0,200}box-shadow: inset 0 0 0 1px var\(--cd-panel-border\), var\(--cd-embed-shadow/,
+      /backdrop-filter: var\(--cd-embed-blur[\s\S]{0,300}box-shadow:\s*inset 0 0 0 1px var\(--cd-panel-border\),\s*var\(--cd-embed-shadow/,
     );
     // 内嵌块与浮层同档 3px（保留独立令牌便于将来单独调）
     expect(custom).toMatch(/--cd-embed-blur:\s*blur\(\d+px\)/);
@@ -195,30 +205,30 @@ describe('全局背景层', () => {
     expect(custom).not.toMatch(/--cd-embed-shadow:\s*var\(--cd-shadow-popover\)/);
     expect(custom).toMatch(/--cd-embed-shadow:[^;]*color-mix\(in srgb, #000/);
     // 折叠态的折叠条玻璃也在上面那条 :is(...)::after 里（与气泡同一份规则）
-    expect(conv).toMatch(
-      /data-chat-bg\]\) :is\(\.minimalHeader, \.minimalHeader:has\([^\n]*\)::after \{[^}]*background: var\(--cd-panel-surface-sunken\)/,
+    expect(squash(conv)).toMatch(
+      /data-chat-bg\]\) :is\(\s*\.minimalHeader, \.minimalHeader:has\(.*?\)\)::after \{[^}]*background: var\(--cd-panel-surface-sunken\)/,
     );
     // 展开后**整体**（header + body）也要是一张卡片；底色与玻璃都在 ::after 层，本体只留定位。
-    expect(conv).toMatch(
+    expect(squash(conv)).toMatch(
       /data-chat-bg\]\) \.minimalSteps\[data-open='true'\] \{[^}]*position: relative/,
     );
-    expect(conv).toMatch(
-      /data-chat-bg\]\) :is\(\.minimalSteps\[data-open='true'\][^\n]*\)::after \{[^}]*background: var\(--cd-panel-surface-sunken\)/,
+    expect(squash(conv)).toMatch(
+      /data-chat-bg\]\) :is\(\s*\.minimalSteps\[data-open='true'\][^)]*\)::after \{[^}]*background: var\(--cd-panel-surface-sunken\)/,
     );
     // 展开时折叠头不能自铺一层底（会与父级叠成 ~70% 实色）
-    expect(conv).toMatch(
+    expect(squash(conv)).toMatch(
       /data-chat-bg\]\) \.minimalSteps\[data-open='true'\] \.minimalHeader \{[^}]*background: transparent/,
     );
 
     // 【回归·毛玻璃真凶】`.scroll` 的 mask 会建立 backdrop root，导致 backdrop-filter
     // 采样不到 portal 到 body 的背景图层（CSS 全对、画面零模糊）。图片主题必须把它关掉。
-    expect(conv).toMatch(
-      /data-chat-bg\]\) \.scroll \{[^}]*mask-image: none/,
-    );
+    expect(squash(conv)).toMatch(/data-chat-bg\]\) \.scroll \{[^}]*mask-image: none/);
 
     const tool = read('src/components/Conversation/Tool.module.css');
     // 工具卡同样走 ::after（本体写法在滚动容器里不生效）
-    expect(tool).toMatch(/data-chat-bg\]\) :is\(\.pre, \.diff, \.planCard\)::after \{[^}]*backdrop-filter: var\(--cd-embed-blur/);
+    expect(squash(tool)).toMatch(
+      /data-chat-bg\]\) :is\(\s*\.pre, \.diff, \.planCard\)::after \{[^}]*backdrop-filter: var\(--cd-embed-blur/,
+    );
 
     const input = read('src/components/MessageInput/index.module.css');
     // 输入框玻璃也走 ::after：本体自己写 backdrop-filter 时底色会把对比度吃掉一半，3px 不可见

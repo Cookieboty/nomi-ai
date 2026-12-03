@@ -131,6 +131,11 @@ func (a *bootstrapApp) initHandlers() {
 		AskBroker:           askBroker,
 		ContextMcp:          mainchatContextMcp(a.bundle.ConversationRuntime),
 		ContextBridgeStatus: mainchatContextBridgeStatus,
+		OnModelCatalog: func(backend, source string, catalog *util.Obj) {
+			if harnessOrch != nil {
+				harnessOrch.CacheOfficialModelCatalog(backend, source, catalog)
+			}
+		},
 	})
 	a.registerShellPathHook(func() {
 		for _, id := range builtin.Ordered {

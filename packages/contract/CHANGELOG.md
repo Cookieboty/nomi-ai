@@ -1,5 +1,11 @@
 # @nomi-ai/contract
 
+## 0.3.4
+
+### Patch Changes
+
+- feat(chat): 新增会话导出（Markdown / JSON；思考与工具轨迹默认关闭，勾选后可能含工具入参出参；桌面端系统保存框，内容上限 12MB）
+
 ## 0.3.3
 
 ### Patch Changes

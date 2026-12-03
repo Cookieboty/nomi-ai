@@ -119,6 +119,17 @@ func (o *Orchestrator) hasLocalLogin(backend string) bool {
 	return cli.HasLocalLogin(backend, "")
 }
 
+// hasDetectedLocalLogin：任意内置 CLI（含 LocalOnly 底座，如 antigravity / gemini / dsh）是否检测到本机登录。
+func (o *Orchestrator) hasDetectedLocalLogin(backend string) bool {
+	if isAccountBackend(backend) {
+		return o.hasLocalLogin(backend)
+	}
+	if o.home != "" && o.home != usage.Homedir() {
+		return cli.DetectLocalLogin(backend, o.home)
+	}
+	return cli.DetectLocalLogin(backend, "")
+}
+
 func isNonCodingThirdPartyRef(ref string) bool {
 	return gwmodels.IsNonChatModel(ref)
 }

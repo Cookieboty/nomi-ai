@@ -16,12 +16,14 @@
   gap: 10px;
   max-width: calc(100vw - 16px);
   padding: var(--cd-space-3);
-  border: 1px solid var(--cd-color-border-subtle);
-  border-radius: var(--cd-radius-lg);
-  background: var(--cd-chat-popover-bg);
-  backdrop-filter: var(--cd-overlay-blur, none);
-  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
-  box-shadow: var(--cd-shadow-popover), var(--cd-highlight-inset);
+  /* main 的光学界面结构（新描边档 / 16px 圆角 / 大阴影）+ 图片主题玻璃走 prism 令牌。
+     图片主题下 prism 令牌会在 tokens.css 里被覆盖回 45% + 3px 四件套，组件不用分支。 */
+  border: 1px solid var(--cd-facet-border);
+  border-radius: 16px;
+  background: var(--cd-prism-glass-bg);
+  backdrop-filter: var(--cd-prism-glass-blur);
+  -webkit-backdrop-filter: var(--cd-prism-glass-blur);
+  box-shadow: var(--cd-shadow-lg), var(--cd-facet-highlight);
   color: var(--cd-color-text);
   font-size: var(--cd-font-size-sm);
   line-height: var(--cd-line-height-sm);
@@ -75,7 +77,9 @@
   width: 22px;
   height: 22px;
   border-radius: var(--cd-radius-xs);
-  background: var(--cd-color-surface-sunken);
+  border: 1px solid var(--cd-facet-border);
+  background: var(--cd-prism-well-bg);
+  box-shadow: var(--cd-prism-keycap-shadow);
   color: var(--cd-color-text-muted);
 }
 
@@ -97,6 +101,7 @@
   gap: 5px;
   padding: 1px 8px 1px 7px;
   border-radius: var(--cd-radius-full);
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
   background: var(--cd-color-neutral-soft);
   color: var(--cd-color-text-muted);
   font-size: var(--cd-font-size-xs);

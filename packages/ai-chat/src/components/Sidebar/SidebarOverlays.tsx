@@ -108,6 +108,7 @@ interface SidebarOverlaysProps {
   /** Nomi 会话最近一轮结束状态 */
   outcomes?: Readonly<Record<string, ConvoOutcome>>;
   onForkRequest?: (id: string) => void;
+  onExportRequest?: (id: string) => void;
   startRename: (id: string) => void;
   togglePin: (id: string) => void;
   closeItem: (meta: Meta) => void;
@@ -167,6 +168,7 @@ export const SidebarOverlays: React.FC<SidebarOverlaysProps> = ({
   doneIds,
   outcomes,
   onForkRequest,
+  onExportRequest,
   startRename,
   togglePin,
   closeItem,
@@ -232,6 +234,7 @@ export const SidebarOverlays: React.FC<SidebarOverlaysProps> = ({
             onFork={
               meta && isInteractiveOnly(meta.backend) ? undefined : () => onForkRequest?.(ctx.id)
             }
+            onExport={meta && onExportRequest ? () => onExportRequest(ctx.id) : undefined}
             onClose={meta?.tabId ? () => closeItem(meta) : undefined}
             // 磁盘历史没有在面板里打开的会话：只有会话本体的菜单才给「向右打开」
             onOpenToSide={

@@ -1,5 +1,18 @@
 # @nomi-ai/i18n
 
+## 0.3.11
+
+### Patch Changes
+
+- fix(i18n): 补充引用评论占位与模型列表加载文案
+
+## 0.3.10
+
+### Patch Changes
+
+- docs(credits): 开源致谢从设置「关于」迁到 README / CREDITS.md
+- feat(chat): 新增会话导出（Markdown / JSON；思考与工具轨迹默认关闭，勾选后可能含工具入参出参；桌面端系统保存框，内容上限 12MB）
+
 ## 0.3.9
 
 ### Patch Changes

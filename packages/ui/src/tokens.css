@@ -18,6 +18,7 @@
   --cd-image-viewer-hover: #404040;
   --cd-image-viewer-text: #f5f5f5;
   --cd-workspace-bg: var(--cd-color-surface);
+  --cd-sidebar-panel-bg: color-mix(in srgb, var(--cd-workspace-bg) 66%, var(--cd-panel-bg-subtle));
   --cd-shadow-workspace-top: 0 -4px 12px -4px
     color-mix(in srgb, var(--cd-color-overlay) 16%, transparent);
   --cd-shadow-workspace-left: -4px 0 12px -4px
@@ -227,11 +228,11 @@
   --cd-color-text-on-danger: #ffffff;
   --cd-color-danger-fill-hover: #8b2928;
   --cd-color-danger-fill-pressed: #711f1e;
-  --cd-chart-1: var(--cd-color-brand);
-  --cd-chart-2: #8c7a6b;
-  --cd-chart-3: #9c7b2e;
-  --cd-chart-4: #7e8c6a;
-  --cd-chart-5: #8e7f9c;
+  --cd-chart-1: #1d63dc;
+  --cd-chart-2: #7c3aed;
+  --cd-chart-3: #b45309;
+  --cd-chart-4: #0d8a6a;
+  --cd-chart-5: #be185d;
   /* 多系列对比图（模型质量等）：按固定顺序取，色盲与对比度经 dataviz 校验；浅色下 3、4 号对比度不足 3:1，图上必须有直接标注 / 表格 */
   --cd-viz-1: #2a78d6;
   --cd-viz-2: #eb6834;
@@ -328,11 +329,11 @@
   --cd-color-text-on-danger: #ffffff;
   --cd-color-danger-fill-hover: #9f2f28;
   --cd-color-danger-fill-pressed: #84251f;
-  --cd-chart-1: var(--cd-color-brand);
-  --cd-chart-2: #8a969f; /* 规范值对比度不足，按 WCAG AA 微调 */
-  --cd-chart-3: #b88c60; /* 规范值对比度不足，按 WCAG AA 微调 */
-  --cd-chart-4: #889a81; /* 规范值对比度不足，按 WCAG AA 微调 */
-  --cd-chart-5: #9a90ae; /* 规范值对比度不足，按 WCAG AA 微调 */
+  --cd-chart-1: #1d63dc;
+  --cd-chart-2: #7c3aed;
+  --cd-chart-3: #b45309;
+  --cd-chart-4: #0d8a6a;
+  --cd-chart-5: #be185d;
   /* 多系列对比图（模型质量等）：按固定顺序取，色盲与对比度经 dataviz 校验；浅色下 3、4 号对比度不足 3:1，图上必须有直接标注 / 表格 */
   --cd-viz-1: #2a78d6;
   --cd-viz-2: #eb6834;
@@ -417,11 +418,11 @@
   --cd-color-text-on-danger: #ffffff;
   --cd-color-danger-fill-hover: #9f2f28;
   --cd-color-danger-fill-pressed: #84251f;
-  --cd-chart-1: var(--cd-color-brand);
-  --cd-chart-2: #8e9aa2;
-  --cd-chart-3: #c5a17d;
-  --cd-chart-4: #8a9b83;
-  --cd-chart-5: #a39ab5;
+  --cd-chart-1: #38bdf8;
+  --cd-chart-2: #a78bfa;
+  --cd-chart-3: #fbbf24;
+  --cd-chart-4: #2dd4bf;
+  --cd-chart-5: #fb7185;
   --cd-viz-1: #3987e5;
   --cd-viz-2: #d95926;
   --cd-viz-3: #199e70;
@@ -507,11 +508,11 @@
   --cd-color-text-on-danger: #ffffff;
   --cd-color-danger-fill-hover: #9f2f28;
   --cd-color-danger-fill-pressed: #84251f;
-  --cd-chart-1: var(--cd-color-brand);
-  --cd-chart-2: #8e929e;
-  --cd-chart-3: #c5a17d;
-  --cd-chart-4: #82a38b;
-  --cd-chart-5: #a597c2;
+  --cd-chart-1: #38bdf8;
+  --cd-chart-2: #a78bfa;
+  --cd-chart-3: #fbbf24;
+  --cd-chart-4: #2dd4bf;
+  --cd-chart-5: #fb7185;
   --cd-viz-1: #3987e5;
   --cd-viz-2: #d95926;
   --cd-viz-3: #199e70;
@@ -597,11 +598,11 @@
   --cd-color-text-on-danger: #ffffff;
   --cd-color-danger-fill-hover: #9f2f28;
   --cd-color-danger-fill-pressed: #84251f;
-  --cd-chart-1: var(--cd-color-brand);
-  --cd-chart-2: #9ca5ab;
-  --cd-chart-3: #c5a17d;
-  --cd-chart-4: #889e85;
-  --cd-chart-5: #a699b6;
+  --cd-chart-1: #38bdf8;
+  --cd-chart-2: #a78bfa;
+  --cd-chart-3: #fbbf24;
+  --cd-chart-4: #2dd4bf;
+  --cd-chart-5: #fb7185;
   --cd-viz-1: #3987e5;
   --cd-viz-2: #d95926;
   --cd-viz-3: #199e70;
@@ -687,11 +688,11 @@
   --cd-color-text-on-danger: #ffffff;
   --cd-color-danger-fill-hover: #9f2f28;
   --cd-color-danger-fill-pressed: #84251f;
-  --cd-chart-1: #2563eb;
-  --cd-chart-2: #76889e;
-  --cd-chart-3: #a6824e;
-  --cd-chart-4: #6a8d75;
-  --cd-chart-5: #8476a8;
+  --cd-chart-1: #1d63dc;
+  --cd-chart-2: #7c3aed;
+  --cd-chart-3: #b45309;
+  --cd-chart-4: #0d8a6a;
+  --cd-chart-5: #be185d;
   --cd-viz-1: #2a78d6;
   --cd-viz-2: #eb6834;
   --cd-viz-3: #1baf7a;
@@ -777,11 +778,11 @@
   --cd-color-text-on-danger: #ffffff;
   --cd-color-danger-fill-hover: #9f2f28;
   --cd-color-danger-fill-pressed: #84251f;
-  --cd-chart-1: #c45c3c;
-  --cd-chart-2: #7e888f;
-  --cd-chart-3: #ad8453;
-  --cd-chart-4: #768f6f;
-  --cd-chart-5: #8c7fa8;
+  --cd-chart-1: #1d63dc;
+  --cd-chart-2: #7c3aed;
+  --cd-chart-3: #b45309;
+  --cd-chart-4: #0d8a6a;
+  --cd-chart-5: #be185d;
   --cd-viz-1: #2a78d6;
   --cd-viz-2: #eb6834;
   --cd-viz-3: #1baf7a;
@@ -808,6 +809,7 @@
 
 html[data-chat-bg] {
   --cd-workspace-bg: transparent;
+  --cd-sidebar-panel-bg: transparent;
   --cd-color-nav-bg: color-mix(in srgb, var(--cd-color-bg-subtle) 28%, transparent);
   --cd-color-nav-pressed: color-mix(in srgb, var(--cd-color-bg-subtle) 40%, transparent);
   /*
@@ -934,6 +936,15 @@ html[data-chat-bg] {
    * 所以用那个投影的元素都自带这道亮边：亮边（上）+ 轮廓（四周）+ 投影（下）三样合起来才有厚度。
    */
   --cd-glass-edge: color-mix(in srgb, white 16%, transparent);
+  /*
+   * 【main 引入的「光学界面（prism）」玻璃令牌】
+   * 普通主题里它们是 `blur(24px) saturate(140%)` + 高实度底（86~92%），那是给普通底图设计的。
+   * 图片主题下必须压回四件套，否则每一个用 prism 令牌的浮层（Agent 悬浮卡 / 下拉菜单…）
+   * 一旦改用 prism，就会变成 24px 强模糊 + 高实度实色块，把底图整个盖掉。
+   * 组件层不用写图片主题分支，改令牌就够了。
+   */
+  --cd-prism-glass-bg: var(--cd-overlay-surface);
+  --cd-prism-glass-blur: var(--cd-overlay-blur);
   --cd-modal-bg: var(--cd-overlay-surface);
   /* 图片主题下「组件底色」的唯一出口（一级：直接压在底图上的内嵌块 / 卡片 / 工具条 / 输入框） */
   --cd-component-surface: var(--cd-color-surface);

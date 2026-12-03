@@ -10,7 +10,7 @@ import { usePrismRim } from '../../hooks/usePrismRim';
 import styles from './index.module.css';
 import { StarfieldSparkles } from './OpticalCapsuleTrack';
 
-const CAPSULE_H = 26;
+const CAPSULE_H = 22;
 
 export interface ContextStop {
   tokens: number;

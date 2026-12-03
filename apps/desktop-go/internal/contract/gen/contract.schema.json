@@ -9322,6 +9322,56 @@
     "$schema": "https://json-schema.org/draft/2020-12/schema"
    }
   },
+  "conversations.exportFile": {
+   "kind": "mutation",
+   "dangerous": false,
+   "surfaces": [
+    "chat"
+   ],
+   "input": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "defaultName": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+     },
+     "format": {
+      "type": "string",
+      "enum": [
+       "md",
+       "json"
+      ]
+     },
+     "content": {
+      "type": "string",
+      "maxLength": 12582912
+     }
+    },
+    "required": [
+     "defaultName",
+     "format",
+     "content"
+    ]
+   },
+   "output": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "ok": {
+      "type": "boolean"
+     },
+     "path": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "ok"
+    ],
+    "additionalProperties": {}
+   }
+  },
   "conversations.import": {
    "kind": "mutation",
    "dangerous": false,

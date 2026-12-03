@@ -11,13 +11,15 @@
   --tb-ink-muted: #8d9097;
   /* 深色胶囊（默认） */
   --tb-bg: rgba(58, 60, 66, 0.94);
-  --tb-border: rgba(255, 255, 255, 0.06);
+  --tb-border: rgba(255, 255, 255, 0.09);
   --tb-fg: rgba(255, 255, 255, 0.82);
   --tb-hover: rgba(255, 255, 255, 0.1);
   --tb-active: rgba(255, 255, 255, 0.16);
   --tb-primary-bg: rgba(255, 138, 61, 0.22);
   --tb-primary-fg: #ffad73;
-  --tb-shadow: 0 8px 24px rgba(20, 20, 24, 0.26), 0 1px 3px rgba(20, 20, 24, 0.2);
+  --tb-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 8px 24px rgba(20, 20, 24, 0.26),
+    0 1px 3px rgba(20, 20, 24, 0.2);
   --tb-blur: none;
   --tb-icon-shadow: none;
   --tb-ring: var(--tb-orange);

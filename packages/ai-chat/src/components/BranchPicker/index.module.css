@@ -19,6 +19,9 @@
   font: inherit;
   font-size: var(--cd-font-size-sm);
   cursor: pointer;
+  transition:
+    background var(--cd-duration-fast) var(--cd-ease),
+    color var(--cd-duration-fast) var(--cd-ease);
 }
 .chip[data-size='sm'] {
   height: var(--cd-control-h-sm);
@@ -43,6 +46,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-family: var(--cd-font-mono);
 }
 .menu {
   position: fixed;
@@ -50,10 +54,12 @@
   width: 320px;
   max-width: calc(100vw - 16px);
   padding: var(--cd-space-1-5);
-  border: 1px solid var(--cd-color-border);
-  border-radius: var(--cd-radius-lg);
-  background: var(--cd-color-surface-raised);
-  box-shadow: var(--cd-shadow-popover);
+  border: 1px solid var(--cd-facet-border);
+  border-radius: 16px;
+  background: var(--cd-prism-glass-bg);
+  backdrop-filter: var(--cd-prism-glass-blur);
+  -webkit-backdrop-filter: var(--cd-prism-glass-blur);
+  box-shadow: var(--cd-shadow-lg), var(--cd-facet-highlight);
   display: flex;
   flex-direction: column;
 }
@@ -135,10 +141,14 @@
   font-size: var(--cd-font-size-sm);
   line-height: 1.5;
 }
-
 /* 自定义背景图：分支选择菜单浮在内容之上，用二级（浮层）档，避免透出下层文字。 */
 :global(html[data-chat-bg]) .menu {
   background: var(--cd-overlay-surface);
   backdrop-filter: var(--cd-overlay-blur);
   -webkit-backdrop-filter: var(--cd-overlay-blur);
+}
+@media (prefers-reduced-motion: reduce) {
+  .chip {
+    transition: none;
+  }
 }

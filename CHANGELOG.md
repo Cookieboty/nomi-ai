@@ -9,10 +9,47 @@ All notable changes to Nomi. Generated from [changesets](.changeset/) by
 
 - **chat:** 侧栏项目树全项目唯一，去掉导航栏 agent 端点图标列与「全部 / 按端」筛选；变更摘要卡每行可「在侧边打开文件」；文件区可拖到最左覆盖对话区（对话收成可移动浮窗），图片主题下侧栏与文件区改为透明深色。端点信息卡仍跟随当前会话。 (`@nomi-ai/ai-chat` minor)
 
+### Maintenance
+
+- **release:** empty changeset after archiving 2.5.11
+
+## 2.5.11 — 2026-12-02
+
+### Features
+
+- **chat:** 托管 ACP 支持原地 session/set_model 热切换（复用热进程） (`@nomi-ai/desktop-go` patch)
+- **ui:** 优化权限胶囊交互与模型列表加载占位 (`@nomi-ai/ai-chat` patch)
+- **ui:** 优化模型选择器、调度器厂商图标与下拉样式 (`@nomi-ai/ui` patch)
+
+### Fixes
+
+- **chat:** 多条引用与评论改为按文档顺序内联排列，输入期即可一一对应（#466） (`@nomi-ai/ai-chat` patch)
+- **chat:** 思考深度默认改为最高有效档降一档，并在切模型时就近钳制（#465） (`@nomi-ai/desktop-go` patch)
+- **chat:** 思考深度默认改为最高有效档降一档；同窗切模型就近钳制并记住偏好，新窗继承上次 API 模型/档位（#465） (`@nomi-ai/ai-chat` patch)
+- **cli:** 修复 Antigravity/本机 CLI 模型目录预热与登录探针、托管握手回填；非鉴权错误保留 TTL 内有效旧缓存 (`@nomi-ai/desktop-go` patch)
+- **i18n:** 补充引用评论占位与模型列表加载文案 (`@nomi-ai/i18n` patch)
+
+### Maintenance
+
+- **release:** empty changeset after archiving 2.5.10
+
+## 2.5.10 — 2026-12-02
+
+### Features
+
+- **chat:** 搜索空态支持方向键选择新对话与最近会话 (`@nomi-ai/ai-chat` patch)
+- **chat:** 新增会话导出（Markdown / JSON；思考与工具轨迹默认关闭，勾选后可能含工具入参出参；桌面端系统保存框，内容上限 12MB） (`@nomi-ai/contract` patch, `@nomi-ai/i18n` patch)
+- **cli:** 本机鉴权预热与 ACP 默认鉴权方法判断变化（含 Antigravity 1.5.21、null defaultAuthMethodId 视为已声明默认、不再静默选用 cached_token） (`@nomi-ai/desktop-go` patch)
+- **ui:** 优化光学界面视觉与交互细节 (`@nomi-ai/ui` patch)
+
 ### Fixes
 
 - **chat:** 托管 Claude 运行时不再把前台长命令的任务事件判为后台工作 (`@nomi-ai/desktop-go` patch)
 - **chat:** 消息操作图标悬停时显示功能气泡 (`@nomi-ai/ai-chat` patch)
+
+### Documentation
+
+- **credits:** 开源致谢从设置「关于」迁到 README / CREDITS.md (`@nomi-ai/i18n` patch)
 
 ### Maintenance
 

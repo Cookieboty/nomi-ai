@@ -201,7 +201,12 @@ html[data-platform] .workspace-card {
 [data-panel='open'] + .workspace-card {
   border-top-left-radius: 0;
   border-bottom-left-radius: 0;
-  box-shadow: var(--cd-shadow-workspace-top);
+  box-shadow:
+    var(--cd-shadow-workspace-top),
+    var(--cd-facet-highlight),
+    inset -1px 0 0 0 var(--cd-facet-border),
+    inset 0 1px 0 0 var(--cd-facet-border),
+    inset 0 -1px 0 0 var(--cd-facet-border);
 }
 /* 自定义背景：卡片透明，让底图透出来（与原来对话区的处理一致） */
 html[data-chat-bg] .workspace-card {
@@ -617,7 +622,8 @@ html[data-platform='darwin'][data-window-fullscreen] .app-titlebar[data-sidebar=
   color: var(--cd-color-text-muted);
   cursor: pointer;
 }
-/* 胶囊内的按钮用轻微圆底反馈（不再是整块方形） */
+/* 胶囊内按钮的圆底反馈。macOS 红绿灯避让由胶囊的 --cd-titlebar-main-left 统一处理，
+   不再需要 main 旧结构里那条 `.app-titlebar-toggle { left: 78px }`（按钮已不在绝对定位体系里）。 */
 .app-titlebar-toggle:hover,
 .app-titlebar-toggle[aria-pressed='true'] {
   background: var(--cd-color-nav-bg);

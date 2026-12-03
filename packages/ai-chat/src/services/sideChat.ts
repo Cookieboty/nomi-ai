@@ -19,6 +19,7 @@ import { quoteMarkdown, type SelectionQuote } from '../utils/selectionQuote';
 import { closeOpenCalls } from '../utils/toolTrace';
 
 import { api, hasTransport } from './api';
+import { getManagedDefaultRuntime } from './chatPrefs';
 import { createComposerDraftStore, type ComposerDraft } from './composerDrafts';
 import type { FileAttachment } from './fileAttachments';
 import type { HarnessTraceEvent } from './harnessClient';
@@ -159,6 +160,7 @@ export function createSideChat(
 ): string {
   const id = newId('sc');
   const n = Math.max(0, ...sideChatsIn(scope).map((c) => c.seq)) + 1;
+  const prefEffort = getManagedDefaultRuntime()?.perBackend?.api?.effort;
   chats.set(id, {
     id,
     scope,
@@ -166,6 +168,7 @@ export function createSideChat(
     projectId: opts.projectId ?? null,
     messages: [],
     model: null,
+    ...(prefEffort ? { effort: prefEffort } : {}),
     running: null,
     queued: [],
     fill: null,
@@ -180,7 +183,10 @@ const quoteBlock = (q: SelectionQuote) => `${quoteMarkdown(q)}\n\n`;
 function appendDraft(id: string, text: string) {
   const key = sideChatDraftKey(id);
   const cur = sideChatDrafts.read(key);
-  sideChatDrafts.write(key, { ...cur, text: cur.text ? `${cur.text}\n\n${text}` : text });
+  sideChatDrafts.write(key, {
+    ...cur,
+    text: cur.text.trim() ? `${cur.text.replace(/\s+$/, '')}\n\n${text}` : text,
+  });
 }
 
 /** 输入栏挂着时（标签开着）引用经 fill 填进去；没挂时直接写进草稿，挂上时读到 */

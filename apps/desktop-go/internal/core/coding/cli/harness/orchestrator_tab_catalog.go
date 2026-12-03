@@ -5,6 +5,7 @@ package harness
 import (
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/builtin"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/clisdk"
@@ -126,7 +127,16 @@ func (o *Orchestrator) ModelCatalogFor(backend string, refresh bool, source stri
 			o.mu.Lock()
 			if o.modelCatalogGen[cacheKey] == gen {
 				if truthy(catalog.Get("error")) {
-					delete(o.modelCatalogs, cacheKey)
+					errText := strings.ToLower(str(catalog, "error"))
+					isAuthErr := strings.Contains(errText, "not authenticated") ||
+						strings.Contains(errText, "authentication") ||
+						strings.Contains(errText, "auth_required") ||
+						strings.Contains(errText, "login")
+					prev, hasPrev := o.modelCatalogs[cacheKey]
+					prevValid := hasPrev && prev.catalog != nil && !truthy(prev.catalog.Get("error")) && nowMs()-prev.at < modelCatalogHardTTLMs
+					if !prevValid || isAuthErr {
+						delete(o.modelCatalogs, cacheKey)
+					}
 				} else {
 					o.modelCatalogs[cacheKey] = catalogEntry{at: nowMs(), catalog: catalog}
 				}
@@ -381,7 +391,7 @@ func (o *Orchestrator) PrewarmModelCatalogs() {
 		var sources []string
 		switch {
 		case builtin.LocalOnly(backend):
-			if o.hasLocalLogin(backend) {
+			if o.hasDetectedLocalLogin(backend) {
 				sources = []string{"local"}
 			}
 		case isAccountBackend(backend):

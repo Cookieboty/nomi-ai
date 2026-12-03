@@ -594,7 +594,11 @@ const AiChatContent: React.FC = () => {
             onToggleSidebar={panels.toggleSidebar}
             title={
               panels.settings ? null : (
-                <TitleBarTitle page={openPage} onFork={commands.onForkRequest} />
+                <TitleBarTitle
+                  page={openPage}
+                  onFork={commands.onForkRequest}
+                  onExport={commands.onExportRequest}
+                />
               )
             }
             splitTitle={
@@ -612,6 +616,7 @@ const AiChatContent: React.FC = () => {
                       : null
                   }
                   onFork={commands.onForkRequest}
+                  onExport={commands.onExportRequest}
                 />
               ) : undefined
             }
@@ -634,6 +639,7 @@ const AiChatContent: React.FC = () => {
             onToggle={panels.toggleSidebar}
             onNewChat={handleNewChat}
             onForkRequest={commands.onForkRequest}
+            onExportRequest={commands.onExportRequest}
             onNotice={setToast}
             onOpenSettings={panels.openSettings}
             pageOpen={mainHidden || !!panels.settings}

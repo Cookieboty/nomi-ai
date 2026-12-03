@@ -604,3 +604,101 @@ func TestDiscoverGrokAcpAuthenticatesSilentlyAndHandlesInteractiveOnly(t *testin
 		t.Fatalf("expected unauthenticated error even with init modelState, got: %v", err4)
 	}
 }
+
+func TestDiscoverModelsAntigravityAcpUpdatesLocalAuthCache(t *testing.T) {
+	ClearLocalAuthCache("")
+	t.Cleanup(func() { ClearLocalAuthCache("") })
+
+	var sawAuthenticate bool
+	cat, err := DiscoverModels("antigravity", ModelDiscoveryDeps{
+		Spawn: func(backend string, args []string) clisdk.ChildLike {
+			if len(args) == 1 && args[0] == "models" {
+				return newFakeChild(nil, func(c *fakeChild) { c.emitClose(1) }, nil)
+			}
+			return newFakeChild(func(c *fakeChild, chunk string) {
+				for _, line := range strings.Split(strings.TrimSpace(chunk), "\n") {
+					v, _ := util.ParseString(line)
+					m, _ := v.(*util.Obj)
+					if m == nil {
+						continue
+					}
+					id := m.Get("id")
+					switch m.Get("method") {
+					case "initialize":
+						c.emitStdout(util.Stringify(util.NewObj("jsonrpc", "2.0", "id", id, "result", util.NewObj(
+							"protocolVersion", 1,
+							"authMethods", []any{
+								util.NewObj("id", "oauth-personal", "name", "Log in with Google"),
+								util.NewObj("id", "oauth-business", "name", "Log in with Gemini Enterprise"),
+								util.NewObj("id", "gemini-api-key", "name", "Gemini API key"),
+								util.NewObj("id", "agent-platform", "name", "Gemini Enterprise Agent Platform"),
+							},
+						))) + "\n")
+					case "authenticate":
+						sawAuthenticate = true
+						c.emitStdout(util.Stringify(util.NewObj("jsonrpc", "2.0", "id", id, "error", util.NewObj("code", -32601, "message", "Method not found"))) + "\n")
+					case "session/new":
+						c.emitStdout(util.Stringify(util.NewObj("jsonrpc", "2.0", "id", id, "result", util.NewObj(
+							"sessionId", "agy-1",
+							"models", util.NewObj(
+								"currentModelId", "gemini-3-pro-high",
+								"availableModels", []any{
+									util.NewObj("modelId", "gemini-3-pro-high", "name", "Gemini 3 Pro (High)"),
+								},
+							),
+						))) + "\n")
+					case "session/close":
+						c.emitStdout(util.Stringify(util.NewObj("jsonrpc", "2.0", "id", id, "result", util.NewObj())) + "\n")
+					}
+				}
+			}, nil, nil)
+		},
+	})
+	if err != nil {
+		t.Fatalf("DiscoverModels(antigravity) failed: %v", err)
+	}
+	if sawAuthenticate {
+		t.Fatal("must not call authenticate for antigravity static authMethods")
+	}
+	if models, _ := cat.Get("models").([]any); len(models) != 1 {
+		t.Fatalf("len(models) = %d, want 1", len(models))
+	}
+	if cached, ok := CachedLocalAuth("antigravity"); !ok || !cached {
+		t.Fatalf("CachedLocalAuth after antigravity ACP discovery = (%v, %v), want (true, true)", cached, ok)
+	}
+
+	_, errUnauth := DiscoverModels("antigravity", ModelDiscoveryDeps{
+		Spawn: func(backend string, args []string) clisdk.ChildLike {
+			if len(args) == 1 && args[0] == "models" {
+				return newFakeChild(nil, func(c *fakeChild) { c.emitClose(1) }, nil)
+			}
+			return newFakeChild(func(c *fakeChild, chunk string) {
+				for _, line := range strings.Split(strings.TrimSpace(chunk), "\n") {
+					v, _ := util.ParseString(line)
+					m, _ := v.(*util.Obj)
+					if m == nil {
+						continue
+					}
+					id := m.Get("id")
+					switch m.Get("method") {
+					case "initialize":
+						c.emitStdout(util.Stringify(util.NewObj("jsonrpc", "2.0", "id", id, "result", util.NewObj(
+							"protocolVersion", 1,
+							"authMethods", []any{
+								util.NewObj("id", "oauth-personal", "name", "Log in with Google"),
+							},
+						))) + "\n")
+					case "session/new":
+						c.emitStdout(util.Stringify(util.NewObj("jsonrpc", "2.0", "id", id, "error", util.NewObj("code", -32000, "message", "Authentication required"))) + "\n")
+					}
+				}
+			}, nil, nil)
+		},
+	})
+	if errUnauth == nil {
+		t.Fatal("expected unauthenticated error when session/new fails with -32000")
+	}
+	if cached, ok := CachedLocalAuth("antigravity"); !ok || cached {
+		t.Fatalf("CachedLocalAuth after -32000 = (%v, %v), want (false, true)", cached, ok)
+	}
+}

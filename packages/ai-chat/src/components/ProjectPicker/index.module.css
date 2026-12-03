@@ -53,10 +53,12 @@
   min-width: 260px;
   max-width: 420px;
   padding: var(--cd-space-1-5);
-  border: 1px solid var(--cd-color-border);
-  border-radius: var(--cd-radius-lg);
-  background: var(--cd-color-surface-raised);
-  box-shadow: var(--cd-shadow-popover);
+  border: 1px solid var(--cd-facet-border);
+  border-radius: 16px;
+  background: var(--cd-prism-glass-bg);
+  backdrop-filter: var(--cd-prism-glass-blur);
+  -webkit-backdrop-filter: var(--cd-prism-glass-blur);
+  box-shadow: var(--cd-shadow-lg), var(--cd-facet-highlight);
 }
 .group {
   padding: var(--cd-space-1) var(--cd-space-2) var(--cd-space-0-5);

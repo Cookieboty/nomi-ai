@@ -125,6 +125,7 @@ function setupBackendApi(opts?: {
   initialBackend?: string;
   initialSource?: 'local' | 'official' | 'thirdParty';
   initialModel?: string;
+  initialEffort?: string;
   initialAccountId?: string;
   initialPhase?: string;
   initialRecovery?: string;
@@ -147,7 +148,7 @@ function setupBackendApi(opts?: {
         source: opts?.initialSource,
         model: opts?.initialModel ?? 'cli-default',
         accountId: opts?.initialAccountId,
-        effort: '',
+        effort: opts?.initialEffort ?? '',
       },
     ],
   ]);
@@ -182,7 +183,7 @@ function setupBackendApi(opts?: {
     model: opts?.initialModel ?? 'cli-default',
     accountId: opts?.initialAccountId,
     permissionMode: 'ask',
-    effort: '',
+    effort: opts?.initialEffort ?? '',
     capabilities: {
       resume: true,
       cancel: true,
@@ -1876,5 +1877,141 @@ describe('Composer runtime switching (scheme 1)', () => {
         .inputs('harness.modelCatalog')
         .some((call) => call?.backend === 'grok' && call?.source === undefined),
     ).toBe(true);
+  });
+
+  it('preserves or clamps reasoning effort when switching models in the same managed CLI conversation', async () => {
+    const fake = setupBackendApi({
+      initialManaged: true,
+      initialBackend: 'codex',
+      initialSource: 'local',
+      initialModel: 'gpt-5.6-pro',
+      catalogResolver: () => ({
+        backend: 'codex',
+        models: [
+          {
+            id: 'gpt-5.6-pro',
+            label: 'GPT-5.6 Pro',
+            reasoning: true,
+            efforts: ['low', 'medium', 'high', 'xhigh'],
+          },
+          {
+            id: 'gpt-5.5',
+            label: 'GPT-5.5',
+            reasoning: true,
+            efforts: ['low', 'medium', 'high'],
+          },
+        ],
+        defaultModel: {
+          id: 'gpt-5.6-pro',
+          label: 'GPT-5.6 Pro',
+          reasoning: true,
+          efforts: ['low', 'medium', 'high', 'xhigh'],
+        },
+      }),
+    });
+    mountComposer();
+
+    await waitFor(() => {
+      expect(screen.getByTestId('nomi-model-chip').textContent).toContain('GPT-5.6 Pro');
+    });
+
+    // 先在 4 档模型上选择「极高」（xhigh）
+    fireEvent.click(screen.getByTestId('nomi-model-chip'));
+    fireEvent.click(screen.getByText('极高'));
+    await waitFor(() => {
+      expect(fake.inputs('conversations.runtimeSwitch')).toContainEqual(
+        expect.objectContaining({ backend: 'codex', effort: 'xhigh' }),
+      );
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('nomi-model-chip').textContent).toContain('极高');
+    });
+
+    // 从 4 档 xhigh 切换到 3 档（low/medium/high）模型：就近钳制到 high
+    fireEvent.click(screen.getByTestId('nomi-model-open'));
+    fireEvent.click(screen.getByTestId('model-gpt-5.5'));
+
+    await waitFor(() => {
+      expect(fake.inputs('conversations.runtimeSwitch')).toContainEqual(
+        expect.objectContaining({ backend: 'codex', model: 'gpt-5.5', effort: 'high' }),
+      );
+    });
+    await waitFor(() => {
+      expect(screen.getByTestId('nomi-model-chip').textContent).toContain('GPT-5.5 · 高');
+    });
+
+    // 调整为 medium 再切回 4 档模型：保持 medium 不变
+    fireEvent.click(screen.getByText('中'));
+    await waitFor(() => {
+      expect(fake.inputs('conversations.runtimeSwitch')).toContainEqual(
+        expect.objectContaining({ backend: 'codex', effort: 'medium' }),
+      );
+    });
+    fireEvent.click(screen.getByTestId('nomi-model-open'));
+    fireEvent.click(screen.getByTestId('model-gpt-5.6-pro'));
+    await waitFor(() => {
+      expect(screen.getByTestId('nomi-model-chip').textContent).toContain('GPT-5.6 Pro · 中');
+    });
+  });
+
+  it('keeps antigravity model row visible with loading placeholder and preserves xhigh effort while modelCatalog is pending', async () => {
+    let resolveCatalog!: (val: Record<string, unknown>) => void;
+    const pendingCatalog = new Promise<Record<string, unknown>>((resolve) => {
+      resolveCatalog = resolve;
+    });
+    setupBackendApi({
+      initialManaged: true,
+      initialBackend: 'antigravity',
+      initialSource: 'local',
+      initialModel: 'gemini-4-neon',
+      initialEffort: 'xhigh',
+      catalogResolver: () => pendingCatalog as unknown as Record<string, unknown>,
+    });
+    mountComposer();
+
+    await waitFor(() => {
+      expect(screen.getByTestId('nomi-model-chip').textContent).toContain('gemini-4-neon · 极高');
+    });
+
+    // catalog 尚在加载时：弹窗依然显示模型行，点击后显示加载中提示，且滑块不呈现锁态
+    fireEvent.click(screen.getByTestId('nomi-model-chip'));
+    expect(screen.getByTestId('nomi-model-open')).toBeTruthy();
+    expect(screen.queryByTestId('slider-auto-crystal')).toBeNull();
+    expect(screen.getByTestId('effort-slider').getAttribute('aria-disabled')).toBeNull();
+
+    fireEvent.click(screen.getByTestId('nomi-model-open'));
+    expect(screen.getByTestId('model-loading')).toBeTruthy();
+
+    // 目录加载完成后立即展示真实模型列表
+    resolveCatalog({
+      backend: 'antigravity',
+      models: [
+        {
+          id: 'gemini-4-neon',
+          label: 'Gemini 4 Neon',
+          reasoning: true,
+          efforts: ['low', 'medium', 'high', 'xhigh'],
+          defaultEffort: 'medium',
+        },
+        {
+          id: 'gemini-4-pro',
+          label: 'Gemini 4 Pro',
+          reasoning: true,
+          efforts: ['low', 'medium', 'high'],
+        },
+      ],
+      defaultModel: {
+        id: 'gemini-4-neon',
+        label: 'Gemini 4 Neon',
+        reasoning: true,
+        efforts: ['low', 'medium', 'high', 'xhigh'],
+        defaultEffort: 'medium',
+      },
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('model-gemini-4-pro')).toBeTruthy();
+      expect(screen.queryByTestId('model-loading')).toBeNull();
+    });
   });
 });

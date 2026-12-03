@@ -431,8 +431,9 @@ export const ContextUsageBar: React.FC<{
             rx={3.4}
             strokeWidth={1.15}
           />
-          {/* 内部双层无缝浅水波纹 */}
+          {/* 内部双层无缝浅水波纹 + 常驻管底折光 */}
           <g clipPath={`url(#${clipId})`}>
+            <ellipse className={styles.vialBaseGlow} cx={7} cy={15.1} rx={2.4} ry={0.75} />
             {liquidHeight > 0 && (
               <>
                 <path
@@ -463,6 +464,13 @@ export const ContextUsageBar: React.FC<{
             x2={6.3}
             y2={12.2}
             strokeWidth={0.8}
+          />
+          <path
+            className={styles.vialSpecular}
+            d="M 4.85 3.6 V 13.6"
+            strokeWidth={0.75}
+            strokeLinecap="round"
+            fill="none"
           />
         </svg>
         <span className={styles.pctCapsule} data-testid="context-vial-pct">

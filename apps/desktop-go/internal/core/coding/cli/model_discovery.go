@@ -364,6 +364,9 @@ func discoverModelsViaAcp(backend string, deps ModelDiscoveryDeps, timeoutMs int
 				if err != nil {
 					return nil, err
 				}
+				if LocalAuthSupported(backend) {
+					SetLocalAuthCache(backend, true)
+				}
 				session := sh.AsObj(sv)
 				catalog := ParseAcpSessionCatalog(backend, session)
 				if sid, ok := session.Get("sessionId").(string); ok && sid != "" {
@@ -373,6 +376,9 @@ func discoverModelsViaAcp(backend string, deps ModelDiscoveryDeps, timeoutMs int
 				return catalog, nil
 			}()
 			if err != nil {
+				if LocalAuthSupported(backend) && localAuthRequiredRe.MatchString(err.Error()) {
+					SetLocalAuthCache(backend, false)
+				}
 				lowErr := strings.ToLower(err.Error())
 				if strings.Contains(lowErr, "not authenticated") || strings.Contains(lowErr, "authentication") {
 					fail(err)

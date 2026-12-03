@@ -46,6 +46,7 @@
   "ui.session-workspace.composer-preview-other-conversation": "This file belongs to another conversation, so you can't send here. Return to that conversation or close the preview.",
   "ui.session-workspace.composer-preview-return": "Return to conversation",
   "ui.session-workspace.composer-preview-send-blocked": "This file preview belongs to a different workspace, so sending is paused. Close the preview to continue.",
+  "ui.session-workspace.composer-quote-comment-placeholder": "Add a comment for this quote…",
   "ui.session-workspace.confirm-discard": "Confirm discard",
   "ui.session-workspace.confirm-undo": "Confirm undo",
   "ui.session-workspace.could-not-read-git-status": "Could not read git status",

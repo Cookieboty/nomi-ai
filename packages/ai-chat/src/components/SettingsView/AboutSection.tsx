@@ -247,64 +247,6 @@ export const AboutSection: React.FC = () => {
         state={s}
         setState={setState}
       />
-      <section className={styles.card} data-testid="about-credits">
-        <div className={styles.creditsHead}>
-          <h3 className={styles.creditsTitle}>{t('ui.chat-settings.about-credits-title')}</h3>
-          <p className={styles.creditsDesc}>{t('ui.chat-settings.about-credits-desc')}</p>
-        </div>
-        <ul className={styles.creditsList}>
-          {[
-            {
-              name: 'RMvdesi/obsidian-prism',
-              href: 'https://github.com/RMvdesi/obsidian-prism',
-              desc: t('ui.chat-settings.about-credit-obsidian-prism'),
-            },
-            {
-              name: 'RMvdesi/prism-periodic-console',
-              href: 'https://github.com/RMvdesi/prism-periodic-console',
-              desc: t('ui.chat-settings.about-credit-periodic-console'),
-            },
-            {
-              name: '0DNANCY/agy-claude-style',
-              href: 'https://github.com/0DNANCY/agy-claude-style',
-              desc: t('ui.chat-settings.about-credit-agy-claude-style'),
-            },
-            {
-              name: 'ATtacK030130/antigrative-dashboard',
-              href: 'https://github.com/ATtacK030130/antigrative-dashboard',
-              desc: t('ui.chat-settings.about-credit-antigrative-dashboard'),
-            },
-            {
-              name: 'Nwflower/dsh-claude-style',
-              href: 'https://github.com/Nwflower/dsh-claude-style',
-              desc: t('ui.chat-settings.about-credit-claude-style'),
-            },
-            {
-              name: 'Microqian2th/dsh-codex-effort-slider',
-              href: 'https://github.com/Microqian2th/dsh-codex-effort-slider',
-              desc: t('ui.chat-settings.about-credit-effort-slider'),
-            },
-            {
-              name: 'LLYSH-HANNARI/antigravity-Codex-Claude-effort-slider',
-              href: 'https://github.com/LLYSH-HANNARI/antigravity-Codex-Claude-effort-slider',
-              desc: t('ui.chat-settings.about-credit-optical-slider'),
-            },
-            {
-              name: 'mobius/dsh-performance-slider',
-              href: 'https://github.com/mobius/dsh-performance-slider',
-              desc: t('ui.chat-settings.about-credit-perf-slider'),
-            },
-          ].map((c) => (
-            <li key={c.name} className={styles.creditItem}>
-              <a href={c.href} target="_blank" rel="noreferrer" className={styles.creditLink}>
-                <span>{c.name}</span>
-                <Icon icon={ExternalLink} size={12} />
-              </a>
-              <span className={styles.creditDesc}>{c.desc}</span>
-            </li>
-          ))}
-        </ul>
-      </section>
     </div>
   );
 };

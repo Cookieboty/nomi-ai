@@ -32,8 +32,10 @@
   align-items: center;
   gap: var(--cd-space-0-5);
   padding: var(--cd-space-0-5);
+  border: 1px solid var(--cd-panel-border);
   border-radius: var(--cd-radius-md);
   background: var(--cd-panel-surface-sunken);
+  box-shadow: var(--cd-prism-well-shadow);
   min-width: 0;
 }
 .segIndicator {
@@ -42,9 +44,10 @@
   left: 0;
   z-index: 0;
   pointer-events: none;
+  border: 1px solid var(--cd-facet-border);
   border-radius: var(--cd-radius-sm);
   background: var(--cd-panel-surface-raised);
-  box-shadow: var(--cd-shadow-sm);
+  box-shadow: var(--cd-prism-keycap-shadow);
 }
 .segIndicator[data-animate='true'] {
   transition:
@@ -60,7 +63,7 @@
   gap: var(--cd-space-1);
   height: calc(var(--cd-control-h-sm) - 2 * var(--cd-space-0-5));
   padding: 0 var(--cd-space-2);
-  border: none;
+  border: 1px solid transparent;
   border-radius: var(--cd-radius-sm);
   background: transparent;
   color: var(--cd-color-text-muted);
@@ -81,15 +84,18 @@
   background: var(--cd-panel-surface-raised);
   color: var(--cd-color-text);
   font-weight: var(--cd-font-weight-medium);
-  box-shadow: var(--cd-shadow-sm);
+  border-color: var(--cd-facet-border);
+  box-shadow: var(--cd-prism-keycap-shadow);
 }
 .seg[data-sliding='true'] .segBtn[data-active] {
   background: transparent;
+  border-color: transparent;
   box-shadow: none;
 }
 
 :global(html[data-chat-bg]) .seg {
   background: transparent;
+  box-shadow: none;
 }
 :global(html[data-chat-bg]) .segBtn:hover {
   background: var(--cd-chat-hover-overlay);

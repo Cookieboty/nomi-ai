@@ -14,13 +14,20 @@ import {
   t,
 } from '@nomi-ai/ui';
 import {
+  IconBolt as Bolt,
   IconChevronDown as ChevronDown,
   IconChevronRight as ChevronRight,
-  IconFlame as Flame,
+  IconClock as Clock,
+  IconCode as Code,
   IconLayersSubtract as CustomPresetIcon,
+  IconEye as Eye,
+  IconFileText as FileText,
+  IconFlame as Flame,
   IconLeaf as Leaf,
   IconPlus as Plus,
   IconScale as Scale,
+  IconSearch as Search,
+  IconSparkles as Sparkles,
   IconTrash as Trash,
 } from '@tabler/icons-react';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -72,11 +79,36 @@ type PickerSession =
   | { mode: 'add-preset'; initial: RunnerSpecValue }
   | { mode: 'route-custom'; taskKind: RoutableTaskKind; initial: RunnerSpecValue };
 
+type PresetTier = 'high' | 'balanced' | 'low' | 'custom';
+
+function presetTierOf(p: RunnerPreset): PresetTier {
+  if (p.id === 'high' || p.costTier === 'high') return 'high';
+  if (p.id === 'low' || p.costTier === 'low') return 'low';
+  if (p.id === 'balanced' || p.costTier === 'medium') {
+    return BUILTIN_PRESET_IDS.has(p.id) ? 'balanced' : 'custom';
+  }
+  return 'custom';
+}
+
 function presetIcon(p: RunnerPreset) {
   if (p.id === 'high' || p.costTier === 'high') return Flame;
   if (p.id === 'balanced' || p.costTier === 'medium') return Scale;
   if (p.id === 'low' || p.costTier === 'low') return Leaf;
   return CustomPresetIcon;
+}
+
+const TASK_KIND_ICONS = {
+  coding: Code,
+  review: Eye,
+  research: Search,
+  prd: FileText,
+  scheduled: Clock,
+  complex: Sparkles,
+  simple: Bolt,
+} as const satisfies Record<RoutableTaskKind, typeof Code>;
+
+function taskKindIcon(kind: RoutableTaskKind) {
+  return TASK_KIND_ICONS[kind];
 }
 
 const NO_REASONING_BACKENDS = new Set(['gemini', 'dsh']);
@@ -375,6 +407,7 @@ export const RoutingTab: React.FC<{ onOpenProviders: () => void }> = ({ onOpenPr
               <div className={styles.presetGrid}>
                 {presets.map((p) => {
                   const isBuiltin = BUILTIN_PRESET_IDS.has(p.id);
+                  const tier = presetTierOf(p);
                   const PIcon = presetIcon(p);
                   const sourceText = formatRunnerSourceLabel(p.source, p.accountId);
                   const cliMissing =
@@ -392,10 +425,17 @@ export const RoutingTab: React.FC<{ onOpenProviders: () => void }> = ({ onOpenPr
                     <div
                       key={p.id}
                       className={styles.presetCard}
+                      data-tier={tier}
                       data-testid={`routing-preset-${p.id}`}
                     >
                       <div className={styles.presetHead}>
-                        <Icon icon={PIcon} size={16} />
+                        <span
+                          className={styles.presetIconBadge}
+                          data-tier={tier}
+                          aria-hidden="true"
+                        >
+                          <Icon icon={PIcon} size={15} />
+                        </span>
                         {isBuiltin ? (
                           <span className={styles.presetTitle}>{presetDisplayLabel(p)}</span>
                         ) : (
@@ -414,16 +454,18 @@ export const RoutingTab: React.FC<{ onOpenProviders: () => void }> = ({ onOpenPr
                           </Badge>
                         )}
                       </div>
-                      <div className={styles.presetMeta}>
-                        <EndpointIcon backend={p.cli} size={15} decorative />
-                        <span>{cliName(p.cli)}</span>
-                      </div>
-                      <div className={styles.presetSub}>
-                        {p.source === 'thirdParty'
-                          ? p.model
-                            ? refSlashLabel(gateway, p.model)
-                            : t('ui.cli-monitor.third-party')
-                          : `${sourceText} · ${p.model || t('ui.models.runner-picker-default-model')}`}
+                      <div className={styles.presetSpecWell}>
+                        <div className={styles.presetMeta}>
+                          <EndpointIcon backend={p.cli} size={15} decorative />
+                          <span>{cliName(p.cli)}</span>
+                        </div>
+                        <div className={styles.presetSub}>
+                          {p.source === 'thirdParty'
+                            ? p.model
+                              ? refSlashLabel(gateway, p.model)
+                              : t('ui.cli-monitor.third-party')
+                            : `${sourceText} · ${p.model || t('ui.models.runner-picker-default-model')}`}
+                        </div>
                       </div>
                       <div className={styles.presetFoot}>
                         {(() => {
@@ -440,7 +482,7 @@ export const RoutingTab: React.FC<{ onOpenProviders: () => void }> = ({ onOpenPr
                           <Button
                             type="button"
                             size="sm"
-                            variant="ghost"
+                            variant="secondary"
                             data-testid={`routing-preset-edit-${p.id}`}
                             onClick={() => openEditPreset(p)}
                           >
@@ -469,29 +511,31 @@ export const RoutingTab: React.FC<{ onOpenProviders: () => void }> = ({ onOpenPr
             description={t('ui.chat-settings.routing-table-desc')}
             data-testid="routing-routes-group"
           >
-            <SettingRow
-              title={t('ui.chat-settings.let-nomi-hand-off-tasks-to-coding-assistants')}
-              description={t('ui.chat-settings.when-off-nomi-won-t-hand-off-subtasks')}
-            >
-              <Switch
-                checked={delegateEnabled}
-                onChange={(v) => saveDelegate({ enabled: v })}
-                aria-label={t('ui.chat-settings.let-nomi-hand-off-tasks-to-coding-assistants')}
-                data-testid="delegate-enabled"
-              />
-            </SettingRow>
-            <SettingRow
-              title={t('ui.chat-settings.routing-auto-complexity')}
-              description={t('ui.chat-settings.routing-auto-complexity-desc')}
-            >
-              <Switch
-                checked={autoComplexity}
-                disabled={!delegateEnabled}
-                onChange={(v) => saveDelegate({ autoComplexity: v })}
-                aria-label={t('ui.chat-settings.routing-auto-complexity')}
-                data-testid="routing-auto-complexity"
-              />
-            </SettingRow>
+            <div className={styles.masterSwitchWell}>
+              <SettingRow
+                title={t('ui.chat-settings.let-nomi-hand-off-tasks-to-coding-assistants')}
+                description={t('ui.chat-settings.when-off-nomi-won-t-hand-off-subtasks')}
+              >
+                <Switch
+                  checked={delegateEnabled}
+                  onChange={(v) => saveDelegate({ enabled: v })}
+                  aria-label={t('ui.chat-settings.let-nomi-hand-off-tasks-to-coding-assistants')}
+                  data-testid="delegate-enabled"
+                />
+              </SettingRow>
+              <SettingRow
+                title={t('ui.chat-settings.routing-auto-complexity')}
+                description={t('ui.chat-settings.routing-auto-complexity-desc')}
+              >
+                <Switch
+                  checked={autoComplexity}
+                  disabled={!delegateEnabled}
+                  onChange={(v) => saveDelegate({ autoComplexity: v })}
+                  aria-label={t('ui.chat-settings.routing-auto-complexity')}
+                  data-testid="routing-auto-complexity"
+                />
+              </SettingRow>
+            </div>
             {ROUTABLE_TASK_KINDS.map((kind) => {
               const target = routes[kind];
               const isCustom = target?.kind === 'custom';
@@ -532,7 +576,14 @@ export const RoutingTab: React.FC<{ onOpenProviders: () => void }> = ({ onOpenPr
               return (
                 <SettingRow
                   key={kind}
-                  title={routableTaskKindLabel(kind)}
+                  title={
+                    <span className={styles.taskRowTitle}>
+                      <span className={styles.taskIconBadge} aria-hidden="true">
+                        <Icon icon={taskKindIcon(kind)} size={14} />
+                      </span>
+                      <span>{routableTaskKindLabel(kind)}</span>
+                    </span>
+                  }
                   className={delegateEnabled ? undefined : styles.routeOff}
                 >
                   <div className={styles.routeControl}>
@@ -550,12 +601,55 @@ export const RoutingTab: React.FC<{ onOpenProviders: () => void }> = ({ onOpenPr
                     )}
                     <Select
                       size="sm"
+                      className={styles.routeSelect}
                       disabled={!delegateEnabled}
                       value={selectValue}
                       options={options}
                       aria-label={routableTaskKindLabel(kind)}
                       data-testid={`routing-target-${kind}`}
-                      menuMinWidth={240}
+                      menuMinWidth={320}
+                      renderValue={(opt) => {
+                        if (opt.value.startsWith('preset:')) {
+                          const pid = opt.value.slice('preset:'.length);
+                          const matched = presets.find((p) => p.id === pid);
+                          if (matched) {
+                            const tier = presetTierOf(matched);
+                            const modelText =
+                              matched.source === 'thirdParty'
+                                ? matched.model
+                                  ? (refSlashLabel(gateway, matched.model).split('/').pop() ??
+                                    matched.model)
+                                  : t('ui.cli-monitor.third-party')
+                                : matched.model ||
+                                  formatRunnerSourceLabel(matched.source, matched.accountId);
+                            return (
+                              <span className={styles.routeValueWrap}>
+                                <span className={styles.routeTierPill} data-tier={tier}>
+                                  <span className={styles.routeTierDot} aria-hidden="true" />
+                                  {presetDisplayLabel(matched)}
+                                </span>
+                                <span className={styles.routeModelMono}>
+                                  {cliName(matched.cli)} · {modelText}
+                                </span>
+                              </span>
+                            );
+                          }
+                        }
+                        if (opt.value === CURRENT_CUSTOM_OPTION && target?.kind === 'custom') {
+                          return (
+                            <span className={styles.routeValueWrap}>
+                              <span className={styles.routeTierPill} data-tier="custom">
+                                <span className={styles.routeTierDot} aria-hidden="true" />
+                                {cliName(target.cli)}
+                              </span>
+                              <span className={styles.routeModelMono}>
+                                {formatRunnerSummary(target, gateway)}
+                              </span>
+                            </span>
+                          );
+                        }
+                        return opt.label;
+                      }}
                       onChange={(e) => {
                         const v = e.target.value;
                         if (v === CUSTOM_OPTION) {
