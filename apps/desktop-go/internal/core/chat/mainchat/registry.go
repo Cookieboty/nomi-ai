@@ -450,6 +450,22 @@ func (r *Registry) hasPriorMessages(id string) bool {
 	return false
 }
 
+// BindProjectIfUnset 在托管会话尚未绑定项目时一次性写入 projectId，并通知运行时刷新。
+func (r *Registry) BindProjectIfUnset(id, projectID string) error {
+	a, err := r.get(id)
+	if err != nil {
+		return err
+	}
+	if a.lease == nil {
+		return convstore.ErrNotFound
+	}
+	if err := a.lease.BindProjectIfUnset(projectID); err != nil {
+		return err
+	}
+	r.changed(id)
+	return nil
+}
+
 // Adopt must be explicitly confirmed and must resolve a supported target BEFORE
 // publishing ownership. In particular Windows and missing CLIs cannot adopt.
 func (r *Registry) Adopt(id, name string, confirm bool) error {

@@ -2,6 +2,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:nomi_mobile/core/client.dart';
+import 'package:nomi_mobile/core/errors.dart';
 import 'package:nomi_mobile/core/models.dart';
 import 'package:nomi_mobile/core/store.dart';
 import 'package:nomi_mobile/ui/markdown.dart';
@@ -440,6 +441,7 @@ void main() {
     testWidgets('language switch changes every screen to English', (t) async {
       final h = await boot(t);
       await openSettings(t);
+      await scrollTo(t, find.byKey(const Key('open-general')), find.byKey(const Key('settings')));
       await t.tap(find.byKey(const Key('open-general')));
       await settle(t);
       await t.tap(find.text('English'));
@@ -863,6 +865,214 @@ void main() {
       await settle(t, 20);
       expect(find.text('继续这段会话···'), findsOneWidget);
       expect(find.text('需要你批准'), findsWidgets);
+      await h.close(t);
+    });
+
+    testWidgets('live session.reminder shows in-app alert only when reminders are on and opens session', (t) async {
+      final h = await boot(t);
+      h.server.push('session.reminder', {'sessionId': 'c:b', 'kind': 'approval'});
+      await settle(t);
+      expect(find.byKey(const Key('live-reminder-bar')), findsNothing);
+
+      h.prefs.setTaskReminders(true);
+      h.server.push('session.reminder', {'sessionId': 'c:b', 'kind': 'approval'});
+      await settle(t);
+      expect(find.byKey(const Key('live-reminder-bar')), findsOneWidget);
+      expect(find.text('有操作正在等你批准'), findsOneWidget);
+
+      await t.tap(find.byKey(const Key('live-reminder-view')));
+      await settle(t, 16);
+      expect(find.text('继续这段会话···'), findsOneWidget);
+      await h.close(t);
+    });
+
+    testWidgets('background push settings can be configured and tested from the phone', (t) async {
+      final srv = fakeComputer();
+      Map<String, Object?>? saved;
+      var tested = false;
+      srv.handlers['push.set'] = (p) {
+        saved = Map<String, Object?>.from(p);
+        return {
+          'enabled': p['enabled'] == true,
+          'url': '${p['url'] ?? ''}',
+          'hasToken': (p['token'] is String && (p['token'] as String).isNotEmpty),
+          'lastSentAt': 0,
+          'lastError': '',
+        };
+      };
+      srv.handlers['push.test'] = (_) {
+        tested = true;
+        return {
+          'enabled': true,
+          'url': 'https://ntfy.example.com/nomi-test',
+          'hasToken': true,
+          'lastSentAt': 100,
+          'lastError': '',
+        };
+      };
+      final h = await boot(t, server: srv);
+      await openSettings(t);
+      await scrollTo(t, find.byKey(const Key('open-push-settings')), find.byKey(const Key('settings')));
+      await t.tap(find.byKey(const Key('open-push-settings')));
+      await settle(t);
+
+      await t.tap(find.byKey(const Key('push-enable-switch')));
+      await settle(t);
+
+      // 非法地址在本地拦截
+      await t.enterText(find.byKey(const Key('push-url-field')), 'http://ntfy.example.com/bad');
+      await t.tap(find.byKey(const Key('push-save')));
+      await settle(t);
+      expect(saved, isNull);
+      expect(find.textContaining('https://'), findsWidgets);
+
+      await t.enterText(find.byKey(const Key('push-url-field')), 'https://ntfy.example.com/nomi-test');
+      await t.enterText(find.byKey(const Key('push-token-field')), 'tk_phone');
+      await t.tap(find.byKey(const Key('push-save')));
+      await settle(t);
+      expect(saved?['enabled'], isTrue);
+      expect(saved?['url'], 'https://ntfy.example.com/nomi-test');
+      expect(saved?['token'], 'tk_phone');
+      expect(find.text('后台推送配置已保存'), findsOneWidget);
+
+      await t.tap(find.byKey(const Key('push-test')));
+      await settle(t);
+      expect(tested, isTrue);
+      expect(find.text('测试推送已发送'), findsOneWidget);
+      await h.close(t);
+    });
+
+    testWidgets('stops auto reconnect after 3 retries and shows offline chip', (t) async {
+      final h = await boot(t, reachable: false);
+      expect(h.client.phase, Phase.offline);
+      expect(h.client.nextRetry, isNotNull);
+
+      // 推进第 1、2、3 次自动重连耗尽
+      await t.pump(const Duration(seconds: 2));
+      await t.pump();
+      await t.pump(const Duration(seconds: 3));
+      await t.pump();
+      await t.pump(const Duration(seconds: 6));
+      await t.pump();
+
+      expect(h.client.phase, Phase.offline);
+      expect(h.client.nextRetry, isNull);
+      expect(find.byKey(const Key('device-capsule-offline')), findsOneWidget);
+      expect(find.textContaining('秒后重试'), findsNothing);
+
+      // 点击「重试」应重置计数并恢复在线
+      h.dialer.directResults['10.0.0.2:47800'] = 'ok';
+      await t.tap(find.text('重试').first);
+      await settle(t, 12);
+      expect(h.client.phase, Phase.online);
+      await h.close(t);
+    });
+
+    testWidgets('can create session and switch runtime, and shows specific send error', (t) async {
+      final srv = fakeComputer();
+      var currentBackend = 'api';
+      srv.handlers['sessions.runtimes'] = (p) => {
+            'sessionId': p['sessionId'] ?? '',
+            'current': currentBackend,
+            'canSwitch': true,
+            'runtimes': [
+              {'id': 'api', 'available': true, 'status': 'ready'},
+              {'id': 'claude', 'available': true, 'requiresProject': true, 'status': 'ready'},
+              {'id': 'codex', 'available': true, 'requiresProject': true, 'status': 'ready'},
+            ],
+            'projects': [
+              {'id': 'p1', 'name': 'Demo Repo', 'folder': 'demo-repo'},
+            ],
+          };
+      srv.handlers['sessions.create'] = (p) {
+        currentBackend = '${p['backend']}';
+        return {
+          'session': {
+            'id': 'c:new',
+            'kind': 'conversation',
+            'title': '${p['title'] ?? '新对话'}',
+            'status': 'idle',
+            'backend': currentBackend,
+            'updatedAt': DateTime.now().millisecondsSinceEpoch,
+          }
+        };
+      };
+      srv.handlers['sessions.switchRuntime'] = (p) {
+        currentBackend = '${p['backend']}';
+        return {
+          'session': {
+            'id': p['sessionId'],
+            'kind': 'conversation',
+            'title': 'Mobile Created',
+            'status': 'idle',
+            'backend': currentBackend,
+            'updatedAt': DateTime.now().millisecondsSinceEpoch,
+          }
+        };
+      };
+      srv.handlers['sessions.history'] = (p) => {
+            'session': {
+              'id': p['sessionId'],
+              'title': 'Mobile Created',
+              'status': 'idle',
+              'backend': currentBackend,
+            },
+            'events': [],
+            'approvals': [],
+            'watermark': 1,
+          };
+      srv.handlers['sessions.subscribe'] = (p) => {
+            'session': {
+              'id': p['sessionId'],
+              'title': 'Mobile Created',
+              'status': 'idle',
+              'backend': currentBackend,
+            },
+            'approvals': [],
+            'watermark': 1,
+            'replay': [],
+          };
+      srv.handlers['sessions.send'] = (_) => throw RpcError('UNAVAILABLE', '请先配置模型');
+
+      final h = await boot(t, server: srv);
+      await openTasks(t);
+
+      // 1) 新建会话：选择 Claude + 项目
+      await t.tap(find.byKey(const Key('new-session')));
+      await settle(t, 12);
+      expect(find.byKey(const Key('new-session-sheet')), findsOneWidget);
+      await t.enterText(find.byKey(const Key('new-session-title')), 'Mobile Created');
+      await t.tap(find.byKey(const Key('runtime-option-claude')));
+      await settle(t);
+      await t.tap(find.byKey(const Key('project-option-p1')));
+      await settle(t);
+      await t.tap(find.byKey(const Key('runtime-confirm')));
+      await settle(t, 16);
+
+      expect(find.text('Mobile Created'), findsWidgets);
+      expect(find.byKey(const Key('runtime-switch-chip')), findsOneWidget);
+
+      // 2) 在会话内切换底座到 Codex
+      await t.tap(find.byKey(const Key('runtime-switch-chip')));
+      await settle(t, 12);
+      expect(find.byKey(const Key('runtime-switch-sheet')), findsOneWidget);
+      await t.tap(find.byKey(const Key('runtime-option-codex')));
+      await settle(t);
+      await t.tap(find.byKey(const Key('runtime-confirm')));
+      await settle(t, 16);
+      expect(find.descendant(of: find.byKey(const Key('runtime-switch-chip')), matching: find.text('Codex')), findsOneWidget);
+      expect(find.text('已切换底座'), findsOneWidget);
+
+      // 等底部切换提示退场，避免遮挡输入栏
+      await t.pump(const Duration(seconds: 5));
+      await settle(t);
+
+      // 3) 发送失败时显示服务端具体原因而非笼统文案
+      await t.enterText(find.byKey(const Key('composer')), 'hello');
+      await settle(t);
+      await t.tap(find.byKey(const Key('composer-send')));
+      await settle(t, 12);
+      expect(find.textContaining('请先配置模型'), findsOneWidget);
       await h.close(t);
     });
   });

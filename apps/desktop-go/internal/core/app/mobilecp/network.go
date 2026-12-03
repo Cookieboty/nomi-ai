@@ -161,7 +161,7 @@ func isPrivateLANv4(ip net.IP) bool {
 func LANAddresses() []string {
 	addrs, err := net.InterfaceAddrs()
 	if err != nil {
-		return nil
+		return []string{}
 	}
 	var priv, other []string
 	for _, a := range addrs {
@@ -179,7 +179,10 @@ func LANAddresses() []string {
 			other = append(other, ip.String())
 		}
 	}
-	return append(priv, other...)
+	out := make([]string, 0, len(priv)+len(other))
+	out = append(out, priv...)
+	out = append(out, other...)
+	return out
 }
 
 // Hostname：电脑名（给手机显示，不参与认证）

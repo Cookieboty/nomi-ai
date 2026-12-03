@@ -8,7 +8,7 @@ import {
 } from '../src/components/SettingsView/sections';
 
 describe('设置分区：合并后的菜单', () => {
-  it('10 个分区；Nomi 自己的设置单独一个分区，紧跟通用；模型与 Agents合并为 ai', () => {
+  it('11 个分区；Nomi 自己的设置单独一个分区，紧跟通用；模型与 Agents合并为 ai；新增实验性功能', () => {
     expect(SETTINGS_SECTIONS.map((s) => s.id)).toEqual([
       'general',
       'nomi',
@@ -19,6 +19,7 @@ describe('设置分区：合并后的菜单', () => {
       'ext',
       'connections',
       'privacy',
+      'experimental',
       'about',
     ]);
     // 命令面板的设置条目由分区生成：不再有单独的「快捷键」入口
@@ -33,6 +34,7 @@ describe('设置分区：合并后的菜单', () => {
       'ui.foundation.extensions-mcp',
       'ui.providers-schedule.connections',
       'ui.chat-settings.privacy-permissions',
+      'ui.chat-settings.experimental-section',
       'ui.chat-settings.about-section',
     ]);
   });
@@ -62,18 +64,20 @@ describe('设置分区：合并后的菜单', () => {
     // 已归档的对话从「通用」挪到「Nomi」（归档的是 Nomi 对话）
     // 权限与委派合在「permissions」一个标签下
     expect(SECTION_TABS.nomi.map((t) => t.id)).toEqual(['permissions', 'tools', 'archived']);
-    // 手机控制面单独一个标签（让手机经局域网连进来是另一道边界，默认关闭）
-    expect(SECTION_TABS.privacy.map((t) => t.id)).toEqual(['data', 'outbound', 'export', 'phone']);
-    expect(SECTION_TABS.privacy.at(-1)!.label).toBe('ui.chat-settings.mobile-section');
+    // 手机控制面已移至「实验性功能」分区；隐私与权限保持三个标签
+    expect(SECTION_TABS.privacy.map((t) => t.id)).toEqual(['data', 'outbound', 'export']);
     expect(tabOf('usage', 'requests')).toBe('requests');
     expect(tabOf('knowledge', 'schedule')).toBe('schedule');
     expect(tabOf('knowledge', 'notes')).toBeUndefined();
     expect(tabOf('privacy', 'export')).toBe('export');
-    expect(tabOf('privacy', 'phone')).toBe('phone');
+    expect(tabOf('privacy', 'phone')).toBeUndefined();
     expect(tabOf('privacy', undefined)).toBeUndefined();
   });
 
-  it('normalizeSettingsTarget：兼容旧 models / coding 深链接归一化到 ai 分区', () => {
+  it('normalizeSettingsTarget：兼容旧 models / coding 及 privacy+phone 深链接归一化', () => {
+    expect(normalizeSettingsTarget('privacy', 'phone')).toEqual({
+      section: 'experimental',
+    });
     expect(normalizeSettingsTarget('models', 'local')).toEqual({
       section: 'ai',
       tab: 'local',

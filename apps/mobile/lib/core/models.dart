@@ -311,4 +311,126 @@ class DeviceInfo {
   }
 }
 
+/// Real-time alert emitted by the desktop by default when a connected phone is not watching that session.
+class ReminderNotice {
+  const ReminderNotice({required this.sessionId, required this.kind});
+  final String sessionId;
+
+  /// 'approval' | 'turnDone'
+  final String kind;
+}
+
+/// Background ntfy push configuration stored on the desktop and configured from the phone app.
+class PushConfig {
+  const PushConfig({
+    this.enabled = false,
+    this.url = '',
+    this.hasToken = false,
+    this.lastSentAt = 0,
+    this.lastError = '',
+  });
+  final bool enabled;
+  final String url;
+  final bool hasToken;
+  final int lastSentAt;
+  final String lastError;
+
+  factory PushConfig.fromJson(Object? j) {
+    if (j is! Map) return const PushConfig();
+    return PushConfig(
+      enabled: j['enabled'] == true,
+      url: '${j['url'] ?? ''}',
+      hasToken: j['hasToken'] == true,
+      lastSentAt: _int(j['lastSentAt']),
+      lastError: '${j['lastError'] ?? ''}',
+    );
+  }
+}
+
+class RuntimeOption {
+  const RuntimeOption({
+    required this.id,
+    this.available = false,
+    this.requiresProject = false,
+    this.interactiveOnly = false,
+    this.status = '',
+    this.detail = '',
+    this.lockedReason = '',
+  });
+  final String id;
+  final bool available;
+  final bool requiresProject;
+  final bool interactiveOnly;
+  final String status;
+  final String detail;
+  final String lockedReason;
+
+  static RuntimeOption? fromJson(Object? j) {
+    if (j is! Map || j['id'] is! String) return null;
+    final id = (j['id'] as String).trim();
+    if (id.isEmpty) return null;
+    return RuntimeOption(
+      id: id,
+      available: j['available'] == true,
+      requiresProject: j['requiresProject'] == true,
+      interactiveOnly: j['interactiveOnly'] == true,
+      status: '${j['status'] ?? ''}',
+      detail: '${j['detail'] ?? ''}',
+      lockedReason: '${j['lockedReason'] ?? ''}',
+    );
+  }
+}
+
+class ProjectOption {
+  const ProjectOption({required this.id, this.name = '', this.folder = ''});
+  final String id;
+  final String name;
+  final String folder;
+
+  String get displayName => name.isNotEmpty ? name : (folder.isNotEmpty ? folder : id);
+
+  static ProjectOption? fromJson(Object? j) {
+    if (j is! Map || j['id'] is! String) return null;
+    final id = (j['id'] as String).trim();
+    if (id.isEmpty) return null;
+    return ProjectOption(
+      id: id,
+      name: '${j['name'] ?? ''}',
+      folder: '${j['folder'] ?? ''}',
+    );
+  }
+}
+
+class SessionRuntimes {
+  const SessionRuntimes({
+    this.sessionId = '',
+    this.current = '',
+    this.projectId = '',
+    this.canSwitch = true,
+    this.lockReason = '',
+    this.runtimes = const [],
+    this.projects = const [],
+  });
+  final String sessionId;
+  final String current;
+  final String projectId;
+  final bool canSwitch;
+  final String lockReason;
+  final List<RuntimeOption> runtimes;
+  final List<ProjectOption> projects;
+
+  factory SessionRuntimes.fromJson(Object? j) {
+    if (j is! Map) return const SessionRuntimes();
+    return SessionRuntimes(
+      sessionId: '${j['sessionId'] ?? ''}',
+      current: '${j['current'] ?? ''}',
+      projectId: '${j['projectId'] ?? ''}',
+      canSwitch: j['canSwitch'] != false,
+      lockReason: '${j['lockReason'] ?? ''}',
+      runtimes: (j['runtimes'] as List? ?? const []).map(RuntimeOption.fromJson).whereType<RuntimeOption>().toList(),
+      projects: (j['projects'] as List? ?? const []).map(ProjectOption.fromJson).whereType<ProjectOption>().toList(),
+    );
+  }
+}
+
 int _int(Object? v) => v is int ? v : (v is num ? v.toInt() : 0);

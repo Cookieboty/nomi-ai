@@ -415,8 +415,8 @@ func TestMobileCpDefaultOff(t *testing.T) {
 	if u, _ := st["address"].(string); !strings.HasPrefix(u, "127.0.0.1:") {
 		t.Fatalf("address = %q, want loopback while off", u)
 	}
-	if lans, _ := st["lanAddresses"].([]any); len(lans) != 0 {
-		t.Fatalf("lanAddresses while off = %#v, want empty", st["lanAddresses"])
+	if lans, ok := st["lanAddresses"].([]any); !ok || len(lans) != 0 {
+		t.Fatalf("lanAddresses while off = %#v, want empty JSON array []", st["lanAddresses"])
 	}
 	// 关着：配对链接 FORBIDDEN
 	if _, code := f.call(f.chat(), "mobileCp.pairingLink", nil); code != "FORBIDDEN" {
@@ -1197,5 +1197,47 @@ func TestMobileCpSetPushAndTestPush(t *testing.T) {
 	}
 	if _, code := f.call(f.caller("mascot"), "mobileCp.setPush", map[string]any{"enabled": false, "url": ""}); code != "FORBIDDEN" {
 		t.Fatalf("mascot setPush = %q, want FORBIDDEN", code)
+	}
+}
+
+// TestMobileCpStateEmptyLanIsJSONArray：默认关闭或无有效局域网 IPv4 时，
+// 经契约编解码返回的 lanAddresses 必须是 JSON 空数组 [] 而非 null（前端 Zod schema 拒收 null）。
+func TestMobileCpStateEmptyLanIsJSONArray(t *testing.T) {
+	fOff := newMobileCpFixture(t, false)
+	stOff := fOff.ok(fOff.chat(), "mobileCp.state", nil)
+	if lans, ok := stOff["lanAddresses"].([]any); !ok || len(lans) != 0 {
+		t.Fatalf("off lanAddresses = %#v, want []", stOff["lanAddresses"])
+	}
+	if rawOff, err := json.Marshal(stOff); err != nil || !bytes.Contains(rawOff, []byte(`"lanAddresses":[]`)) {
+		t.Fatalf("off json = %s (err=%v), want \"lanAddresses\":[]", rawOff, err)
+	}
+
+	keyring.MockInit()
+	dir := t.TempDir()
+	settingsFile := filepath.Join(dir, "settings.json")
+	if err := os.WriteFile(settingsFile, []byte(`{"mobileCp":{"allowPhone":true}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	svc := mobilecp.New(mobilecp.Options{
+		UserData:     dir,
+		SettingsFile: settingsFile,
+		LANAddresses: func() []string { return nil },
+	})
+	t.Cleanup(svc.Stop)
+	if err := svc.Start(); err != nil {
+		t.Fatal(err)
+	}
+	r := contract.NewRouter()
+	InstallMobileCp(r, func() *mobilecp.Service { return svc })
+	r.Declare("mobileCp.state", "query", false)
+	r.Restrict("mobileCp.state", []string{"chat", "settings"})
+	fNilLan := &mobileCpFixture{t: t, r: r, settingsFile: settingsFile, svc: svc, sessions: map[string]*mobileCpCaller{}}
+	c := fNilLan.caller("chat")
+	stNil := fNilLan.ok(c, "mobileCp.state", nil)
+	if lans, ok := stNil["lanAddresses"].([]any); !ok || len(lans) != 0 {
+		t.Fatalf("nil-lan lanAddresses = %#v, want []", stNil["lanAddresses"])
+	}
+	if rawNil, err := json.Marshal(stNil); err != nil || !bytes.Contains(rawNil, []byte(`"lanAddresses":[]`)) {
+		t.Fatalf("nil-lan json = %s (err=%v), want \"lanAddresses\":[]", rawNil, err)
 	}
 }

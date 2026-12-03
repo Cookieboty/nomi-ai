@@ -18,6 +18,7 @@ import {
   IconBrain as Brain,
   IconCoins as Coins,
   IconCpu as Cpu,
+  IconFlask as Flask,
   IconInfoCircle as Info,
   IconPuzzle as Puzzle,
   IconSettings as Settings,
@@ -73,6 +74,8 @@ export const SETTINGS_ICONS = {
   computer: MousePointerClick,
   /** 隐私与权限：盾牌 */
   privacy: ShieldCheck,
+  /** 实验性功能：烧瓶 */
+  experimental: Flask,
   /** 关于：版本、更新与项目信息 */
   about: Info,
   /** 调试（只在开发版）：虫子 */

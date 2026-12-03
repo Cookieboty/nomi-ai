@@ -262,6 +262,9 @@ func (a *bootstrapApp) initHandlers() {
 	// 会话真相源：对话 = convstore + 主会话运行时，CLI = harness 标签。
 	sessions := newMobilecpSessionSource(a.bundle.Conversations, a.bundle.ConversationRuntime,
 		func() *harness.Orchestrator { return harnessOrch })
+	sessions.SetWorkspace(projs, func(ids []string) {
+		a.router.EmitTo("conversations.changed", map[string]any{"source": "mobilecp", "ids": ids, "index": true}, "chat")
+	})
 	phoneCtl := mobilecp.New(mobilecp.Options{
 		UserData:     a.userData,
 		SettingsFile: filepath.Join(a.userData, "settings.json"),

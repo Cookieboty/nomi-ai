@@ -9,6 +9,7 @@ import '../core/models.dart';
 import '../core/session_stream.dart';
 import 'chrome.dart';
 import 'markdown.dart';
+import 'runtime_sheet.dart';
 import 'scope.dart';
 import 'sessions_screen.dart' show sessionIcon;
 import 'strings.dart';
@@ -90,6 +91,7 @@ class _SessionScreenState extends State<SessionScreen> {
       s.messages.isEmpty ? null : s.messages.first.id,
       Object.hashAll(s.approvals.map((a) => a.id)),
       s.summary?.status,
+      s.summary?.backend,
       s.more,
       s.live,
       s.lastError,
@@ -159,9 +161,9 @@ class _SessionScreenState extends State<SessionScreen> {
     try {
       await _client!.send(s, text);
       if (_scroll.hasClients) _toLatest();
-    } on Object {
+    } on Object catch (e) {
       if (_text.text.isEmpty) _text.text = text;
-      _snack(str.sendFailed);
+      _snack(str.sendError(e));
     } finally {
       if (mounted) setState(() => _sending = false);
     }
@@ -242,6 +244,49 @@ class _SessionScreenState extends State<SessionScreen> {
               ),
             ],
           ),
+          actions: [
+            Padding(
+              padding: const EdgeInsets.only(right: Space.x3),
+              child: SignalBuilder(
+                signal: _client!.changed,
+                builder: (context) {
+                  final online = _client!.phase == Phase.online;
+                  final activeBackend = summary.backend.isNotEmpty ? summary.backend : widget.summary.backend;
+                  final label = backendName(activeBackend).isNotEmpty ? backendName(activeBackend) : 'Nomi';
+                  return Pressable(
+                    onTap: () {
+                      if (!online) {
+                        _snack(s.runtimeOnlineRequired);
+                        return;
+                      }
+                      unawaited(showSwitchRuntimeSheet(context, summary: summary, stream: stream));
+                    },
+                    borderRadius: BorderRadius.circular(Radii.pill),
+                    child: Container(
+                      key: const Key('runtime-switch-chip'),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: context.colors.surface,
+                        borderRadius: BorderRadius.circular(Radii.pill),
+                        border: Border.all(color: context.colors.border),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            label,
+                            style: t.caption.copyWith(color: context.colors.text, fontWeight: FontWeight.w700),
+                          ),
+                          const SizedBox(width: 2),
+                          Icon(Icons.expand_more_rounded, size: 15, color: context.colors.textSecondary),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
         ),
         body: SafeArea(
           top: false,

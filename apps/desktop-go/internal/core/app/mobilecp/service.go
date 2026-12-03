@@ -153,7 +153,32 @@ func (s *Service) SourceEvent(toSession string, ev SourceEvent) {
 	}
 	s.sessions.sourceEvent(toSession, ev)
 	if validSessionID(toSession) {
+		if ev.Type == EventUpdate {
+			d := withSession(toSession, ev.Summary)
+			d["type"] = EventUpdate
+			s.broadcastOtherSessions(toSession, EventUpdate, d)
+		}
 		s.pushFromEvent(toSession, ev)
+	}
+}
+
+// broadcastOtherSessions：把桌面实时事件发给所有已认证、但当前未订阅 exceptSessionID 的在线手机
+// （正在订阅 exceptSessionID 的连接已通过 liveHub 收到带 seq 水位的同类流事件或页面本身已展示，不重复发）。
+func (s *Service) broadcastOtherSessions(exceptSessionID, event string, data map[string]any) {
+	s.mu.Lock()
+	if !s.enabled || s.stopped {
+		s.mu.Unlock()
+		return
+	}
+	targets := make([]*conn, 0, len(s.conns))
+	for c := range s.conns {
+		if c.device() != nil && c.subscribed() != exceptSessionID {
+			targets = append(targets, c)
+		}
+	}
+	s.mu.Unlock()
+	for _, c := range targets {
+		c.push(serverFrame{Event: event, Data: data})
 	}
 }
 
@@ -784,20 +809,23 @@ func (s *Service) State() State {
 	host := s.PreferredHost()
 	st := State{
 		Enabled: enabled, Listening: addr != "", Address: addr,
+		LANAddresses:   []string{},
 		AdvertisedHost: s.AdvertisedHost(),
 		Discoverable:   s.Discoverable(),
 		PairingHost:    host, PairingReachability: s.reachabilityOf(host),
 		PairingOpen: left > 0, PairingSecs: int64(left.Seconds()),
 		ShortCodeOpen: shortLeft > 0, ShortCodeSecs: int64(shortLeft.Seconds()),
-		PendingPair: s.short.pendingView(),
-		Devices:     s.devices.list(),
-		TLSPin:      s.certs.pin(),
-		Relay:       RelayState{RelayConfig: s.RelayConfig(), RelayStatus: s.RelayStatus()},
-		Push:        s.PushState(),
+		PendingPair:  s.short.pendingView(),
+		Devices:      s.devices.list(),
+		TLSPin:       s.certs.pin(),
+		Relay:        RelayState{RelayConfig: s.RelayConfig(), RelayStatus: s.RelayStatus()},
+		Push:         s.PushState(),
 		FileTransfer: s.files.state(),
 	}
 	if enabled {
-		st.LANAddresses = s.lan()
+		if lans := s.lan(); len(lans) > 0 {
+			st.LANAddresses = lans
+		}
 	}
 	return st
 }

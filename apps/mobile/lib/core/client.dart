@@ -29,6 +29,8 @@ import 'transport.dart';
 enum Phase { loading, unpaired, connecting, online, offline }
 
 class NomiClient {
+  static const int maxAutoRetries = 3;
+
   NomiClient({
     required this.secrets,
     required this.cache,
@@ -69,6 +71,9 @@ class NomiClient {
   bool sessionsFromCache = false;
   SessionStream? open;
 
+  /// Real-time reminder notices pushed by the computer by default (approval / turnDone).
+  final reminders = StreamController<ReminderNotice>.broadcast();
+
   /// Saved computers (current one is [conn]).
   List<ConnInfo> get pairedHosts => List.unmodifiable(_book.hosts);
 
@@ -104,6 +109,9 @@ class NomiClient {
     conn = _book.current;
     sessions = await cache.loadSessions();
     sessionsFromCache = sessions.isNotEmpty;
+    _suspended = false;
+    _attempt = 0;
+    lastError = '';
     phase = conn == null ? Phase.unpaired : Phase.connecting;
     changed.notify();
     if (conn != null) await connect();
@@ -138,7 +146,9 @@ class NomiClient {
     if (wasSuspended) _gen++;
     if (phase == Phase.online || (_connecting != null && _connectGen == _gen)) return;
     _retry?.cancel();
+    _retry = null;
     nextRetry = null;
+    _attempt = 0;
     connect();
   }
 
@@ -148,6 +158,7 @@ class NomiClient {
     _suspended = false;
     _retry?.cancel();
     await _drop();
+    if (!reminders.isClosed) await reminders.close();
   }
 
   Future<void> _save() async {
@@ -603,15 +614,15 @@ class NomiClient {
     reachability = '';
     phase = Phase.offline;
     lastError = err is RpcError ? err.code : 'UNREACHABLE';
-    if (_suspended) {
+    _retry?.cancel();
+    _retry = null;
+    if (_suspended || _attempt >= maxAutoRetries) {
       nextRetry = null;
-      _retry?.cancel();
       changed.notify();
       return;
     }
     final wait = backoff(_attempt++);
     nextRetry = DateTime.now().add(wait);
-    _retry?.cancel();
     _retry = Timer(wait, connect);
     changed.notify();
   }
@@ -748,12 +759,36 @@ class NomiClient {
         final i = sessions.indexWhere((x) => x.id == sum.id);
         if (i >= 0) {
           sessions[i] = sum;
-          sortSessions(sessions);
-          changed.notify();
+        } else {
+          sessions.add(sum);
         }
+        sortSessions(sessions);
+        unawaited(cache.saveSessions(sessions));
+        changed.notify();
+      }
+    } else if (e.name == 'session.reminder') {
+      final noticeId = '${sid ?? ''}';
+      final kind = '${e.data['kind'] ?? ''}';
+      if (noticeId.isNotEmpty &&
+          (kind == 'approval' || kind == 'turnDone') &&
+          !_disposed &&
+          !reminders.isClosed) {
+        reminders.add(ReminderNotice(sessionId: noticeId, kind: kind));
       }
     }
   }
+
+  // ---- background push config (hosted on computer, managed on phone) ----
+
+  Future<PushConfig> getPushConfig() async => PushConfig.fromJson(await _call('push.get'));
+
+  Future<PushConfig> setPushConfig({required bool enabled, required String url, String? token}) async {
+    final params = <String, Object?>{'enabled': enabled, 'url': url};
+    if (token != null) params['token'] = token;
+    return PushConfig.fromJson(await _call('push.set', params));
+  }
+
+  Future<PushConfig> testPush() async => PushConfig.fromJson(await _call('push.test'));
 
   Future<void> send(SessionStream s, String text) async {
     final t = text.trim();
@@ -772,6 +807,58 @@ class NomiClient {
   Future<void> answer(SessionStream s, PendingApproval a, {required bool approve}) async {
     await _call(approve ? 'sessions.approve' : 'sessions.reject', {'sessionId': s.id, 'approvalId': a.id});
     s.removeApproval(a.id);
+  }
+
+  Future<SessionRuntimes> getSessionRuntimes([String? sessionId]) async {
+    final params = <String, Object?>{};
+    if (sessionId != null && sessionId.isNotEmpty) {
+      params['sessionId'] = sessionId;
+    }
+    return SessionRuntimes.fromJson(await _call('sessions.runtimes', params));
+  }
+
+  Future<SessionSummary> switchRuntime(String sessionId, {required String backend, String? projectId}) async {
+    final params = <String, Object?>{'sessionId': sessionId, 'backend': backend};
+    if (projectId != null && projectId.isNotEmpty) {
+      params['projectId'] = projectId;
+    }
+    final res = await _call('sessions.switchRuntime', params);
+    final sum = SessionSummary.fromJson(res['session']);
+    if (sum == null) throw RpcError('INTERNAL', 'missing session in switchRuntime response');
+    _upsertSessionSummary(sum);
+    return sum;
+  }
+
+  Future<SessionSummary> createSession({required String backend, String? projectId, String? title}) async {
+    final params = <String, Object?>{'backend': backend};
+    if (projectId != null && projectId.isNotEmpty) {
+      params['projectId'] = projectId;
+    }
+    if (title != null && title.trim().isNotEmpty) {
+      params['title'] = title.trim();
+    }
+    final res = await _call('sessions.create', params);
+    final sum = SessionSummary.fromJson(res['session']);
+    if (sum == null) throw RpcError('INTERNAL', 'missing session in createSession response');
+    _upsertSessionSummary(sum);
+    return sum;
+  }
+
+  void _upsertSessionSummary(SessionSummary sum) {
+    final i = sessions.indexWhere((x) => x.id == sum.id);
+    if (i >= 0) {
+      sessions[i] = sum;
+    } else {
+      sessions.add(sum);
+    }
+    sortSessions(sessions);
+    unawaited(cache.saveSessions(sessions));
+    final cur = open;
+    if (cur != null && cur.id == sum.id) {
+      cur.summary = sum;
+      cur.changed.notify();
+    }
+    changed.notify();
   }
 
   /// File transfer over this authenticated link. Offline calls fail with DISCONNECTED.

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/client.dart';
+import '../core/models.dart';
 import 'format.dart';
 import 'pair_screen.dart';
 import 'prefs.dart';
@@ -42,8 +43,10 @@ class NomiApp extends StatefulWidget {
 
 class _NomiAppState extends State<NomiApp> {
   final _nav = GlobalKey<NavigatorState>();
+  final _messenger = GlobalKey<ScaffoldMessengerState>();
   final _pair = GlobalKey<PairScreenState>();
   StreamSubscription<Uri>? _links;
+  StreamSubscription<ReminderNotice>? _reminders;
   AppLifecycleListener? _life;
   String? _pendingLink;
   String? _pendingAction;
@@ -55,6 +58,7 @@ class _NomiAppState extends State<NomiApp> {
     super.initState();
     widget.prefs.changed.listen(_rebuild);
     widget.client.changed.listen(_onClient);
+    _reminders = widget.client.reminders.stream.listen(_onLiveReminder);
     final initial = widget.initialLink;
     _showSplash = widget.splash && !_isLaunchLink(initial);
     _links = widget.links?.listen((u) {
@@ -81,6 +85,7 @@ class _NomiAppState extends State<NomiApp> {
   void dispose() {
     widget.prefs.changed.unlisten(_rebuild);
     widget.client.changed.unlisten(_onClient);
+    _reminders?.cancel();
     _links?.cancel();
     _life?.dispose();
     super.dispose();
@@ -149,6 +154,45 @@ class _NomiAppState extends State<NomiApp> {
     await nav.push(
       MaterialPageRoute<void>(
         builder: (_) => SessionScreen(summary: needs.first),
+      ),
+    );
+  }
+
+  void _onLiveReminder(ReminderNotice notice) {
+    if (!widget.prefs.taskReminders) return;
+    final messenger = _messenger.currentState;
+    final ctx = _nav.currentContext;
+    if (messenger == null || ctx == null) return;
+    final s = S.of(ctx);
+    final label = notice.kind == 'approval' ? s.liveApprovalAlert : s.liveTurnDoneAlert;
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        key: const Key('live-reminder-bar'),
+        content: Text(label),
+        action: SnackBarAction(
+          key: const Key('live-reminder-view'),
+          label: s.viewAction,
+          onPressed: () => unawaited(_openSessionById(notice.sessionId)),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openSessionById(String sessionId) async {
+    final nav = _nav.currentState;
+    if (nav == null) return;
+    var match = widget.client.sessions.where((s) => s.id == sessionId).firstOrNull;
+    if (match == null && widget.client.phase == Phase.online) {
+      await widget.client.refreshSessions();
+      if (!mounted) return;
+      match = widget.client.sessions.where((s) => s.id == sessionId).firstOrNull;
+    }
+    if (match == null) return;
+    nav.popUntil((r) => r.isFirst);
+    await nav.push(
+      MaterialPageRoute<void>(
+        builder: (_) => SessionScreen(summary: match!),
       ),
     );
   }
@@ -230,6 +274,7 @@ class _NomiAppState extends State<NomiApp> {
       showMascot: widget.prefs.showMascot,
       child: MaterialApp(
         navigatorKey: _nav,
+        scaffoldMessengerKey: _messenger,
         title: 'Nomi',
         debugShowCheckedModeBanner: false,
         theme: buildTheme(Brightness.light),

@@ -60,6 +60,27 @@ FakeServer fakeComputer() {
     ],
   };
   s.handlers['relay.info'] = (_) => {'enabled': false};
+  s.handlers['push.get'] = (_) => {
+    'enabled': false,
+    'url': '',
+    'hasToken': false,
+    'lastSentAt': 0,
+    'lastError': '',
+  };
+  s.handlers['push.set'] = (p) => {
+    'enabled': p['enabled'] == true,
+    'url': '${p['url'] ?? ''}',
+    'hasToken': (p['token'] is String && (p['token'] as String).isNotEmpty),
+    'lastSentAt': 0,
+    'lastError': '',
+  };
+  s.handlers['push.test'] = (_) => {
+    'enabled': true,
+    'url': 'https://ntfy.example.com/topic',
+    'hasToken': false,
+    'lastSentAt': _ago(0),
+    'lastError': '',
+  };
   s.handlers['pair.complete'] = (p) => {
     'token': 'tok',
     'device': {'id': 'dev1', 'name': 'Pixel 9'},

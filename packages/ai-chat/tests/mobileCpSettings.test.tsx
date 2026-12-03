@@ -65,8 +65,6 @@ interface Handlers {
   advertised?: (host: string) => unknown;
   discoverable?: (on: boolean) => unknown;
   relay?: (input: { enabled: boolean; url: string; accessSecret?: string }) => unknown;
-  push?: (input: { enabled: boolean; url: string; token?: string }) => unknown;
-  testPush?: () => unknown;
 }
 
 function mount(h: Handlers) {
@@ -121,26 +119,9 @@ function mount(h: Handlers) {
             },
           },
     ),
-    setPush: vi.fn(async (input: { enabled: boolean; url: string; token?: string }) =>
-      h.push
-        ? h.push(input)
-        : {
-            ...on,
-            push: {
-              enabled: input.enabled,
-              url: input.url,
-              hasToken: !!input.token,
-              lastSentAt: 0,
-              lastError: '',
-            },
-          },
-    ),
-    testPush: vi.fn(async () => (h.testPush ? h.testPush() : on)),
   };
   const fake = installFakeApi({
     'mobileCp.setRelay': api.setRelay,
-    'mobileCp.setPush': api.setPush,
-    'mobileCp.testPush': api.testPush,
     'mobileCp.state': api.state,
     'mobileCp.setAllowPhone': api.setAllowPhone,
     'mobileCp.setAdvertisedHost': api.setAdvertisedHost,
@@ -186,14 +167,15 @@ describe('MobileCpSettings：开关', () => {
     expect(r.queryByText(/诺米|Nomi/)).toBeNull();
   });
 
-  it('读不到状态时保持关，不默认打开', async () => {
+  it('读不到状态时保持关，不默认打开，并提示具体错误', async () => {
     installFakeApi({
       'mobileCp.state': () => {
         throw new Error('boom');
       },
     });
     const r = render(<MobileCpSettings />);
-    await new Promise((res) => setTimeout(res, 10));
+    const msg = await r.findByTestId('mobile-message');
+    expect(msg.textContent).toContain('boom');
     const sw = switchOf(r);
     expect(sw.getAttribute('aria-checked')).toBe('false');
     expect(sw.hasAttribute('disabled')).toBe(true);
@@ -631,85 +613,104 @@ describe('MobileCpSettings：没有桥', () => {
   });
 });
 
-describe('MobileCpSettings：推送提醒（可选）', () => {
-  const pushOff = { enabled: false, url: '', hasToken: false, lastSentAt: 0, lastError: '' };
-
-  it('允许手机连接关着时不显示；开着时默认关', async () => {
-    const a = mount({ state: off });
-    await waitFor(() => expect(switchOf(a.r).hasAttribute('disabled')).toBe(false));
-    expect(a.r.queryByTestId('mobile-push-switch')).toBeNull();
-    cleanup();
-    resetFakeApi();
-    const { r } = mount({ state: on }); // 旧内核没有 push：按关处理
-    const sw = await r.findByTestId('mobile-push-switch');
-    expect(sw.getAttribute('aria-checked')).toBe('false');
-    expect(r.getByTestId('mobile-push-status').textContent).toContain('推送已关闭');
-    expect((r.getByTestId('mobile-push-test') as HTMLButtonElement).disabled).toBe(true);
-  });
-
-  it('打开前必须是 https://服务器/主题：不合法只在本地报错、不调内核', async () => {
-    const { api, r } = mount({ state: { ...on, push: pushOff } });
-    const sw = await r.findByTestId('mobile-push-switch');
-    for (const bad of [
-      '',
-      'http://ntfy.example.com/t',
-      'https://ntfy.example.com',
-      'https://ntfy.example.com/a/b',
-    ]) {
-      fireEvent.change(r.getByTestId('mobile-push-url'), { target: { value: bad } });
-      fireEvent.click(sw);
-      await waitFor(() => expect(r.getByTestId('mobile-push-error')).toBeTruthy());
-    }
-    expect(api.setPush).not.toHaveBeenCalled();
-  });
-
-  it('填地址与令牌再打开：调 setPush；令牌只写不读；测试推送显示结果', async () => {
-    let fail = false;
-    const { api, r } = mount({
-      state: { ...on, push: pushOff },
-      testPush: () => {
-        if (fail) throw new Error('push failed: http 401');
-        return {
-          ...on,
-          push: {
-            ...pushOff,
-            enabled: true,
-            url: 'https://ntfy.sh/nomi-x',
-            hasToken: true,
-            lastSentAt: Date.UTC(2026, 0, 2),
-          },
-        };
+describe('MobileCpSettings：扫码绑定主路径与多种连接方式 Tabs', () => {
+  it('开启后显示手机连接方式 Tabs（排在扫码绑定与已配对设备之后）并支持切换，且不再显示与手机互传文件区块', async () => {
+    const { r } = mount({
+      state: {
+        ...on,
+        advertisedHost: 'studio.ts.net',
+        fileTransfer: {
+          fromPhone: '/tmp/From Phone',
+          toPhone: '/tmp/To Phone',
+          maxBytes: 26_214_400,
+        },
       },
     });
-    const sw = await r.findByTestId('mobile-push-switch');
-    fireEvent.change(r.getByTestId('mobile-push-url'), {
-      target: { value: ' https://ntfy.sh/nomi-x ' },
+    const methods = await r.findByTestId('mobile-conn-methods');
+    expect(r.queryByTestId('mobile-advanced')).toBeNull();
+    expect(r.queryByTestId('mobile-files-from-phone')).toBeNull();
+    expect(r.queryByTestId('mobile-files-to-phone')).toBeNull();
+    expect(r.queryByText(/诺米|Nomi/)).toBeNull();
+
+    // 验证页面层次顺序：扫码按钮 → 已配对设备 → 手机连接方式 Tabs
+    const pairBtn = r.getByTestId('mobile-pair-button');
+    const devices = r.getByTestId('mobile-devices');
+    expect(
+      pairBtn.compareDocumentPosition(devices) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      devices.compareDocumentPosition(methods) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    const lanTab = r.getByTestId('mobile-conn-tab-lan');
+    const tunnelTab = r.getByTestId('mobile-conn-tab-tunnel');
+    const relayTab = r.getByTestId('mobile-conn-tab-relay');
+    const lanPanel = r.getByTestId('mobile-conn-panel-lan') as HTMLElement;
+    const tunnelPanel = r.getByTestId('mobile-conn-panel-tunnel') as HTMLElement;
+    const relayPanel = r.getByTestId('mobile-conn-panel-relay') as HTMLElement;
+
+    expect(lanTab.getAttribute('aria-selected')).toBe('true');
+    expect(tunnelTab.getAttribute('aria-selected')).toBe('false');
+    expect(relayTab.getAttribute('aria-selected')).toBe('false');
+    expect(lanPanel.hidden).toBe(false);
+    expect(tunnelPanel.hidden).toBe(true);
+    expect(relayPanel.hidden).toBe(true);
+
+    fireEvent.click(tunnelTab);
+    expect(lanTab.getAttribute('aria-selected')).toBe('false');
+    expect(tunnelTab.getAttribute('aria-selected')).toBe('true');
+    expect(lanPanel.hidden).toBe(true);
+    expect(tunnelPanel.hidden).toBe(false);
+    expect(relayPanel.hidden).toBe(true);
+
+    fireEvent.click(relayTab);
+    expect(tunnelTab.getAttribute('aria-selected')).toBe('false');
+    expect(relayTab.getAttribute('aria-selected')).toBe('true');
+    expect(lanPanel.hidden).toBe(true);
+    expect(tunnelPanel.hidden).toBe(true);
+    expect(relayPanel.hidden).toBe(false);
+  });
+
+  it('关闭手机连接时不显示手机连接方式 Tabs 卡片', async () => {
+    const { r } = mount({ state: off });
+    await waitFor(() => expect(switchOf(r).hasAttribute('disabled')).toBe(false));
+    expect(r.queryByTestId('mobile-conn-methods')).toBeNull();
+  });
+
+  it('首次开启（尚无已配对手机）自动生成二维码；已有设备时打开开关不自动出码', async () => {
+    confirmMock(true);
+    const first = mount({ state: off });
+    const sw1 = switchOf(first.r);
+    await waitFor(() => expect(sw1.hasAttribute('disabled')).toBe(false));
+    fireEvent.click(sw1);
+    const qr = await first.r.findByTestId('mobile-pairing-qr');
+    expect(qr.getAttribute('src')).toBe(QR);
+    expect(first.api.pairingLink).toHaveBeenCalledTimes(1);
+
+    cleanup();
+    resetFakeApi();
+    confirmMock(true);
+    const second = mount({
+      state: { ...off, devices: [phone] },
+      allow: (allow) => (allow ? { ...on, devices: [phone] } : { ...off, devices: [phone] }),
     });
-    fireEvent.click(sw);
-    await waitFor(() =>
-      expect(api.setPush).toHaveBeenCalledWith({ enabled: true, url: 'https://ntfy.sh/nomi-x' }),
-    );
-    await waitFor(() => expect(sw.getAttribute('aria-checked')).toBe('true'));
-    const token = r.getByTestId('mobile-push-token') as HTMLInputElement;
-    expect(token.type).toBe('password');
-    fireEvent.change(token, { target: { value: 'tk_secret' } });
-    fireEvent.click(r.getByTestId('mobile-push-save'));
-    await waitFor(() =>
-      expect(api.setPush).toHaveBeenLastCalledWith({
-        enabled: true,
-        url: 'https://ntfy.sh/nomi-x',
-        token: 'tk_secret',
-      }),
-    );
-    await waitFor(() => expect(token.value).toBe(''));
-    expect(r.container.textContent).not.toContain('tk_secret');
-    fireEvent.click(r.getByTestId('mobile-push-test'));
-    await waitFor(() => expect(api.testPush).toHaveBeenCalledTimes(1));
-    await waitFor(() =>
-      expect(r.getByTestId('mobile-push-status').textContent).toContain('最近一次推送成功'),
-    );
-    fail = true;
-    fireEvent.click(r.getByTestId('mobile-push-test'));
-    expect((await r.findByTestId('mobile-push-error')).textContent).toContain('http 401');
+    const sw2 = switchOf(second.r);
+    await waitFor(() => expect(sw2.hasAttribute('disabled')).toBe(false));
+    fireEvent.click(sw2);
+    await waitFor(() => expect(sw2.getAttribute('aria-checked')).toBe('true'));
+    expect(second.api.pairingLink).not.toHaveBeenCalled();
+    expect(second.r.queryByTestId('mobile-pairing')).toBeNull();
+  });
+
+  it('扫码绑定新设备成功（mobileCp.changed 推送新设备）时自动收起二维码并提示成功', async () => {
+    const { fake, r } = mount({ state: on });
+    fireEvent.click(await r.findByTestId('mobile-pair-button'));
+    expect(await r.findByTestId('mobile-pairing-qr')).toBeTruthy();
+
+    await fake.emit('mobileCp.changed', { ...on, pairingOpen: false, devices: [phone] });
+    await waitFor(() => expect(r.queryByTestId('mobile-pairing')).toBeNull());
+    const msg = await r.findByTestId('mobile-message');
+    expect(msg.textContent).toContain('Pixel 8');
+    expect(msg.textContent).toContain('绑定成功');
   });
 });

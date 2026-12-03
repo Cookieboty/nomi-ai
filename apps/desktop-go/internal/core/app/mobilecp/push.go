@@ -314,11 +314,20 @@ func (s *Service) pushFromEvent(sessionID string, ev SourceEvent) {
 		}
 	}
 	p.mu.Unlock()
-	if kind == "" || !cfg.Enabled || cfg.URL == "" {
+	if kind == "" || !s.Enabled() {
+		return
+	}
+	// 默认向未在观看该会话的已认证在线手机直接下发应用内实时提醒事件（不依赖 ntfy）。
+	s.broadcastOtherSessions(sessionID, EventReminder, map[string]any{
+		"type":      EventReminder,
+		"sessionId": sessionID,
+		"kind":      kind,
+	})
+	if !cfg.Enabled || cfg.URL == "" {
 		return
 	}
 	// 这些检查要拿 s.mu：不在 p.mu 里做
-	if !s.Enabled() || len(s.devices.list()) == 0 || s.phoneWatching(sessionID) {
+	if len(s.devices.list()) == 0 || s.phoneWatching(sessionID) {
 		return
 	}
 	now := s.now()

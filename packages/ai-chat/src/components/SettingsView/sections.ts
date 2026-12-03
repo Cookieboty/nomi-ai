@@ -14,6 +14,7 @@ export type SettingsSection =
   | 'ext'
   | 'connections'
   | 'privacy'
+  | 'experimental'
   | 'about'
   /** 调试：只在开发版（pnpm dev）出现，看灵动岛的各种样式等（DebugSection） */
   | 'debug';
@@ -92,6 +93,12 @@ export const SETTINGS_SECTIONS: Array<{
     intro: 'ui.chat-settings.how-your-data-is-stored-exported-and-cleared',
   },
   {
+    id: 'experimental',
+    icon: SETTINGS_ICONS.experimental,
+    label: 'ui.chat-settings.experimental-section',
+    intro: 'ui.chat-settings.experimental-section-intro',
+  },
+  {
     id: 'about',
     icon: SETTINGS_ICONS.about,
     label: 'ui.chat-settings.about-section',
@@ -116,7 +123,7 @@ export const SETTINGS_SECTIONS: Array<{
 export const SETTINGS_NAV_GROUPS: SettingsSection[][] = [
   ['general', 'nomi'],
   ['ai', 'usage', 'computer'],
-  ['knowledge', 'ext', 'connections', 'privacy'],
+  ['knowledge', 'ext', 'connections', 'privacy', 'experimental'],
   DEV ? ['about', 'debug'] : ['about'],
 ];
 
@@ -164,9 +171,6 @@ export const SECTION_TABS = {
     // 外发保护：发给模型 / 第三方供应商之前的处理（数据流向），与「数据存在本机」分开
     { id: 'outbound', label: 'ui.chat-settings.outbound-protection' },
     { id: 'export', label: 'ui.knowledge-local.data-export' },
-    // 手机控制面：配对新手机、已配对的设备与撤销（docs/design/mobile-control-plane.md）。
-    // 单独一个标签：让手机经局域网连进来是另一道边界，默认关闭
-    { id: 'phone', label: 'ui.chat-settings.mobile-section' },
   ],
 } as const;
 
@@ -188,6 +192,9 @@ export function normalizeSettingsTarget(
   section: SettingsSectionInput,
   tab?: string,
 ): { section: SettingsSection; tab?: SettingsTab } {
+  if (section === 'privacy' && tab === 'phone') {
+    return { section: 'experimental' };
+  }
   if (section === 'coding') {
     return { section: 'ai', tab: tab === 'monitor' ? 'monitor' : 'assistants' };
   }

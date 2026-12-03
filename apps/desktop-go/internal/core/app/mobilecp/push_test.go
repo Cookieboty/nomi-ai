@@ -2,6 +2,7 @@ package mobilecp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -294,4 +295,119 @@ func TestPushSkipsSessionAPhoneIsWatching(t *testing.T) {
 	// 手机断开后就不再算「看着」
 	_ = c.CloseNow()
 	waitFor(t, "the phone to stop watching", func() bool { return !s.phoneWatching("c:chat1") })
+}
+
+// 默认配置下（未配置 ntfy），电脑侧仍应将 session.update 与 session.reminder（待审批/一轮完成）
+// 实时发送给未订阅该会话的在线手机；正在查看该会话的连接只收订阅流而不重复收提醒。
+func TestDefaultDesktopForwardsRemindersAndUpdates(t *testing.T) {
+	s, _, _, tokWatching := newSessionService(t)
+	tokHome := pairToken(t, s)
+
+	watching, _ := dial(t, s, tokWatching, "")
+	if _, code := call(t, watching, "sub1", "sessions.subscribe", map[string]any{"sessionId": "c:chat1"}); code != "" {
+		t.Fatalf("subscribe: %s", code)
+	}
+	homePhone, _ := dial(t, s, tokHome, "")
+	if _, code := call(t, homePhone, "h1", "hello", nil); code != "" {
+		t.Fatalf("hello: %s", code)
+	}
+
+	s.SourceEvent("c:chat1", SourceEvent{Type: EventUpdate, Summary: SessionSummary{ID: "c:chat1", Title: "计划", Status: StatusRunning}})
+	s.SourceEvent("c:chat1", SourceEvent{Type: EventApproval, Approval: PendingApproval{ID: "ap-live", Kind: "tool", Tool: "bash"}})
+	s.SourceEvent("c:chat1", SourceEvent{Type: EventUpdate, Summary: SessionSummary{ID: "c:chat1", Title: "计划", Status: StatusIdle}})
+
+	// homePhone（未订阅任何会话）应收到 2 条 session.update + 2 条 session.reminder（approval / turnDone）
+	var gotKinds []string
+	var gotStatuses []string
+	for i := 0; i < 4; i++ {
+		ev, _ := readEvent(t, homePhone)
+		switch ev["type"] {
+		case EventUpdate:
+			st, _ := ev["status"].(string)
+			gotStatuses = append(gotStatuses, st)
+		case EventReminder:
+			if ev["sessionId"] != "c:chat1" {
+				t.Fatalf("reminder sessionId = %v, want c:chat1", ev["sessionId"])
+			}
+			k, _ := ev["kind"].(string)
+			gotKinds = append(gotKinds, k)
+		default:
+			t.Fatalf("unexpected event on unsubscribed phone: %v", ev)
+		}
+	}
+	if strings.Join(gotStatuses, ",") != "running,idle" {
+		t.Fatalf("updates = %v, want [running idle]", gotStatuses)
+	}
+	if strings.Join(gotKinds, ",") != "approval,turnDone" {
+		t.Fatalf("reminders = %v, want [approval turnDone]", gotKinds)
+	}
+
+	// watching（正在订阅 c:chat1）收到的 3 条流事件里不应包含 session.reminder
+	for i := 0; i < 3; i++ {
+		ev, _ := readEvent(t, watching)
+		if ev["type"] == EventReminder {
+			t.Fatalf("subscribed phone should not get redundant session.reminder: %v", ev)
+		}
+	}
+}
+
+// 手机端通过 mobilecp.v1 协议读写并测试电脑上的后台 ntfy 推送配置；未认证连接一律拒绝。
+func TestPhoneConfiguresPushViaProtocol(t *testing.T) {
+	f, hs := startNtfy(t)
+	s, _, _, tok := newSessionService(t)
+
+	anon, _ := dial(t, s, "", "")
+	for _, m := range []string{"push.get", "push.set", "push.test"} {
+		if _, code := call(t, anon, m, m, map[string]any{"enabled": false, "url": ""}); code != CodeUnauthorized {
+			t.Fatalf("anon %s = %q, want UNAUTHORIZED", m, code)
+		}
+	}
+
+	c, _ := dial(t, s, tok, "")
+	raw, code := call(t, c, "1", "push.get", nil)
+	if code != "" {
+		t.Fatalf("push.get: %s", code)
+	}
+	var st PushState
+	_ = json.Unmarshal(raw, &st)
+	if st.Enabled || st.URL != "" || st.HasToken {
+		t.Fatalf("default PushState = %+v", st)
+	}
+
+	// 未开时测推送与缺少必填参数都要返回 BAD_INPUT
+	if _, code := call(t, c, "2", "push.test", nil); code != CodeBadInput {
+		t.Fatalf("push.test when off = %q, want BAD_INPUT", code)
+	}
+	if _, code := call(t, c, "3", "push.set", map[string]any{"enabled": true}); code != CodeBadInput {
+		t.Fatalf("push.set missing url = %q, want BAD_INPUT", code)
+	}
+	if _, code := call(t, c, "4", "push.set", map[string]any{"enabled": true, "url": "http://ntfy.example.com/t"}); code != CodeBadInput {
+		t.Fatalf("push.set bad url = %q, want BAD_INPUT", code)
+	}
+
+	raw, code = call(t, c, "5", "push.set", map[string]any{
+		"enabled": true,
+		"url":     hs.URL + "/phone-topic",
+		"token":   "tok123",
+	})
+	if code != "" {
+		t.Fatalf("push.set: %s", code)
+	}
+	_ = json.Unmarshal(raw, &st)
+	if !st.Enabled || st.URL != hs.URL+"/phone-topic" || !st.HasToken {
+		t.Fatalf("updated PushState = %+v", st)
+	}
+
+	raw, code = call(t, c, "6", "push.test", nil)
+	if code != "" {
+		t.Fatalf("push.test: %s", code)
+	}
+	_ = json.Unmarshal(raw, &st)
+	if st.LastSentAt == 0 || st.LastError != "" {
+		t.Fatalf("tested PushState = %+v", st)
+	}
+	reqs := f.reqs()
+	if len(reqs) != 1 || reqs[0].Auth != "Bearer tok123" || reqs[0].Path != "/phone-topic" {
+		t.Fatalf("ntfy reqs = %+v", reqs)
+	}
 }

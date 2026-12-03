@@ -390,4 +390,152 @@ void main() {
     expect(c.phase, Phase.unpaired);
     await c.dispose();
   });
+
+  test('session.update inserts unknown sessions and session.reminder emits live notices', () async {
+    final server = _server();
+    final dialer = FakeDialer(server)..directResults['10.0.0.2:47800'] = 'ok';
+    final c = await _paired(server, dialer);
+    final got = <ReminderNotice>[];
+    final sub = c.reminders.stream.listen(got.add);
+
+    server.push('session.update', {
+      'sessionId': 'c:new',
+      'title': '新推送会话',
+      'status': 'waitingApproval',
+      'updatedAt': 99,
+    });
+    server.push('session.reminder', {'sessionId': 'c:new', 'kind': 'approval'});
+    await _settle();
+
+    expect(c.sessions.first.id, 'c:new');
+    expect(got.length, 1);
+    expect(got.single.sessionId, 'c:new');
+    expect(got.single.kind, 'approval');
+
+    await sub.cancel();
+    await c.dispose();
+  });
+
+  test('push.get / push.set / push.test configure computer background push', () async {
+    final server = _server();
+    var enabled = false;
+    var url = '';
+    var hasToken = false;
+    server.handlers['push.get'] = (_) => {
+          'enabled': enabled,
+          'url': url,
+          'hasToken': hasToken,
+          'lastSentAt': 0,
+          'lastError': '',
+        };
+    server.handlers['push.set'] = (p) {
+      enabled = p['enabled'] == true;
+      url = '${p['url'] ?? ''}';
+      if (p['token'] is String) hasToken = (p['token'] as String).isNotEmpty;
+      return {'enabled': enabled, 'url': url, 'hasToken': hasToken, 'lastSentAt': 0, 'lastError': ''};
+    };
+    server.handlers['push.test'] = (_) => {
+          'enabled': enabled,
+          'url': url,
+          'hasToken': hasToken,
+          'lastSentAt': 123456,
+          'lastError': '',
+        };
+    final dialer = FakeDialer(server)..directResults['10.0.0.2:47800'] = 'ok';
+    final c = await _paired(server, dialer);
+
+    final initial = await c.getPushConfig();
+    expect(initial.enabled, isFalse);
+
+    final updated = await c.setPushConfig(enabled: true, url: 'https://ntfy.example.com/nomi', token: 'sec');
+    expect(updated.enabled, isTrue);
+    expect(updated.url, 'https://ntfy.example.com/nomi');
+    expect(updated.hasToken, isTrue);
+
+    final tested = await c.testPush();
+    expect(tested.lastSentAt, 123456);
+    await c.dispose();
+  });
+
+  test('stops auto-retrying after 3 retries and reconnects on resume', () async {
+    final server = _server();
+    final dialer = FakeDialer(server);
+    final c = await _paired(server, dialer);
+    expect(c.phase, Phase.offline);
+    expect(c.nextRetry, isNotNull);
+
+    // 等待第 1、2、3 次自动重连耗尽（1s + 2s + 4s + 抖动 <= 10s）
+    final deadline = DateTime.now().add(const Duration(seconds: 12));
+    while (c.nextRetry != null && DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    await _settle();
+
+    expect(c.phase, Phase.offline);
+    expect(c.nextRetry, isNull, reason: 'must stop auto-retrying after 3 retries');
+    expect(dialer.dials.length, 4, reason: '1 initial start + 3 auto retries');
+
+    // 再等一段时间不会再自动拨号
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    expect(dialer.dials.length, 4);
+
+    // 手动/前台 resume() 重置计数并立即连上
+    dialer.directResults['10.0.0.2:47800'] = 'ok';
+    c.resume();
+    await _settle();
+    expect(c.phase, Phase.online);
+    await c.dispose();
+  });
+
+  test('getSessionRuntimes, switchRuntime, and createSession update local state', () async {
+    final server = _server();
+    final dialer = FakeDialer(server)..directResults['10.0.0.2:47800'] = 'ok';
+    server.handlers['sessions.runtimes'] = (p) => {
+          'sessionId': p['sessionId'] ?? '',
+          'current': 'api',
+          'canSwitch': true,
+          'runtimes': [
+            {'id': 'api', 'available': true, 'status': 'ready'},
+            {'id': 'claude', 'available': true, 'requiresProject': true, 'status': 'ready'},
+          ],
+          'projects': [
+            {'id': 'p1', 'name': 'Repo', 'folder': 'repo'},
+          ],
+        };
+    server.handlers['sessions.switchRuntime'] = (p) => {
+          'session': {
+            'id': p['sessionId'],
+            'kind': 'conversation',
+            'title': 'Idle',
+            'status': 'idle',
+            'backend': p['backend'],
+            'updatedAt': 999,
+          }
+        };
+    server.handlers['sessions.create'] = (p) => {
+          'session': {
+            'id': 'c:created',
+            'kind': 'conversation',
+            'title': p['title'] ?? 'Untitled',
+            'status': 'idle',
+            'backend': p['backend'],
+            'updatedAt': 1000,
+          }
+        };
+    final c = await _paired(server, dialer);
+
+    final info = await c.getSessionRuntimes('c:a');
+    expect(info.current, 'api');
+    expect(info.runtimes.map((r) => r.id), ['api', 'claude']);
+    expect(info.projects.single.id, 'p1');
+
+    final switched = await c.switchRuntime('c:a', backend: 'claude', projectId: 'p1');
+    expect(switched.backend, 'claude');
+    expect(c.sessions.firstWhere((s) => s.id == 'c:a').backend, 'claude');
+
+    final created = await c.createSession(backend: 'claude', projectId: 'p1', title: 'New Chat');
+    expect(created.id, 'c:created');
+    expect(c.sessions.any((s) => s.id == 'c:created' && s.backend == 'claude'), isTrue);
+    await c.dispose();
+  });
 }

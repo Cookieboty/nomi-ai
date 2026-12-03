@@ -48,6 +48,8 @@ const (
 	EventApprovalDone = "session.approvalResolved"
 	// EventUpdate：状态 / 标题变了（data 是 SessionSummary）。
 	EventUpdate = "session.update"
+	// EventReminder：电脑侧主动向在线手机下发的任务提醒（data = {sessionId, kind: "approval" | "turnDone"}）。
+	EventReminder = "session.reminder"
 	// EventError：这一轮出错（data.message）。
 	EventError = "session.error"
 )
@@ -162,6 +164,42 @@ type SessionSource interface {
 // 与 docs/design/mobile-control-plane.md）；这里只让宿主知道该画成什么、怎么提示。
 type approvalExtensions interface {
 	ApprovalKind(sessionID, approvalID string) string
+}
+
+// RuntimeOption：电脑端当前可用的底座选项。
+type RuntimeOption struct {
+	ID              string `json:"id"`
+	Available       bool   `json:"available"`
+	RequiresProject bool   `json:"requiresProject,omitempty"`
+	InteractiveOnly bool   `json:"interactiveOnly,omitempty"`
+	Status          string `json:"status,omitempty"`
+	Detail          string `json:"detail,omitempty"`
+	LockedReason    string `json:"lockedReason,omitempty"`
+}
+
+// ProjectOption：电脑端已授权的项目选项（不含绝对路径，仅显示名称与末级文件夹名）。
+type ProjectOption struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Folder string `json:"folder,omitempty"`
+}
+
+// SessionRuntimes：当前会话（或新建会话）可用的底座与已授权项目列表。
+type SessionRuntimes struct {
+	SessionID  string          `json:"sessionId,omitempty"`
+	Current    string          `json:"current,omitempty"`
+	ProjectID  string          `json:"projectId,omitempty"`
+	CanSwitch  bool            `json:"canSwitch"`
+	LockReason string          `json:"lockReason,omitempty"`
+	Runtimes   []RuntimeOption `json:"runtimes"`
+	Projects   []ProjectOption `json:"projects"`
+}
+
+// runtimeExtensions：真相源可选的窄扩展：查询底座、切换底座与新建会话。
+type runtimeExtensions interface {
+	Runtimes(ctx context.Context, sessionID string) (SessionRuntimes, error)
+	SwitchRuntime(ctx context.Context, sessionID, backend, projectID string) (SessionSummary, error)
+	CreateSession(ctx context.Context, backend, projectID, title string) (SessionSummary, error)
 }
 
 // ErrSessionNotFound：会话（或那张批准卡）在电脑上已经不存在。
@@ -542,6 +580,22 @@ type sessionApprovalParams struct {
 	ApprovalID string `json:"approvalId"`
 }
 
+type sessionRuntimesParams struct {
+	SessionID string `json:"sessionId"`
+}
+
+type sessionSwitchRuntimeParams struct {
+	SessionID string `json:"sessionId"`
+	Backend   string `json:"backend"`
+	ProjectID string `json:"projectId"`
+}
+
+type sessionCreateParams struct {
+	Backend   string `json:"backend"`
+	ProjectID string `json:"projectId"`
+	Title     string `json:"title"`
+}
+
 func decodeParams(raw json.RawMessage, out any) error {
 	if len(raw) == 0 {
 		return errCode(CodeBadInput, "params are required")
@@ -752,6 +806,125 @@ func (s *Service) doApproval(ctx context.Context, raw json.RawMessage, allow boo
 		decision = "allow"
 	}
 	return map[string]any{"sessionId": in.SessionID, "approvalId": in.ApprovalID, "decision": decision}, nil
+}
+
+func (s *Service) doRuntimes(ctx context.Context, raw json.RawMessage) (any, error) {
+	var in sessionRuntimesParams
+	if len(raw) > 0 && string(raw) != "null" {
+		if err := json.Unmarshal(raw, &in); err != nil {
+			return nil, errCode(CodeBadInput, "bad params")
+		}
+	}
+	if in.SessionID != "" {
+		if err := requireSessionID(in.SessionID); err != nil {
+			return nil, err
+		}
+	}
+	src, err := s.source()
+	if err != nil {
+		return nil, err
+	}
+	ext, ok := src.(runtimeExtensions)
+	if !ok {
+		return nil, errCode(CodeUnavailable, "runtime switching is not available")
+	}
+	res, err := ext.Runtimes(ctx, in.SessionID)
+	if err != nil {
+		return nil, mapSourceErr(err)
+	}
+	return sanitizeRuntimes(res), nil
+}
+
+func (s *Service) doSwitchRuntime(ctx context.Context, raw json.RawMessage) (any, error) {
+	var in sessionSwitchRuntimeParams
+	if err := decodeParams(raw, &in); err != nil {
+		return nil, err
+	}
+	if err := requireSessionID(in.SessionID); err != nil {
+		return nil, err
+	}
+	backend := strings.TrimSpace(in.Backend)
+	if backend == "" || len(backend) > 64 {
+		return nil, errCode(CodeBadInput, "backend is required")
+	}
+	src, err := s.source()
+	if err != nil {
+		return nil, err
+	}
+	ext, ok := src.(runtimeExtensions)
+	if !ok {
+		return nil, errCode(CodeUnavailable, "runtime switching is not available")
+	}
+	res, err := ext.SwitchRuntime(ctx, in.SessionID, backend, strings.TrimSpace(in.ProjectID))
+	if err != nil {
+		return nil, mapSourceErr(err)
+	}
+	sum := sanitizeSummary(res)
+	s.SourceEvent(sum.ID, SourceEvent{Type: EventUpdate, Summary: sum})
+	return map[string]any{"session": sum}, nil
+}
+
+func (s *Service) doCreateSession(ctx context.Context, raw json.RawMessage) (any, error) {
+	var in sessionCreateParams
+	if len(raw) > 0 && string(raw) != "null" {
+		if err := json.Unmarshal(raw, &in); err != nil {
+			return nil, errCode(CodeBadInput, "bad params")
+		}
+	}
+	backend := strings.TrimSpace(in.Backend)
+	if backend == "" {
+		backend = "api"
+	}
+	if len(backend) > 64 {
+		return nil, errCode(CodeBadInput, "backend is invalid")
+	}
+	src, err := s.source()
+	if err != nil {
+		return nil, err
+	}
+	ext, ok := src.(runtimeExtensions)
+	if !ok {
+		return nil, errCode(CodeUnavailable, "session creation is not available")
+	}
+	title := clipText(strings.TrimSpace(in.Title), 120)
+	res, err := ext.CreateSession(ctx, backend, strings.TrimSpace(in.ProjectID), title)
+	if err != nil {
+		return nil, mapSourceErr(err)
+	}
+	sum := sanitizeSummary(res)
+	s.SourceEvent(sum.ID, SourceEvent{Type: EventUpdate, Summary: sum})
+	return map[string]any{"session": sum}, nil
+}
+
+func sanitizeRuntimes(in SessionRuntimes) SessionRuntimes {
+	out := SessionRuntimes{
+		SessionID:  clipText(in.SessionID, 128),
+		Current:    clipText(in.Current, 64),
+		ProjectID:  clipText(in.ProjectID, 128),
+		CanSwitch:  in.CanSwitch,
+		LockReason: clipText(in.LockReason, 512),
+		Runtimes:   make([]RuntimeOption, 0, len(in.Runtimes)),
+		Projects:   make([]ProjectOption, 0, len(in.Projects)),
+	}
+	for _, rt := range in.Runtimes {
+		out.Runtimes = append(out.Runtimes, RuntimeOption{
+			ID:              clipText(rt.ID, 64),
+			Available:       rt.Available,
+			RequiresProject: rt.RequiresProject,
+			InteractiveOnly: rt.InteractiveOnly,
+			Status:          clipText(rt.Status, 64),
+			Detail:          clipText(rt.Detail, 512),
+			LockedReason:    clipText(rt.LockedReason, 512),
+		})
+	}
+	for _, p := range in.Projects {
+		out.Projects = append(out.Projects, ProjectOption{
+			ID:     clipText(p.ID, 128),
+			Name:   clipText(p.Name, 120),
+			Folder: clipText(p.Folder, 256),
+		})
+	}
+	return out
 }
 
 func sanitizeMessage(m HistoryMessage) HistoryMessage {

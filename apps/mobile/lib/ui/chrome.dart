@@ -201,6 +201,8 @@ class DeviceCapsule extends StatelessWidget {
       signal: client.changed,
       builder: (context) {
         final online = client.phase == Phase.online;
+        final offline = client.phase == Phase.offline;
+        final dotColor = online ? c.success : (offline ? c.danger : c.textTertiary);
         return Pressable(
           onTap: onTap,
           borderRadius: BorderRadius.circular(Radii.pill),
@@ -216,7 +218,7 @@ class DeviceCapsule extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Dot(color: online ? c.success : c.textTertiary, size: 8),
+                Dot(color: dotColor, size: 8),
                 const SizedBox(width: 6),
                 Icon(Icons.laptop_mac_rounded, size: 14, color: c.accentText),
                 const SizedBox(width: 6),
@@ -233,7 +235,7 @@ class DeviceCapsule extends StatelessWidget {
                           style: t.caption.copyWith(color: c.text, fontWeight: FontWeight.w700),
                         ),
                       ),
-                      if (client.phase == Phase.online) ...[
+                      if (online) ...[
                         Text(' · ', style: t.caption.copyWith(color: c.textTertiary)),
                         Text(
                           routeText(s, client, short: true),
@@ -241,6 +243,15 @@ class DeviceCapsule extends StatelessWidget {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: t.caption.copyWith(color: c.textSecondary, fontWeight: FontWeight.w600),
+                        ),
+                      ] else if (offline) ...[
+                        Text(' · ', style: t.caption.copyWith(color: c.textTertiary)),
+                        Text(
+                          s.offlineShort,
+                          key: const Key('device-capsule-offline'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: t.caption.copyWith(color: c.danger, fontWeight: FontWeight.w600),
                         ),
                       ],
                     ],

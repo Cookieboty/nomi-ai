@@ -20,6 +20,7 @@ package mobilecp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 )
@@ -126,7 +127,13 @@ var methods = []struct {
 	{"sessions.cancel", StatusReady, "conversations.runtimeCancel / harness.tabCancel"},
 	{"sessions.approve", StatusReady, "conversations.runtimeApprove / harness.replyPermission"},
 	{"sessions.reject", StatusReady, "conversations.runtimeApprove / harness.replyPermission"},
+	{"sessions.runtimes", StatusReady, "当前会话或新建会话可用的底座与已授权项目"},
+	{"sessions.switchRuntime", StatusReady, "切换会话底座"},
+	{"sessions.create", StatusReady, "新建会话"},
 	{"relay.info", StatusReady, "可选自托管中继的地址（手机在局域网 / 自建通道上连着时记下，离开后经中继连回来）"},
+	{"push.get", StatusReady, "读取后台 ntfy 推送设置与状态（不含令牌）"},
+	{"push.set", StatusReady, "手机端配置后台 ntfy 推送（令牌存电脑系统钥匙串）"},
+	{"push.test", StatusReady, "触发一条测试后台推送"},
 	{"files.info", StatusReady, "落盘位置与单文件上限（25 MiB）"},
 	{"files.put.start", StatusReady, "手机发到电脑：开始（未完成前写在临时文件）"},
 	{"files.put.chunk", StatusReady, "手机发到电脑：按序写入一块"},
@@ -264,8 +271,26 @@ func (s *Service) dispatch(ctx context.Context, c *conn, method string, params j
 		return s.doApproval(ctx, params, true)
 	case "sessions.reject":
 		return s.doApproval(ctx, params, false)
+	case "sessions.runtimes":
+		return s.doRuntimes(ctx, params)
+	case "sessions.switchRuntime":
+		return s.doSwitchRuntime(ctx, params)
+	case "sessions.create":
+		return s.doCreateSession(ctx, params)
 	case "relay.info":
 		return s.relayInfo(*dev), nil
+	case "push.get":
+		return s.PushState(), nil
+	case "push.set":
+		return s.doPushSet(params)
+	case "push.test":
+		if err := s.TestPush(ctx); err != nil {
+			if errors.Is(err, ErrPushOff) {
+				return nil, errCode(CodeBadInput, err.Error())
+			}
+			return nil, mapSourceErr(err)
+		}
+		return s.PushState(), nil
 	case "files.info":
 		return s.filesInfo(), nil
 	case "files.put.start":
@@ -306,6 +331,44 @@ func (s *Service) relayInfo(dev Device) RelayInfo {
 		return RelayInfo{}
 	}
 	return RelayInfo{Enabled: true, URL: r.URL, AccessSecret: relayAccessSecret(), Mailbox: dev.RelayMailbox}
+}
+
+type pushSetParams struct {
+	Enabled bool    `json:"enabled"`
+	URL     string  `json:"url"`
+	Token   *string `json:"token,omitempty"`
+}
+
+func (s *Service) doPushSet(params json.RawMessage) (any, error) {
+	if len(params) == 0 {
+		return nil, errCode(CodeBadInput, "enabled and url are required")
+	}
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(params, &keys); err != nil {
+		return nil, errCode(CodeBadInput, "enabled and url are required")
+	}
+	for _, k := range []string{"enabled", "url"} {
+		v, ok := keys[k]
+		if !ok {
+			return nil, errCode(CodeBadInput, "enabled and url are required")
+		}
+		trimmed := strings.TrimSpace(string(v))
+		if trimmed == "" || trimmed == "null" {
+			return nil, errCode(CodeBadInput, "enabled and url are required")
+		}
+	}
+	var in pushSetParams
+	if err := json.Unmarshal(params, &in); err != nil {
+		return nil, errCode(CodeBadInput, "enabled and url are required")
+	}
+	if err := s.SetPush(in.Enabled, in.URL, in.Token); err != nil {
+		switch {
+		case errors.Is(err, ErrPushURL), errors.Is(err, ErrPushNeedsURL), errors.Is(err, ErrPushToken):
+			return nil, errCode(CodeBadInput, err.Error())
+		}
+		return nil, mapSourceErr(err)
+	}
+	return s.PushState(), nil
 }
 
 // handlePair：配对是连接上唯一不需要设备凭据的方法；成功即返回凭据并结束这次连接。

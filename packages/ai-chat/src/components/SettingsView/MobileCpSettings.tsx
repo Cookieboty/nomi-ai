@@ -1,39 +1,32 @@
 /**
- * 设置 → 隐私与权限 → 手机（docs/design/mobile-control-plane.md）：
- * 「允许手机连接」开关（默认关、打开前确认：会在局域网上监听，每次连接都必须认证）、
- * 配对新手机（内核返回的二维码 + `nomi-phone://pair#…` 链接、本地倒数，过期即收起；
- * 也可显示短码，手机输入后必须在这台电脑上确认才会下发凭据）、
- * 已配对的手机与逐台撤销。
+ * 设置 → 实验性功能 → 手机连接（docs/design/mobile-control-plane.md）：
+ * 1. 手机连接：总开关（默认关、打开前确认）、监听状态与电脑休眠提示；
+ * 2. 扫码绑定手机：首次开启无已绑定设备时自动生成绑定二维码；提供扫码引导、刷新/复制/收起、
+ *    隐藏原始链接折叠区、配对码备用绑定、短码待确认卡片以及扫码成功即时提示；
+ * 3. 已配对的手机：查看并撤销已授权设备；
+ * 4. 手机连接方式：通过 Tabs 切换「局域网（mDNS）」「自建通道」「自托管中继」三种连接方式
+ *   （推送提醒已统一放到手机端配置，电脑端默认实时下发事件）。
  *
  * - 状态只来自 `mobileCp.state` / `mobileCp.changed`：里面没有口令。开关在读到状态之前显示为关、不可点；
- *   读不到就一直是关 —— 开关永远不会默认成「开」；
  * - 配对链接按口令对待：只在 `pairingLink()` 的一次结果里，留在内存里显示 / 编码进二维码（不请求网络），
- *   不写日志、不进错误消息；过期、取消或关掉开关后整条丢掉；
- * - 二维码是内核返回的 `qrDataUrl`（data URL），直接当 `<img src>` 用；
- * - 对外公布的地址（`mobileCp.setAdvertisedHost`，docs/features/mobile-control-reachability.md）：
- *   只在开着时显示，留空 = 用本机局域网 IP；当前链接实际公布的地址与可达路径来自 `pairingHost` /
- *   `pairingReachability`，失败原因原样显示在输入框下面。
- * - 「让已配对的手机在局域网里找到这台电脑」（`mobileCp.setDiscoverable`，mDNS 广告）：只在开着时显示，
- *   跟着状态里的 `discoverable`（缺省开）走；广告里没有口令，新手机照样要配对链接。
- * - 可选的自托管中继（`mobileCp.setRelay`，默认关）：只在开着时显示；打开前地址必须是合法的 wss://
- *   （`isRelayUrl` 先在这里挡一次，内核再校验）；运营方访问口令只写不读（存系统钥匙串，这里只知道
- *   「有没有」），保存后输入框清空。中继只转发端到端加密的密文、不是真相源，电脑仍然要开着。
- * - 可选的推送提醒（`mobileCp.setPush`，默认关，见 MobileCpPushSection）：只在开着时显示。
- * - 文件传输落盘位置（`fileTransfer`）：只读，显示「From Phone / To Phone」路径与 25 MB 上限；旧内核没有该字段时不显示。
+ *   不写日志、不进错误消息；过期、取消、绑新设备成功或关掉开关后整条丢掉；
+ * - 二维码是内核返回的 `qrDataUrl`（data URL），直接当 `<img src>` 用。
  */
 import { isRelayUrl } from '@nomi-ai/contract/app';
 import {
   Button,
+  Disclosure,
   Icon,
   Input,
   Notice,
   SettingRow,
   SettingsGroup,
   Switch,
+  Tabs,
   getLocale,
   t,
 } from '@nomi-ai/ui';
-import { IconCopy, IconDeviceMobilePlus } from '@tabler/icons-react';
+import { IconCopy, IconQrcode } from '@tabler/icons-react';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 
 import { hasTransport } from '../../services/api';
@@ -50,8 +43,10 @@ import {
 } from '../../services/mobileCpClient';
 import { confirmDialog } from '../ConfirmDialog';
 
-import { MobileCpPushSection, PUSH_OFF } from './MobileCpPushSection';
 import styles from './MobileCpSettings.module.css';
+
+/** 连接方式标签页：局域网直连（mDNS） / 自建通道 / 自托管中继 */
+type ConnTab = 'lan' | 'tunnel' | 'relay';
 
 /** 链接的固定前缀；口令在分片里 */
 const LINK_PREFIX = 'nomi-phone://pair#';
@@ -103,10 +98,9 @@ function relayStatusText(r: MobileCpRelayState): {
 }
 
 /**
- * 可选的自托管中继。地址草稿 / 口令草稿只在这里；口令保存后立刻清空，界面上永远不显示已存的口令。
- * 失败原因（本地校验或内核的 BAD_INPUT）显示在输入框下面。
+ * 可选的自托管中继面板。地址草稿 / 口令草稿只在这里；口令保存后立刻清空，界面上永远不显示已存的口令。
  */
-const RelaySection: React.FC<{
+const RelayPanel: React.FC<{
   relay: MobileCpRelayState;
   disabled: boolean;
   onSave: (input: MobileCpSetRelay) => Promise<MobileCpState>;
@@ -138,10 +132,8 @@ const RelaySection: React.FC<{
   const busy = disabled || saving;
 
   return (
-    <SettingsGroup
-      title={t('ui.chat-settings.mobile-relay-title')}
-      description={t('ui.chat-settings.mobile-relay-desc')}
-    >
+    <>
+      <p className={styles.panelDesc}>{t('ui.chat-settings.mobile-relay-desc')}</p>
       <SettingRow
         title={t('ui.chat-settings.mobile-relay-switch')}
         description={t('ui.chat-settings.mobile-relay-switch-desc')}
@@ -238,7 +230,7 @@ const RelaySection: React.FC<{
       <p className={styles.hint} data-testid="mobile-relay-hint">
         {t('ui.chat-settings.mobile-relay-hint')}
       </p>
-    </SettingsGroup>
+    </>
   );
 };
 
@@ -307,7 +299,7 @@ const DeviceList: React.FC<{
               size="sm"
               variant="danger"
               disabled={busy}
-              data-testid={`mobile-revoke`}
+              data-testid="mobile-revoke"
               aria-label={t('ui.chat-settings.mobile-revoke-device', d.name)}
               onClick={() => onRevoke(d)}
             >
@@ -334,10 +326,10 @@ export const MobileCpSettings: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
   const [msg, setMsg] = useState<{ tone: 'danger' | 'success'; text: string } | null>(null);
-  /** 对外公布地址输入框里还没保存的内容；`null` = 跟着状态走（用户没改过，或保存成功） */
   const [hostDraft, setHostDraft] = useState<string | null>(null);
-  /** 保存对外公布地址失败的原因（显示在输入框下面，和上面那条消息分开） */
   const [hostError, setHostError] = useState<string | null>(null);
+  const [connTab, setConnTab] = useState<ConnTab>('lan');
+  const knownDeviceIdsRef = useRef<Set<string> | null>(null);
 
   const dropLink = useCallback(() => {
     setPairing(null);
@@ -363,28 +355,74 @@ export const MobileCpSettings: React.FC = () => {
     handleShortExpire,
   );
 
-  useEffect(() => {
-    if (!available) return;
-    let alive = true;
-    // 事件里的状态没有口令：关掉开关 / 配对不在了，手里这条链接就丢掉
-    const adopt = (s: MobileCpState) => {
-      if (!alive) return;
+  const applyPairingLink = useCallback((link: MobileCpPairingLink) => {
+    const clock = pairingClock(link.expiresIn);
+    setExpired(false);
+    setCopied(false);
+    setPairing({
+      ...clock,
+      initialLeft: pairingLeft(clock),
+      url: link.url,
+      qrDataUrl: link.qrDataUrl,
+    });
+  }, []);
+
+  /**
+   * 同步来自内核的最新状态：
+   * 若检测到新设备加入（扫码或短码确认成功），立即收起配对口令并给出成功提示。
+   */
+  const syncState = useCallback(
+    (s: MobileCpState) => {
+      const nextIds = new Set(s.devices.map((d) => d.id));
+      const prevIds = knownDeviceIdsRef.current;
+      if (prevIds === null) {
+        knownDeviceIdsRef.current = nextIds;
+      } else {
+        const added = s.devices.find((d) => !prevIds.has(d.id));
+        knownDeviceIdsRef.current = nextIds;
+        if (added) {
+          dropLink();
+          dropShort();
+          setExpired(false);
+          setShortExpired(false);
+          setMsg({
+            tone: 'success',
+            text: t('ui.chat-settings.mobile-pair-success', added.name),
+          });
+        }
+      }
       setState(s);
       setPairing((p) => (p && (!s.enabled || !s.pairingOpen) ? null : p));
       setShort((c) => (c && (!s.enabled || !s.shortCodeOpen) ? null : c));
+    },
+    [dropLink, dropShort],
+  );
+
+  useEffect(() => {
+    if (!available) return;
+    let alive = true;
+    const adopt = (s: MobileCpState) => {
+      if (!alive) return;
+      syncState(s);
     };
     const off = mobileCpClient.onChanged(adopt);
     void mobileCpClient
       .state()
-      .then(adopt)
-      .catch(() => {
-        /* 读不到就保持「关」：开关不会被默认打开 */
+      .then((s) => {
+        if (!alive) return;
+        setMsg(null);
+        syncState(s);
+      })
+      .catch((e: unknown) => {
+        /* 读不到就保持「关」：开关不会被默认打开，同时展示失败原因便于排查 */
+        if (!alive) return;
+        setMsg({ tone: 'danger', text: errorText(e) });
       });
     return () => {
       alive = false;
       off();
     };
-  }, [available]);
+  }, [available, syncState]);
 
   const enabled = state?.enabled ?? false;
   const listening = state?.listening ?? false;
@@ -405,46 +443,44 @@ export const MobileCpSettings: React.FC = () => {
     void run(async () => {
       if (on) {
         const ok = await confirmDialog({
+          title: t('ui.chat-settings.mobile-allow-phone-confirm-title'),
           message: t('ui.chat-settings.mobile-allow-phone-off-confirm'),
         });
         if (!ok) return;
       }
       const next = await mobileCpClient.setAllowPhone(on);
       if (!on) {
-        // 关掉成功后再收起进行中的配对，避免 RPC 失败时丢失界面状态
         dropLink();
         dropShort();
         setExpired(false);
         setShortExpired(false);
       }
-      setState(next);
+      syncState(next);
+      // 首次打开且尚未绑定任何设备时自动弹出绑定二维码，减少一次手动点击
+      if (on && next.enabled && next.listening && next.devices.length === 0) {
+        try {
+          applyPairingLink(await mobileCpClient.pairingLink());
+        } catch {
+          // 开关已打开；即使自动取码失败，用户仍可手动点「扫码绑定手机」
+        }
+      }
     });
 
-  // 发现开关：失败只显示在底部那条消息里，状态不变（开关仍跟内核回来的值走）
   const toggleDiscoverable = (on: boolean) =>
     run(async () => {
-      setState(await mobileCpClient.setDiscoverable(on));
+      syncState(await mobileCpClient.setDiscoverable(on));
     });
 
   const pair = () =>
     run(async () => {
-      const link = await mobileCpClient.pairingLink();
-      const clock = pairingClock(link.expiresIn);
-      setExpired(false);
-      setCopied(false);
-      setPairing({
-        ...clock,
-        initialLeft: pairingLeft(clock),
-        url: link.url,
-        qrDataUrl: link.qrDataUrl,
-      });
+      applyPairingLink(await mobileCpClient.pairingLink());
     });
 
   const cancelPairing = () =>
     run(async () => {
       dropLink();
       setExpired(false);
-      setState(await mobileCpClient.cancelPairing());
+      syncState(await mobileCpClient.cancelPairing());
     });
 
   const showShort = () =>
@@ -460,7 +496,7 @@ export const MobileCpSettings: React.FC = () => {
     run(async () => {
       dropShort();
       setShortExpired(false);
-      setState(await mobileCpClient.cancelShortCode());
+      syncState(await mobileCpClient.cancelShortCode());
     });
 
   const copyCode = () => {
@@ -475,12 +511,12 @@ export const MobileCpSettings: React.FC = () => {
 
   const confirmPending = (id: string) =>
     run(async () => {
-      setState(await mobileCpClient.confirmPair(id));
+      syncState(await mobileCpClient.confirmPair(id));
     });
 
   const rejectPending = (id: string) =>
     run(async () => {
-      setState(await mobileCpClient.rejectPair(id));
+      syncState(await mobileCpClient.rejectPair(id));
     });
 
   const copy = () => {
@@ -489,13 +525,10 @@ export const MobileCpSettings: React.FC = () => {
       ?.writeText(pairing.url)
       .then(() => setCopied(true))
       .catch(() => {
-        // 只提示「没复制成功」：报错里不带链接
         setMsg({ tone: 'danger', text: t('ui.chat-settings.mobile-copy-failed') });
       });
   };
 
-  // 改了地址 = 之后生成的配对链接换地址：手里那条没用的链接就作废，收起来（口令不留在屏幕上）
-  // 失败只显示在输入框下面：不用页面底部那条通用消息，改地址的报错就挨着输入框
   const saveHost = () => {
     const host = (hostDraft ?? '').trim();
     setBusy(true);
@@ -507,7 +540,7 @@ export const MobileCpSettings: React.FC = () => {
         dropLink();
         setExpired(false);
         setHostDraft(null);
-        setState(next);
+        syncState(next);
         setMsg({ tone: 'success', text: t('ui.chat-settings.mobile-advertised-saved') });
       })
       .catch((e: unknown) => setHostError(errorText(e)))
@@ -521,13 +554,16 @@ export const MobileCpSettings: React.FC = () => {
         danger: true,
       });
       if (!ok) return;
-      setState(await mobileCpClient.revokeDevice(d.id));
+      syncState(await mobileCpClient.revokeDevice(d.id));
     });
 
   if (!available) return null;
 
+  const canPair = !busy && enabled && listening;
+
   return (
     <div className={styles.groups}>
+      {/* 卡片 1：手机连接总开关 + 运行状态 */}
       <SettingsGroup title={t('ui.chat-settings.mobile-title')}>
         <SettingRow
           title={t('ui.chat-settings.mobile-allow-phone-title')}
@@ -553,235 +589,192 @@ export const MobileCpSettings: React.FC = () => {
             </Notice>
           )
         )}
-        {/* 只在允许手机连接时才有意义：关着的时候什么都不广告（见 discovery.go） */}
-        {enabled && (
-          <SettingRow
-            title={t('ui.chat-settings.mobile-discoverable-title')}
-            description={t('ui.chat-settings.mobile-discoverable-desc')}
-          >
-            <Switch
-              checked={state?.discoverable ?? true}
-              disabled={busy || state === null}
-              onChange={(on) => void toggleDiscoverable(on)}
-              aria-label={t('ui.chat-settings.mobile-discoverable-title')}
-              data-testid="mobile-discoverable-switch"
-            />
-          </SettingRow>
-        )}
-        {/* 一直显示：agent 不跑在云端，电脑睡了手机就只能看缓存 */}
-        <SettingRow
-          title={t('ui.chat-settings.mobile-keep-awake-title')}
-          description={t('ui.chat-settings.mobile-keep-awake-desc')}
-          data-testid="mobile-keep-awake"
-        />
+        <p className={styles.keepAwakeHint} data-testid="mobile-keep-awake">
+          {t('ui.chat-settings.mobile-keep-awake-desc')}
+        </p>
       </SettingsGroup>
 
-      {enabled && (
-        <SettingsGroup
-          title={t('ui.chat-settings.mobile-advertised-title')}
-          description={t('ui.chat-settings.mobile-advertised-desc')}
-        >
-          <SettingRow title={t('ui.chat-settings.mobile-advertised-label')}>
-            <div className={styles.hostCtl}>
-              <Input
-                size="sm"
-                className={styles.hostField}
-                spellCheck={false}
-                autoComplete="off"
-                maxLength={260}
-                placeholder={t('ui.chat-settings.mobile-advertised-placeholder')}
-                value={hostDraft ?? state?.advertisedHost ?? ''}
-                invalid={!!hostError}
-                aria-label={t('ui.chat-settings.mobile-advertised-label')}
-                aria-describedby="mobile-advertised-hint"
-                data-testid="mobile-advertised-input"
-                onChange={(e) => {
-                  setHostDraft(e.target.value);
-                  setHostError(null);
-                }}
-              />
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={busy || state === null}
-                data-testid="mobile-advertised-save"
-                onClick={saveHost}
-              >
-                {t('ui.foundation.save')}
-              </Button>
-            </div>
-          </SettingRow>
-          {hostError && (
-            <Notice tone="danger" data-testid="mobile-advertised-error">
-              {hostError}
-            </Notice>
-          )}
-          {state?.pairingHost && (
-            <p className={styles.reach} data-testid="mobile-reachability">
-              <span>{t('ui.chat-settings.mobile-advertised-current', state.pairingHost)}</span>
-              <span className={styles.reachLabel} data-reachability={state.pairingReachability}>
-                {t(REACHABILITY_KEY[state.pairingReachability])}
-              </span>
-            </p>
-          )}
-          <p
-            id="mobile-advertised-hint"
-            className={styles.hint}
-            data-testid="mobile-advertised-hint"
-          >
-            {t('ui.chat-settings.mobile-advertised-hint')}
-          </p>
-        </SettingsGroup>
-      )}
-
-      {enabled && (
-        <RelaySection
-          relay={state?.relay ?? RELAY_OFF}
-          disabled={busy || state === null}
-          onSave={async (input) => {
-            const next = await mobileCpClient.setRelay(input);
-            setState(next);
-            return next;
-          }}
-        />
-      )}
-
-      {enabled && (
-        <MobileCpPushSection
-          push={state?.push ?? PUSH_OFF}
-          disabled={busy || state === null}
-          onSave={async (input) => {
-            const next = await mobileCpClient.setPush(input);
-            setState(next);
-            return next;
-          }}
-          onTest={async () => {
-            const next = await mobileCpClient.testPush();
-            setState(next);
-            return next;
-          }}
-        />
-      )}
-
-      {enabled && state?.fileTransfer && (
-        <SettingsGroup
-          title={t('ui.chat-settings.mobile-files-title')}
-          description={t('ui.chat-settings.mobile-files-desc')}
-        >
-          <SettingRow title={t('ui.chat-settings.mobile-files-from-phone')}>
-            <p
-              className={`${styles.hint} ${styles.pathValue}`}
-              data-testid="mobile-files-from-phone"
-            >
-              {state.fileTransfer.fromPhone}
-            </p>
-          </SettingRow>
-          <SettingRow title={t('ui.chat-settings.mobile-files-to-phone')}>
-            <p className={`${styles.hint} ${styles.pathValue}`} data-testid="mobile-files-to-phone">
-              {state.fileTransfer.toPhone}
-            </p>
-          </SettingRow>
-          <p className={styles.hint} data-testid="mobile-files-hint">
-            {t('ui.chat-settings.mobile-files-limit')}
-          </p>
-        </SettingsGroup>
-      )}
-
+      {/* 卡片 2：首屏核心——扫码绑定手机 */}
       <SettingsGroup
         title={t('ui.chat-settings.mobile-pair-title')}
         description={t('ui.chat-settings.mobile-pair-desc')}
       >
-        <SettingRow
-          title={t('ui.chat-settings.mobile-pair-button')}
-          description={
-            enabled
-              ? t('ui.chat-settings.mobile-pair-desc')
-              : t('ui.chat-settings.mobile-pair-hint')
-          }
-        >
-          <Button
-            size="sm"
-            variant={enabled && !pairing ? 'primary' : 'secondary'}
-            disabled={busy || !enabled || !listening || !!pairing}
-            data-testid="mobile-pair-button"
-            onClick={() => void pair()}
-          >
-            <Icon icon={IconDeviceMobilePlus} size={14} />
-            {t('ui.chat-settings.mobile-pair-button')}
-          </Button>
-        </SettingRow>
-        {pairing && (
-          <div className={styles.pair} data-testid="mobile-pairing">
-            {pairing.qrDataUrl && (
-              <img
-                className={styles.qr}
-                src={pairing.qrDataUrl}
-                alt={t('ui.chat-settings.mobile-qr-alt')}
-                data-testid="mobile-pairing-qr"
-              />
-            )}
-            <div className={styles.pairText}>
-              <p className={styles.hint}>{t('ui.chat-settings.mobile-link-hint', LINK_PREFIX)}</p>
-              <code
-                className={styles.link}
-                data-testid="mobile-pairing-link"
-                aria-label={t('ui.chat-settings.mobile-link')}
-              >
-                {pairing.url}
-              </code>
-              <p className={styles.left} data-testid="mobile-pairing-left" aria-live="polite">
-                {t('ui.chat-settings.mobile-link-left', left)}
+        {state?.pendingPair && (
+          <div className={styles.pending} data-testid="mobile-pending-pair">
+            <SettingRow
+              title={
+                <>
+                  <span>{t('ui.chat-settings.mobile-pending-title')}</span>
+                  {state.pendingPair.name && (
+                    <>
+                      {' · '}
+                      <span className={styles.pendingName} data-testid="mobile-pending-name">
+                        {state.pendingPair.name}
+                      </span>
+                    </>
+                  )}
+                </>
+              }
+              description={t('ui.chat-settings.mobile-pending-desc')}
+            >
+              <div className={styles.pairActions}>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={busy}
+                  data-testid="mobile-pending-confirm"
+                  onClick={() => void confirmPending(state.pendingPair!.id)}
+                >
+                  {t('ui.chat-settings.mobile-pending-confirm')}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy}
+                  data-testid="mobile-pending-reject"
+                  onClick={() => void rejectPending(state.pendingPair!.id)}
+                >
+                  {t('ui.chat-settings.deny')}
+                </Button>
+              </div>
+            </SettingRow>
+          </div>
+        )}
+
+        {!pairing ? (
+          <div className={styles.scanPrompt}>
+            <button
+              type="button"
+              className={styles.scanPreviewBox}
+              disabled={!canPair}
+              aria-label={t('ui.chat-settings.mobile-pair-button')}
+              onClick={() => void pair()}
+            >
+              <Icon icon={IconQrcode} size={36} />
+            </button>
+            <div className={styles.scanPromptText}>
+              <p className={styles.hint}>
+                {enabled
+                  ? t('ui.chat-settings.mobile-scan-ready-desc')
+                  : t('ui.chat-settings.mobile-pair-hint')}
               </p>
               <div className={styles.pairActions}>
-                <Button size="sm" data-testid="mobile-copy-link" onClick={copy}>
-                  <Icon icon={IconCopy} size={13} />
-                  {copied ? t('ui.usage-tools.copied') : t('ui.chat-settings.mobile-copy-link')}
-                </Button>
                 <Button
                   size="sm"
-                  variant="ghost"
-                  disabled={busy}
-                  data-testid="mobile-regen"
+                  variant={enabled ? 'primary' : 'secondary'}
+                  disabled={!canPair}
+                  data-testid="mobile-pair-button"
                   onClick={() => void pair()}
                 >
-                  {t('ui.chat-settings.mobile-regen')}
+                  <Icon icon={IconQrcode} size={14} />
+                  {t('ui.chat-settings.mobile-pair-button')}
                 </Button>
                 <Button
                   size="sm"
-                  variant="ghost"
-                  disabled={busy}
-                  data-testid="mobile-cancel-pairing"
-                  onClick={() => void cancelPairing()}
+                  variant="secondary"
+                  disabled={!canPair || !!short}
+                  data-testid="mobile-short-code-button"
+                  onClick={() => void showShort()}
                 >
-                  {t('ui.chat-settings.mobile-cancel-pairing')}
+                  {t('ui.chat-settings.mobile-short-code-button')}
                 </Button>
               </div>
             </div>
           </div>
+        ) : (
+          <>
+            <div className={styles.pairToolbar}>
+              <div className={styles.pairActions}>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={!canPair}
+                  data-testid="mobile-pair-button"
+                  onClick={() => void pair()}
+                >
+                  <Icon icon={IconQrcode} size={14} />
+                  {t('ui.chat-settings.mobile-pair-button')}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={!canPair || !!short}
+                  data-testid="mobile-short-code-button"
+                  onClick={() => void showShort()}
+                >
+                  {t('ui.chat-settings.mobile-short-code-button')}
+                </Button>
+              </div>
+            </div>
+            <div className={styles.pair} data-testid="mobile-pairing">
+              {pairing.qrDataUrl && (
+                <div className={styles.qrWrap}>
+                  <img
+                    className={styles.qr}
+                    src={pairing.qrDataUrl}
+                    alt={t('ui.chat-settings.mobile-qr-alt')}
+                    data-testid="mobile-pairing-qr"
+                  />
+                </div>
+              )}
+              <div className={styles.pairText}>
+                <p className={styles.scanSteps}>{t('ui.chat-settings.mobile-scan-steps')}</p>
+                <p className={styles.hint}>{t('ui.chat-settings.mobile-link-hint', LINK_PREFIX)}</p>
+                <p className={styles.left} data-testid="mobile-pairing-left" aria-live="polite">
+                  {t('ui.chat-settings.mobile-link-left', left)}
+                </p>
+                <div className={styles.pairActions}>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={busy}
+                    data-testid="mobile-regen"
+                    onClick={() => void pair()}
+                  >
+                    {t('ui.chat-settings.mobile-regen')}
+                  </Button>
+                  <Button size="sm" variant="ghost" data-testid="mobile-copy-link" onClick={copy}>
+                    <Icon icon={IconCopy} size={13} />
+                    {copied ? t('ui.usage-tools.copied') : t('ui.chat-settings.mobile-copy-link')}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={busy}
+                    data-testid="mobile-cancel-pairing"
+                    onClick={() => void cancelPairing()}
+                  >
+                    {t('ui.chat-settings.mobile-cancel-pairing')}
+                  </Button>
+                </div>
+                <Disclosure
+                  summary={t('ui.chat-settings.mobile-link-raw-toggle')}
+                  className={styles.rawLinkDisclosure}
+                >
+                  <code
+                    className={styles.link}
+                    data-testid="mobile-pairing-link"
+                    aria-label={t('ui.chat-settings.mobile-link')}
+                  >
+                    {pairing.url}
+                  </code>
+                </Disclosure>
+              </div>
+            </div>
+          </>
         )}
+
         {expired && !pairing && (
           <Notice tone="warning" data-testid="mobile-pairing-expired">
             <strong>{t('ui.chat-settings.mobile-link-expired')}</strong>{' '}
             {t('ui.chat-settings.mobile-link-expired-desc')}
           </Notice>
         )}
-        <SettingRow
-          title={t('ui.chat-settings.mobile-short-code-title')}
-          description={t('ui.chat-settings.mobile-short-code-desc')}
-        >
-          <Button
-            size="sm"
-            variant={enabled && !short ? 'secondary' : 'secondary'}
-            disabled={busy || !enabled || !listening || !!short}
-            data-testid="mobile-short-code-button"
-            onClick={() => void showShort()}
-          >
-            {t('ui.chat-settings.mobile-short-code-button')}
-          </Button>
-        </SettingRow>
+
         {short && (
           <div className={styles.pair} data-testid="mobile-short-code">
             <div className={styles.pairText}>
+              <p className={styles.hint}>{t('ui.chat-settings.mobile-short-code-desc')}</p>
               <code
                 className={styles.code}
                 data-testid="mobile-short-code-value"
@@ -833,50 +826,139 @@ export const MobileCpSettings: React.FC = () => {
             {t('ui.chat-settings.mobile-short-code-expired-desc')}
           </Notice>
         )}
-        {state?.pendingPair && (
-          <div className={styles.pending} data-testid="mobile-pending-pair">
+      </SettingsGroup>
+
+      {/* 卡片 3：已配对设备 */}
+      <DeviceList devices={state?.devices ?? []} busy={busy} onRevoke={(d) => void revoke(d)} />
+
+      {/* 卡片 4：手机连接方式（局域网 / 自建通道 / 自托管中继） */}
+      {enabled && (
+        <SettingsGroup
+          title={t('ui.chat-settings.mobile-conn-methods-title')}
+          description={t('ui.chat-settings.mobile-conn-methods-desc')}
+          data-testid="mobile-conn-methods"
+        >
+          <Tabs<ConnTab>
+            className={styles.connTabs}
+            aria-label={t('ui.chat-settings.mobile-conn-methods-title')}
+            value={connTab}
+            onChange={setConnTab}
+            items={[
+              {
+                value: 'lan',
+                label: t('ui.chat-settings.mobile-reachability-lan'),
+                testId: 'mobile-conn-tab-lan',
+              },
+              {
+                value: 'tunnel',
+                label: t('ui.chat-settings.mobile-reachability-tunnel'),
+                testId: 'mobile-conn-tab-tunnel',
+              },
+              {
+                value: 'relay',
+                label: t('ui.chat-settings.mobile-conn-tab-relay'),
+                testId: 'mobile-conn-tab-relay',
+              },
+            ]}
+          />
+
+          <div
+            role="tabpanel"
+            className={styles.connPanel}
+            hidden={connTab !== 'lan'}
+            data-testid="mobile-conn-panel-lan"
+          >
             <SettingRow
-              title={
-                <>
-                  <span>{t('ui.chat-settings.mobile-pending-title')}</span>
-                  {state.pendingPair.name && (
-                    <>
-                      {' · '}
-                      <span className={styles.pendingName} data-testid="mobile-pending-name">
-                        {state.pendingPair.name}
-                      </span>
-                    </>
-                  )}
-                </>
-              }
-              description={t('ui.chat-settings.mobile-pending-desc')}
+              title={t('ui.chat-settings.mobile-discoverable-title')}
+              description={t('ui.chat-settings.mobile-discoverable-desc')}
             >
-              <div className={styles.pairActions}>
+              <Switch
+                checked={state?.discoverable ?? true}
+                disabled={busy || state === null}
+                onChange={(on) => void toggleDiscoverable(on)}
+                aria-label={t('ui.chat-settings.mobile-discoverable-title')}
+                data-testid="mobile-discoverable-switch"
+              />
+            </SettingRow>
+          </div>
+
+          <div
+            role="tabpanel"
+            className={styles.connPanel}
+            hidden={connTab !== 'tunnel'}
+            data-testid="mobile-conn-panel-tunnel"
+          >
+            <p className={styles.panelDesc}>{t('ui.chat-settings.mobile-advertised-desc')}</p>
+            <SettingRow title={t('ui.chat-settings.mobile-advertised-label')}>
+              <div className={styles.hostCtl}>
+                <Input
+                  size="sm"
+                  className={styles.hostField}
+                  spellCheck={false}
+                  autoComplete="off"
+                  maxLength={260}
+                  placeholder={t('ui.chat-settings.mobile-advertised-placeholder')}
+                  value={hostDraft ?? state?.advertisedHost ?? ''}
+                  invalid={!!hostError}
+                  aria-label={t('ui.chat-settings.mobile-advertised-label')}
+                  aria-describedby="mobile-advertised-hint"
+                  data-testid="mobile-advertised-input"
+                  onChange={(e) => {
+                    setHostDraft(e.target.value);
+                    setHostError(null);
+                  }}
+                />
                 <Button
                   size="sm"
-                  variant="primary"
-                  disabled={busy}
-                  data-testid="mobile-pending-confirm"
-                  onClick={() => void confirmPending(state.pendingPair!.id)}
+                  variant="secondary"
+                  disabled={busy || state === null}
+                  data-testid="mobile-advertised-save"
+                  onClick={saveHost}
                 >
-                  {t('ui.chat-settings.mobile-pending-confirm')}
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={busy}
-                  data-testid="mobile-pending-reject"
-                  onClick={() => void rejectPending(state.pendingPair!.id)}
-                >
-                  {t('ui.chat-settings.deny')}
+                  {t('ui.foundation.save')}
                 </Button>
               </div>
             </SettingRow>
+            {hostError && (
+              <Notice tone="danger" data-testid="mobile-advertised-error">
+                {hostError}
+              </Notice>
+            )}
+            {state?.pairingHost && (
+              <p className={styles.reach} data-testid="mobile-reachability">
+                <span>{t('ui.chat-settings.mobile-advertised-current', state.pairingHost)}</span>
+                <span className={styles.reachLabel} data-reachability={state.pairingReachability}>
+                  {t(REACHABILITY_KEY[state.pairingReachability])}
+                </span>
+              </p>
+            )}
+            <p
+              id="mobile-advertised-hint"
+              className={styles.hint}
+              data-testid="mobile-advertised-hint"
+            >
+              {t('ui.chat-settings.mobile-advertised-hint')}
+            </p>
           </div>
-        )}
-      </SettingsGroup>
 
-      <DeviceList devices={state?.devices ?? []} busy={busy} onRevoke={(d) => void revoke(d)} />
+          <div
+            role="tabpanel"
+            className={styles.connPanel}
+            hidden={connTab !== 'relay'}
+            data-testid="mobile-conn-panel-relay"
+          >
+            <RelayPanel
+              relay={state?.relay ?? RELAY_OFF}
+              disabled={busy || state === null}
+              onSave={async (input) => {
+                const next = await mobileCpClient.setRelay(input);
+                syncState(next);
+                return next;
+              }}
+            />
+          </div>
+        </SettingsGroup>
+      )}
 
       {msg && (
         <Notice tone={msg.tone} role="status" data-testid="mobile-message">

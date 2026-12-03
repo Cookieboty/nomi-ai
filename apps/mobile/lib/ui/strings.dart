@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../core/errors.dart';
+
 /// All UI text, Chinese and English. Hand-written instead of gen-l10n: the app has one screen
 /// family and two languages, and plain getters keep wording reviewable in one file.
 class S {
@@ -92,8 +94,8 @@ class S {
   // ---- pairing ----
   String get pairTitle => _t('连接你的电脑', 'Connect your computer');
   String get pairBody => _t(
-    '在电脑上打开 设置 → 隐私与权限 → 手机，打开「允许手机连接」，再点「配对新手机」。配对要在同一局域网或你自己的通道上完成。',
-    'On the computer, open Settings → Privacy & permissions → Phone, turn on "Allow phone connections" and choose "Pair a new phone". '
+    '在电脑上打开 设置 → 实验性功能，打开「允许手机连接」即可显示绑定二维码。配对要在同一局域网或你自己的通道上完成。',
+    'On the computer, open Settings → Experimental features and turn on "Allow phone connections" to show the QR code. '
         'Pair on the same local network or your own tunnel.',
   );
   String get scan => _t('扫码配对', 'Scan to pair');
@@ -104,9 +106,9 @@ class S {
     'Follow sessions, approve actions and stop runs from your phone. Everything still runs on your computer.',
   );
   String get pairStep1 =>
-      _t('在电脑上打开 设置 → 隐私与权限 → 手机', 'On your computer, open Settings → Privacy & permissions → Phone');
+      _t('在电脑上打开 设置 → 实验性功能', 'On your computer, open Settings → Experimental features');
   String get pairStep2 =>
-      _t('打开「允许手机连接」，\n再点「配对新手机」', 'Turn on "Allow phone connections" and choose "Pair a new phone"');
+      _t('打开「允许手机连接」显示二维码', 'Turn on "Allow phone connections" to show the QR code');
   String get pairStep3 => _t('用这台手机扫描屏幕上的二维码', 'Scan the QR code on screen with this phone');
   String get pairFootnote =>
       _t('只在局域网或你自己的通道上配对 · 凭据只存在系统钥匙串', 'Pair on your network or tunnel · credentials stay in the system keychain');
@@ -386,8 +388,34 @@ class S {
   String get taskReminders => _t('任务提醒', 'Task alerts');
   String get taskRemindersSub => _t('请求确认与运行完成提醒', 'Approvals and when a run finishes');
   String get taskRemindersFooter => _t(
-    '默认关闭。打开后，点开电脑发来的提醒会进入需要你处理的会话。提醒只有一句固定提示，不含对话内容。',
-    'Off by default. When on, tapping a reminder from your computer opens the session that needs you. The alert is a fixed prompt and never includes the conversation.',
+    '默认关闭。电脑连接后默认实时传送状态与提醒；打开后会在应用内提示并响应深链接。如需离线后台推送，可在下方配置 ntfy。',
+    'Off by default. The computer forwards live status and alerts automatically; turn this on for in-app alerts and deep links, or configure optional offline ntfy push below.',
+  );
+  String get liveApprovalAlert => _t('有操作正在等你批准', 'An action is waiting for your approval');
+  String get liveTurnDoneAlert => _t('一个会话已完成本轮输出', 'A session finished its turn');
+  String get viewAction => _t('查看', 'View');
+  String get pushSettingsTitle => _t('后台推送（ntfy，可选）', 'Background push (ntfy, optional)');
+  String get pushSettingsSub => _t('离开 App 时通过自建 ntfy 服务器提醒', 'Offline alerts via your own ntfy server');
+  String get pushEnableTitle => _t('开启后台推送', 'Enable background push');
+  String get pushEnableSub => _t('仅发送固定提示，不含会话正文；保存在已连接电脑上', 'Fixed alerts only, no chat content; stored on the computer');
+  String get pushUrlLabel => _t('ntfy 主题地址', 'ntfy topic URL');
+  String get pushUrlHint => 'https://ntfy.example.com/your-topic';
+  String get pushUrlInvalid => _t('地址需为 https://服务器/主题（http:// 仅限本机测试）', 'Must be https://host/topic (http:// on loopback only)');
+  String get pushTokenLabel => _t('访问令牌（可选）', 'Access token (optional)');
+  String get pushTokenSaved => _t('已存于电脑钥匙串（留空不修改）', 'Saved in computer keychain (leave blank to keep)');
+  String get pushTokenHint => _t('无需认证可留空', 'Optional');
+  String get pushClearToken => _t('清除令牌', 'Clear token');
+  String get pushSave => _t('保存配置', 'Save settings');
+  String get pushSavedNotice => _t('后台推送配置已保存', 'Push settings saved');
+  String get pushTest => _t('发送测试推送', 'Send test push');
+  String get pushTestSuccess => _t('测试推送已发送', 'Test push sent');
+  String get pushNeedsOnline => _t('连上电脑后才能读取或修改后台推送配置', 'Connect to your computer to view or change push settings');
+  String get pushStatusOn => _t('后台推送已开启', 'Background push is on');
+  String get pushStatusOff => _t('后台推送已关闭', 'Background push is off');
+  String pushStatusError(String e) => _t('推送异常：$e', 'Push error: $e');
+  String get pushFooter => _t(
+    '订阅同一主题即可在未打开 App 时收到提醒。访问令牌仅存在电脑系统钥匙串里，不在手机留存。',
+    'Subscribe to the same topic for alerts while away. Access tokens stay in the computer keychain only.',
   );
   String pairedWith(String host) => _t('已配对 $host', 'Paired with $host');
   String get notifications => _t('通知设置', 'Notifications');
@@ -406,4 +434,41 @@ class S {
       _t('撤销后电脑会删除这台手机的凭据，之后要重新配对。', 'The computer deletes this phone\'s credential; you will need to pair again.');
   String get myComputer => _t('连接的电脑', 'Computer');
   String get pairedPhones => _t('已配对的手机', 'Paired phones');
+
+  // ---- runtime switch & new session ----
+  String get switchRuntimeTitle => _t('切换执行底座', 'Switch runtime');
+  String get switchRuntimeSub => _t('在内置对话与已配置的 CLI 间切换', 'Switch between Nomi and configured CLI agents');
+  String get newSessionSub => _t('选择底座与项目目录开启新对话', 'Choose a runtime and project folder');
+  String get runtimeCurrent => _t('当前底座', 'Current');
+  String get runtimeConfirmSwitch => _t('切换底座', 'Switch runtime');
+  String get runtimeConfirmCreate => _t('开始对话', 'Start chat');
+  String get runtimeProjectTitle => _t('选择项目文件夹', 'Select project folder');
+  String get runtimeNeedsProject => _t('电脑端尚未添加可用项目文件夹，请先在电脑端添加项目', 'No project folder on the computer yet. Add one on the computer first.');
+  String get runtimeOnlineRequired => _t('请先连接电脑后再切换底座', 'Connect to your computer to switch runtime');
+  String get newSessionOnlineRequired => _t('请先连接电脑后再新建会话', 'Connect to your computer to start a new chat');
+  String get runtimeSessionTitleHint => _t('会话标题（可选）', 'Session title (optional)');
+  String get runtimeSwitchedNotice => _t('已切换底座', 'Runtime switched');
+  String get runtimeLoading => _t('正在读取电脑端可用底座…', 'Loading available runtimes…');
+  String get runtimeLoadFailed => _t('读取底座列表失败，请确认电脑端已更新并重试', 'Could not load runtimes. Check your computer app is up to date.');
+  String get runtimeNeedsDesktopUpgrade => _t('请先重启或更新电脑端 Nomi 以启用底座切换与新建会话', 'Restart or update Nomi on your computer to switch runtimes or create chats.');
+
+  String sendError(Object err) {
+    if (err is RpcError) {
+      if (err.code == 'DISCONNECTED' || err.code == 'TIMEOUT' || err.code == 'UNREACHABLE') {
+        return _t('已断开连接，请确认电脑在线后重试', 'Disconnected. Check your computer is online and try again.');
+      }
+      if (err.code == 'NOT_FOUND') {
+        return _t('电脑端未找到该会话（可能已删除或重启电脑端可恢复）', 'Session not found on the computer');
+      }
+      final msg = err.message.trim();
+      if (msg.isNotEmpty) {
+        if (msg == 'this conversation is not using the managed runtime') {
+          return _t('请更新或重启电脑端 Nomi，使旧对话支持从手机续聊', 'Update or restart Nomi on your computer to reply to this chat');
+        }
+        return _t('发送失败：$msg', 'Send failed: $msg');
+      }
+      return _t('发送失败（${err.code}）', 'Send failed (${err.code})');
+    }
+    return sendFailed;
+  }
 }

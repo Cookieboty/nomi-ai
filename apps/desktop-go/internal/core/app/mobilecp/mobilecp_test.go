@@ -260,8 +260,8 @@ func TestSwitchOffRejectsLanConnections(t *testing.T) {
 			t.Fatalf("control port reachable on LAN address %s while the switch is off", ip)
 		}
 	}
-	// 旧的局域网连接在切关时被断开
-	if st := s.State(); st.Listening != true || st.LANAddresses != nil {
+	// 旧的局域网连接在切关时被断开（LANAddresses 为非 nil 空切片，保证 JSON 序列化为 [] 而非 null）
+	if st := s.State(); st.Listening != true || st.LANAddresses == nil || len(st.LANAddresses) != 0 {
 		t.Fatalf("state after off: %+v", st)
 	}
 }

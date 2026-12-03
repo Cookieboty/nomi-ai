@@ -103,7 +103,7 @@ func (m *mobilecpSessionSource) emitConvSnapshot(sid string) {
 	if m.lastPartial == nil {
 		m.lastPartial = map[string]string{}
 	}
-	if st.Partial != "" {
+	if isStreamingPhase(st.Phase) && st.Partial != "" {
 		if m.lastPartial[sid] != st.Partial {
 			m.lastPartial[sid] = st.Partial
 			emitPartial = true
@@ -353,11 +353,29 @@ func (m *mobilecpSessionSource) emitSummary(sid string, sum mobilecp.SessionSumm
 	m.emit(sid, mobilecp.SourceEvent{Type: mobilecp.EventUpdate, Summary: sum})
 }
 
-// emit：门面的出口（只在 main 里接一次 phoneCtl.SourceEvent）。
+// emit：门面的出口（只在 main 里接一次 phoneCtl.SourceEvent）。若该 CLI 标签关联了侧栏镜像对话，一并推送。
 func (m *mobilecpSessionSource) emit(sid string, ev mobilecp.SourceEvent) {
 	ev.SessionID = sid
 	if m.onEvent != nil {
 		m.onEvent(sid, ev)
+	}
+	if strings.HasPrefix(sid, mobilecpTabPrefix) && m.onEvent != nil {
+		tid := sid[len(mobilecpTabPrefix):]
+		m.mu.Lock()
+		cid := m.tabMirrors[tid]
+		m.mu.Unlock()
+		if cid != "" {
+			mirrorSID := mobilecpConvPrefix + cid
+			mirrorEv := ev
+			mirrorEv.SessionID = mirrorSID
+			if ev.Type == mobilecp.EventUpdate {
+				sum := ev.Summary
+				sum.ID = mirrorSID
+				sum.Kind = mobilecp.KindConversation
+				mirrorEv.Summary = sum
+			}
+			m.onEvent(mirrorSID, mirrorEv)
+		}
 	}
 }
 
@@ -395,11 +413,20 @@ func mobilecpTabIDOK(id string) bool {
 }
 
 type convMetaInfo struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	Backend    string `json:"backend"`
-	UpdatedAt  int64  `json:"updatedAt"`
-	ArchivedAt *int64 `json:"archivedAt"`
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	Backend         string `json:"backend"`
+	ProjectID       string `json:"projectId"`
+	TabID           string `json:"tabId"`
+	CliSessionID    string `json:"cliSessionId"`
+	Cwd             string `json:"cwd"`
+	CliSource       string `json:"cliSource"`
+	ModelOverride   string `json:"modelOverride"`
+	ReasoningEffort string `json:"reasoningEffort"`
+	PermissionMode  string `json:"permissionMode"`
+	AccountID       string `json:"accountId"`
+	UpdatedAt       int64  `json:"updatedAt"`
+	ArchivedAt      *int64 `json:"archivedAt"`
 }
 
 // Archived：归档与否（视图的 ChatSession.archivedAt 为空 = 没归档）。
@@ -600,10 +627,11 @@ type mobilecpTabView struct {
 	perms                      []harness.PendingPerm
 }
 
-// 编译期检查：适配器是门面的真相源，也实现了两个窄端口。
+// 编译期检查：适配器是门面的真相源，也实现了三个窄端口。
 var (
 	_ mobilecp.SessionSource     = (*mobilecpSessionSource)(nil)
 	_ mobilecpCancelExtensions   = (*mobilecpSessionSource)(nil)
 	_ mobilecpApprovalExtensions = (*mobilecpSessionSource)(nil)
+	_ mobilecpRuntimeExtensions  = (*mobilecpSessionSource)(nil)
 	_ mainchatRegistryView       = (*mainchat.Registry)(nil)
 )

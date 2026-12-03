@@ -9,6 +9,7 @@ import {
   IconCpu as Cpu,
   IconDeviceMobile as DeviceMobile,
   IconDownload as Download,
+  IconFlask as Flask,
   IconFolderLock as FolderLock,
   IconGauge as Gauge,
   IconStack2 as Layers,
@@ -202,6 +203,13 @@ export const SECTION_HELP: Record<
       icon: Download,
       title: 'ui.knowledge-local.data-export',
       desc: 'ui.chat-settings.export-chats-memory-schedules-and-more-to-local',
+    },
+  ],
+  experimental: [
+    {
+      icon: Flask,
+      title: 'ui.chat-settings.experimental-section',
+      desc: 'ui.chat-settings.experimental-help-desc',
     },
     {
       icon: DeviceMobile,

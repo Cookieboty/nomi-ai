@@ -5,6 +5,7 @@ import 'chrome.dart';
 import 'devices_screen.dart';
 import 'features_screen.dart';
 import 'prefs.dart';
+import 'push_settings_screen.dart';
 import 'scope.dart';
 import 'strings.dart';
 import 'theme.dart';
@@ -105,6 +106,13 @@ class SettingsTab extends StatelessWidget {
                         onChanged: scope.prefs.setTaskReminders,
                       ),
                     ),
+                  ),
+                  GroupedRow(
+                    key: const Key('open-push-settings'),
+                    icon: Icons.cloud_outlined,
+                    title: s.pushSettingsTitle,
+                    subtitle: s.pushSettingsSub,
+                    onTap: () => push(context, const PushSettingsScreen()),
                   ),
                 ],
               ),

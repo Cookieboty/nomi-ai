@@ -15,9 +15,9 @@ import (
 func TestCleanFileName(t *testing.T) {
 	t.Parallel()
 	ok := map[string]string{
-		"notes.txt":           "notes.txt",
-		"  照片.PNG  ":          "照片.PNG",
-		"a":                   "a",
+		"notes.txt":                       "notes.txt",
+		"  照片.PNG  ":                      "照片.PNG",
+		"a":                               "a",
 		strings.Repeat("n", 200) + ".txt": strings.Repeat("n", 176) + ".txt",
 	}
 	for in, want := range ok {

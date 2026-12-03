@@ -6,6 +6,7 @@ import 'chrome.dart';
 import 'devices_screen.dart';
 import 'format.dart';
 import 'home_screen.dart';
+import 'runtime_sheet.dart';
 import 'scope.dart';
 import 'session_screen.dart';
 import 'strings.dart';
@@ -35,7 +36,13 @@ class SessionsTab extends StatelessWidget {
               key: const Key('new-session'),
               icon: Icons.add_rounded,
               label: s.newSession,
-              onTap: () => push(context, ComingSoonScreen(title: s.newSession, icon: Icons.add_comment_outlined, body: s.newSessionSoon)),
+              onTap: () {
+                if (client.phase != Phase.online) {
+                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s.newSessionOnlineRequired)));
+                  return;
+                }
+                showNewSessionSheet(context);
+              },
             ),
           ),
           const Padding(

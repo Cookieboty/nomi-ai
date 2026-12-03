@@ -988,7 +988,8 @@ String backendName(String backend) => switch (backend.toLowerCase()) {
   'deepseek' || 'dsh' => 'DeepSeek',
   'kimi' => 'Kimi',
   'minimax' => 'MiniMax',
-  'nomi' => 'Nomi',
+  'opencode' => 'OpenCode',
+  'nomi' || 'api' => 'Nomi',
   '' => '',
   _ => backend,
 };
@@ -1008,7 +1009,10 @@ String? agentBrand(String backend) => switch (backend.toLowerCase()) {
   _ => null,
 };
 
-bool isNomiBackend(String backend) => backend.isEmpty || backend.toLowerCase() == 'nomi';
+bool isNomiBackend(String backend) {
+  final b = backend.toLowerCase();
+  return b.isEmpty || b == 'nomi' || b == 'api';
+}
 
 /// 44pt rounded-square agent tile: the agent's product icon (LobeHub, as on the desktop), the Nomi
 /// mark for Nomi itself, or a generic glyph; plus an optional status dot.

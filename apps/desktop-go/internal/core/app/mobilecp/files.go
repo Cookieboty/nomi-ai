@@ -60,10 +60,10 @@ type incomingPut struct {
 }
 
 type fileStore struct {
-	mu      sync.Mutex
-	root    string // 空 = 用默认「文档/Nomi Mobile」
-	rootFn  func() string
-	puts    map[string]*incomingPut
+	mu     sync.Mutex
+	root   string // 空 = 用默认「文档/Nomi Mobile」
+	rootFn func() string
+	puts   map[string]*incomingPut
 }
 
 func newFileStore(root string, rootFn func() string) *fileStore {
