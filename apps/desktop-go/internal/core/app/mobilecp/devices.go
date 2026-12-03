@@ -230,18 +230,35 @@ func (d *deviceStore) authenticate(token string) (*Device, bool) {
 		d.mu.Unlock()
 		return nil, false
 	}
-	hit.LastSeenAt = now
 	dev := hit.Device
 	d.mu.Unlock()
 	secret, err := keyring.Get(hostports.GoProductName, keyringAccount(dev.ID))
 	if err != nil || subtle.ConstantTimeCompare([]byte(secret), []byte(token)) != 1 {
 		return nil, false
 	}
-	// lastSeen 只变了时间：落盘失败不影响这次连接（下次成功时再写）
+	// 钥匙串核对通过后再记 lastSeen 并落盘（避免失败时污染内存记录）
 	d.mu.Lock()
+	for i := range d.records {
+		if d.records[i].ID == dev.ID {
+			d.records[i].LastSeenAt = now
+			dev.LastSeenAt = now
+			break
+		}
+	}
 	_ = d.save()
 	d.mu.Unlock()
 	return &dev, true
+}
+
+func (d *deviceStore) exists(id string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for i := range d.records {
+		if d.records[i].ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 // list：设置页的设备列表（新的在前）

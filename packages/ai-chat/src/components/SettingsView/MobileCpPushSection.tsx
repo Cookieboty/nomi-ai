@@ -85,7 +85,9 @@ export const MobileCpPushSection: React.FC<{
       () => onSave(input),
       () => {
         setUrlDraft(null);
-        setTokenDraft('');
+        if (input.token !== undefined) {
+          setTokenDraft('');
+        }
       },
     );
   };

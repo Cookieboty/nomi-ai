@@ -83,7 +83,7 @@ class ConnInfo {
     final host = j['host'];
     final port = j['port'];
     final token = j['token'];
-    if (host is! String || host.isEmpty || port is! int || token is! String || token.isEmpty) {
+    if (host is! String || host.isEmpty || port is! int || port < 1 || port > 65535 || token is! String || token.isEmpty) {
       return null;
     }
     return ConnInfo(
@@ -157,7 +157,12 @@ class PairLink {
     final host = p['host'];
     final port = p['port'];
     final secret = p['secret'];
-    if (host is! String || host.isEmpty || port is! int || port < 1 || port > 65535) {
+    if (host is! String ||
+        host.isEmpty ||
+        RegExp(r'[\s/@?#]').hasMatch(host) ||
+        port is! int ||
+        port < 1 ||
+        port > 65535) {
       throw const FormatException('pairing link is incomplete');
     }
     if (secret is! String || secret.isEmpty) throw const FormatException('pairing link is incomplete');

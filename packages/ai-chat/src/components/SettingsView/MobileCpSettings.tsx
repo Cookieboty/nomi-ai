@@ -57,7 +57,8 @@ import styles from './MobileCpSettings.module.css';
 const LINK_PREFIX = 'nomi-phone://pair#';
 
 /** 手头这条配对链接：内存里只放这一次的结果 + 本地到点时刻 */
-type Pending = PairingClock & Pick<MobileCpPairingLink, 'url' | 'qrDataUrl'>;
+type Pending = PairingClock &
+  Pick<MobileCpPairingLink, 'url' | 'qrDataUrl'> & { initialLeft: number };
 
 const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
@@ -126,7 +127,9 @@ const RelaySection: React.FC<{
     void onSave(input)
       .then(() => {
         setUrlDraft(null);
-        setSecretDraft('');
+        if (input.accessSecret !== undefined) {
+          setSecretDraft('');
+        }
       })
       .catch((e: unknown) => setError(errorText(e)))
       .finally(() => setSaving(false));
@@ -243,31 +246,27 @@ function formatDate(ms: number): string {
   return ms > 0 ? new Date(ms).toLocaleString(getLocale()) : '';
 }
 
-/** 本地倒数：每秒推进一次，到 0 就停；deadline 变了（重新生成）从头算 */
-function usePairingLeft(deadline: number | null): number {
-  /** 「这一秒算了没有」只记在渲染里：读时钟本身不触发渲染，÷ 1000 让重启（StrictMode 双跑）不重算 */
-  const measured = useRef<{ deadline: number; sec: number; left: number } | null>(null);
-  const [, setTicked] = useState(0);
-  // 第一次渲染就按当前时钟算出来（不是先 0 再等 effect）：挂载 / 重新生成之后不会先显示成「已过期」
-  const clock = deadline == null ? null : { deadline };
-  const measuredLeft = clock ? pairingLeft(clock) : 0;
-  const now = Math.floor(Date.now() / 1000);
-  if (
-    measured.current?.deadline !== (clock && clock.deadline) ||
-    measured.current?.sec !== now ||
-    measured.current?.left !== measuredLeft
-  ) {
-    measured.current = clock ? { deadline: clock.deadline, sec: now, left: measuredLeft } : null;
-  }
-  const left = measured.current?.left ?? 0;
-  // 只听这一个定时器（按 deadline 建 / 拆），重渲染对它是透明的；到 0 就停：不会再有一条已经失效的链接被读秒撑着
-  const running = deadline != null && (measured.current?.left ?? 0) > 0;
+/** 本地倒数：只在定时器回调里更新 state，到 0 触发 onExpire，满足 React Compiler 纯度规则 */
+function useCountdown(deadline: number | null, initialLeft: number, onExpire: () => void): number {
+  const [tick, setTick] = useState<{ deadline: number; left: number } | null>(null);
+  const onExpireRef = useRef(onExpire);
   useEffect(() => {
-    if (!running) return;
-    const timer = window.setInterval(() => setTicked((n) => n + 1), 1000);
+    onExpireRef.current = onExpire;
+  }, [onExpire]);
+  useEffect(() => {
+    if (deadline == null) return;
+    const timer = window.setInterval(() => {
+      const rem = pairingLeft({ deadline });
+      setTick({ deadline, left: rem });
+      if (rem <= 0) {
+        window.clearInterval(timer);
+        onExpireRef.current();
+      }
+    }, 1000);
     return () => window.clearInterval(timer);
-  }, [deadline, running]);
-  return left;
+  }, [deadline]);
+  if (deadline == null) return 0;
+  return tick?.deadline === deadline ? tick.left : initialLeft;
 }
 
 const DeviceList: React.FC<{
@@ -327,7 +326,9 @@ export const MobileCpSettings: React.FC = () => {
   const [state, setState] = useState<MobileCpState | null>(null);
   const [pairing, setPairing] = useState<Pending | null>(null);
   const [expired, setExpired] = useState(false);
-  const [short, setShort] = useState<(PairingClock & { code: string }) | null>(null);
+  const [short, setShort] = useState<(PairingClock & { code: string; initialLeft: number }) | null>(
+    null,
+  );
   const [shortExpired, setShortExpired] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -337,8 +338,6 @@ export const MobileCpSettings: React.FC = () => {
   const [hostDraft, setHostDraft] = useState<string | null>(null);
   /** 保存对外公布地址失败的原因（显示在输入框下面，和上面那条消息分开） */
   const [hostError, setHostError] = useState<string | null>(null);
-  const left = usePairingLeft(pairing?.deadline ?? null);
-  const shortLeft = usePairingLeft(short?.deadline ?? null);
 
   const dropLink = useCallback(() => {
     setPairing(null);
@@ -348,6 +347,21 @@ export const MobileCpSettings: React.FC = () => {
     setShort(null);
     setCopiedCode(false);
   }, []);
+  const handleLinkExpire = useCallback(() => {
+    dropLink();
+    setExpired(true);
+  }, [dropLink]);
+  const handleShortExpire = useCallback(() => {
+    dropShort();
+    setShortExpired(true);
+  }, [dropShort]);
+
+  const left = useCountdown(pairing?.deadline ?? null, pairing?.initialLeft ?? 0, handleLinkExpire);
+  const shortLeft = useCountdown(
+    short?.deadline ?? null,
+    short?.initialLeft ?? 0,
+    handleShortExpire,
+  );
 
   useEffect(() => {
     if (!available) return;
@@ -372,19 +386,6 @@ export const MobileCpSettings: React.FC = () => {
     };
   }, [available]);
 
-  // 本地到点：丢掉二维码与链接，只留一句「已过期」
-  useEffect(() => {
-    if (!pairing || left > 0) return;
-    dropLink();
-    setExpired(true);
-  }, [pairing, left, dropLink]);
-
-  useEffect(() => {
-    if (!short || shortLeft > 0) return;
-    dropShort();
-    setShortExpired(true);
-  }, [short, shortLeft, dropShort]);
-
   const enabled = state?.enabled ?? false;
   const listening = state?.listening ?? false;
 
@@ -407,14 +408,16 @@ export const MobileCpSettings: React.FC = () => {
           message: t('ui.chat-settings.mobile-allow-phone-off-confirm'),
         });
         if (!ok) return;
-      } else {
-        // 关掉 = 只听回环、断开所有手机：进行中的配对也作废
+      }
+      const next = await mobileCpClient.setAllowPhone(on);
+      if (!on) {
+        // 关掉成功后再收起进行中的配对，避免 RPC 失败时丢失界面状态
         dropLink();
         dropShort();
         setExpired(false);
         setShortExpired(false);
       }
-      setState(await mobileCpClient.setAllowPhone(on));
+      setState(next);
     });
 
   // 发现开关：失败只显示在底部那条消息里，状态不变（开关仍跟内核回来的值走）
@@ -426,9 +429,15 @@ export const MobileCpSettings: React.FC = () => {
   const pair = () =>
     run(async () => {
       const link = await mobileCpClient.pairingLink();
+      const clock = pairingClock(link.expiresIn);
       setExpired(false);
       setCopied(false);
-      setPairing({ ...pairingClock(link.expiresIn), url: link.url, qrDataUrl: link.qrDataUrl });
+      setPairing({
+        ...clock,
+        initialLeft: pairingLeft(clock),
+        url: link.url,
+        qrDataUrl: link.qrDataUrl,
+      });
     });
 
   const cancelPairing = () =>
@@ -441,9 +450,10 @@ export const MobileCpSettings: React.FC = () => {
   const showShort = () =>
     run(async () => {
       const next = await mobileCpClient.shortCode();
+      const clock = pairingClock(next.expiresIn);
       setShortExpired(false);
       setCopiedCode(false);
-      setShort({ ...pairingClock(next.expiresIn), code: next.code });
+      setShort({ ...clock, initialLeft: pairingLeft(clock), code: next.code });
     });
 
   const cancelShort = () =>
@@ -660,19 +670,14 @@ export const MobileCpSettings: React.FC = () => {
         >
           <SettingRow title={t('ui.chat-settings.mobile-files-from-phone')}>
             <p
-              className={styles.hint}
+              className={`${styles.hint} ${styles.pathValue}`}
               data-testid="mobile-files-from-phone"
-              style={{ wordBreak: 'break-all' }}
             >
               {state.fileTransfer.fromPhone}
             </p>
           </SettingRow>
           <SettingRow title={t('ui.chat-settings.mobile-files-to-phone')}>
-            <p
-              className={styles.hint}
-              data-testid="mobile-files-to-phone"
-              style={{ wordBreak: 'break-all' }}
-            >
+            <p className={`${styles.hint} ${styles.pathValue}`} data-testid="mobile-files-to-phone">
               {state.fileTransfer.toPhone}
             </p>
           </SettingRow>
@@ -761,7 +766,7 @@ export const MobileCpSettings: React.FC = () => {
           </Notice>
         )}
         <SettingRow
-          title={t('ui.chat-settings.mobile-short-code-button')}
+          title={t('ui.chat-settings.mobile-short-code-title')}
           description={t('ui.chat-settings.mobile-short-code-desc')}
         >
           <Button
@@ -791,7 +796,7 @@ export const MobileCpSettings: React.FC = () => {
                 </Notice>
               )}
               <p className={styles.left} data-testid="mobile-short-code-left" aria-live="polite">
-                {t('ui.chat-settings.mobile-short-code-left', shortLeft)}
+                {t('ui.chat-settings.mobile-link-left', shortLeft)}
               </p>
               <div className={styles.pairActions}>
                 <Button size="sm" data-testid="mobile-copy-short-code" onClick={copyCode}>
@@ -830,15 +835,21 @@ export const MobileCpSettings: React.FC = () => {
         )}
         {state?.pendingPair && (
           <div className={styles.pending} data-testid="mobile-pending-pair">
-            <p className={styles.pendingName} data-testid="mobile-pending-name">
-              {state.pendingPair.name}
-            </p>
             <SettingRow
-              title={t('ui.chat-settings.mobile-pending-title')}
-              description={t(
-                'ui.chat-settings.mobile-pending-desc',
-                state.pendingPair.name || t('ui.chat-settings.mobile-pending-title'),
-              )}
+              title={
+                <>
+                  <span>{t('ui.chat-settings.mobile-pending-title')}</span>
+                  {state.pendingPair.name && (
+                    <>
+                      {' · '}
+                      <span className={styles.pendingName} data-testid="mobile-pending-name">
+                        {state.pendingPair.name}
+                      </span>
+                    </>
+                  )}
+                </>
+              }
+              description={t('ui.chat-settings.mobile-pending-desc')}
             >
               <div className={styles.pairActions}>
                 <Button
@@ -857,7 +868,7 @@ export const MobileCpSettings: React.FC = () => {
                   data-testid="mobile-pending-reject"
                   onClick={() => void rejectPending(state.pendingPair!.id)}
                 >
-                  {t('ui.chat-settings.mobile-pending-reject')}
+                  {t('ui.chat-settings.deny')}
                 </Button>
               </div>
             </SettingRow>

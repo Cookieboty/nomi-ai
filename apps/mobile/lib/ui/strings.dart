@@ -130,6 +130,10 @@ class S {
   String get badCode => _t('请输入电脑上显示的 8 位短码', 'Enter the 8-character short code shown on the computer');
   String get codeRejected => _t('电脑拒绝了这次配对', 'The computer declined this pairing');
   String get codeExpired => _t('短码已过期或已作废，请在电脑上重新生成', 'The short code expired or was voided; generate a new one on the computer');
+  String get codeUnavailable => _t(
+    '电脑当前未开放短码配对，请在电脑上确认设置或改用扫码',
+    'Short-code pairing is currently unavailable on the computer; check settings or scan the QR code',
+  );
   String get revokedNotice => _t('这台手机已被撤销，需要重新配对', 'This phone was revoked; pair again');
   String get replaceTitle => _t('添加这台电脑？', 'Add this computer?');
   String get replaceBody => _t('配对后会切换到这台电脑。已配对的其他电脑仍会保留。', 'After pairing, this phone switches to that computer. Other pairings on this phone are kept.');

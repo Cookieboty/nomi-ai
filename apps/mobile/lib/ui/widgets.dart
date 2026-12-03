@@ -284,7 +284,19 @@ class Skeleton extends StatefulWidget {
 }
 
 class _SkeletonState extends State<Skeleton> with SingleTickerProviderStateMixin {
-  late final _a = AnimationController(vsync: this, duration: const Duration(milliseconds: 1100))..repeat(reverse: true);
+  late final _a = AnimationController(vsync: this, duration: const Duration(milliseconds: 1100));
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _a.stop();
+      _a.value = 1.0;
+    } else if (!_a.isAnimating) {
+      _a.repeat(reverse: true);
+    }
+  }
+
   @override
   void dispose() {
     _a.dispose();
@@ -972,6 +984,10 @@ String backendName(String backend) => switch (backend.toLowerCase()) {
   'codex' => 'Codex',
   'gemini' => 'Gemini',
   'grok' => 'Grok',
+  'antigravity' || 'agy' => 'Antigravity',
+  'deepseek' || 'dsh' => 'DeepSeek',
+  'kimi' => 'Kimi',
+  'minimax' => 'MiniMax',
   'nomi' => 'Nomi',
   '' => '',
   _ => backend,
@@ -985,6 +1001,10 @@ String? agentBrand(String backend) => switch (backend.toLowerCase()) {
   'codex' => 'codex-color',
   'gemini' => 'gemini',
   'grok' => 'grok',
+  'antigravity' || 'agy' => 'antigravity',
+  'deepseek' || 'dsh' => 'deepseek',
+  'kimi' => 'kimi',
+  'minimax' => 'minimax',
   _ => null,
 };
 

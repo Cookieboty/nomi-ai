@@ -53,8 +53,13 @@ class KeychainSecretStore implements SecretStore {
 Future<bool> wipeIfFreshInstall(SecretStore secrets, Directory appData) async {
   final marker = File('${appData.path}${Platform.pathSeparator}.nomi-installed');
   if (await marker.exists()) return false;
-  final had = await secrets.read(storageKey) != null;
-  if (had) await secrets.delete(storageKey);
+  var had = false;
+  try {
+    had = await secrets.read(storageKey) != null;
+    if (had) await secrets.delete(storageKey);
+  } on Object {
+    had = false;
+  }
   await appData.create(recursive: true);
   await marker.writeAsString('1', flush: true);
   return had;

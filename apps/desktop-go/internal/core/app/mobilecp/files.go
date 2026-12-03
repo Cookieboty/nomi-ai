@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"hash"
 	"io"
 	"os"
@@ -26,10 +27,11 @@ const FileMaxBytes = 25 * 1024 * 1024
 const FileMaxChunk = 64 * 1024
 
 const (
-	fileFromPhoneDir = "From Phone"
-	fileToPhoneDir   = "To Phone"
-	fileIncomingDir  = ".incoming"
-	fileMaxName      = 180
+	fileFromPhoneDir  = "From Phone"
+	fileToPhoneDir    = "To Phone"
+	fileIncomingDir   = ".incoming"
+	fileMaxName       = 180
+	maxUploadsPerConn = 4
 )
 
 // FileTransferState：设置页 / 状态里展示的落盘位置与上限。没有文件内容、没有临时路径。
@@ -122,12 +124,29 @@ func CleanFileName(raw string) (string, error) {
 	if len(s) > fileMaxName {
 		ext := filepath.Ext(s)
 		if len(ext) >= fileMaxName {
-			s = s[:fileMaxName]
+			s = clipUTF8Bytes(s, fileMaxName)
 		} else {
-			s = strings.TrimSpace(s[:fileMaxName-len(ext)]) + ext
+			s = strings.TrimSpace(clipUTF8Bytes(s, fileMaxName-len(ext))) + ext
+		}
+		if s == "" || s == "." || s == ".." {
+			return "", errCode(CodeBadInput, "file name is invalid")
 		}
 	}
 	return s, nil
+}
+
+func clipUTF8Bytes(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	if maxBytes <= 0 {
+		return ""
+	}
+	i := maxBytes
+	for i > 0 && !utf8.RuneStart(s[i]) {
+		i--
+	}
+	return s[:i]
 }
 
 func (f *fileStore) resolveUnder(root, name string) (string, error) {
@@ -204,6 +223,20 @@ func (f *fileStore) startPut(c *conn, name string, size int64) (string, error) {
 	}
 	p := &incomingPut{id: id, name: clean, tmp: tmp, size: size, sum: sha256.New(), f: file, conn: c}
 	f.mu.Lock()
+	active := 0
+	if c != nil {
+		for _, cur := range f.puts {
+			if cur.conn == c {
+				active++
+			}
+		}
+	}
+	if c != nil && active >= maxUploadsPerConn {
+		f.mu.Unlock()
+		_ = file.Close()
+		_ = os.Remove(tmp)
+		return "", errCode(CodeForbidden, "too many active uploads")
+	}
 	f.puts[id] = p
 	f.mu.Unlock()
 	return id, nil
@@ -261,23 +294,45 @@ func (f *fileStore) finishPut(c *conn, id, wantHex string) (fileEntry, string, e
 	}
 	_ = p.f.Close()
 	p.f = nil
-	dest, err := f.resolveUnder(f.fromPhone(), p.name)
+	baseDest, err := f.resolveUnder(f.fromPhone(), p.name)
 	if err != nil {
 		f.abort(id)
 		return fileEntry{}, "", err
 	}
-	dest = uniquePath(dest)
-	if err := os.Rename(p.tmp, dest); err != nil {
-		// 跨盘时 Rename 可能失败：拷贝后再删临时文件
-		if copyErr := copyFile(p.tmp, dest); copyErr != nil {
-			f.abort(id)
-			return fileEntry{}, "", errCode(CodeInternal, "could not save the file")
-		}
-		_ = os.Remove(p.tmp)
-	}
+	// 锁内分配唯一目标名并优先使用 os.Link 原子落盘，防止并发同名互相覆盖
 	f.mu.Lock()
-	delete(f.puts, id)
+	var dest string
+	var moveErr error
+	for tries := 0; tries < 1000; tries++ {
+		dest = uniquePath(baseDest)
+		moveErr = os.Link(p.tmp, dest)
+		if moveErr == nil {
+			_ = os.Remove(p.tmp)
+			break
+		}
+		if errors.Is(moveErr, os.ErrExist) {
+			continue
+		}
+		// 底层文件系统不支持硬链接（如部分虚拟盘）时退回锁内 Rename / copyFile
+		if rerr := os.Rename(p.tmp, dest); rerr == nil {
+			moveErr = nil
+			break
+		}
+		if cerr := copyFile(p.tmp, dest); cerr == nil {
+			_ = os.Remove(p.tmp)
+			moveErr = nil
+			break
+		}
+		break
+	}
+	if moveErr == nil {
+		delete(f.puts, id)
+	}
 	f.mu.Unlock()
+	if moveErr != nil {
+		f.abort(id)
+		return fileEntry{}, "", errCode(CodeInternal, "could not save the file")
+	}
 	st, err := os.Stat(dest)
 	mtime := time.Now().UnixMilli()
 	size := p.size
@@ -420,7 +475,7 @@ func (f *fileStore) readChunk(id string, offset, length int64) (fileEntry, []byt
 
 type filesPutStartParams struct {
 	Name string `json:"name"`
-	Size int64  `json:"size"`
+	Size *int64 `json:"size"`
 	Mime string `json:"mime,omitempty"`
 }
 
@@ -457,10 +512,10 @@ func (s *Service) filesInfo() map[string]any {
 
 func (s *Service) filesPutStart(c *conn, params json.RawMessage) (any, error) {
 	var in filesPutStartParams
-	if len(params) == 0 || json.Unmarshal(params, &in) != nil || in.Name == "" {
+	if len(params) == 0 || json.Unmarshal(params, &in) != nil || in.Name == "" || in.Size == nil {
 		return nil, errCode(CodeBadInput, "file name and size are required")
 	}
-	id, err := s.files.startPut(c, in.Name, in.Size)
+	id, err := s.files.startPut(c, in.Name, *in.Size)
 	if err != nil {
 		return nil, err
 	}

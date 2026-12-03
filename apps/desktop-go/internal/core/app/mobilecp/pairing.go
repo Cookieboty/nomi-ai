@@ -3,6 +3,7 @@ package mobilecp
 import (
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"sync"
 	"time"
@@ -51,7 +52,7 @@ func (p *pairingStore) consume(secret string, now time.Time) (bool, [sha256.Size
 		return false, want
 	}
 	p.cur = nil
-	return now.Before(cur.expiresAt) && cur.digest == want, want
+	return now.Before(cur.expiresAt) && subtle.ConstantTimeCompare(cur.digest[:], want[:]) == 1, want
 }
 
 // active：还剩多久（没有进行中的配对时为 0）

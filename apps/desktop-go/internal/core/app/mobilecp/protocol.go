@@ -211,13 +211,20 @@ func (s *Service) handleRelayAuth(c *conn, params json.RawMessage) error {
 	if !ok || dev == nil || c.relayDevID == "" || dev.ID != c.relayDevID {
 		return errNotAuthed
 	}
-	c.dev = dev
+	// 写入前再确认一次开关、停止状态与设备未被撤销
+	s.mu.Lock()
+	active := s.enabled && !s.stopped && s.devices.exists(dev.ID)
+	s.mu.Unlock()
+	if !active {
+		return errNotAuthed
+	}
+	c.setDevice(dev)
 	return nil
 }
 
 // dispatch：认证后按白名单分发（ctx 随连接关闭取消；c 是这条连接，订阅事件推给它）
 func (s *Service) dispatch(ctx context.Context, c *conn, method string, params json.RawMessage) (any, error) {
-	dev := c.dev
+	dev := c.device()
 	switch method {
 	case "hello":
 		return s.hello(*dev, c.reason), nil
@@ -313,8 +320,12 @@ func (s *Service) handlePair(ctx context.Context, params json.RawMessage) (any, 
 	if len(in.Secret) > 256 {
 		return nil, errCode(CodeBadInput, "pairing secret is required")
 	}
+	wasOpen := s.pairing.active(s.now()) > 0
 	ok, digest := s.pairing.consume(in.Secret, s.now())
 	if !ok {
+		if wasOpen {
+			s.changed()
+		}
 		return nil, errCode(CodeUnauthorized, "pairing link is expired or already used")
 	}
 	dev, token, relay, err := s.devices.issue(cleanName(in.Name), digest)
@@ -341,8 +352,12 @@ func (s *Service) beginPairOffer(ctx context.Context, c *conn, reqID string, par
 	if !ok {
 		return errCode(CodeBadInput, "pairing code is required")
 	}
+	wasOpen := s.short.active(s.now()) > 0
 	p, err := s.short.offer(code, cleanName(in.Name), c, reqID, s.now())
 	if err != nil {
+		if wasOpen && s.short.active(s.now()) == 0 {
+			s.changed()
+		}
 		return err
 	}
 	s.changed()

@@ -142,7 +142,11 @@ class _SessionScreenState extends State<SessionScreen> {
   }
 
   void _toLatest() {
-    _scroll.animateTo(0, duration: Motion.slow, curve: Motion.curve);
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _scroll.jumpTo(0);
+    } else {
+      _scroll.animateTo(0, duration: Motion.slow, curve: Motion.curve);
+    }
   }
 
   Future<void> _send() async {
@@ -243,6 +247,11 @@ class _SessionScreenState extends State<SessionScreen> {
           top: false,
           child: Column(
             children: [
+              if (stream?.lastError case final err? when err.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(Space.page, Space.x2, Space.page, 0),
+                  child: Notice(key: const Key('session-error'), text: s.error(err), danger: true),
+                ),
               Expanded(
                 child: Stack(
                   children: [
@@ -275,10 +284,10 @@ class _SessionScreenState extends State<SessionScreen> {
                         child: IgnorePointer(
                           ignoring: !_showLatest,
                           child: AnimatedOpacity(
-                            duration: Motion.normal,
+                            duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : Motion.normal,
                             opacity: _showLatest ? 1 : 0,
                             child: AnimatedScale(
-                              duration: Motion.normal,
+                              duration: MediaQuery.disableAnimationsOf(context) ? Duration.zero : Motion.normal,
                               curve: Motion.curve,
                               scale: _showLatest ? 1 : 0.9,
                               child: _showLatest ? _BackToLatest(onTap: _toLatest) : const SizedBox.shrink(),
@@ -867,41 +876,43 @@ class ApprovalCard extends StatelessWidget {
                 style: t.footnote,
               ),
             ],
-            const SizedBox(height: Space.x4),
-            Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton(
-                    key: const Key('approval-reject'),
-                    style: OutlinedButton.styleFrom(minimumSize: const Size(0, Sizes.buttonSm + 4)),
-                    onPressed: busy ? null : () => onAnswer(a, false),
-                    child: Text(s.reject),
-                  ),
-                ),
-                if (!a.isPlan) ...[
-                  const SizedBox(width: Space.x3),
+            if (a.id != 'pending-plan') ...[
+              const SizedBox(height: Space.x4),
+              Row(
+                children: [
                   Expanded(
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: busy ? null : c.accentGradient,
-                        borderRadius: BorderRadius.circular(Radii.pill),
-                      ),
-                      child: FilledButton(
-                        key: const Key('approval-approve'),
-                        style: FilledButton.styleFrom(
-                          minimumSize: const Size(0, Sizes.buttonSm + 4),
-                          backgroundColor: Colors.transparent,
-                          foregroundColor: c.onAccent,
-                          disabledBackgroundColor: c.surfaceMuted,
-                        ),
-                        onPressed: busy ? null : () => onAnswer(a, true),
-                        child: Text(s.approve),
-                      ),
+                    child: OutlinedButton(
+                      key: const Key('approval-reject'),
+                      style: OutlinedButton.styleFrom(minimumSize: const Size(0, Sizes.buttonSm + 4)),
+                      onPressed: busy ? null : () => onAnswer(a, false),
+                      child: Text(s.reject),
                     ),
                   ),
+                  if (!a.isPlan) ...[
+                    const SizedBox(width: Space.x3),
+                    Expanded(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: busy ? null : c.accentGradient,
+                          borderRadius: BorderRadius.circular(Radii.pill),
+                        ),
+                        child: FilledButton(
+                          key: const Key('approval-approve'),
+                          style: FilledButton.styleFrom(
+                            minimumSize: const Size(0, Sizes.buttonSm + 4),
+                            backgroundColor: Colors.transparent,
+                            foregroundColor: c.onAccent,
+                            disabledBackgroundColor: c.surfaceMuted,
+                          ),
+                          onPressed: busy ? null : () => onAnswer(a, true),
+                          child: Text(s.approve),
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
-              ],
-            ),
+              ),
+            ],
           ],
         ),
       ),

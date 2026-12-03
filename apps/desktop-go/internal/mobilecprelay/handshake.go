@@ -90,13 +90,17 @@ func parseSubprotocols(list []string) (role Role, auth string, hasProtocol bool,
 	return role, auth, true, nil
 }
 
-// presentedAccess：请求里带的访问口令（可能没有）。
+// presentedAccess：请求里带的访问口令（可能没有）。同一前缀出现多次且不同时返回 ok=false，拒绝握手。
 func presentedAccess(list []string) (string, bool) {
 	var out string
 	found := false
 	for _, p := range list {
 		if strings.HasPrefix(p, subprotocolAccessPrefix) {
-			out, found = strings.TrimPrefix(p, subprotocolAccessPrefix), true
+			val := strings.TrimPrefix(p, subprotocolAccessPrefix)
+			if found && val != out {
+				return "", false
+			}
+			out, found = val, true
 		}
 	}
 	return out, found

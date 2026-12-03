@@ -3,7 +3,7 @@ package closepolicy
 import (
 	"testing"
 
-	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/startup"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/app/startup"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/shell"
 )
 

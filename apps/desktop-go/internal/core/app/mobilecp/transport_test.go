@@ -65,7 +65,8 @@ func TestConnLoopOverMemTransport(t *testing.T) {
 	mt := newMemTransport()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	c := &conn{s: s, t: mt, dev: dev, reason: "relay", cancel: cancel, frames: make(chan []byte, 16)}
+	c := &conn{s: s, t: mt, reason: "relay", ctx: ctx, cancel: cancel}
+	c.setDevice(dev)
 	done := make(chan struct{})
 	go func() { c.loop(ctx); close(done) }()
 

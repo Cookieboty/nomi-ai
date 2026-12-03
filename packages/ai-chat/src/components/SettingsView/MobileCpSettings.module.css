@@ -142,3 +142,7 @@
   margin: 0;
   font-weight: 600;
 }
+
+.pathValue {
+  word-break: break-all;
+}

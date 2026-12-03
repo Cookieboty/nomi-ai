@@ -6,7 +6,10 @@ import (
 	"errors"
 	"sync"
 	"sync/atomic"
+	"time"
 )
+
+const sendWriteTimeout = 10 * time.Second
 
 // conn：一条手机连接。认证在握手前完成：dev != nil 表示已带设备 token；
 // 否则只允许 pair.complete / pair.offer（短码要等电脑确认才签发令牌；成功后这条连接结束，手机用拿到的 token 重新连）。
@@ -14,20 +17,24 @@ type conn struct {
 	s *Service
 	// t：底下的消息管道（直连 WebSocket 或可选中继，见 transport.go）
 	t   transport
-	dev *Device // nil = 只在配对
+	dev atomic.Pointer[Device] // nil = 只在配对
 	// reason：这条连接走的路（hello.reachability：lan / tunnel / relay / loopback；只用于显示，不参与认证）
 	reason string
 	// relay：这条逻辑连接在中继上（见 relay.go）。dev == nil 时只允许 relay.auth；中继上不做配对。
 	relay bool
 	// relayDevID：中继逻辑连接所属的设备（worker 的）；relay.auth 的 token 必须属于它
 	relayDevID string
+	ctx        context.Context
 	cancel     context.CancelFunc
-	frames     chan []byte
 
 	wmu sync.Mutex // 写帧串行
 	// live：当前订阅的会话（切片 2；一条连接一个会话）。只经 atomic 读写，推送方不用拿锁。
 	live atomic.Value // string
 }
+
+func (c *conn) device() *Device { return c.dev.Load() }
+
+func (c *conn) setDevice(d *Device) { c.dev.Store(d) }
 
 // push：服务端主动推一帧（订阅会话的实时事件）。连接已经断开时由读循环收尾，这里静默丢弃。
 func (c *conn) push(f serverFrame) { c.send(f) }
@@ -49,8 +56,17 @@ func (c *conn) send(f serverFrame) {
 	}
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
-	// ctx 用连接自己的：写失败（已断开）由读循环收尾
-	_ = c.t.Write(context.Background(), b)
+	base := c.ctx
+	if base == nil {
+		base = context.Background()
+	}
+	wctx, wcancel := context.WithTimeout(base, sendWriteTimeout)
+	defer wcancel()
+	if err := c.t.Write(wctx, b); err != nil {
+		if c.cancel != nil {
+			c.cancel()
+		}
+	}
 }
 
 func (c *conn) sendErr(id string, err error) {
@@ -93,7 +109,7 @@ func (c *conn) loop(ctx context.Context) {
 			c.sendErr(f.ID, errNoPairOverRelay)
 			continue
 		}
-		if c.relay && f.Method == relayAuthMethod && c.dev == nil {
+		if c.relay && f.Method == relayAuthMethod && c.device() == nil {
 			// 中继上的第一条会话：设备 token 只认这台 worker 自己的设备（同一邮箱就是这一台手机）
 			err := c.s.handleRelayAuth(c, f.Params)
 			if err != nil {
@@ -104,12 +120,12 @@ func (c *conn) loop(ctx context.Context) {
 			c.send(serverFrame{ID: f.ID, Result: map[string]any{"ok": true}})
 			continue
 		}
-		if c.dev == nil && !isPairingMethod(f.Method) {
+		if c.device() == nil && !isPairingMethod(f.Method) {
 			c.sendErr(f.ID, errNotAuthed)
 			continue
 		}
 		var out any
-		if f.Method == "pair.complete" && c.dev == nil {
+		if f.Method == "pair.complete" && c.device() == nil {
 			out, err = c.s.handlePair(ctx, f.Params)
 			if err == nil {
 				c.send(serverFrame{ID: f.ID, Result: out})
@@ -119,7 +135,7 @@ func (c *conn) loop(ctx context.Context) {
 			c.sendErr(f.ID, err)
 			continue
 		}
-		if f.Method == "pair.offer" && c.dev == nil {
+		if f.Method == "pair.offer" && c.device() == nil {
 			// 登记后立刻返回读循环：结果在电脑确认（或拒绝 / 过期 / 断开）后由 waiter 写回
 			if err := c.s.beginPairOffer(ctx, c, f.ID, f.Params); err != nil {
 				c.sendErr(f.ID, err)

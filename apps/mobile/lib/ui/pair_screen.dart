@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -99,6 +101,7 @@ class PairScreenState extends State<PairScreen> {
         'NOT_FOUND' => s.codeNotFound,
         'FORBIDDEN' => s.codeRejected,
         'UNAUTHORIZED' => s.codeExpired,
+        'UNAVAILABLE' => s.codeUnavailable,
         'BAD_INPUT' => s.badCode,
         _ => s.error(e.code),
       };
@@ -126,7 +129,7 @@ class PairScreenState extends State<PairScreen> {
         ];
       }
       if (found.isEmpty) {
-        if (mounted) setState(() => _error = s.codeNotFound);
+        if (mounted) setState(() { _found = const []; _picked = null; _error = s.codeNotFound; });
         return;
       }
       if (found.length > 1 && _picked == null) {
@@ -142,9 +145,21 @@ class PairScreenState extends State<PairScreen> {
       if (mounted) setState(() => _waiting = true);
       await client.pairWithShortCode(_code.text, host: host);
     } on RpcError catch (e) {
-      if (mounted) setState(() => _error = _codeError(s, e));
+      if (mounted) {
+        setState(() {
+          _found = const [];
+          _picked = null;
+          _error = e.code == 'CANCELLED' ? '' : _codeError(s, e);
+        });
+      }
     } on Object {
-      if (mounted) setState(() => _error = s.error('UNREACHABLE'));
+      if (mounted) {
+        setState(() {
+          _found = const [];
+          _picked = null;
+          _error = s.error('UNREACHABLE');
+        });
+      }
     } finally {
       if (mounted) {
         setState(() {
@@ -276,6 +291,11 @@ class PairScreenState extends State<PairScreen> {
         if (_waiting) ...[
           const SizedBox(height: Space.x3),
           Notice(key: const Key('pair-code-wait'), text: _picked != null ? s.codeWaitingFor(_picked!.label) : s.codeWaiting),
+          TextButton(
+            key: const Key('pair-code-cancel'),
+            onPressed: () => unawaited(AppScope.of(context).client.cancelShortCodePairing()),
+            child: Text(s.cancel),
+          ),
         ],
         const SizedBox(height: Space.x3),
         PrimaryButton(key: const Key('pair-code-submit'), label: s.codeSubmit, busy: _busy, onPressed: _submitCode),
@@ -470,6 +490,7 @@ class _AddComputerScreenState extends State<AddComputerScreen> {
         'NOT_FOUND' => s.codeNotFound,
         'FORBIDDEN' => s.codeRejected,
         'UNAUTHORIZED' => s.codeExpired,
+        'UNAVAILABLE' => s.codeUnavailable,
         'BAD_INPUT' => s.badCode,
         _ => s.error(e.code),
       };
@@ -497,7 +518,7 @@ class _AddComputerScreenState extends State<AddComputerScreen> {
         ];
       }
       if (found.isEmpty) {
-        if (mounted) setState(() => _error = s.codeNotFound);
+        if (mounted) setState(() { _found = const []; _picked = null; _error = s.codeNotFound; });
         return;
       }
       if (found.length > 1 && _picked == null) {
@@ -509,9 +530,21 @@ class _AddComputerScreenState extends State<AddComputerScreen> {
       await client.pairWithShortCode(_code.text, host: host);
       if (mounted) Navigator.of(context).pop();
     } on RpcError catch (e) {
-      if (mounted) setState(() => _error = _codeError(s, e));
+      if (mounted) {
+        setState(() {
+          _found = const [];
+          _picked = null;
+          _error = e.code == 'CANCELLED' ? '' : _codeError(s, e);
+        });
+      }
     } on Object {
-      if (mounted) setState(() => _error = s.error('UNREACHABLE'));
+      if (mounted) {
+        setState(() {
+          _found = const [];
+          _picked = null;
+          _error = s.error('UNREACHABLE');
+        });
+      }
     } finally {
       if (mounted) setState(() { _busy = false; _waiting = false; });
     }
@@ -529,67 +562,82 @@ class _AddComputerScreenState extends State<AddComputerScreen> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               PageHeader(title: s.addComputer, back: true),
-              const SizedBox(height: Space.x3),
-              Text(s.addDeviceBody, style: t.body),
-              const SizedBox(height: Space.x5),
-              if (_error.isNotEmpty) ...[
-                Notice(key: const Key('pair-error'), text: _error, danger: true),
-                const SizedBox(height: Space.x4),
-              ],
-              if (_showPaste)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: Space.x3),
-                  child: TextField(
-                    key: const Key('pair-field'),
-                    controller: _paste,
-                    autofocus: true,
-                    autocorrect: false,
-                    enableSuggestions: false,
-                    keyboardType: TextInputType.url,
-                    style: t.callout,
-                    decoration: InputDecoration(hintText: s.pasteHint),
-                    onSubmitted: _busy ? null : _pairWith,
+              Expanded(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.only(bottom: Space.x6),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const SizedBox(height: Space.x3),
+                      Text(s.addDeviceBody, style: t.body),
+                      const SizedBox(height: Space.x5),
+                      if (_error.isNotEmpty) ...[
+                        Notice(key: const Key('pair-error'), text: _error, danger: true),
+                        const SizedBox(height: Space.x4),
+                      ],
+                      if (_showPaste)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: Space.x3),
+                          child: TextField(
+                            key: const Key('pair-field'),
+                            controller: _paste,
+                            autofocus: true,
+                            autocorrect: false,
+                            enableSuggestions: false,
+                            keyboardType: TextInputType.url,
+                            style: t.callout,
+                            decoration: InputDecoration(hintText: s.pasteHint),
+                            onSubmitted: _busy ? null : _pairWith,
+                          ),
+                        ),
+                      if (_showCode) ...[
+                        ShortCodeField(controller: _code, enabled: !_busy, onSubmitted: _busy ? null : (_) => _submitCode()),
+                        if (_found.length > 1) ...[
+                          const SizedBox(height: Space.x3),
+                          for (final c in _found)
+                            ListTile(
+                              key: Key('pair-host-${c.host}-${c.port}'),
+                              title: Text(c.label),
+                              subtitle: Text('${c.host}:${c.port}'),
+                              selected: _picked == c,
+                              onTap: _busy ? null : () => setState(() => _picked = c),
+                            ),
+                        ],
+                        if (_waiting) ...[
+                          const SizedBox(height: Space.x3),
+                          Notice(key: const Key('pair-code-wait'), text: _picked != null ? s.codeWaitingFor(_picked!.label) : s.codeWaiting),
+                          TextButton(
+                            key: const Key('pair-code-cancel'),
+                            onPressed: () => unawaited(AppScope.of(context).client.cancelShortCodePairing()),
+                            child: Text(s.cancel),
+                          ),
+                        ],
+                        const SizedBox(height: Space.x3),
+                        PrimaryButton(key: const Key('pair-code-submit'), label: s.codeSubmit, busy: _busy, onPressed: _submitCode),
+                      ] else if (_showPaste)
+                        PrimaryButton(key: const Key('pair-submit'), label: s.pair, busy: _busy, onPressed: () => _pairWith(_paste.text))
+                      else
+                        PrimaryButton(
+                          key: const Key('pair-scan'),
+                          label: s.scan,
+                          icon: Icons.qr_code_scanner_rounded,
+                          busy: _busy,
+                          onPressed: _scan,
+                        ),
+                      if (!_showCode)
+                        TextButton(
+                          key: Key(_showPaste ? 'pair-use-scan' : 'pair-paste'),
+                          onPressed: _busy ? null : () => setState(() { _showPaste = !_showPaste; _showCode = false; }),
+                          child: Text(_showPaste ? s.scanInstead : s.paste),
+                        ),
+                      TextButton(
+                        key: Key(_showCode ? 'pair-use-scan' : 'pair-code'),
+                        onPressed: _busy ? null : () => setState(() { _showCode = !_showCode; _showPaste = false; _waiting = false; _error = ''; }),
+                        child: Text(_showCode ? s.scanInstead : s.enterCode),
+                      ),
+                    ],
                   ),
                 ),
-              if (_showCode) ...[
-                ShortCodeField(controller: _code, enabled: !_busy, onSubmitted: _busy ? null : (_) => _submitCode()),
-                if (_found.length > 1) ...[
-                  const SizedBox(height: Space.x3),
-                  for (final c in _found)
-                    ListTile(
-                      key: Key('pair-host-${c.host}-${c.port}'),
-                      title: Text(c.label),
-                      subtitle: Text('${c.host}:${c.port}'),
-                      selected: _picked == c,
-                      onTap: _busy ? null : () => setState(() => _picked = c),
-                    ),
-                ],
-                if (_waiting) ...[
-                  const SizedBox(height: Space.x3),
-                  Notice(key: const Key('pair-code-wait'), text: _picked != null ? s.codeWaitingFor(_picked!.label) : s.codeWaiting),
-                ],
-                const SizedBox(height: Space.x3),
-                PrimaryButton(key: const Key('pair-code-submit'), label: s.codeSubmit, busy: _busy, onPressed: _submitCode),
-              ] else if (_showPaste)
-                PrimaryButton(key: const Key('pair-submit'), label: s.pair, busy: _busy, onPressed: () => _pairWith(_paste.text))
-              else
-                PrimaryButton(
-                  key: const Key('pair-scan'),
-                  label: s.scan,
-                  icon: Icons.qr_code_scanner_rounded,
-                  busy: _busy,
-                  onPressed: _scan,
-                ),
-              if (!_showCode)
-                TextButton(
-                  key: Key(_showPaste ? 'pair-use-scan' : 'pair-paste'),
-                  onPressed: _busy ? null : () => setState(() { _showPaste = !_showPaste; _showCode = false; }),
-                  child: Text(_showPaste ? s.scanInstead : s.paste),
-                ),
-              TextButton(
-                key: Key(_showCode ? 'pair-use-scan' : 'pair-code'),
-                onPressed: _busy ? null : () => setState(() { _showCode = !_showCode; _showPaste = false; _waiting = false; _error = ''; }),
-                child: Text(_showCode ? s.scanInstead : s.enterCode),
               ),
             ],
           ),

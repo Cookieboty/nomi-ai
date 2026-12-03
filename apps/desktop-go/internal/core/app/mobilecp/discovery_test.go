@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -467,5 +468,27 @@ func TestDiscoverablePersistsInSettings(t *testing.T) {
 	}
 	if !NewSettingsStore(broken).Load().Discoverable {
 		t.Fatal("a non-bool discoverable should fall back to on")
+	}
+}
+
+func TestNormalizeMDNSHostAndFakeIPFilter(t *testing.T) {
+	cases := map[string]string{
+		"MacBook-cookie.local":  "MacBook-cookie.local.",
+		"MacBook-cookie.local.": "MacBook-cookie.local.",
+		"MacBook-cookie.LOCAL":  "MacBook-cookie.local.",
+		"studio":                "studio.local.",
+		"  ":                    "nomi-desktop.local.",
+		"local":                 "nomi-desktop.local.",
+	}
+	for in, want := range cases {
+		if got := normalizeMDNSHost(in, DiscoveryDomain); got != want {
+			t.Fatalf("normalizeMDNSHost(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if !isBenchmarkFakeIP(net.ParseIP("198.18.0.1")) || !isBenchmarkFakeIP(net.ParseIP("198.19.255.254")) {
+		t.Fatal("198.18.0.0/15 should be classified as fake-ip")
+	}
+	if isBenchmarkFakeIP(net.ParseIP("192.168.1.2")) || isBenchmarkFakeIP(net.ParseIP("198.51.100.23")) {
+		t.Fatal("real LAN or TEST-NET-2 IP should not be classified as fake-ip")
 	}
 }

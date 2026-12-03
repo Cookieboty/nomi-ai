@@ -12,7 +12,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/app/mobilecp"
 	cr "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/conversationruntime"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/mainchat"
-
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/coding/cli"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/coding/cli/harness"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
@@ -53,20 +53,33 @@ func (m *mobilecpSessionSource) emitConvSnapshot(sid string) {
 	if err != nil {
 		return
 	}
-	meta, preview, _ := m.convMeta(cid)
+	meta, preview, ok := m.convMeta(cid)
+	if !ok {
+		return
+	}
+	backend := st.Backend
+	if backend == "" {
+		backend = meta.Backend
+	}
 	m.emitSummary(sid, mobilecp.SessionSummary{Kind: mobilecp.KindConversation, Title: conversationTitle(meta, preview),
-		Status: runtimeStatus(st), Backend: st.Backend, UpdatedAt: meta.UpdatedAt})
+		Status: runtimeStatus(st), Backend: backend, PendingApprovals: convPendingApprovalCount(st), UpdatedAt: meta.UpdatedAt})
 	// 新消息：只比 id，不重新读整份文件（运行时每 50ms 才来一次）
 	if m.store != nil {
 		if raw, err := m.store.Messages(cid, mobilecpHistoryLimit); err == nil {
 			var fresh []mobilecp.HistoryMessage
 			m.mu.Lock()
 			seen := m.seen[sid]
-			first := len(seen) == 0
+			first := !m.seenInit[sid]
 			if first {
-				// 第一次：已有的消息都算推过（手机那边的 history 里已经有它们）
-				seen = make(map[string]bool, len(raw))
-				m.seen[sid] = seen
+				// 第一次（之前没调用过 convHistory）：已有的消息都算推过
+				if seen == nil {
+					seen = make(map[string]bool, len(raw))
+					m.seen[sid] = seen
+				}
+				if m.seenInit == nil {
+					m.seenInit = map[string]bool{}
+				}
+				m.seenInit[sid] = true
 			}
 			for i, r := range raw {
 				mid := convMessageID(cid, r, i)
@@ -85,7 +98,21 @@ func (m *mobilecpSessionSource) emitConvSnapshot(sid string) {
 			}
 		}
 	}
+	emitPartial := false
+	m.mu.Lock()
+	if m.lastPartial == nil {
+		m.lastPartial = map[string]string{}
+	}
 	if st.Partial != "" {
+		if m.lastPartial[sid] != st.Partial {
+			m.lastPartial[sid] = st.Partial
+			emitPartial = true
+		}
+	} else {
+		delete(m.lastPartial, sid)
+	}
+	m.mu.Unlock()
+	if emitPartial {
 		m.emit(sid, mobilecp.SourceEvent{Type: mobilecp.EventMessage,
 			Message: mobilecp.HistoryMessage{ID: partialMessageID(cid), Role: "assistant", Text: clipRunes(st.Partial, mobilecpTextLimit), Timestamp: time.Now().UnixMilli(), Partial: true}})
 	}
@@ -145,7 +172,41 @@ func (m *mobilecpSessionSource) harnessEvent(name string, v any) {
 			return
 		}
 		sid := mobilecpTabPrefix + tabID
-		switch util.Str(inner.Get("type")) {
+		switch typ := util.Str(inner.Get("type")); typ {
+		case "text-delta", "text", "done":
+			delta := util.Str(inner.Get("text"))
+			var cur string
+			var changed bool
+			m.mu.Lock()
+			if m.tabPartial == nil {
+				m.tabPartial = map[string]string{}
+			}
+			prev := m.tabPartial[sid]
+			switch typ {
+			case "text-delta":
+				cur = prev + delta
+			case "text":
+				cur, _ = cli.MergeAssistantText(prev, delta, nil, "segment")
+			case "done":
+				cur, _ = cli.MergeAssistantText(prev, delta, nil, "final")
+			}
+			if cur != "" && cur != prev {
+				m.tabPartial[sid] = cur
+				changed = true
+			}
+			m.mu.Unlock()
+			if changed {
+				m.emit(sid, mobilecp.SourceEvent{
+					Type: mobilecp.EventMessage,
+					Message: mobilecp.HistoryMessage{
+						ID:        tabPartialMessageID(tabID),
+						Role:      "assistant",
+						Text:      clipRunes(cur, mobilecpTextLimit),
+						Timestamp: time.Now().UnixMilli(),
+						Partial:   true,
+					},
+				})
+			}
 		case "permission":
 			kind := util.Str(inner.Get("kind"))
 			if kind == "" {
@@ -221,11 +282,12 @@ func (m *mobilecpSessionSource) harnessEvent(name string, v any) {
 				}
 			}
 			// PendingPermissions 在编排器自己的锁里读
-			if n := m.pendingPermissions(tid); n > 0 {
+			pending := m.pendingPermissions(tid)
+			if pending > 0 {
 				status = mobilecp.StatusWaitingApproval
 			}
 			m.emitSummary(mobilecpTabPrefix+tid, mobilecp.SessionSummary{Kind: mobilecp.KindAgentTab, Title: util.Str(tab.Get("title")),
-				Status: status, Backend: backend, UpdatedAt: int64(updatedAt)})
+				Status: status, Backend: backend, PendingApprovals: pending, UpdatedAt: int64(updatedAt)})
 		}
 	case "tab-finished":
 		fin, ok := v.(harness.TabFinished)
@@ -233,10 +295,14 @@ func (m *mobilecpSessionSource) harnessEvent(name string, v any) {
 			return
 		}
 		sid := mobilecpTabPrefix + fin.TabID
+		m.mu.Lock()
+		delete(m.tabPartial, sid)
+		m.mu.Unlock()
 		// 一轮结束：按 transcript（没变化的话）补最后一条完整消息；只推没推过的 id
 		orch := m.orchestrator()
 		if orch != nil {
-			msgs := (func() []*util.Obj { return orch.TabMessages(fin.TabID) })()
+			var msgs []*util.Obj
+			_ = callOrchSafe(func() { msgs = orch.TabMessages(fin.TabID) })
 			if n := len(msgs); n > 0 {
 				msg := tabMessage(msgs[n-1])
 				m.mu.Lock()
@@ -265,13 +331,15 @@ func (m *mobilecpSessionSource) pendingPermissions(tid string) int {
 	if orch == nil {
 		return 0
 	}
-	return (func() int { return orch.PendingPermissions(tid) })()
+	var n int
+	_ = callOrchSafe(func() { n = orch.PendingPermissions(tid) })
+	return n
 }
 
-// emitSummary：状态 / 标题变了才推（同一状态不重复占水位）。
+// emitSummary：状态 / 标题 / 待批数变了才推（同一状态不重复占水位）。
 func (m *mobilecpSessionSource) emitSummary(sid string, sum mobilecp.SessionSummary) {
 	sum.ID = sid
-	key := sum.Status + "\x1f" + sum.Title + "\x1f" + sum.Backend
+	key := sum.Status + "\x1f" + sum.Title + "\x1f" + sum.Backend + "\x1f" + strconv.Itoa(sum.PendingApprovals)
 	m.mu.Lock()
 	if m.states == nil {
 		m.states = map[string]string{}
@@ -424,7 +492,8 @@ func convApproval(id string, info cr.ApprovalInfo) mobilecp.PendingApproval {
 	return p
 }
 
-func partialMessageID(cid string) string { return "partial-" + cid }
+func partialMessageID(cid string) string    { return "partial-" + cid }
+func tabPartialMessageID(tid string) string { return "partial-tab-" + tid }
 
 // tabMessage：标签转录里的一条（HarnessTabMessage）→ 手机上的纯文本：正文 + 工具调用 / 思考压成几行。
 // 图片只计数，缩略图（data URL）不经过手机协议。

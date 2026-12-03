@@ -34,6 +34,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"strings"
@@ -157,8 +158,11 @@ func readTLSFile(p string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if perm := fi.Mode().Perm(); perm&0o137 != 0 {
-		return nil, fmt.Errorf("%s has permissions %o; want 0600", filepath.Base(p), perm)
+	// Windows 下 os.Stat 默认返回 0666（由系统 ACL 保护私有目录），不能按 POSIX 权限位拒绝读取
+	if runtime.GOOS != "windows" {
+		if perm := fi.Mode().Perm(); perm&0o137 != 0 {
+			return nil, fmt.Errorf("%s has permissions %o; want 0600", filepath.Base(p), perm)
+		}
 	}
 	return os.ReadFile(p)
 }

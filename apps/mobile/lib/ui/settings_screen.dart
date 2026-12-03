@@ -97,6 +97,7 @@ class SettingsTab extends StatelessWidget {
                       icon: Icons.notifications_none_rounded,
                       title: s.taskReminders,
                       subtitle: s.taskRemindersSub,
+                      onTap: () => scope.prefs.setTaskReminders(!scope.prefs.taskReminders),
                       trailing: Switch.adaptive(
                         key: const Key('reminders-switch'),
                         value: scope.prefs.taskReminders,

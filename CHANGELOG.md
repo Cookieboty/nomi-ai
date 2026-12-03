@@ -7,11 +7,22 @@ All notable changes to Nomi. Generated from [changesets](.changeset/) by
 
 ### Features
 
+- **mobilecp:** 可选的自托管中继进入契约与设置页（默认关）。新增 `mobileCp.setRelay` (`@nomi-ai/contract` minor, `@nomi-ai/i18n` patch)
+- **mobilecp:** 已鉴权连接上的双向文件传输（单文件 25 MiB）。 (`@nomi-ai/contract` patch, `@nomi-ai/i18n` patch)
+- **mobilecp:** 新增 `mobileCp.setAdvertisedHost`，配对链接可改用用户自备通道（Tailscale / Headscale / (`@nomi-ai/contract` patch)
+- **mobilecp:** 新增 `mobileCp.setDiscoverable`，`MobileCpState` 增加 `discoverable`：允许手机连接时 (`@nomi-ai/contract` patch)
+- **mobilecp:** 短码配对必须由电脑确认这台手机后才签发令牌。 (`@nomi-ai/contract` patch, `@nomi-ai/i18n` patch)
+- **mobilecp:** 设置 → 隐私与权限 → 手机新增「对外公布的地址（可选）」：填 Tailscale / Headscale / (`@nomi-ai/i18n` patch)
+- **mobilecp:** 设置 → 隐私与权限 → 手机新增「让已配对的手机在局域网里找到这台电脑（mDNS）」开关， (`@nomi-ai/i18n` patch)
 - **mobilecp:** 设置页可开关「允许手机连接」、显示配对二维码/链接并撤销已配对设备（默认关闭）。 (`@nomi-ai/contract` patch, `@nomi-ai/i18n` patch)
 
 ### Maintenance
 
 - **release:** empty changeset after archiving 2.5.11
+
+### Other
+
+- 手机控制面新增可选的推送提醒（默认关）：`mobileCp.setPush` / `mobileCp.testPush` 与 (`@nomi-ai/contract` minor, `@nomi-ai/i18n` patch)
 
 ## 2.5.11 — 2026-12-02
 

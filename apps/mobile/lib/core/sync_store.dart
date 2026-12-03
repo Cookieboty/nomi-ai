@@ -35,6 +35,8 @@ class SyncStore {
     if (p == null) return;
     final f = File(p);
     await f.parent.create(recursive: true);
-    await f.writeAsString(jsonEncode(_byHost.map((k, v) => MapEntry(k, v.toJson()))));
+    final tmp = File('$p.tmp');
+    await tmp.writeAsString(jsonEncode(_byHost.map((k, v) => MapEntry(k, v.toJson()))), flush: true);
+    await tmp.rename(p);
   }
 }

@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"reflect"
 	"sync"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
@@ -224,25 +223,33 @@ func NewConversationRuntime(s *convstore.Store, sig RuntimeSignals) (*mainchat.R
 //
 // 回调可能在运行时的任意 goroutine 或被合并成低频一次的后台 goroutine 上跑：订阅者不得阻塞，
 // 也不要在回调里再改运行时（适配器只记下来、稍后统一读一次状态）。
+type listenerEntry struct {
+	id uint64
+	fn func(id string)
+}
+
 type RuntimeListeners struct {
 	mu       sync.Mutex
-	changed  []func(id string)
-	stream   []func(id string)
+	nextID   uint64
+	changed  []listenerEntry
+	stream   []listenerEntry
 	streamOn bool
 }
 
 // AddChanged：订阅「这一轮的状态变了」（开始 / 结束 / 批准卡出现或回收 / 标题与元信息变化）。
-// 返回取消函数（进程运行期间一般不用退订）。
+// 返回取消函数（按唯一 ID 移除，避免同模板闭包互相误删）。
 func (l *RuntimeListeners) AddChanged(fn func(id string)) func() {
 	if l == nil || fn == nil {
 		return func() {}
 	}
 	l.mu.Lock()
-	l.changed = append(l.changed, fn)
+	l.nextID++
+	id := l.nextID
+	l.changed = append(l.changed, listenerEntry{id: id, fn: fn})
 	l.mu.Unlock()
 	return func() {
 		l.mu.Lock()
-		l.changed = removeListener(l.changed, fn)
+		l.changed = removeListener(l.changed, id)
 		l.mu.Unlock()
 	}
 }
@@ -254,7 +261,9 @@ func (l *RuntimeListeners) AddStream(fn func(id string), setStreamNotify func(fu
 		return func() {}
 	}
 	l.mu.Lock()
-	l.stream = append(l.stream, fn)
+	l.nextID++
+	id := l.nextID
+	l.stream = append(l.stream, listenerEntry{id: id, fn: fn})
 	first := !l.streamOn
 	l.streamOn = true
 	l.mu.Unlock()
@@ -263,7 +272,7 @@ func (l *RuntimeListeners) AddStream(fn func(id string), setStreamNotify func(fu
 	}
 	return func() {
 		l.mu.Lock()
-		l.stream = removeListener(l.stream, fn)
+		l.stream = removeListener(l.stream, id)
 		last := l.streamOn && len(l.stream) == 0
 		if last {
 			l.streamOn = false
@@ -281,7 +290,10 @@ func (l *RuntimeListeners) changedNotify(id string) {
 		return
 	}
 	l.mu.Lock()
-	fns := append([]func(string){}, l.changed...)
+	fns := make([]func(string), len(l.changed))
+	for i, e := range l.changed {
+		fns[i] = e.fn
+	}
 	l.mu.Unlock()
 	for _, fn := range fns {
 		fn(id)
@@ -294,26 +306,25 @@ func (l *RuntimeListeners) streamChanged(id string) {
 		return
 	}
 	l.mu.Lock()
-	fns := append([]func(string){}, l.stream...)
+	fns := make([]func(string), len(l.stream))
+	for i, e := range l.stream {
+		fns[i] = e.fn
+	}
 	l.mu.Unlock()
 	for _, fn := range fns {
 		fn(id)
 	}
 }
 
-func removeListener(list []func(string), fn func(string)) []func(string) {
-	// 函数值不可比较：按指针在同一个槽位上找（闭包 / 方法值都能认出来）
-	want := reflect.ValueOf(fn).Pointer()
-	out := list[:0]
-	removed := false
-	for _, f := range list {
-		if !removed && reflect.ValueOf(f).Pointer() == want {
-			removed = true
-			continue
+func removeListener(list []listenerEntry, id uint64) []listenerEntry {
+	for i, e := range list {
+		if e.id == id {
+			copy(list[i:], list[i+1:])
+			list[len(list)-1] = listenerEntry{}
+			return list[:len(list)-1]
 		}
-		out = append(out, f)
 	}
-	return out
+	return list
 }
 
 func InstallConversationRuntime(router *contract.Router, s *convstore.Store) *mainchat.Registry {

@@ -7,7 +7,6 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -79,6 +78,7 @@ type Service struct {
 	// files：手机 <-> 电脑的文件传输（只走已鉴权的连接，见 files.go）
 	files *fileStore
 
+	opMu    sync.Mutex // 串行化启停 / 换绑监听 / 对外地址配置变更
 	mu      sync.Mutex
 	enabled bool
 	// advertised：用户自己填的「配对链接对外公布的地址」（settings.json 的 mobileCp.advertisedHost）；
@@ -167,6 +167,8 @@ func (s *Service) Enabled() bool {
 // Start：按当前开关开始监听。开关关着 = 只听 127.0.0.1。
 // 已经在监听时按新状态重新绑定。
 func (s *Service) Start() error {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
 	s.mu.Lock()
 	allow, stopped := s.enabled, s.stopped
 	s.mu.Unlock()
@@ -182,8 +184,10 @@ func (s *Service) Start() error {
 	return err
 }
 
-// Stop：停止服务并断开所有手机（进程退出时调用）；同时撤回 mDNS 广告。
+// Stop：停止服务并断开所有手机（进程退出时调用）；同时撤回 mDNS 广告与等待在途推送结束。
 func (s *Service) Stop() {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
 	s.mu.Lock()
 	s.stopped = true
 	ln, srv := s.ln, s.srv
@@ -199,11 +203,14 @@ func (s *Service) Stop() {
 	if s.discovery != nil {
 		s.discovery.Close()
 	}
+	s.waitPushes()
 }
 
 // SetAllowPhone：设置页的「允许手机连接」。开 = 绑到局域网（仅限电脑上的有效局域网地址），
 // 关 = 断开所有手机、撤销的设备凭据不清（重新打开后它们还能连）、再绑回 127.0.0.1。
 func (s *Service) SetAllowPhone(allow bool) error {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
 	if err := s.settings.Save(allow); err != nil {
 		return err
 	}
@@ -241,50 +248,6 @@ func (s *Service) SetAllowPhone(allow bool) error {
 	return nil
 }
 
-// SetAdvertisedHost：设置页的「配对链接用的地址」。host 是主机名或 IP（空 = 自动用本机局域网 IPv4），
-// 先经 CleanAdvertisedHost 校验：带协议、端口、路径、用户信息、通配符的一律 BAD_INPUT。
-//
-// 生效范围：之后生成的配对链接改用这个地址；它同时进 Host 白名单（只认这一个名字）
-// 与证书的 SAN（用同一把密钥重签，公钥不变，已配对手机的固定值不变）。认证模型不变：
-// 设备 token、一次性配对密钥、Origin / Host 校验、TLS 全部照旧。
-func (s *Service) SetAdvertisedHost(host string) error {
-	clean, ok := CleanAdvertisedHost(host)
-	if !ok {
-		return errCode(CodeBadInput, "advertised host must be an IP or a hostname, without scheme, port, path or wildcard")
-	}
-	// 地址变了 = 证书要覆盖的地址变了：先在内存里换掉，发不出新证书就改回去（不留一个证书覆盖不到的地址）
-	s.mu.Lock()
-	prev, listening := s.advertised, s.ln != nil
-	s.advertised = clean
-	s.mu.Unlock()
-	if err := s.RefreshCert(); err != nil {
-		s.mu.Lock()
-		s.advertised = prev
-		s.mu.Unlock()
-		_ = s.RefreshCert()
-		return err
-	}
-	if err := s.settings.SaveAdvertisedHost(clean); err != nil {
-		s.mu.Lock()
-		s.advertised = prev
-		s.mu.Unlock()
-		_ = s.RefreshCert()
-		return err
-	}
-	if prev == clean {
-		return nil
-	}
-	// 广告里的 host 提示跟着变（端口没变，手机那边的地址通常也不变：TXT 只是提示）
-	s.refreshDiscovery()
-	// 换地址本身不改认证：已经连着的手机照常在线（它们用的是 token，不是链接里的地址）。
-	// 进行中的配对链接作废：它广告的是旧地址，扫了也连不上新名字（只有在监听时才会有配对链接）。
-	if listening && s.pairing.active(s.now()) > 0 {
-		s.pairing.cancel()
-	}
-	s.changed()
-	return nil
-}
-
 // SetDiscoverable：设置页的「在局域网里被发现」（mDNS 广告，settings.json 的 mobileCp.discoverable）。
 // 只决定广不广告；关掉立刻撤回。广告里只有公开信息，不改变认证：新手机照样要配对链接，
 // 已配对的手机用它刷新 host:port 之后仍然要用保存的 token + 公钥固定值连（见 discovery.go）。
@@ -312,13 +275,6 @@ func (s *Service) Discoverable() bool {
 		return false
 	}
 	return s.discovery.Discoverable()
-}
-
-// AdvertisedHost：当前的对外公布地址（空 = 自动用本机局域网 IPv4）
-func (s *Service) AdvertisedHost() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.advertised
 }
 
 // listenAt：按 host 的地址族起监听（IPv4 指定成 "0.0.0.0" / "127.0.0.1" 一律走 tcp4，
@@ -451,25 +407,6 @@ func (s *Service) TLSPin() string { return s.certs.pin() }
 // 留给测试与诊断核对。
 func (s *Service) CertPEM() []byte { return s.certs.certBytes() }
 
-// PreferredHost：配对链接里手机该连的地址：用户填了「对外公布的地址」就用它（用户自己搭的通道，
-// Tailscale / Headscale / WireGuard 的地址或 MagicDNS 名、Cloudflare Tunnel 的主机名、frp 的远程地址）；
-// 否则是本机非回环 IPv4 里第一个（同一局域网）；都没有就退回回环。
-func (s *Service) PreferredHost() string {
-	if !s.Enabled() {
-		return Loopback
-	}
-	s.mu.Lock()
-	advertised := s.advertised
-	s.mu.Unlock()
-	if advertised != "" {
-		return advertised
-	}
-	if ips := s.lan(); len(ips) > 0 {
-		return ips[0]
-	}
-	return Loopback
-}
-
 func sameHost(a net.Addr, host string) bool {
 	t, ok := a.(*net.TCPAddr)
 	if !ok {
@@ -566,9 +503,16 @@ func (s *Service) serveWS(w http.ResponseWriter, r *http.Request) {
 		dev = d
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	c := &conn{s: s, dev: dev, reason: s.reachabilityForRequest(r), cancel: cancel, frames: make(chan []byte, 16)}
-	// 先登记再升级：升级期间关掉「允许手机连接」也能被 closeConns 叫停（它只 cancel，不碰 c.t）
+	c := &conn{s: s, reason: s.reachabilityForRequest(r), ctx: ctx, cancel: cancel}
+	c.setDevice(dev)
+	// 先登记再升级：锁内复检停止状态与设备未被撤销（开关关闭时回环上带有效 token 的本机连接仍放行）
 	s.mu.Lock()
+	if s.stopped || (dev != nil && !s.devices.exists(dev.ID)) {
+		s.mu.Unlock()
+		cancel()
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
 	s.conns[c] = struct{}{}
 	s.mu.Unlock()
 	ws, err := websocket.Accept(w, r, opts)
@@ -639,7 +583,7 @@ func (s *Service) closeDevice(id string) {
 	s.mu.Lock()
 	var hit []*conn
 	for c := range s.conns {
-		if c.dev != nil && c.dev.ID == id {
+		if dev := c.device(); dev != nil && dev.ID == id {
 			hit = append(hit, c)
 		}
 	}
@@ -858,67 +802,6 @@ func (s *Service) State() State {
 	return st
 }
 
-// Reachability：hello.reachability / 状态里的可达路径。它是「手机这次是怎么找到电脑的」，
-// 不是认证级别：三种路径上的认证、协议与 TLS 固定完全一样。
-const (
-	// ReachabilityLAN：直连局域网（本机局域网 IPv4）
-	ReachabilityLAN = "lan"
-	// ReachabilityTunnel：用户自己搭的通道（Tailscale / Headscale / WireGuard / Cloudflare Tunnel / frp……）：
-	// 这次连接的 Host 就是用户在设置里填的「对外公布的地址」，不是局域网地址、也不是回环
-	ReachabilityTunnel = "tunnel"
-	// ReachabilityLoopback：只在本机（开关关着，或没有局域网地址也没填地址）
-	ReachabilityLoopback = "loopback"
-)
-
-// reachabilityOf：host 属于哪种可达路径
-func (s *Service) reachabilityOf(host string) string {
-	s.mu.Lock()
-	enabled, advertised := s.enabled, s.advertised
-	s.mu.Unlock()
-	return classifyReachability(host, enabled, advertised, s.lan())
-}
-
-// classifyReachability：reachabilityOf 的纯函数部分（不拿锁）：
-//   - 回环 / localhost，或者开关关着（只监听回环，这台电脑对外没有别的地址）→ loopback；
-//   - 用户填的地址（主机名大小写不敏感；IP 按数值比较）→ tunnel；
-//   - 本机现在的局域网地址 → lan；
-//   - 别的名字 / 别的 IP（用户没填过的）→ tunnel：手机只能经一条本机不知道名字的通道才到得了这里。
-func classifyReachability(host string, enabled bool, advertised string, lan []string) string {
-	if !enabled {
-		return ReachabilityLoopback
-	}
-	host = trimBrackets(host)
-	if host == "" || strings.EqualFold(host, "localhost") {
-		return ReachabilityLoopback
-	}
-	ip := net.ParseIP(host)
-	if ip != nil && ip.IsLoopback() {
-		return ReachabilityLoopback
-	}
-	if advertised != "" {
-		if aip := net.ParseIP(advertised); aip != nil && ip != nil && aip.Equal(ip) {
-			return ReachabilityTunnel
-		}
-	}
-	if ip == nil {
-		if advertised != "" && sameHostName(host, advertised) {
-			return ReachabilityTunnel
-		}
-		for _, addr := range lan {
-			if strings.EqualFold(host, trimBrackets(addr)) {
-				return ReachabilityLAN
-			}
-		}
-		return ReachabilityTunnel
-	}
-	for _, addr := range lan {
-		if aip := net.ParseIP(trimBrackets(addr)); aip != nil && aip.Equal(ip) {
-			return ReachabilityLAN
-		}
-	}
-	return ReachabilityTunnel
-}
-
 // reachabilityForRequest：这条连接是从哪条路来的（看 Host 头；Host 已经过 hostsHeaderOK）。
 func (s *Service) reachabilityForRequest(r *http.Request) string {
 	host := r.Host
@@ -943,62 +826,4 @@ func (s *Service) hello(dev Device, reachability string) Hello {
 		Methods:      methodPlan(),
 		Capabilities: []string{"devices.list", "devices.revoke"},
 	}
-}
-
-// LANAddresses：本机的局域网 IPv4（回环与链路本地除外），最常见的局域网网卡排前面。
-func LANAddresses() []string {
-	addrs, err := net.InterfaceAddrs()
-	if err != nil {
-		return nil
-	}
-	var out []string
-	for _, a := range addrs {
-		ipn, ok := a.(*net.IPNet)
-		if !ok {
-			continue
-		}
-		ip := ipn.IP.To4()
-		if ip == nil || ip.IsLoopback() || ip.IsUnspecified() || ip.IsLinkLocalUnicast() {
-			continue
-		}
-		out = append(out, ip.String())
-	}
-	return out
-}
-
-// Hostname：电脑名（给手机显示，不参与认证）
-func Hostname() string {
-	h, err := os.Hostname()
-	if err != nil {
-		return ""
-	}
-	return h
-}
-
-func trimBrackets(h string) string {
-	if len(h) >= 2 && h[0] == '[' && h[len(h)-1] == ']' {
-		return h[1 : len(h)-1]
-	}
-	return h
-}
-
-func splitList(s string) []string {
-	var out []string
-	start := 0
-	for i := 0; i <= len(s); i++ {
-		if i == len(s) || s[i] == ',' {
-			v := s[start:i]
-			for len(v) > 0 && (v[0] == ' ' || v[0] == '\t') {
-				v = v[1:]
-			}
-			for len(v) > 0 && (v[len(v)-1] == ' ' || v[len(v)-1] == '\t') {
-				v = v[:len(v)-1]
-			}
-			if v != "" {
-				out = append(out, v)
-			}
-			start = i + 1
-		}
-	}
-	return out
 }

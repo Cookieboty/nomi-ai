@@ -45,29 +45,60 @@ Future<List<DiscoveryCandidate>> mdnsDiscover({Duration window = const Duration(
   final out = <DiscoveryCandidate>[];
   try {
     await client.start();
+    final ptrs = <PtrResourceRecord>[];
     await for (final ptr in client
         .lookup<PtrResourceRecord>(ResourceRecordQuery.serverPointer(serviceName), timeout: window)) {
+      ptrs.add(ptr);
+    }
+    final subWindow = Duration(milliseconds: (window.inMilliseconds * 2) ~/ 3 > 800 ? (window.inMilliseconds * 2) ~/ 3 : 800);
+    Future<List<DiscoveryCandidate>> resolvePtr(PtrResourceRecord ptr) async {
+      final found = <DiscoveryCandidate>[];
       final txt = <String, String>{};
-      await for (final t in client
-          .lookup<TxtResourceRecord>(ResourceRecordQuery.text(ptr.domainName), timeout: window)) {
-        for (final line in t.text.split('\n')) {
-          final i = line.indexOf('=');
-          if (i > 0) txt[line.substring(0, i)] = line.substring(i + 1);
-        }
-      }
-      if (txt['role'] != 'nomi-phone-control' || txt['proto'] != '1') continue;
-      await for (final srv in client
-          .lookup<SrvResourceRecord>(ResourceRecordQuery.service(ptr.domainName), timeout: window)) {
-        final hosts = <String>[];
-        await for (final a in client
-            .lookup<IPAddressResourceRecord>(ResourceRecordQuery.addressIPv4(srv.target), timeout: window)) {
-          hosts.add(a.address.address);
-        }
-        if (txt['host'] != null && txt['host']!.isNotEmpty) hosts.add(txt['host']!);
-        for (final h in hosts) {
-          out.add(DiscoveryCandidate(host: h, port: srv.port, pin: txt['pin'] ?? '', instance: txt['instance'] ?? '', hostname: txt['hostname'] ?? ''));
-        }
-      }
+      final srvs = <SrvResourceRecord>[];
+      await Future.wait([
+        () async {
+          await for (final t in client
+              .lookup<TxtResourceRecord>(ResourceRecordQuery.text(ptr.domainName), timeout: subWindow)) {
+            for (final line in t.text.split('\n')) {
+              final i = line.indexOf('=');
+              if (i > 0) txt[line.substring(0, i)] = line.substring(i + 1);
+            }
+          }
+        }(),
+        () async {
+          await for (final s in client
+              .lookup<SrvResourceRecord>(ResourceRecordQuery.service(ptr.domainName), timeout: subWindow)) {
+            srvs.add(s);
+          }
+        }(),
+      ]);
+      if (txt['role'] != 'nomi-phone-control' || txt['proto'] != '1') return found;
+      await Future.wait([
+        for (final srv in srvs)
+          () async {
+            final hosts = <String>[];
+            await for (final a in client
+                .lookup<IPAddressResourceRecord>(ResourceRecordQuery.addressIPv4(srv.target), timeout: subWindow)) {
+              hosts.add(a.address.address);
+            }
+            if (txt['host'] != null && txt['host']!.isNotEmpty) hosts.add(txt['host']!);
+            for (final h in hosts) {
+              found.add(DiscoveryCandidate(
+                host: h,
+                port: srv.port,
+                pin: txt['pin'] ?? '',
+                instance: txt['instance'] ?? '',
+                hostname: txt['hostname'] ?? '',
+              ));
+            }
+          }(),
+      ]);
+      return found;
+    }
+
+    final resolved = await Future.wait([for (final ptr in ptrs) resolvePtr(ptr)]);
+    for (final batch in resolved) {
+      out.addAll(batch);
     }
   } on Object {
     // multicast blocked / no network: nothing found

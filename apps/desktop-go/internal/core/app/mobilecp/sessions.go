@@ -220,6 +220,8 @@ type liveLog struct {
 	maxSeq  uint64
 }
 
+const maxLiveLogs = 256
+
 // liveHub：门面的订阅表与 seq 计数器。conn 断开时由 conn.loop 收掉（unsubscribe）。
 type liveHub struct {
 	mu   sync.Mutex
@@ -234,10 +236,31 @@ func (h *liveHub) log(id string) *liveLog {
 	defer h.mu.Unlock()
 	l := h.logs[id]
 	if l == nil {
+		if len(h.logs) >= maxLiveLogs {
+			h.pruneIdleLocked()
+		}
 		l = &liveLog{subs: map[*conn]struct{}{}}
 		h.logs[id] = l
 	}
 	return l
+}
+
+func (h *liveHub) pruneIdleLocked() {
+	var victim string
+	var minSeq uint64
+	for id, l := range h.logs {
+		l.mu.Lock()
+		empty := len(l.subs) == 0
+		m := l.maxSeq
+		l.mu.Unlock()
+		if empty && (victim == "" || m < minSeq) {
+			victim = id
+			minSeq = m
+		}
+	}
+	if victim != "" {
+		delete(h.logs, victim)
+	}
 }
 
 // append：分配下一个 seq、记进日志，再推给订阅者（锁外推，慢连接不能卡住真相源）。
@@ -247,8 +270,27 @@ func (h *liveHub) append(id, kind string, data any, size int) uint64 {
 	h.seq++
 	seq := h.seq
 	h.mu.Unlock()
+	partialID := ""
+	if kind == EventMessage {
+		if hm, ok := data.(HistoryMessage); ok && hm.Partial && hm.ID != "" {
+			partialID = hm.ID
+		}
+	}
 	l.mu.Lock()
 	l.maxSeq = seq
+	if partialID != "" {
+		// 同一条半截流式消息只占一个槽位：移除旧的再补新水位，避免高频推流冲爆 maxLogEvents
+		for i := len(l.entries) - 1; i >= 0; i-- {
+			e := l.entries[i]
+			if e.kind == EventMessage {
+				if old, ok := e.data.(HistoryMessage); ok && old.Partial && old.ID == partialID {
+					l.bytes -= e.size
+					l.entries = append(l.entries[:i], l.entries[i+1:]...)
+					break
+				}
+			}
+		}
+	}
 	l.entries = append(l.entries, logEntry{seq: seq, kind: kind, size: size, data: data})
 	l.bytes += size
 	for len(l.entries) > maxLogEvents || l.bytes > maxLogBytes {
@@ -568,6 +610,8 @@ func (s *Service) doHistory(ctx context.Context, raw json.RawMessage) (any, erro
 	if err != nil {
 		return nil, err
 	}
+	// 先读水位再拉历史：窗口期内的新事件由后续订阅按 seq > Watermark 补回，不漏事件
+	wm := s.sessions.hub.log(in.SessionID).mark()
 	h, err := src.History(ctx, in.SessionID)
 	if err != nil {
 		return nil, mapSourceErr(err)
@@ -585,7 +629,6 @@ func (s *Service) doHistory(ctx context.Context, raw json.RawMessage) (any, erro
 	for _, m := range h.Events {
 		out.Events = append(out.Events, sanitizeMessage(m))
 	}
-	wm := s.sessions.hub.log(in.SessionID).mark()
 	if in.After > wm {
 		wm = in.After
 	}
@@ -606,15 +649,16 @@ func (s *Service) doSubscribe(ctx context.Context, c *conn, raw json.RawMessage)
 	if err != nil {
 		return nil, err
 	}
-	h, err := src.History(ctx, in.SessionID)
-	if err != nil {
-		return nil, mapSourceErr(err)
-	}
 	hub := s.sessions.hub
 	log := hub.log(in.SessionID)
-	// 先挂订阅再取水位：中间来的事件最多重复，不会丢（手机按 seq 去重）
+	// 先挂订阅并记录当前水位再取历史：中间来的事件最多重复，不会丢（手机按 seq 去重）
 	log.addSub(c)
 	mark := log.mark()
+	h, err := src.History(ctx, in.SessionID)
+	if err != nil {
+		log.removeSub(c)
+		return nil, mapSourceErr(err)
+	}
 	hub.keepOnly(c, in.SessionID)
 	c.subscribe(in.SessionID)
 	approvals := h.Approvals

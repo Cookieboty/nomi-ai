@@ -212,7 +212,9 @@ func (s *Service) SetPush(enabled bool, rawURL string, token *string) error {
 	if token != nil && *token != "" && !validRelayAccessSecret(*token) {
 		return ErrPushToken
 	}
+	prevTok, prevTokErr := "", error(nil)
 	if token != nil {
+		prevTok, prevTokErr = keyring.Get(hostports.GoProductName, keyringPushToken)
 		if *token == "" {
 			if err := keyring.Delete(hostports.GoProductName, keyringPushToken); err != nil && !errors.Is(err, keyring.ErrNotFound) {
 				return err
@@ -223,6 +225,13 @@ func (s *Service) SetPush(enabled bool, rawURL string, token *string) error {
 	}
 	next := PushSettings{Enabled: enabled, URL: clean}
 	if err := s.settings.SavePush(next); err != nil {
+		if token != nil {
+			if prevTokErr == nil {
+				_ = keyring.Set(hostports.GoProductName, keyringPushToken, prevTok)
+			} else if errors.Is(prevTokErr, keyring.ErrNotFound) {
+				_ = keyring.Delete(hostports.GoProductName, keyringPushToken)
+			}
+		}
 		return err
 	}
 	p := s.pushes()
@@ -337,7 +346,7 @@ func (s *Service) phoneWatching(sessionID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for c := range s.conns {
-		if c.dev != nil && c.subscribed() == sessionID {
+		if c.device() != nil && c.subscribed() == sessionID {
 			return true
 		}
 	}

@@ -93,6 +93,28 @@ func newDiscovery(dir string) *Discovery {
 	return &Discovery{dir: dir, intent: true, advertise: zeroconfAdvertise, watchNetwork: true}
 }
 
+// normalizeMDNSHost：保证传给 zeroconf 的主机名是带尾点的 FQDN（`<name>.<domain>.`）。
+// macOS 上 os.Hostname() 返回 `MacBook-cookie.local`（不带尾点），直接传给 zeroconf.RegisterProxy
+// 会因内部 strings.HasSuffix(trimDot(h), "local") 为真而跳过补点，导致 miekg/dns 报
+// `dns: domain must be fully qualified`，进而令探测与 Shutdown 注销全部失败。
+func normalizeMDNSHost(host, domain string) string {
+	h := strings.TrimSpace(host)
+	h = strings.TrimRight(h, ".")
+	dom := strings.Trim(strings.TrimSpace(domain), ".")
+	if dom == "" {
+		dom = DiscoveryDomain
+	}
+	suffix := "." + dom
+	if len(h) >= len(suffix) && strings.EqualFold(h[len(h)-len(suffix):], suffix) {
+		h = h[:len(h)-len(suffix)]
+	}
+	h = strings.TrimRight(h, ".")
+	if h == "" || strings.EqualFold(h, dom) {
+		h = "nomi-desktop"
+	}
+	return h + "." + dom + "."
+}
+
 // zeroconfAdvertise：默认实现。RegisterProxy 用给定的主机名与地址组包（不按主机名做 DNS 反查）；
 // 地址取本机局域网 IPv4（遥控器只在这一层上用），没有就不起。
 func zeroconfAdvertise(instance string, port int, text []string) (func(), error) {
@@ -100,10 +122,7 @@ func zeroconfAdvertise(instance string, port int, text []string) (func(), error)
 	if len(ips) == 0 {
 		return nil, errors.New("no LAN address to advertise")
 	}
-	host := Hostname()
-	if host == "" {
-		host = "nomi-desktop"
-	}
+	host := normalizeMDNSHost(Hostname(), DiscoveryDomain)
 	srv, err := zeroconf.RegisterProxy(instance, DiscoveryService, DiscoveryDomain, port, host, ips, text, nil)
 	if err != nil {
 		return nil, err
@@ -200,8 +219,11 @@ func (d *Discovery) Apply(want bool, rec DiscoveryRecord) {
 		// 先记下这次的目标，无论成败：同样的目标不再重试，等下一次 Refresh（状态变化 / 网络变化）
 		d.wanted = true
 		d.state = discoveryState{Instance: instance, Port: rec.Port, Host: rec.Host, Hostname: rec.Name, Pin: rec.Pin}
+		if d.watchNetwork {
+			d.watchNetworkLocked()
+		}
 		if err != nil {
-			// 起不来只影响发现（手机照样能用配对链接连），不拖累控制服务本身
+			// 起不来只影响发现（手机照样能用配对链接连），不拖累控制服务本身；已开启网络监听以便连上局域网后自动恢复
 			log.Printf("[mobilecp] mdns advertise failed: %v", err)
 			d.notifyLocked()
 			return
@@ -209,9 +231,6 @@ func (d *Discovery) Apply(want bool, rec DiscoveryRecord) {
 		d.cur = &advertisement{shutdown: shutdown}
 		d.state.Active = true
 		d.state.Text = text
-		if d.watchNetwork {
-			d.watchNetworkLocked()
-		}
 		log.Printf("[mobilecp] mdns advertising %q (%s.%s.) on port %d", name, DiscoveryService, DiscoveryDomain, rec.Port)
 		d.notifyLocked()
 		return
@@ -272,8 +291,8 @@ func (d *Discovery) Rescan() {
 // 之前没起得来（没有局域网地址）就现在重试；广告着就按新地址重发一次。
 func (d *Discovery) OnNetworkChange() {
 	d.mu.Lock()
-	had, done := d.cur != nil, d.done
-	if had || (d.wanted && d.state.Port > 0) {
+	had, wanted, done := d.cur != nil, d.wanted, d.done
+	if had || (wanted && d.state.Port > 0) {
 		d.stopLocked()
 		d.stopNetworkLocked()
 		d.state.Port = 0 // 下一次 Apply 一定认为目标变了
@@ -282,7 +301,7 @@ func (d *Discovery) OnNetworkChange() {
 	if done {
 		return
 	}
-	if had || d.wanted {
+	if had || wanted {
 		d.refresh()
 	}
 }

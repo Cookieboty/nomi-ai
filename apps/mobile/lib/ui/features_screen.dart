@@ -21,6 +21,20 @@ import 'theme.dart';
 import 'transfer_scope.dart';
 import 'widgets.dart';
 
+Future<void> _writeFileAtomic(File dest, Uint8List bytes) async {
+  await dest.parent.create(recursive: true);
+  final tmp = File('${dest.path}.tmp');
+  try {
+    await tmp.writeAsBytes(bytes, flush: true);
+    await tmp.rename(dest.path);
+  } catch (_) {
+    try {
+      if (await tmp.exists()) await tmp.delete();
+    } catch (_) {}
+    rethrow;
+  }
+}
+
 /// File transfer over the already-authenticated mobilecp link. Progress is the
 /// bytes the computer (or this phone) has actually accepted; "delivered" only
 /// appears after a successful finish, never after a partial write.
@@ -236,7 +250,7 @@ class _FileTransferScreenState extends State<FileTransferScreen> {
     final dir = _receiveDir;
     if (dir == null) return '';
     final file = await uniqueReceivedFile(dir, name);
-    await file.writeAsBytes(bytes, flush: true);
+    await _writeFileAtomic(file, bytes);
     return file.path;
   }
 
@@ -354,7 +368,7 @@ class _FileTransferScreenState extends State<FileTransferScreen> {
                 onTap: online && active?.status != 'running' ? () => unawaited(_pick(photos: true)) : null,
                 child: Text(s.pickPhoto, style: t.caption.copyWith(color: c.accentText, fontWeight: FontWeight.w700)),
               ),
-              if (active != null && (active.direction == 'send' || _dir == 0)) _progressBlock(context, active, reduce: reduce),
+              if (active != null && active.direction == 'send') _progressBlock(context, active, reduce: reduce),
             ],
           ),
         ),
@@ -597,6 +611,7 @@ class _TaskSyncScreenState extends State<TaskSyncScreen> {
   final _fileOn = <String, bool>{};
   List<RemoteFile> _remote = [];
   bool _listing = false;
+  String _listError = '';
   _SyncPhase _phase = _SyncPhase.idle;
   String _label = '';
   String _note = '';
@@ -645,23 +660,32 @@ class _TaskSyncScreenState extends State<TaskSyncScreen> {
       setState(() {
         _remote = [];
         _listing = false;
+        _listError = '';
       });
       return;
     }
-    setState(() => _listing = true);
+    setState(() {
+      _listing = true;
+      _listError = '';
+    });
     try {
       final list = await client.files.list();
       if (!mounted) return;
       setState(() {
         _remote = list;
         _listing = false;
+        _listError = '';
         for (final f in list) {
           _fileOn.putIfAbsent(f.id, () => false);
         }
       });
-    } on Object {
+    } on Object catch (e) {
       if (!mounted) return;
-      setState(() => _listing = false);
+      final s = S.of(context);
+      setState(() {
+        _listing = false;
+        _listError = e is RpcError ? s.error(e.code) : s.transferFailed;
+      });
     }
   }
 
@@ -713,12 +737,12 @@ class _TaskSyncScreenState extends State<TaskSyncScreen> {
             saved = await writer(file.name, bytes);
           } else if (scope?.receiveDir != null) {
             final dest = await uniqueReceivedFile(scope!.receiveDir!, file.name);
-            await dest.writeAsBytes(bytes, flush: true);
+            await _writeFileAtomic(dest, bytes);
             saved = dest.path;
           } else {
             final dir = await defaultReceiveDir();
             final dest = await uniqueReceivedFile(dir, file.name);
-            await dest.writeAsBytes(bytes, flush: true);
+            await _writeFileAtomic(dest, bytes);
             saved = dest.path;
           }
           await scope?.log.upsert(TransferRecord(
@@ -763,7 +787,7 @@ class _TaskSyncScreenState extends State<TaskSyncScreen> {
         _note = '';
       });
     }
-    _reset = Timer(reduce ? Duration.zero : const Duration(milliseconds: 1600), () {
+    _reset = Timer(const Duration(milliseconds: 1600), () {
       if (!mounted) return;
       setState(() {
         if (_phase == _SyncPhase.done) {
@@ -879,6 +903,12 @@ class _TaskSyncScreenState extends State<TaskSyncScreen> {
       return Padding(
         padding: const EdgeInsets.fromLTRB(Space.x2, Space.x2, Space.x2, 0),
         child: Text(s.transferReceiving, style: t.caption),
+      );
+    }
+    if (_listError.isNotEmpty) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(Space.x2, Space.x2, Space.x2, 0),
+        child: Text(_listError, style: t.caption.copyWith(color: c.danger)),
       );
     }
     if (_remote.isEmpty) {
@@ -1106,11 +1136,11 @@ class GeneralScreen extends StatelessWidget {
                       footer: s.showMascotFooter,
                       children: [
                         GroupedRow(
-                          key: const Key('mascot-row'),
+                          key: const Key('general-mascot-row'),
                           title: s.showMascot,
                           onTap: () => scope.prefs.setShowMascot(!scope.prefs.showMascot),
                           trailing: Switch.adaptive(
-                            key: const Key('mascot-switch'),
+                            key: const Key('general-mascot-switch'),
                             value: scope.prefs.showMascot,
                             activeTrackColor: c.accent,
                             onChanged: scope.prefs.setShowMascot,

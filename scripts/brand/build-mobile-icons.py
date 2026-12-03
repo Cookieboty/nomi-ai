@@ -247,11 +247,15 @@ def dart():
     ts = ICONS_TS.read_text()
 
     def brand(key):
-        m = re.search(r"\n  '?" + re.escape(key) + r"'?: \{\n    svg: '(.*?)',\n    mono: (true|false),", ts, re.S)
-        assert m, key
-        return m.group(1).replace("\\'", "'"), m.group(2) == 'true'
+        block = re.search(r"\n  '?" + re.escape(key) + r"'?: \{(.*?)\n  \},?", ts, re.S)
+        assert block, key
+        body = block.group(1)
+        svg_m = re.search(r"^\s*svg:\s*'(.*?)',", body, re.M | re.S)
+        mono_m = re.search(r"^\s*mono:\s*(true|false),", body, re.M)
+        assert svg_m and mono_m, key
+        return svg_m.group(1).replace("\\'", "'"), mono_m.group(1) == 'true'
 
-    keys = ['claudecode', 'codex', 'codex-color', 'gemini', 'geminicli', 'grok']
+    keys = ['claudecode', 'codex', 'codex-color', 'gemini', 'geminicli', 'grok', 'antigravity', 'deepseek', 'kimi', 'minimax']
     mark = (BRAND / 'nomi-mark.svg').read_text()
     word = (BRAND / 'nomi-wordmark.svg').read_text()
     lines = [

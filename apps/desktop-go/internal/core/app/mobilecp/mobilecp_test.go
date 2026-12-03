@@ -240,7 +240,7 @@ func TestSwitchOffRejectsLanConnections(t *testing.T) {
 	inbound := map[string]bool{}
 	addrs, _ := net.InterfaceAddrs()
 	for _, a := range addrs {
-		if ipn, ok := a.(*net.IPNet); ok && ipn.IP.To4() != nil && !ipn.IP.IsLoopback() && !ipn.IP.IsLinkLocalUnicast() {
+		if ipn, ok := a.(*net.IPNet); ok && ipn.IP.To4() != nil && !ipn.IP.IsLoopback() && !ipn.IP.IsLinkLocalUnicast() && !isBenchmarkFakeIP(ipn.IP) {
 			inbound[ipn.IP.String()] = true
 		}
 	}

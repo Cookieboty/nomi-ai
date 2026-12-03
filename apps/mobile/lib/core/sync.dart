@@ -155,12 +155,12 @@ class WorkspaceSync {
       if (needHistory) {
         onPhase?.call('history');
         final take = list.length > maxTranscripts ? list.sublist(0, maxTranscripts) : list;
-        historyCapped = list.length > maxTranscripts;
+        historyCapped = history && list.length > maxTranscripts;
         for (final s in take) {
           try {
-            final fetched = await client.fetchHistory(s.id);
+            final fetched = await client.fetchHistory(s.id, persist: history);
             if (history) historyCount++;
-            if (fetched.more) historyMore = true;
+            if (history && fetched.more) historyMore = true;
             snapshots.add(TaskSnapshot(
               summary: fetched.summary ?? s,
               result: resultPreview(fetched.messages),

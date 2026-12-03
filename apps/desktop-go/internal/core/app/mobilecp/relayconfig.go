@@ -146,7 +146,9 @@ func (s *Service) SetRelay(enabled bool, rawURL string, accessSecret *string) er
 	if accessSecret != nil && *accessSecret != "" && !validRelayAccessSecret(*accessSecret) {
 		return ErrRelayAccessSecret
 	}
+	prevSecret, prevErr := "", error(nil)
 	if accessSecret != nil {
+		prevSecret, prevErr = keyring.Get(hostports.GoProductName, keyringRelayAccess)
 		if *accessSecret == "" {
 			if err := keyring.Delete(hostports.GoProductName, keyringRelayAccess); err != nil && !errors.Is(err, keyring.ErrNotFound) {
 				return err
@@ -157,6 +159,13 @@ func (s *Service) SetRelay(enabled bool, rawURL string, accessSecret *string) er
 	}
 	next := RelaySettings{Enabled: enabled, URL: clean}
 	if err := s.settings.SaveRelay(next); err != nil {
+		if accessSecret != nil {
+			if prevErr == nil {
+				_ = keyring.Set(hostports.GoProductName, keyringRelayAccess, prevSecret)
+			} else if errors.Is(prevErr, keyring.ErrNotFound) {
+				_ = keyring.Delete(hostports.GoProductName, keyringRelayAccess)
+			}
+		}
 		return err
 	}
 	s.mu.Lock()

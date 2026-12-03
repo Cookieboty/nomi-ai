@@ -59,22 +59,35 @@ class IoDialer implements Dialer {
       ws = await WebSocket.connect('wss://$hostPart:$port/', protocols: protos, customClient: client)
           .timeout(timeout);
     } on HandshakeException {
+      client.close(force: true);
       throw RpcError('PIN_MISMATCH', 'the certificate does not match the paired computer');
     } on TimeoutException {
+      client.close(force: true);
       throw RpcError('UNREACHABLE', 'timed out');
     } on SocketException {
+      client.close(force: true);
       throw RpcError('UNREACHABLE', 'cannot reach the computer');
-    } on WebSocketException {
-      throw RpcError('UNAUTHORIZED', 'the computer refused the connection');
+    } on WebSocketException catch (e) {
+      client.close(force: true);
+      // 只有明确的 401 才判定为设备被撤销，避免把换 IP 后的 404/403 或隧道 502/503 当成 UNAUTHORIZED 误删钥匙串
+      if (RegExp(r'\b401\b').hasMatch(e.message)) {
+        throw RpcError('UNAUTHORIZED', 'the computer refused the connection');
+      }
+      throw RpcError('UNREACHABLE', 'the computer did not accept the connection');
     } on HttpException {
+      client.close(force: true);
       throw RpcError('UNREACHABLE', 'the computer did not accept a WebSocket');
+    } on Object {
+      client.close(force: true);
+      rethrow;
     }
     if (ws.protocol != protocolName) {
       await ws.close();
+      client.close(force: true);
       throw RpcError('UNAUTHORIZED', 'the computer refused the connection');
     }
     ws.pingInterval = const Duration(seconds: 25);
-    return _SocketLink('direct', ws);
+    return _SocketLink('direct', ws, client);
   }
 
   @override
@@ -83,7 +96,7 @@ class IoDialer implements Dialer {
 }
 
 class _SocketLink implements Link {
-  _SocketLink(this.route, this._ws) {
+  _SocketLink(this.route, this._ws, [this._client]) {
     _sub = _ws.listen((d) {
       if (d is String) _out.add(d);
     }, onDone: _finish, onError: (_) => _finish(), cancelOnError: true);
@@ -91,6 +104,7 @@ class _SocketLink implements Link {
   @override
   final String route;
   final WebSocket _ws;
+  final HttpClient? _client;
   late final StreamSubscription<dynamic> _sub;
   final _out = StreamController<String>.broadcast();
   bool _closed = false;
@@ -99,6 +113,7 @@ class _SocketLink implements Link {
     if (_closed) return;
     _closed = true;
     _out.close();
+    _client?.close(force: true);
   }
 
   @override
@@ -210,6 +225,10 @@ class RelayLink implements Link {
       recv = recv.then((_) => onFrame(bytes)).catchError((Object _) {
         ws.close();
       });
+    }, onError: (Object _) {
+      timer.cancel();
+      if (!ready.isCompleted) ready.completeError(RpcError('UNREACHABLE', 'the relay closed the connection'));
+      link?._finish();
     }, onDone: () {
       timer.cancel();
       if (!ready.isCompleted) ready.completeError(RpcError('UNREACHABLE', 'the relay closed the connection'));

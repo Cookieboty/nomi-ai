@@ -318,8 +318,22 @@ func (s *Server) CloseAll() {
 		}
 	}
 	s.mu.Unlock()
+	var wg sync.WaitGroup
 	for _, c := range all {
-		c.terminate(closeInfo{code: CloseShutdown, reason: reasonShutdown})
+		wg.Add(1)
+		go func(c *conn) {
+			defer wg.Done()
+			c.terminate(closeInfo{code: CloseShutdown, reason: reasonShutdown})
+		}(c)
+	}
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
 	}
 }
 

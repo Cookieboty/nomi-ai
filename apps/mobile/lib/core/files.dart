@@ -57,6 +57,7 @@ String? cleanFileName(String raw) {
       }
       s = utf8.decode(head).trim() + ext;
     }
+    if (s.isEmpty || s == '.' || s == '..') return null;
   }
   return s;
 }
@@ -144,6 +145,7 @@ class FileTransferClient {
     final id = '${started['id'] ?? ''}';
     if (id.isEmpty) throw RpcError('INTERNAL', 'transfer id is missing');
     final chunk = (started['maxChunk'] is num) ? (started['maxChunk'] as num).toInt() : maxChunk;
+    if (chunk <= 0) throw RpcError('INTERNAL', 'invalid chunk size');
     final size = bytes.length;
     var offset = 0;
     try {
@@ -154,7 +156,11 @@ class FileTransferClient {
           'offset': offset,
           'data': base64Encode(bytes.sublist(offset, end)),
         });
-        offset = (res['received'] is num) ? (res['received'] as num).toInt() : end;
+        final next = (res['received'] is num) ? (res['received'] as num).toInt() : end;
+        if (next <= offset) {
+          throw RpcError('INTERNAL', 'upload did not advance');
+        }
+        offset = next;
         onProgress?.call(offset, size);
       }
       final digest = sha256.convert(bytes).toString();
@@ -183,17 +189,29 @@ class FileTransferClient {
     final out = BytesBuilder(copy: false);
     var offset = 0;
     final total = size < 0 ? 0 : size;
+    var reported = total;
     while (true) {
       final res = await _call('files.get.chunk', {'id': id, 'offset': offset, 'length': maxChunk});
-      final data = base64Decode('${res['data'] ?? ''}');
+      final Uint8List data;
+      try {
+        data = base64Decode('${res['data'] ?? ''}');
+      } on FormatException {
+        throw RpcError('INTERNAL', 'invalid file chunk data');
+      }
+      if (offset + data.length > maxBytes) {
+        throw RpcError('BAD_INPUT', 'file is larger than 25 MiB');
+      }
       out.add(data);
       offset += data.length;
-      final reported = (res['size'] is num) ? (res['size'] as num).toInt() : total;
-      if (reported > maxBytes || out.length > maxBytes) {
+      reported = (res['size'] is num) ? (res['size'] as num).toInt() : total;
+      if (reported > maxBytes) {
         throw RpcError('BAD_INPUT', 'file is larger than 25 MiB');
       }
       onProgress?.call(offset, reported == 0 ? offset : reported);
       if (res['done'] == true || data.isEmpty) break;
+    }
+    if (reported > 0 && offset != reported) {
+      throw RpcError('INTERNAL', 'downloaded file is incomplete');
     }
     return out.toBytes();
   }

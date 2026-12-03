@@ -114,12 +114,16 @@ class _NomiAppState extends State<NomiApp> {
       _kind = k;
       _rebuild();
     }
-    if (k == 1 && _pendingLink != null) {
+    if (k != 0 && _pendingLink != null) {
       final l = _pendingLink!;
       _pendingLink = null;
-      WidgetsBinding.instance.addPostFrameCallback(
-        (_) => _pair.currentState?.pairWith(l),
-      );
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (k == 1) {
+          _pair.currentState?.pairWith(l);
+        } else {
+          unawaited(_onLink(l));
+        }
+      });
     }
     if (widget.client.phase == Phase.online && _pendingAction != null) {
       final a = _pendingAction!;
@@ -133,7 +137,12 @@ class _NomiAppState extends State<NomiApp> {
     if (nav == null) return;
     nav.popUntil((r) => r.isFirst);
     if (action != 'needs-you' || !widget.prefs.taskReminders) return;
-    final needs = widget.client.sessions.where((s) => s.needsYou).toList();
+    var needs = widget.client.sessions.where((s) => s.needsYou).toList();
+    if (needs.isEmpty) {
+      await widget.client.refreshSessions();
+      if (!mounted) return;
+      needs = widget.client.sessions.where((s) => s.needsYou).toList();
+    }
     if (needs.isEmpty) return;
     final ctx = _nav.currentContext;
     if (ctx == null) return;

@@ -97,7 +97,11 @@ class TransferLog {
     try {
       final raw = jsonDecode(await File(p).readAsString());
       if (raw is! List) return;
-      items = [for (final item in raw) ?TransferRecord.fromJson(item)];
+      items = [
+        for (final item in raw)
+          if (TransferRecord.fromJson(item) case final r?)
+            r.status == 'running' ? r.copyWith(status: 'failed') : r,
+      ];
     } on Object {
       items = [];
     }
@@ -119,6 +123,8 @@ class TransferLog {
     if (p == null) return;
     final f = File(p);
     await f.parent.create(recursive: true);
-    await f.writeAsString(jsonEncode(items.map((e) => e.toJson()).toList()));
+    final tmp = File('$p.tmp');
+    await tmp.writeAsString(jsonEncode(items.map((e) => e.toJson()).toList()), flush: true);
+    await tmp.rename(p);
   }
 }

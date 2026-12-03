@@ -19,6 +19,8 @@ package bootstrap
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -88,7 +90,12 @@ type mobilecpSessionSource struct {
 	// states：会话 id → 上次推过的状态摘要（status / title / backend 没变不重复推）
 	states map[string]string
 	// seen：会话 id → 已经出现在水位里的消息 / 批准卡 id（只推新的）
-	seen map[string]map[string]bool
+	seen     map[string]map[string]bool
+	seenInit map[string]bool
+	// lastPartial：对话最后一次推过的半截文本（避免每次 50ms 节拍重复推送同一文本）
+	lastPartial map[string]string
+	// tabPartial：CLI 标签实时流式拼出来的当前半截回答
+	tabPartial map[string]string
 }
 
 // newMobilecpSessionSource：适配器（store / 运行时 / 编排器都只按窄接口读）。出口与实时事件在
@@ -102,6 +109,9 @@ func newMobilecpSessionSource(store *convstore.Store, runtimes mainchatRegistryV
 		approvals:    map[string]string{},
 		states:       map[string]string{},
 		seen:         map[string]map[string]bool{},
+		seenInit:     map[string]bool{},
+		lastPartial:  map[string]string{},
+		tabPartial:   map[string]string{},
 	}
 }
 
@@ -126,12 +136,13 @@ func wireMobilecpSessions(src *mobilecpSessionSource, phoneCtl *mobilecp.Service
 	}
 }
 
-// AddRuntimeListeners：订阅主会话运行时的变化（shellhandlers.InstallConversationRuntime 里留的后挂口）。
+// AddRuntimeListeners：订阅主会话运行时的变化与流式增量（shellhandlers.InstallConversationRuntime 里留的后挂口）。
 func (m *mobilecpSessionSource) AddRuntimeListeners(l *shellhandlers.RuntimeListeners) {
 	if l == nil {
 		return
 	}
 	l.AddChanged(m.runtimeChanged)
+	l.AddStream(m.runtimeChanged, nil)
 }
 
 // wireMobilecpHarnessEvents：订阅编排器的标签事件。回调里只读事件带进来的值，
@@ -200,6 +211,7 @@ func (m *mobilecpSessionSource) conversations() []mobilecp.SessionSummary {
 			Backend: meta.Backend, UpdatedAt: meta.UpdatedAt}
 		if rt, err := m.runtimeState(meta.ID); err == nil {
 			sum.Status = runtimeStatus(rt)
+			sum.PendingApprovals = convPendingApprovalCount(rt)
 			if rt.Backend != "" {
 				sum.Backend = rt.Backend
 			}
@@ -248,13 +260,14 @@ func (m *mobilecpSessionSource) tabs() []mobilecp.SessionSummary {
 	if orch == nil {
 		return nil
 	}
-	return (func() []mobilecp.SessionSummary {
+	var out []mobilecp.SessionSummary
+	_ = callOrchSafe(func() {
 		obj := orch.ListTabs()
 		if obj == nil {
-			return nil
+			return
 		}
 		items, _ := obj.Get("tabs").([]any)
-		out := make([]mobilecp.SessionSummary, 0, len(items))
+		out = make([]mobilecp.SessionSummary, 0, len(items))
 		for _, x := range items {
 			tab, _ := x.(*util.Obj)
 			if tab == nil {
@@ -270,10 +283,11 @@ func (m *mobilecpSessionSource) tabs() []mobilecp.SessionSummary {
 			}
 			updatedAt, _ := util.Num(tab.Get("updatedAt"))
 			out = append(out, mobilecp.SessionSummary{ID: mobilecpTabPrefix + id, Kind: mobilecp.KindAgentTab,
-				Title: util.Str(tab.Get("title")), Status: tabStatus(tab, orch), Backend: backend, UpdatedAt: int64(updatedAt)})
+				Title: util.Str(tab.Get("title")), Status: tabStatus(tab, orch), Backend: backend,
+				PendingApprovals: orch.PendingPermissions(id), UpdatedAt: int64(updatedAt)})
 		}
-		return out
-	})()
+	})
+	return out
 }
 
 // tabTransientEmpty：编排器自己也会从侧栏藏起来的空标签（从没说过话、没开过会话）。
@@ -353,12 +367,35 @@ func (m *mobilecpSessionSource) convHistory(cid string) (mobilecp.SessionHistory
 		Approvals: []mobilecp.PendingApproval{},
 		More:      more,
 	}
+	sid := mobilecpConvPrefix + cid
+	seen := make(map[string]bool, len(raw))
 	for i, r := range raw {
-		h.Events = append(h.Events, convStoredMessage(cid, i, r))
+		msg := convStoredMessage(cid, i, r)
+		mid := convMessageID(cid, r, i)
+		seen[mid] = true
+		h.Events = append(h.Events, msg)
 	}
+	m.mu.Lock()
+	if m.seen == nil {
+		m.seen = map[string]map[string]bool{}
+	}
+	if m.seenInit == nil {
+		m.seenInit = map[string]bool{}
+	}
+	cur := m.seen[sid]
+	if cur == nil {
+		m.seen[sid] = seen
+	} else {
+		for k := range seen {
+			cur[k] = true
+		}
+	}
+	m.seenInit[sid] = true
+	m.mu.Unlock()
 	// 运行时是活的（打开过 / 跑过）：状态与半截回答以它为准
 	if rt, err := m.runtimeState(cid); err == nil {
 		h.Session.Status = runtimeStatus(rt)
+		h.Session.PendingApprovals = convPendingApprovalCount(rt)
 		if rt.Backend != "" {
 			h.Session.Backend = rt.Backend
 		}
@@ -391,9 +428,11 @@ func (m *mobilecpSessionSource) tabHistory(tid string) (mobilecp.SessionHistory,
 	if orch == nil || !mobilecpTabIDOK(tid) {
 		return mobilecp.SessionHistory{}, mobilecp.ErrSessionNotFound
 	}
-	view, ok := (func() (mobilecpTabView, bool) {
+	var view mobilecpTabView
+	var ok bool
+	if err := callOrchSafe(func() {
 		if !orch.HasTab(tid) {
-			return mobilecpTabView{}, false
+			return
 		}
 		v := mobilecpTabView{id: tid}
 		items, _ := orch.ListTabs().Get("tabs").([]any)
@@ -410,13 +449,14 @@ func (m *mobilecpSessionSource) tabHistory(tid string) (mobilecp.SessionHistory,
 		}
 		v.messages = orch.TabMessages(tid)
 		v.perms = orch.PendingPermissionList()
-		return v, true
-	})()
-	if !ok {
+		view = v
+		ok = true
+	}); err != nil || !ok {
 		return mobilecp.SessionHistory{}, mobilecp.ErrSessionNotFound
 	}
+	sid := mobilecpTabPrefix + tid
 	h := mobilecp.SessionHistory{
-		Session:   mobilecp.SessionSummary{ID: mobilecpTabPrefix + tid, Kind: mobilecp.KindAgentTab, Title: view.title, Status: view.status, Backend: view.backend, UpdatedAt: view.updatedAt},
+		Session:   mobilecp.SessionSummary{ID: sid, Kind: mobilecp.KindAgentTab, Title: view.title, Status: view.status, Backend: view.backend, UpdatedAt: view.updatedAt},
 		Events:    make([]mobilecp.HistoryMessage, 0, len(view.messages)),
 		Approvals: []mobilecp.PendingApproval{},
 	}
@@ -428,11 +468,24 @@ func (m *mobilecpSessionSource) tabHistory(tid string) (mobilecp.SessionHistory,
 	for _, msg := range msgs {
 		h.Events = append(h.Events, tabMessage(msg))
 	}
-	sid := mobilecpTabPrefix + tid
 	for _, p := range view.perms {
 		if p.TabID == tid {
 			h.Approvals = append(h.Approvals, tabApproval(p))
 		}
+	}
+	h.Session.PendingApprovals = len(h.Approvals)
+	// 若标签仍在实时流式回答，附上当前的半截文本
+	m.mu.Lock()
+	partial := m.tabPartial[sid]
+	m.mu.Unlock()
+	if partial != "" {
+		h.Events = append(h.Events, mobilecp.HistoryMessage{
+			ID:        tabPartialMessageID(tid),
+			Role:      "assistant",
+			Text:      clipRunes(partial, mobilecpTextLimit),
+			Timestamp: time.Now().UnixMilli(),
+			Partial:   true,
+		})
 	}
 	// 历史里已经带着的卡记成「见过」：之后解决时不凭空多补一条，列表也不再重复推同一张卡
 	m.markApprovalsSeen(sid, h.Approvals)
@@ -473,6 +526,9 @@ func (m *mobilecpSessionSource) Send(ctx context.Context, id, text string) error
 		}
 		st, err := m.runtimeState(cid)
 		if err != nil {
+			if errors.Is(err, os.ErrNotExist) || errors.Is(err, convstore.ErrNotFound) {
+				return mobilecp.NewError(mobilecp.CodeUnavailable, "this conversation is not using the managed runtime")
+			}
 			return err
 		}
 		if st.Phase == cr.PhaseRunning || st.Phase == cr.PhasePreparing || st.Phase == cr.PhaseCanceling {
@@ -487,11 +543,28 @@ func (m *mobilecpSessionSource) Send(ctx context.Context, id, text string) error
 	case strings.HasPrefix(id, mobilecpTabPrefix):
 		tid := id[len(mobilecpTabPrefix):]
 		orch := m.orchestrator()
-		if orch == nil || !mobilecpTabIDOK(tid) || !(func() bool { return orch.HasTab(tid) })() {
+		if orch == nil || !mobilecpTabIDOK(tid) {
 			return mobilecp.ErrSessionNotFound
 		}
-		_, err := orch.SendTab(tid, text, nil, true).Wait()
-		return err
+		var has bool
+		if err := callOrchSafe(func() { has = orch.HasTab(tid) }); err != nil || !has {
+			return mobilecp.ErrSessionNotFound
+		}
+		// 异步启动发送并立即返回：不能阻塞 conn.loop，否则 CLI 弹权限审批卡时手机的 approve/reject 会死锁
+		fut := orch.SendTab(tid, text, nil, true)
+		go func() {
+			var err error
+			perr := callOrchSafe(func() {
+				_, err = fut.Wait()
+			})
+			if perr != nil {
+				err = perr
+			}
+			if err != nil {
+				m.emit(id, mobilecp.SourceEvent{Type: mobilecp.EventError, ErrorText: err.Error()})
+			}
+		}()
+		return nil
 	}
 	return mobilecp.ErrSessionNotFound
 }
@@ -512,10 +585,18 @@ func (m *mobilecpSessionSource) Cancel(ctx context.Context, id string) error {
 	case strings.HasPrefix(id, mobilecpTabPrefix):
 		tid := id[len(mobilecpTabPrefix):]
 		orch := m.orchestrator()
-		if orch == nil || !mobilecpTabIDOK(tid) || !(func() bool { return orch.HasTab(tid) })() {
+		if orch == nil || !mobilecpTabIDOK(tid) {
 			return mobilecp.ErrSessionNotFound
 		}
-		(func() bool { return orch.CancelTab(tid) })()
+		var has bool
+		if err := callOrchSafe(func() {
+			has = orch.HasTab(tid)
+			if has {
+				orch.CancelTab(tid)
+			}
+		}); err != nil || !has {
+			return mobilecp.ErrSessionNotFound
+		}
 		return nil
 	}
 	return mobilecp.ErrSessionNotFound
@@ -561,30 +642,33 @@ func (m *mobilecpSessionSource) Approval(ctx context.Context, id, approvalID str
 		if orch == nil || !mobilecpTabIDOK(tid) {
 			return mobilecp.ErrSessionNotFound
 		}
-		kind, ok := (func() (string, bool) {
+		var kind string
+		var ok bool
+		if err := callOrchSafe(func() {
 			if !orch.HasTab(tid) {
-				return "", false
+				return
 			}
 			for _, p := range orch.PendingPermissionList() {
 				if p.TabID == tid && p.ID == approvalID {
-					return p.Kind, true
+					kind = p.Kind
+					ok = true
+					return
 				}
 			}
-			return "", false
-		})()
-		if !ok {
+		}); err != nil || !ok {
 			return mobilecp.ErrSessionNotFound
 		}
 		if kind == "approve-plan" && allow {
 			return planDesktopOnlyErr("approve the plan on the desktop")
 		}
-		done := (func() bool {
+		var done bool
+		if err := callOrchSafe(func() {
 			if kind == "approve-plan" {
-				return orch.ReplyApprovePlan(tid, approvalID, "deny")
+				done = orch.ReplyApprovePlan(tid, approvalID, "deny")
+				return
 			}
-			return orch.ReplyPermission(tid, approvalID, allow, "", "")
-		})()
-		if !done {
+			done = orch.ReplyPermission(tid, approvalID, allow, "", "")
+		}); err != nil || !done {
 			// 卡还在但写不回去（进程已经没了 / 这一轮已结束）：当作这张卡不在了
 			return mobilecp.ErrSessionNotFound
 		}
@@ -620,19 +704,43 @@ func (m *mobilecpSessionSource) ApprovalKind(sessionID, approvalID string) strin
 		if orch == nil {
 			return "none"
 		}
-		return (func() string {
+		kind := "none"
+		_ = callOrchSafe(func() {
 			for _, p := range orch.PendingPermissionList() {
 				if p.TabID == tid && p.ID == approvalID {
 					if p.Kind == "approve-plan" {
-						return "plan"
+						kind = "plan"
+					} else {
+						kind = "tool"
 					}
-					return "tool"
+					return
 				}
 			}
-			return "none"
-		})()
+		})
+		return kind
 	}
 	return "none"
+}
+
+func callOrchSafe(fn func()) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("orchestrator error: %v", r)
+		}
+	}()
+	fn()
+	return nil
+}
+
+func convPendingApprovalCount(rt cr.SessionState) int {
+	n := len(rt.Approvals)
+	if n == 0 && rt.Recovery.Kind == cr.RecoveryError {
+		return 1
+	}
+	if rt.Work.PendingApprovals > n {
+		return rt.Work.PendingApprovals
+	}
+	return n
 }
 
 // CancelTurn：同 conversations.runtimeCancel 带 beforeGeneration + turnId。

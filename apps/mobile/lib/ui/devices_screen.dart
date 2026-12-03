@@ -238,7 +238,17 @@ class MyDevicesScreen extends StatelessWidget {
                                         ),
                                       ),
                                       TextButton(
-                                        onPressed: () => client.forget('forgotten', hostId(h)),
+                                        onPressed: () async {
+                                          if (!await confirmAction(
+                                            context,
+                                            title: s.forget,
+                                            body: s.forgetBody,
+                                            action: s.forgetAction,
+                                          )) {
+                                            return;
+                                          }
+                                          await client.forget('forgotten', hostId(h));
+                                        },
                                         child: Text(s.forget, style: TextStyle(color: c.danger)),
                                       ),
                                     ],
@@ -425,6 +435,7 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                               child: _Action(
                                 icon: Icons.support_agent_rounded,
                                 label: s.quickAssist,
+                                comingSoon: true,
                                 onTap: () => push(
                                   context,
                                   ComingSoonScreen(title: s.quickAssist, icon: Icons.support_agent_rounded),
@@ -436,6 +447,7 @@ class _DeviceDetailScreenState extends State<DeviceDetailScreen> {
                               child: _Action(
                                 icon: Icons.desktop_windows_outlined,
                                 label: s.viewScreen,
+                                comingSoon: true,
                                 onTap: () => push(
                                   context,
                                   ComingSoonScreen(title: s.viewScreen, icon: Icons.desktop_windows_outlined),
@@ -571,10 +583,11 @@ class _Metric extends StatelessWidget {
 }
 
 class _Action extends StatelessWidget {
-  const _Action({super.key, required this.icon, required this.label, required this.onTap});
+  const _Action({super.key, required this.icon, required this.label, required this.onTap, this.comingSoon = false});
   final IconData icon;
   final String label;
   final VoidCallback onTap;
+  final bool comingSoon;
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
@@ -597,8 +610,10 @@ class _Action extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
             style: t.subhead.copyWith(color: c.text, fontWeight: FontWeight.w500),
           ),
-          const SizedBox(height: 2),
-          Text(S.of(context).comingSoon, style: t.caption),
+          if (comingSoon) ...[
+            const SizedBox(height: 2),
+            Text(S.of(context).comingSoon, style: t.caption),
+          ],
         ],
       ),
     );

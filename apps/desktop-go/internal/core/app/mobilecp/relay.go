@@ -566,8 +566,8 @@ func (w *relayConn) startSession(ctx context.Context, ws *websocket.Conn, phoneS
 	lctx, lcancel := context.WithCancel(ctx)
 	mt := &relayTransport{w: w, sess: sess, in: make(chan []byte, relayInbox), closed: make(chan struct{}), cancel: lcancel}
 	c := &conn{
-		s: w.s, t: mt, dev: nil, reason: relayReason, relay: true, relayDevID: w.dev.ID,
-		cancel: lcancel, frames: make(chan []byte, 16),
+		s: w.s, t: mt, reason: relayReason, relay: true, relayDevID: w.dev.ID,
+		ctx: lctx, cancel: lcancel,
 	}
 
 	w.mu.Lock()

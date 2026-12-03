@@ -6,7 +6,7 @@ const shortCodeLen = 8;
 /// Strips separators, uppercases, and accepts only the short-code alphabet.
 String? normalizeShortCode(String raw) {
   final b = StringBuffer();
-  for (final unit in raw.toUpperCase().codeUnits) {
+  for (final unit in raw.trim().toUpperCase().codeUnits) {
     final ch = String.fromCharCode(unit);
     if (ch == ' ' || ch == '-' || ch == '_') continue;
     if (!shortCodeAlphabet.contains(ch)) return null;

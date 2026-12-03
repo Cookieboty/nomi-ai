@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../core/errors.dart';
 import '../core/files.dart';
 
 class PickedLocalFile {
@@ -36,11 +37,26 @@ class FilePickerTransferPicker implements TransferPicker {
         name: name,
         size: size,
         path: f.path,
-        read: f.readAsBytes,
+        read: () => _readBounded(f),
       ));
     }
     return out;
   }
+}
+
+Future<Uint8List> _readBounded(PlatformFile f) async {
+  final knownLen = f.lengthSync() ?? await f.length();
+  if (knownLen != null && knownLen > fileMaxBytes) {
+    throw RpcError('BAD_INPUT', 'file is larger than 25 MiB');
+  }
+  final out = BytesBuilder(copy: false);
+  await for (final chunk in f.readAsByteStream()) {
+    if (out.length + chunk.length > fileMaxBytes) {
+      throw RpcError('BAD_INPUT', 'file is larger than 25 MiB');
+    }
+    out.add(chunk);
+  }
+  return out.toBytes();
 }
 
 Future<Directory> defaultReceiveDir() async {
@@ -70,6 +86,9 @@ Future<File> uniqueReceivedFile(Directory dir, String name) async {
     if (!dest.existsSync()) return dest;
   }
   dest = File('$root/$stem-${DateTime.now().millisecondsSinceEpoch}$ext');
+  if (!_under(dir, dest)) {
+    throw const FileSystemException('file path is not allowed');
+  }
   return dest;
 }
 

@@ -77,12 +77,18 @@ class NomiClient {
   final Map<String, String> hostReach = {};
 
   Rpc? _rpc;
+  Rpc? _pairingRpc;
+  bool _pairingCancelled = false;
   StreamSubscription<RpcEvent>? _events;
   Timer? _retry;
   int _attempt = 0;
+  int _gen = 0;
+  int _connectGen = 0;
   Future<void>? _connecting;
   bool _disposed = false;
   bool _suspended = false;
+  bool _revoking = false;
+  bool _pendingCacheClear = false;
   HostBook _book = HostBook();
 
   Duration backoff(int attempt) {
@@ -106,6 +112,7 @@ class NomiClient {
   /// App went to the background: drop the link and do not keep retrying.
   Future<void> pause() async {
     if (conn == null || _disposed || _suspended) return;
+    _gen++;
     _suspended = true;
     _retry?.cancel();
     nextRetry = null;
@@ -126,8 +133,10 @@ class NomiClient {
   /// A new connect still prefers direct (LAN / tunnel) over the user's own relay.
   void resume() {
     if (conn == null || _disposed) return;
+    final wasSuspended = _suspended;
     _suspended = false;
-    if (phase == Phase.online || _connecting != null) return;
+    if (wasSuspended) _gen++;
+    if (phase == Phase.online || (_connecting != null && _connectGen == _gen)) return;
     _retry?.cancel();
     nextRetry = null;
     connect();
@@ -135,6 +144,7 @@ class NomiClient {
 
   Future<void> dispose() async {
     _disposed = true;
+    _gen++;
     _suspended = false;
     _retry?.cancel();
     await _drop();
@@ -173,23 +183,35 @@ class NomiClient {
   /// Short-code pairing: find the computer on the LAN (or use [host]), send `pair.offer`,
   /// and wait until the computer confirms this phone. The short code itself does not
   /// authorize a token. Discovery uses the public TLS pin advertised over mDNS.
+  Future<void> cancelShortCodePairing() async {
+    _pairingCancelled = true;
+    final r = _pairingRpc;
+    _pairingRpc = null;
+    if (r != null) await r.close();
+  }
+
   Future<void> pairWithShortCode(String raw, {DiscoveryCandidate? host}) async {
     final code = normalizeShortCode(raw);
     if (code == null) throw RpcError('BAD_INPUT', 'pairing code is required');
+    _pairingCancelled = false;
     final candidates = host != null ? [host] : _dedupeCandidates(await discover());
+    if (_pairingCancelled) throw RpcError('CANCELLED', 'cancelled');
     if (candidates.isEmpty) {
       throw RpcError('NOT_FOUND', 'no computer found on the local network');
     }
     RpcError? last;
     for (final cand in candidates) {
+      if (_pairingCancelled) throw RpcError('CANCELLED', 'cancelled');
       if (cand.pin.isEmpty || cand.port < 1) continue;
       try {
         await _offerOn(cand, code);
         return;
       } on RpcError catch (e) {
+        if (_pairingCancelled || e.code == 'CANCELLED') throw RpcError('CANCELLED', 'cancelled');
         last = e;
-        if (e.code == 'FORBIDDEN' || e.code == 'BAD_INPUT') rethrow;
+        if (e.code == 'FORBIDDEN' || e.code == 'BAD_INPUT' || e.code == 'UNAVAILABLE') rethrow;
       } on Object {
+        if (_pairingCancelled) throw RpcError('CANCELLED', 'cancelled');
         last = RpcError('UNREACHABLE', 'could not reach the computer');
       }
     }
@@ -211,10 +233,17 @@ class NomiClient {
     final l = await dialer.direct(host: cand.host, port: cand.port, pin: cand.pin);
     // The computer user has to confirm; wait a little longer than the 5-minute code TTL.
     final rpc = Rpc(l, timeout: const Duration(minutes: 6));
+    _pairingRpc = rpc;
+    if (_pairingCancelled) {
+      _pairingRpc = null;
+      await rpc.close();
+      throw RpcError('CANCELLED', 'cancelled');
+    }
     try {
       final res = await rpc.call('pair.offer', {'code': code, 'name': deviceName});
       await _acceptPair(res, host: cand.host, port: cand.port, pin: cand.pin, hostname: cand.label);
     } finally {
+      if (identical(_pairingRpc, rpc)) _pairingRpc = null;
       await rpc.close();
     }
     phase = Phase.connecting;
@@ -237,6 +266,11 @@ class NomiClient {
       'relay': res['relay'],
     });
     if (c == null) throw RpcError('INTERNAL', 'the computer did not return a device credential');
+    _gen++;
+    _retry?.cancel();
+    nextRetry = null;
+    _attempt = 0;
+    lastError = '';
     await _drop();
     final switching = conn != null && hostId(conn!) != hostId(c);
     conn = c;
@@ -244,6 +278,7 @@ class NomiClient {
     unpairedReason = '';
     if (switching || sessions.isNotEmpty) {
       await cache.clear();
+      _pendingCacheClear = false;
       sessions = [];
       devices = [];
       open = null;
@@ -258,9 +293,14 @@ class NomiClient {
     if (target.isEmpty) return;
     final droppingCurrent = conn != null && hostId(conn!) == target;
     if (droppingCurrent) {
+      _gen++;
       _retry?.cancel();
+      nextRetry = null;
+      _attempt = 0;
+      lastError = '';
       await _drop();
       await cache.clear();
+      _pendingCacheClear = false;
       sessions = [];
       devices = [];
       open = null;
@@ -298,10 +338,17 @@ class NomiClient {
     }
     if (next == null) return;
     final prevId = conn != null ? hostId(conn!) : '';
+    final prevSessions = List<SessionSummary>.of(sessions);
+    final prevFromCache = sessionsFromCache;
+    _gen++;
     _retry?.cancel();
+    nextRetry = null;
+    _attempt = 0;
+    lastError = '';
     await _drop();
-    await cache.clear();
+    _pendingCacheClear = true;
     sessions = [];
+    sessionsFromCache = false;
     devices = [];
     open = null;
     route = '';
@@ -318,8 +365,15 @@ class NomiClient {
       if (hostId(h) == prevId) prev = h;
     }
     if (prev == null) return;
+    _gen++;
     _retry?.cancel();
+    nextRetry = null;
+    _attempt = 0;
+    lastError = '';
     await _drop();
+    _pendingCacheClear = false;
+    sessions = prevSessions;
+    sessionsFromCache = prevFromCache;
     _book.select(prevId);
     conn = prev;
     await _save();
@@ -373,21 +427,38 @@ class NomiClient {
   /// Revoke this phone on the computer (devices.revoke on itself), then forget locally.
   Future<void> revokeSelf() async {
     final id = conn?.deviceId ?? '';
-    if (id.isNotEmpty && _rpc != null) {
-      await _call('devices.revoke', {'id': id});
+    _revoking = true;
+    try {
+      if (id.isNotEmpty && _rpc != null) {
+        await _call('devices.revoke', {'id': id});
+      }
+    } finally {
+      _revoking = false;
+      await forget('revoked');
     }
-    await forget('revoked');
   }
 
   // ---- connecting ----
 
   Future<void> connect() {
-    return _connecting ??= _connect().whenComplete(() => _connecting = null);
+    if (_connecting != null && _connectGen == _gen) {
+      return _connecting!;
+    }
+    final gen = _gen;
+    late final Future<void> fut;
+    fut = _connect(gen).whenComplete(() {
+      if (identical(_connecting, fut)) _connecting = null;
+    });
+    _connectGen = gen;
+    _connecting = fut;
+    return fut;
   }
 
-  Future<void> _connect() async {
+  bool _stale(int gen) => _disposed || _suspended || gen != _gen || conn == null;
+
+  Future<void> _connect(int gen) async {
     final c = conn;
-    if (c == null || _disposed || _suspended) return;
+    if (_stale(gen) || c == null) return;
     _retry?.cancel();
     nextRetry = null;
     phase = Phase.connecting;
@@ -400,17 +471,28 @@ class NomiClient {
     } on Object catch (e) {
       err = e;
     }
+    if (_stale(gen)) {
+      if (link != null) unawaited(link.close());
+      return;
+    }
     // 2) same computer under a new LAN address (pin must match)
     if (link == null && !_isAuth(err)) {
-      for (final cand in matchCandidates(await discover(), c)) {
+      final found = await discover();
+      if (_stale(gen)) return;
+      for (final cand in matchCandidates(found, c)) {
         try {
           link = await dialer.direct(host: cand.host, port: cand.port, pin: c.tlsPin, token: c.token);
+          if (_stale(gen)) {
+            unawaited(link.close());
+            return;
+          }
           conn = c.copyWith(host: cand.host, port: cand.port);
           await _save();
           break;
         } on Object catch (e) {
           err = e;
         }
+        if (_stale(gen)) return;
       }
     }
     // 3) the user's own relay
@@ -422,6 +504,10 @@ class NomiClient {
         err = e;
       }
     }
+    if (_stale(gen)) {
+      if (link != null) unawaited(link.close());
+      return;
+    }
     if (link == null) {
       if (_isAuth(err)) {
         await forget('revoked');
@@ -430,13 +516,21 @@ class NomiClient {
       _offline(err);
       return;
     }
-    await _adopt(link);
+    await _adopt(link, gen);
   }
 
   bool _isAuth(Object? e) => e is RpcError && e.code == 'UNAUTHORIZED';
 
-  Future<void> _adopt(Link link) async {
+  Future<void> _adopt(Link link, int gen) async {
+    if (_stale(gen)) {
+      unawaited(link.close());
+      return;
+    }
     await _drop();
+    if (_stale(gen)) {
+      unawaited(link.close());
+      return;
+    }
     final rpc = Rpc(link, timeout: timeout);
     _rpc = rpc;
     _events = rpc.events.listen(_onEvent);
@@ -445,10 +539,22 @@ class NomiClient {
     });
     try {
       final hello = await rpc.call('hello');
+      if (_stale(gen) || !identical(_rpc, rpc) || conn == null) {
+        await _drop();
+        return;
+      }
       final tls = hello['tls'];
       final pin = cleanPin(tls is Map ? tls['spkiSha256'] : null);
       if (link.route == 'direct' && pin.isNotEmpty && pin != conn!.tlsPin) {
         throw RpcError('PIN_MISMATCH');
+      }
+      if (_pendingCacheClear) {
+        _pendingCacheClear = false;
+        await cache.clear();
+        if (_stale(gen) || !identical(_rpc, rpc)) {
+          await _drop();
+          return;
+        }
       }
       reachability = '${hello['reachability'] ?? ''}';
       route = link.route;
@@ -458,11 +564,13 @@ class NomiClient {
       changed.notify();
       if (link.route == 'direct') unawaited(_refreshRelayInfo());
       await Future.wait([refreshSessions(), refreshDevices()]);
+      if (_stale(gen) || !identical(_rpc, rpc)) return;
       final s = open;
       if (s != null) await _resubscribe(s);
     } on Object catch (e) {
       if (identical(_rpc, rpc)) {
         await _drop();
+        if (_stale(gen)) return;
         if (_isAuth(e)) {
           await forget('revoked');
         } else {
@@ -477,7 +585,7 @@ class NomiClient {
     _events?.cancel();
     _events = null;
     open?.endLive();
-    if (conn == null || _disposed) return;
+    if (conn == null || _disposed || _revoking) return;
     if (_suspended) {
       route = '';
       reachability = '';
@@ -542,14 +650,27 @@ class NomiClient {
   // ---- lists ----
 
   Future<void> refreshSessions() async {
-    final r = await _call('sessions.list');
-    sessions = sortSessions((r['sessions'] as List? ?? const [])
-        .map(SessionSummary.fromJson)
-        .whereType<SessionSummary>()
-        .toList());
-    sessionsFromCache = false;
-    unawaited(cache.saveSessions(sessions));
-    changed.notify();
+    final gen = _gen;
+    try {
+      final r = await _call('sessions.list');
+      if (gen != _gen) return;
+      sessions = sortSessions((r['sessions'] as List? ?? const [])
+          .map(SessionSummary.fromJson)
+          .whereType<SessionSummary>()
+          .toList());
+      sessionsFromCache = false;
+      unawaited(cache.saveSessions(sessions));
+      changed.notify();
+    } on RpcError catch (e) {
+      if (e.code == 'UNAVAILABLE') {
+        if (gen != _gen) return;
+        sessions = [];
+        sessionsFromCache = false;
+        changed.notify();
+        return;
+      }
+      rethrow;
+    }
   }
 
   Future<void> refreshDevices() async {
@@ -575,9 +696,11 @@ class NomiClient {
 
   /// Open a session: cached transcript first, then history + live subscription when online.
   Future<SessionStream> openSession(String id) async {
+    final gen = _gen;
     final s = SessionStream(id);
     s.summary = sessions.where((x) => x.id == id).firstOrNull;
     final cached = await cache.loadTranscript(id);
+    if (gen != _gen) return s;
     if (cached.isNotEmpty) {
       s.applyHistory({
         'events': cached.map((m) => m.toJson()).toList(),
@@ -598,13 +721,14 @@ class NomiClient {
   }
 
   Future<void> _resubscribe(SessionStream s) async {
+    final gen = _gen;
     try {
       final h = await _call('sessions.history', {'sessionId': s.id});
-      if (!identical(open, s)) return;
+      if (!identical(open, s) || gen != _gen) return;
       s.applyHistory(h);
       s.beginSubscribe();
       final r = await _call('sessions.subscribe', {'sessionId': s.id, 'after': s.watermark});
-      if (!identical(open, s)) return;
+      if (!identical(open, s) || gen != _gen) return;
       s.applySubscribe(r);
       unawaited(cache.saveTranscript(s.id, s.messages.where((m) => !m.pending).toList()));
     } on RpcError catch (e) {
@@ -653,12 +777,15 @@ class NomiClient {
   /// File transfer over this authenticated link. Offline calls fail with DISCONNECTED.
   FileTransferClient get files => FileTransferClient(_call);
 
-  /// Pull a session's recent history (up to 200 messages) and store it in the local cache.
+  /// Pull a session's recent history (up to 200 messages) and optionally store it in the local cache.
   /// Does not subscribe or replace the open live session.
-  Future<FetchedHistory> fetchHistory(String id) async {
+  Future<FetchedHistory> fetchHistory(String id, {bool persist = true}) async {
+    final gen = _gen;
     final h = await _call('sessions.history', {'sessionId': id});
     final messages = (h['events'] as List? ?? const []).map(HistoryMessage.fromJson).whereType<HistoryMessage>().toList();
-    unawaited(cache.saveTranscript(id, messages.where((m) => !m.pending).toList()));
+    if (persist && gen == _gen) {
+      unawaited(cache.saveTranscript(id, messages.where((m) => !m.pending).toList()));
+    }
     return FetchedHistory(
       summary: SessionSummary.fromJson(h['session']),
       messages: messages,
