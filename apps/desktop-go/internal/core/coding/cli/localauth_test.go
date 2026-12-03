@@ -42,22 +42,8 @@ function writeState(next) {
 }
 
 if (args.includes('--login')) {
-  const st = readState();
-  if (st.loginMode === 'blocked') {
-    process.stderr.write('request failed with status 403 Forbidden\n');
-    process.exit(1);
-  }
-  if (st.loginMode === 'hang') {
-    process.stdout.write('Visit https://accounts.google.com/o/oauth2/auth?hang=1\n');
-    setInterval(() => {}, 10000);
-  } else {
-    process.stdout.write('\x1b[32mOpen https://accounts.google.com/o/oauth2/auth?client=mock-agy to sign in\x1b[0m\n');
-    setTimeout(() => {
-      st.loggedIn = true;
-      writeState(st);
-      process.exit(0);
-    }, 30);
-  }
+  process.stderr.write('unexpected --login flag: OOB terminal flow should not be used\n');
+  process.exit(2);
 } else {
   if (rpcLog) fs.appendFileSync(rpcLog, JSON.stringify({ argv: args }) + '\n', 'utf8');
   const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
@@ -81,6 +67,24 @@ if (args.includes('--login')) {
           { id: 'agent-platform', name: 'Gemini Enterprise Agent Platform' },
         ],
       });
+    } else if (msg.method === 'authenticate') {
+      const methodId = msg.params && msg.params.methodId;
+      if (methodId !== 'oauth-personal') {
+        fail(-32602, 'unexpected methodId: ' + methodId);
+        return;
+      }
+      const st = readState();
+      if (st.loginMode === 'blocked') {
+        fail(-32000, 'request failed with status 403 Forbidden');
+      } else if (st.loginMode === 'hang') {
+        process.stderr.write('\x1b[32mOpen https://accounts.google.com/o/oauth2/auth?hang=1 to sign in\x1b[0m\n');
+      } else {
+        setTimeout(() => {
+          st.loggedIn = true;
+          writeState(st);
+          reply({});
+        }, 30);
+      }
     } else if (msg.method === 'session/new') {
       const st = readState();
       if (!st.loggedIn) {
@@ -207,7 +211,8 @@ func TestLocalAuthServiceProbeLoginCancelLogoutAndCache(t *testing.T) {
 		t.Fatalf("CachedLocalAuth = (%v, %v), want (false, true)", cached, ok)
 	}
 
-	// 3. StartLogin launches `acp --login`, extracts Google OAuth URL, verifies, emits done & updates cache
+	// 3. StartLogin launches `acp`, sends initialize + authenticate(oauth-personal), verifies, emits done & updates cache
+	_ = os.WriteFile(rpcLog, nil, 0o600)
 	evMu.Lock()
 	events = nil
 	changed = nil
@@ -221,20 +226,19 @@ func TestLocalAuthServiceProbeLoginCancelLogoutAndCache(t *testing.T) {
 		return len(evs) > 0 && evs[len(evs)-1].Get("state") == "done"
 	})
 	var states []string
-	var sawURL string
 	for _, ev := range getEvents() {
 		states = append(states, util.Str(ev.Get("state")))
-		if u := util.Str(ev.Get("url")); u != "" {
-			sawURL = u
-		}
-	}
-	if !strings.HasPrefix(sawURL, "https://accounts.google.com/") {
-		t.Fatalf("expected Google OAuth URL, got %q (states=%v)", sawURL, states)
 	}
 	for _, want := range []string{"starting", "waiting", "verifying", "done"} {
 		if !slices.Contains(states, want) {
 			t.Fatalf("missing login state %q in %v", want, states)
 		}
+	}
+	loginRPC, _ := os.ReadFile(rpcLog)
+	if strings.Contains(string(loginRPC), `"--login"`) ||
+		!strings.Contains(string(loginRPC), `"method":"authenticate"`) ||
+		!strings.Contains(string(loginRPC), `"methodId":"oauth-personal"`) {
+		t.Fatalf("StartLogin must run ACP authenticate(oauth-personal) without --login:\n%s", string(loginRPC))
 	}
 	if !DetectLocalLogin("antigravity", "") {
 		t.Fatal("DetectLocalLogin(\"antigravity\", \"\") = false after verified login")
@@ -302,7 +306,12 @@ func TestLocalAuthServiceProbeLoginCancelLogoutAndCache(t *testing.T) {
 	hangID := util.Str(hangEv.Get("id"))
 	waitUntil(t, func() bool {
 		evs := getEvents()
-		return len(evs) >= 2 && evs[len(evs)-1].Get("state") == "waiting"
+		for _, ev := range evs {
+			if ev.Get("state") == "waiting" && strings.HasPrefix(util.Str(ev.Get("url")), "https://accounts.google.com/") {
+				return true
+			}
+		}
+		return false
 	})
 	if ok := svc.CancelLogin(hangID); !ok {
 		t.Fatal("CancelLogin returned false")

@@ -294,7 +294,8 @@ export const CliLocalAuthCard: React.FC<{ kind: CliKind }> = ({ kind }) => {
     if (
       !(await confirmDialog({
         title: t('ui.models.local-auth-logout-title', name),
-        message: t('ui.models.local-auth-logout-body', name),
+        message: t('ui.models.local-auth-logout-body', name, binName),
+        confirmLabel: t('ui.models.local-auth-logout'),
         danger: true,
       }))
     ) {

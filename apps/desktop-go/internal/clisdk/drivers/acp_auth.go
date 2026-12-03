@@ -11,6 +11,8 @@ import (
 var (
 	silentAcpAuthMethodRe      = regexp.MustCompile("(?i)^(?:cached[_-]?token|oauth|api[_-]?key|env[_-]?key|deployment(?:[_-]?key)?|token)$")
 	cachedTokenAcpAuthRe       = regexp.MustCompile("(?i)^cached[_-]?token$")
+	personalOAuthAcpAuthRe     = regexp.MustCompile("(?i)^oauth[_-]?personal$")
+	browserOAuthAcpAuthRe      = regexp.MustCompile("(?i)^oauth[_-]")
 	explicitInteractiveAuthRe  = regexp.MustCompile(`(?i)^(?:[a-z0-9-]+(?:\.[a-z0-9-]+)+|browser|interactive|terminal|device[_-]?code)$`)
 	explicitInteractiveTypeMap = map[string]bool{
 		"terminal":    true,
@@ -107,6 +109,42 @@ func IsInteractiveOnlyAcpAuth(initResult any) bool {
 		}
 	}
 	return true
+}
+
+// SelectInteractiveAcpAuthMethod selects an interactive authentication methodId
+// suitable for browser-based sign-in (e.g., oauth-personal / browser / oauth-*).
+func SelectInteractiveAcpAuthMethod(initResult any) string {
+	defaultID, hasDefault, methods := extractAcpAuthMeta(initResult)
+	if len(methods) == 0 {
+		if hasDefault && defaultID != "" && !silentAcpAuthMethodRe.MatchString(defaultID) {
+			return defaultID
+		}
+		return ""
+	}
+	for _, m := range methods {
+		if personalOAuthAcpAuthRe.MatchString(m.id) {
+			return m.id
+		}
+	}
+	for _, m := range methods {
+		if isExplicitInteractiveAuthMethod(m) && m.typ != "terminal" {
+			return m.id
+		}
+	}
+	for _, m := range methods {
+		if browserOAuthAcpAuthRe.MatchString(m.id) {
+			return m.id
+		}
+	}
+	for _, m := range methods {
+		if isExplicitInteractiveAuthMethod(m) {
+			return m.id
+		}
+	}
+	if hasDefault && defaultID != "" && !silentAcpAuthMethodRe.MatchString(defaultID) {
+		return defaultID
+	}
+	return ""
 }
 
 func isAcpMethodNotFound(err error) bool {
