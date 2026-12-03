@@ -88,6 +88,13 @@ export const CHAT_COL_RATIO_COVER_SNAP = 0.06;
  */
 export const CHAT_COL_MAXIMIZE_NEAR_EDGE_PX = 96;
 
+/**
+ * 旁栏（右侧侧边工作区）窄于这个宽度就判为「要收起」：
+ * 松手后整栏隐藏，与文件列表向右拖隐是同一个手感（参考文档目录的收起）。
+ * 取值与文档目录的收起阈值一致，所以三处拖隐的「手感分界」是一致的。
+ */
+export const SIDE_PANE_COLLAPSE_PX = 96;
+
 export function clampChatColumnRatio(n: number): number {
   const clamped = Math.min(CHAT_COL_RATIO_MAX, Math.max(CHAT_COL_RATIO_MIN, n));
   return Math.round(clamped * 10000) / 10000;

@@ -19,6 +19,7 @@ import {
   CHAT_COL_RATIO_DEFAULT,
   CHAT_COL_RATIO_MAX,
   CHAT_COL_RATIO_MIN,
+  SIDE_PANE_COLLAPSE_PX,
   clampChatColumnRatio,
   persistChatColumnRatio,
   readChatColumnRatio,
@@ -40,12 +41,15 @@ export interface SplitWidth {
 
 export interface SplitRatio {
   ratio: number;
-  onPointerDown: (e: React.PointerEvent<HTMLDivElement>) => void;
+  /**
+   * 第二参数给「收起」回调：往右拖到旁栏比 SIDE_PANE_COLLAPSE_PX 还窄时，松手就调它把整栏藏掉。
+   * 与 SplitWidth.onPointerDown 同一套约定。
+   */
+  onPointerDown: (e: React.PointerEvent<HTMLDivElement>, onCollapse?: () => void) => void;
   onDoubleClick: () => void;
+  /** 拖动收起后再次展开时，把比例回到收起前的值（与 SplitWidth.restore 一样，收起过程中不还原） */
+  restore?: () => void;
 }
-
-/** 目录栏隐藏时的滑出动画时长（与 SideWorkspace 里 usePresence 的 190ms 对齐，多留一点余量） */
-const RAIL_HIDE_ANIM_MS = 220;
 
 const persistRail = (w: number) => {
   try {
@@ -105,12 +109,12 @@ function useSplit(opts: {
           return;
         }
         if (collapsing && onCollapse) {
-          // 不 setWidth(savedW)：保留当前（已经很窄的）宽度，让这一栏按自己的宽度滑出去。
-          // 先还原成全宽再隐藏，就是「消失前是一次向左展开」的那个跳变。
+          /*
+           * 直接收起，**不**在这里还原宽度：
+           * 立刻还原 = 先弹回全宽再滑走；定时器延后还原 = 退场动画途中宽度突变（都是「回弹再隐藏」）。
+           * 保持拖到的窄值让这一栏按自己的宽度滑出去；宽度由调用方的 restore() 在下次展开时恢复。
+           */
           onCollapse();
-          // 等滑出动画走完再把宽度还原：这时这一栏已不在画面上，不会看到跳变；
-          // 万一调用方没真的隐藏（比如没打开文件时目录树常驻），也不会停在一条细缝上。
-          window.setTimeout(() => setWidth(remembered.current), RAIL_HIDE_ANIM_MS);
           return;
         }
         setWidth((w) => {
@@ -138,12 +142,20 @@ function useChatColumnSplit(onCovered?: () => void): SplitRatio {
     // 读到 0 就回到默认分栏 —— 「打开侧边」不会一上来就把主会话盖掉。
     return r <= 0 ? CHAT_COL_RATIO_DEFAULT : r;
   });
-  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+  /** 收起前的正常比例：拖动收起后再次展开时用 restore() 回来 */
+  const remembered = useRef(ratio);
+  const restore = useCallback(() => {
+    setRatio(remembered.current);
+    persistChatColumnRatio(remembered.current);
+  }, []);
+  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>, onCollapse?: () => void) => {
     const host = e.currentTarget.parentElement;
     if (!host) return;
     const hostW = host.getBoundingClientRect().width;
     if (hostW <= 0) return;
     e.preventDefault();
+    // 收起前的比例：收起过程中不还原（否则会先弹回全宽再滑走），下次展开时用 restore() 回来
+    remembered.current = ratio;
     const avail = Math.max(1, hostW - 1);
     // 对话列包在 .session-panes 里（与文件区并列的是这一层）：按它的宽度与最小宽度算比例
     const chatEl = host.querySelector<HTMLElement>(':scope > [data-testid="session-panes"]');
@@ -177,6 +189,13 @@ function useChatColumnSplit(onCovered?: () => void): SplitRatio {
       : CHAT_COL_RATIO_COVER_SNAP;
     let coveredHit = false;
     let fired = false;
+    // 往右拖到旁栏比阈值还窄 → 松手收起整栏（与文件列表拖隐同一套手感）
+    const canCollapse = !!onCollapse;
+    const collapseLine = canCollapse ? 1 - SIDE_PANE_COLLAPSE_PX / avail : Infinity;
+    let collapsing = false;
+    // 拖动中允许比例越过旁栏最小宽度一直压到 1（旁栏视觉上收窄到 0），
+    // 不能收起时就钳在 maxR（普通分栏）。
+    const upperR = canCollapse ? 1 : maxR;
     const fire = () => {
       if (fired) return;
       fired = true;
@@ -212,7 +231,16 @@ function useChatColumnSplit(onCovered?: () => void): SplitRatio {
       } else {
         delete host.dataset.coverArmed;
       }
-      const clamped = Math.min(maxR, Math.max(minR, next));
+      // 往右：越过旁栏最小宽度后继续压，松手就收起整栏
+      collapsing = canCollapse && next >= collapseLine;
+      if (collapsing) {
+        host.dataset.sideArmed = 'true';
+        host.dataset.sideNarrow = 'true';
+      } else {
+        delete host.dataset.sideArmed;
+        delete host.dataset.sideNarrow;
+      }
+      const clamped = Math.min(upperR, Math.max(minR, next));
       const rounded = Math.round(clamped * 10000) / 10000;
       if (rounded === current) return;
       current = rounded;
@@ -236,7 +264,6 @@ function useChatColumnSplit(onCovered?: () => void): SplitRatio {
         if (!raf) run();
       },
       onEnd: (cancelled) => {
-        delete host.dataset.coverArmed;
         // 松手前还压着的那一帧先落定，否则末尾几像素会丢
         if (!cancelled && !fired && pendingX !== null) apply(pendingX);
         if (raf) {
@@ -244,6 +271,11 @@ function useChatColumnSplit(onCovered?: () => void): SplitRatio {
           raf = 0;
         }
         pendingX = null;
+        // 预告状态必须放在最后一帧 **之后** 清：apply() 自己会写 sideNarrow / sideArmed，
+        // 先清再 apply 就等于白清（松手后分隔条一直亮着）。
+        delete host.dataset.coverArmed;
+        delete host.dataset.sideArmed;
+        delete host.dataset.sideNarrow;
         if (cancelled) {
           if (!fired) setRatio(savedRatio);
           return;
@@ -256,15 +288,29 @@ function useChatColumnSplit(onCovered?: () => void): SplitRatio {
           }
           return;
         }
+        if (collapsing && onCollapse) {
+          // 拖到旁栏比阈值还窄：收起整栏。**不**还原比例——此时旁栏已收起，
+          // 先还原再隐藏就是「先弹回全宽再滑走」；下次展开时由 restore() 回到 remembered。
+          onCollapse();
+          return;
+        }
+        // 越过旁栏最小宽度但没到收起线（或本来就不能收起）：回到容许上界
+        if (current > maxR) {
+          const back = Math.round(maxR * 10000) / 10000;
+          setRatio(back);
+          if (moved) persistChatColumnRatio(back);
+          return;
+        }
         if (moved) persistChatColumnRatio(current);
       },
     });
   };
   const onDoubleClick = () => {
     setRatio(CHAT_COL_RATIO_DEFAULT);
+    remembered.current = CHAT_COL_RATIO_DEFAULT;
     persistChatColumnRatio(CHAT_COL_RATIO_DEFAULT);
   };
-  return { ratio, onPointerDown, onDoubleClick };
+  return { ratio, onPointerDown, onDoubleClick, restore };
 }
 
 export function useSplitWidths(opts?: {
