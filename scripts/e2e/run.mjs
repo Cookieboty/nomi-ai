@@ -53,7 +53,12 @@ if (!skipBuild || !fs.existsSync(bin)) {
   });
   console.info('[e2e] building Go app…');
   fs.mkdirSync(OUT, { recursive: true });
-  const tags = process.platform === 'linux' ? ['-tags', 'gtk3'] : [];
+  const tags =
+    process.platform === 'linux'
+      ? ['-tags', 'gtk3']
+      : process.platform === 'darwin'
+        ? ['-tags', 'private_mac_apis']
+        : [];
   execFileSync('go', ['build', ...tags, '-o', bin, '.'], {
     cwd: path.join(ROOT, 'apps', 'desktop-go'),
     stdio: 'inherit',

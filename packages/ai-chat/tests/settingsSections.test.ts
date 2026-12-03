@@ -62,11 +62,14 @@ describe('设置分区：合并后的菜单', () => {
     // 已归档的对话从「通用」挪到「Nomi」（归档的是 Nomi 对话）
     // 权限与委派合在「permissions」一个标签下
     expect(SECTION_TABS.nomi.map((t) => t.id)).toEqual(['permissions', 'tools', 'archived']);
-    expect(SECTION_TABS.privacy.map((t) => t.id)).toEqual(['data', 'outbound', 'export']);
+    // 手机控制面单独一个标签（让手机经局域网连进来是另一道边界，默认关闭）
+    expect(SECTION_TABS.privacy.map((t) => t.id)).toEqual(['data', 'outbound', 'export', 'phone']);
+    expect(SECTION_TABS.privacy.at(-1)!.label).toBe('ui.chat-settings.mobile-section');
     expect(tabOf('usage', 'requests')).toBe('requests');
     expect(tabOf('knowledge', 'schedule')).toBe('schedule');
     expect(tabOf('knowledge', 'notes')).toBeUndefined();
     expect(tabOf('privacy', 'export')).toBe('export');
+    expect(tabOf('privacy', 'phone')).toBe('phone');
     expect(tabOf('privacy', undefined)).toBeUndefined();
   });
 

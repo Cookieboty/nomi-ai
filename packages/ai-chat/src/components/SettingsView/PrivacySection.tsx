@@ -3,7 +3,8 @@
  * 「隐私与数据」= 数据只在本机的说明 + 管理 / 导出 / 清除的快捷入口（第一个标签）；
  * 「外发保护」= 发给第三方供应商之前对密钥的处理（docs/development/security.md，数据流向而不是数据存放）；
  * 「桌面权限」= 文件夹授权、工具权限、云端与仅本地开关与操作记录（桌面能力面板）；
- * 「数据导出」= 把本机数据打成 zip。
+ * 「数据导出」= 把本机数据打成 zip；
+ * 「手机」= 允许手机经局域网连接、配对新手机与已配对设备的撤销（docs/design/mobile-control-plane.md）。
  */
 import { Button, SettingRow, SettingsGroup, Switch, t } from '@nomi-ai/ui';
 import React, { useSyncExternalStore } from 'react';
@@ -15,6 +16,7 @@ import { LocalPanel } from '../lazyPanels';
 
 import { DiagnosticsSettings } from './DiagnosticsSettings';
 import styles from './index.module.css';
+import { MobileCpSettings } from './MobileCpSettings';
 import { PrivacyModeSettings } from './PrivacyModeSettings';
 import { SectionPage } from './SectionPage';
 import { SECTION_TABS, type PrivacyTab, type SettingsSection, type SettingsTab } from './sections';
@@ -142,6 +144,10 @@ export const PrivacySection: React.FC<{
       ) : tab === 'outbound' ? (
         <div className={styles.groups} data-testid="settings-outbound">
           <PrivacyModeSettings />
+        </div>
+      ) : tab === 'phone' ? (
+        <div className={styles.groups} data-testid="settings-phone">
+          <MobileCpSettings />
         </div>
       ) : (
         <LocalPanel key="export" isVisible onClose={noop} tabs={['export']} />

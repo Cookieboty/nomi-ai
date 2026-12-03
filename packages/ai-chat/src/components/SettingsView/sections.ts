@@ -164,6 +164,9 @@ export const SECTION_TABS = {
     // 外发保护：发给模型 / 第三方供应商之前的处理（数据流向），与「数据存在本机」分开
     { id: 'outbound', label: 'ui.chat-settings.outbound-protection' },
     { id: 'export', label: 'ui.knowledge-local.data-export' },
+    // 手机控制面：配对新手机、已配对的设备与撤销（docs/design/mobile-control-plane.md）。
+    // 单独一个标签：让手机经局域网连进来是另一道边界，默认关闭
+    { id: 'phone', label: 'ui.chat-settings.mobile-section' },
   ],
 } as const;
 

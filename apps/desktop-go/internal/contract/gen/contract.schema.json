@@ -35586,6 +35586,2756 @@
     "additionalProperties": {}
    }
   },
+  "mobileCp.cancelPairing": {
+   "kind": "mutation",
+   "dangerous": false,
+   "surfaces": [
+    "chat",
+    "settings"
+   ],
+   "input": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema"
+   },
+   "output": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "enabled": {
+      "type": "boolean"
+     },
+     "listening": {
+      "type": "boolean"
+     },
+     "address": {
+      "type": "string"
+     },
+     "lanAddresses": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "advertisedHost": {
+      "type": "string"
+     },
+     "discoverable": {
+      "type": "boolean"
+     },
+     "pairingHost": {
+      "type": "string"
+     },
+     "pairingReachability": {
+      "type": "string",
+      "enum": [
+       "lan",
+       "tunnel",
+       "loopback"
+      ]
+     },
+     "pairingOpen": {
+      "type": "boolean"
+     },
+     "pairingSecs": {
+      "type": "number"
+     },
+     "shortCodeOpen": {
+      "default": false,
+      "type": "boolean"
+     },
+     "shortCodeSecs": {
+      "default": 0,
+      "type": "number"
+     },
+     "pendingPair": {
+      "anyOf": [
+       {
+        "type": "object",
+        "properties": {
+         "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+         },
+         "name": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "id",
+         "name"
+        ],
+        "additionalProperties": {}
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "devices": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "id": {
+         "type": "string"
+        },
+        "name": {
+         "type": "string"
+        },
+        "createdAt": {
+         "type": "number"
+        },
+        "lastSeenAt": {
+         "type": "number"
+        },
+        "relayMailbox": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "id",
+        "name",
+        "createdAt",
+        "lastSeenAt"
+       ],
+       "additionalProperties": {}
+      }
+     },
+     "relay": {
+      "type": "object",
+      "properties": {
+       "enabled": {
+        "type": "boolean"
+       },
+       "url": {
+        "type": "string"
+       },
+       "hasAccessSecret": {
+        "type": "boolean"
+       },
+       "workers": {
+        "type": "number"
+       },
+       "online": {
+        "type": "number"
+       },
+       "lastError": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "enabled",
+       "url",
+       "hasAccessSecret",
+       "workers",
+       "online",
+       "lastError"
+      ],
+      "additionalProperties": {}
+     },
+     "push": {
+      "type": "object",
+      "properties": {
+       "enabled": {
+        "type": "boolean"
+       },
+       "url": {
+        "type": "string"
+       },
+       "hasToken": {
+        "type": "boolean"
+       },
+       "lastSentAt": {
+        "type": "number"
+       },
+       "lastError": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "enabled",
+       "url",
+       "hasToken",
+       "lastSentAt",
+       "lastError"
+      ],
+      "additionalProperties": {}
+     },
+     "fileTransfer": {
+      "type": "object",
+      "properties": {
+       "fromPhone": {
+        "type": "string"
+       },
+       "toPhone": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "fromPhone",
+       "toPhone",
+       "maxBytes"
+      ],
+      "additionalProperties": {}
+     }
+    },
+    "required": [
+     "enabled",
+     "listening",
+     "address",
+     "lanAddresses",
+     "advertisedHost",
+     "discoverable",
+     "pairingHost",
+     "pairingReachability",
+     "pairingOpen",
+     "pairingSecs",
+     "shortCodeOpen",
+     "shortCodeSecs",
+     "devices",
+     "relay",
+     "push"
+    ],
+    "additionalProperties": {}
+   }
+  },
+  "mobileCp.cancelShortCode": {
+   "kind": "mutation",
+   "dangerous": false,
+   "surfaces": [
+    "chat",
+    "settings"
+   ],
+   "input": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema"
+   },
+   "output": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "enabled": {
+      "type": "boolean"
+     },
+     "listening": {
+      "type": "boolean"
+     },
+     "address": {
+      "type": "string"
+     },
+     "lanAddresses": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "advertisedHost": {
+      "type": "string"
+     },
+     "discoverable": {
+      "type": "boolean"
+     },
+     "pairingHost": {
+      "type": "string"
+     },
+     "pairingReachability": {
+      "type": "string",
+      "enum": [
+       "lan",
+       "tunnel",
+       "loopback"
+      ]
+     },
+     "pairingOpen": {
+      "type": "boolean"
+     },
+     "pairingSecs": {
+      "type": "number"
+     },
+     "shortCodeOpen": {
+      "default": false,
+      "type": "boolean"
+     },
+     "shortCodeSecs": {
+      "default": 0,
+      "type": "number"
+     },
+     "pendingPair": {
+      "anyOf": [
+       {
+        "type": "object",
+        "properties": {
+         "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+         },
+         "name": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "id",
+         "name"
+        ],
+        "additionalProperties": {}
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "devices": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "id": {
+         "type": "string"
+        },
+        "name": {
+         "type": "string"
+        },
+        "createdAt": {
+         "type": "number"
+        },
+        "lastSeenAt": {
+         "type": "number"
+        },
+        "relayMailbox": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "id",
+        "name",
+        "createdAt",
+        "lastSeenAt"
+       ],
+       "additionalProperties": {}
+      }
+     },
+     "relay": {
+      "type": "object",
+      "properties": {
+       "enabled": {
+        "type": "boolean"
+       },
+       "url": {
+        "type": "string"
+       },
+       "hasAccessSecret": {
+        "type": "boolean"
+       },
+       "workers": {
+        "type": "number"
+       },
+       "online": {
+        "type": "number"
+       },
+       "lastError": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "enabled",
+       "url",
+       "hasAccessSecret",
+       "workers",
+       "online",
+       "lastError"
+      ],
+      "additionalProperties": {}
+     },
+     "push": {
+      "type": "object",
+      "properties": {
+       "enabled": {
+        "type": "boolean"
+       },
+       "url": {
+        "type": "string"
+       },
+       "hasToken": {
+        "type": "boolean"
+       },
+       "lastSentAt": {
+        "type": "number"
+       },
+       "lastError": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "enabled",
+       "url",
+       "hasToken",
+       "lastSentAt",
+       "lastError"
+      ],
+      "additionalProperties": {}
+     },
+     "fileTransfer": {
+      "type": "object",
+      "properties": {
+       "fromPhone": {
+        "type": "string"
+       },
+       "toPhone": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "fromPhone",
+       "toPhone",
+       "maxBytes"
+      ],
+      "additionalProperties": {}
+     }
+    },
+    "required": [
+     "enabled",
+     "listening",
+     "address",
+     "lanAddresses",
+     "advertisedHost",
+     "discoverable",
+     "pairingHost",
+     "pairingReachability",
+     "pairingOpen",
+     "pairingSecs",
+     "shortCodeOpen",
+     "shortCodeSecs",
+     "devices",
+     "relay",
+     "push"
+    ],
+    "additionalProperties": {}
+   }
+  },
+  "mobileCp.confirmPair": {
+   "kind": "mutation",
+   "dangerous": false,
+   "surfaces": [
+    "chat",
+    "settings"
+   ],
+   "input": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+     }
+    },
+    "required": [
+     "id"
+    ]
+   },
+   "output": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "enabled": {
+      "type": "boolean"
+     },
+     "listening": {
+      "type": "boolean"
+     },
+     "address": {
+      "type": "string"
+     },
+     "lanAddresses": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "advertisedHost": {
+      "type": "string"
+     },
+     "discoverable": {
+      "type": "boolean"
+     },
+     "pairingHost": {
+      "type": "string"
+     },
+     "pairingReachability": {
+      "type": "string",
+      "enum": [
+       "lan",
+       "tunnel",
+       "loopback"
+      ]
+     },
+     "pairingOpen": {
+      "type": "boolean"
+     },
+     "pairingSecs": {
+      "type": "number"
+     },
+     "shortCodeOpen": {
+      "default": false,
+      "type": "boolean"
+     },
+     "shortCodeSecs": {
+      "default": 0,
+      "type": "number"
+     },
+     "pendingPair": {
+      "anyOf": [
+       {
+        "type": "object",
+        "properties": {
+         "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+         },
+         "name": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "id",
+         "name"
+        ],
+        "additionalProperties": {}
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "devices": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "id": {
+         "type": "string"
+        },
+        "name": {
+         "type": "string"
+        },
+        "createdAt": {
+         "type": "number"
+        },
+        "lastSeenAt": {
+         "type": "number"
+        },
+        "relayMailbox": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "id",
+        "name",
+        "createdAt",
+        "lastSeenAt"
+       ],
+       "additionalProperties": {}
+      }
+     },
+     "relay": {
+      "type": "object",
+      "properties": {
+       "enabled": {
+        "type": "boolean"
+       },
+       "url": {
+        "type": "string"
+       },
+       "hasAccessSecret": {
+        "type": "boolean"
+       },
+       "workers": {
+        "type": "number"
+       },
+       "online": {
+        "type": "number"
+       },
+       "lastError": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "enabled",
+       "url",
+       "hasAccessSecret",
+       "workers",
+       "online",
+       "lastError"
+      ],
+      "additionalProperties": {}
+     },
+     "push": {
+      "type": "object",
+      "properties": {
+       "enabled": {
+        "type": "boolean"
+       },
+       "url": {
+        "type": "string"
+       },
+       "hasToken": {
+        "type": "boolean"
+       },
+       "lastSentAt": {
+        "type": "number"
+       },
+       "lastError": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "enabled",
+       "url",
+       "hasToken",
+       "lastSentAt",
+       "lastError"
+      ],
+      "additionalProperties": {}
+     },
+     "fileTransfer": {
+      "type": "object",
+      "properties": {
+       "fromPhone": {
+        "type": "string"
+       },
+       "toPhone": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "fromPhone",
+       "toPhone",
+       "maxBytes"
+      ],
+      "additionalProperties": {}
+     }
+    },
+    "required": [
+     "enabled",
+     "listening",
+     "address",
+     "lanAddresses",
+     "advertisedHost",
+     "discoverable",
+     "pairingHost",
+     "pairingReachability",
+     "pairingOpen",
+     "pairingSecs",
+     "shortCodeOpen",
+     "shortCodeSecs",
+     "devices",
+     "relay",
+     "push"
+    ],
+    "additionalProperties": {}
+   }
+  },
+  "mobileCp.pairingLink": {
+   "kind": "mutation",
+   "dangerous": false,
+   "surfaces": [
+    "chat",
+    "settings"
+   ],
+   "input": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema"
+   },
+   "output": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "url": {
+      "type": "string"
+     },
+     "expiresIn": {
+      "type": "number"
+     },
+     "qrDataUrl": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "url",
+     "expiresIn"
+    ],
+    "additionalProperties": {}
+   }
+  },
+  "mobileCp.rejectPair": {
+   "kind": "mutation",
+   "dangerous": false,
+   "surfaces": [
+    "chat",
+    "settings"
+   ],
+   "input": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+     }
+    },
+    "required": [
+     "id"
+    ]
+   },
+   "output": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "enabled": {
+      "type": "boolean"
+     },
+     "listening": {
+      "type": "boolean"
+     },
+     "address": {
+      "type": "string"
+     },
+     "lanAddresses": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "advertisedHost": {
+      "type": "string"
+     },
+     "discoverable": {
+      "type": "boolean"
+     },
+     "pairingHost": {
+      "type": "string"
+     },
+     "pairingReachability": {
+      "type": "string",
+      "enum": [
+       "lan",
+       "tunnel",
+       "loopback"
+      ]
+     },
+     "pairingOpen": {
+      "type": "boolean"
+     },
+     "pairingSecs": {
+      "type": "number"
+     },
+     "shortCodeOpen": {
+      "default": false,
+      "type": "boolean"
+     },
+     "shortCodeSecs": {
+      "default": 0,
+      "type": "number"
+     },
+     "pendingPair": {
+      "anyOf": [
+       {
+        "type": "object",
+        "properties": {
+         "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+         },
+         "name": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "id",
+         "name"
+        ],
+        "additionalProperties": {}
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "devices": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "id": {
+         "type": "string"
+        },
+        "name": {
+         "type": "string"
+        },
+        "createdAt": {
+         "type": "number"
+        },
+        "lastSeenAt": {
+         "type": "number"
+        },
+        "relayMailbox": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "id",
+        "name",
+        "createdAt",
+        "lastSeenAt"
+       ],
+       "additionalProperties": {}
+      }
+     },
+     "relay": {
+      "type": "object",
+      "properties": {
+       "enabled": {
+        "type": "boolean"
+       },
+       "url": {
+        "type": "string"
+       },
+       "hasAccessSecret": {
+        "type": "boolean"
+       },
+       "workers": {
+        "type": "number"
+       },
+       "online": {
+        "type": "number"
+       },
+       "lastError": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "enabled",
+       "url",
+       "hasAccessSecret",
+       "workers",
+       "online",
+       "lastError"
+      ],
+      "additionalProperties": {}
+     },
+     "push": {
+      "type": "object",
+      "properties": {
+       "enabled": {
+        "type": "boolean"
+       },
+       "url": {
+        "type": "string"
+       },
+       "hasToken": {
+        "type": "boolean"
+       },
+       "lastSentAt": {
+        "type": "number"
+       },
+       "lastError": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "enabled",
+       "url",
+       "hasToken",
+       "lastSentAt",
+       "lastError"
+      ],
+      "additionalProperties": {}
+     },
+     "fileTransfer": {
+      "type": "object",
+      "properties": {
+       "fromPhone": {
+        "type": "string"
+       },
+       "toPhone": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "fromPhone",
+       "toPhone",
+       "maxBytes"
+      ],
+      "additionalProperties": {}
+     }
+    },
+    "required": [
+     "enabled",
+     "listening",
+     "address",
+     "lanAddresses",
+     "advertisedHost",
+     "discoverable",
+     "pairingHost",
+     "pairingReachability",
+     "pairingOpen",
+     "pairingSecs",
+     "shortCodeOpen",
+     "shortCodeSecs",
+     "devices",
+     "relay",
+     "push"
+    ],
+    "additionalProperties": {}
+   }
+  },
+  "mobileCp.revokeDevice": {
+   "kind": "mutation",
+   "dangerous": false,
+   "surfaces": [
+    "chat",
+    "settings"
+   ],
+   "input": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+     }
+    },
+    "required": [
+     "id"
+    ]
+   },
+   "output": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "enabled": {
+      "type": "boolean"
+     },
+     "listening": {
+      "type": "boolean"
+     },
+     "address": {
+      "type": "string"
+     },
+     "lanAddresses": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "advertisedHost": {
+      "type": "string"
+     },
+     "discoverable": {
+      "type": "boolean"
+     },
+     "pairingHost": {
+      "type": "string"
+     },
+     "pairingReachability": {
+      "type": "string",
+      "enum": [
+       "lan",
+       "tunnel",
+       "loopback"
+      ]
+     },
+     "pairingOpen": {
+      "type": "boolean"
+     },
+     "pairingSecs": {
+      "type": "number"
+     },
+     "shortCodeOpen": {
+      "default": false,
+      "type": "boolean"
+     },
+     "shortCodeSecs": {
+      "default": 0,
+      "type": "number"
+     },
+     "pendingPair": {
+      "anyOf": [
+       {
+        "type": "object",
+        "properties": {
+         "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+         },
+         "name": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "id",
+         "name"
+        ],
+        "additionalProperties": {}
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "devices": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "id": {
+         "type": "string"
+        },
+        "name": {
+         "type": "string"
+        },
+        "createdAt": {
+         "type": "number"
+        },
+        "lastSeenAt": {
+         "type": "number"
+        },
+        "relayMailbox": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "id",
+        "name",
+        "createdAt",
+        "lastSeenAt"
+       ],
+       "additionalProperties": {}
+      }
+     },
+     "relay": {
+      "type": "object",
+      "properties": {
+       "enabled": {
+        "type": "boolean"
+       },
+       "url": {
+        "type": "string"
+       },
+       "hasAccessSecret": {
+        "type": "boolean"
+       },
+       "workers": {
+        "type": "number"
+       },
+       "online": {
+        "type": "number"
+       },
+       "lastError": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "enabled",
+       "url",
+       "hasAccessSecret",
+       "workers",
+       "online",
+       "lastError"
+      ],
+      "additionalProperties": {}
+     },
+     "push": {
+      "type": "object",
+      "properties": {
+       "enabled": {
+        "type": "boolean"
+       },
+       "url": {
+        "type": "string"
+       },
+       "hasToken": {
+        "type": "boolean"
+       },
+       "lastSentAt": {
+        "type": "number"
+       },
+       "lastError": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "enabled",
+       "url",
+       "hasToken",
+       "lastSentAt",
+       "lastError"
+      ],
+      "additionalProperties": {}
+     },
+     "fileTransfer": {
+      "type": "object",
+      "properties": {
+       "fromPhone": {
+        "type": "string"
+       },
+       "toPhone": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "fromPhone",
+       "toPhone",
+       "maxBytes"
+      ],
+      "additionalProperties": {}
+     }
+    },
+    "required": [
+     "enabled",
+     "listening",
+     "address",
+     "lanAddresses",
+     "advertisedHost",
+     "discoverable",
+     "pairingHost",
+     "pairingReachability",
+     "pairingOpen",
+     "pairingSecs",
+     "shortCodeOpen",
+     "shortCodeSecs",
+     "devices",
+     "relay",
+     "push"
+    ],
+    "additionalProperties": {}
+   }
+  },
+  "mobileCp.setAdvertisedHost": {
+   "kind": "mutation",
+   "dangerous": false,
+   "surfaces": [
+    "chat",
+    "settings"
+   ],
+   "input": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "host": {
+      "type": "string",
+      "maxLength": 260
+     }
+    },
+    "required": [
+     "host"
+    ]
+   },
+   "output": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "enabled": {
+      "type": "boolean"
+     },
+     "listening": {
+      "type": "boolean"
+     },
+     "address": {
+      "type": "string"
+     },
+     "lanAddresses": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "advertisedHost": {
+      "type": "string"
+     },
+     "discoverable": {
+      "type": "boolean"
+     },
+     "pairingHost": {
+      "type": "string"
+     },
+     "pairingReachability": {
+      "type": "string",
+      "enum": [
+       "lan",
+       "tunnel",
+       "loopback"
+      ]
+     },
+     "pairingOpen": {
+      "type": "boolean"
+     },
+     "pairingSecs": {
+      "type": "number"
+     },
+     "shortCodeOpen": {
+      "default": false,
+      "type": "boolean"
+     },
+     "shortCodeSecs": {
+      "default": 0,
+      "type": "number"
+     },
+     "pendingPair": {
+      "anyOf": [
+       {
+        "type": "object",
+        "properties": {
+         "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+         },
+         "name": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "id",
+         "name"
+        ],
+        "additionalProperties": {}
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "devices": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "id": {
+         "type": "string"
+        },
+        "name": {
+         "type": "string"
+        },
+        "createdAt": {
+         "type": "number"
+        },
+        "lastSeenAt": {
+         "type": "number"
+        },
+        "relayMailbox": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "id",
+        "name",
+        "createdAt",
+        "lastSeenAt"
+       ],
+       "additionalProperties": {}
+      }
+     },
+     "relay": {
+      "type": "object",
+      "properties": {
+       "enabled": {
+        "type": "boolean"
+       },
+       "url": {
+        "type": "string"
+       },
+       "hasAccessSecret": {
+        "type": "boolean"
+       },
+       "workers": {
+        "type": "number"
+       },
+       "online": {
+        "type": "number"
+       },
+       "lastError": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "enabled",
+       "url",
+       "hasAccessSecret",
+       "workers",
+       "online",
+       "lastError"
+      ],
+      "additionalProperties": {}
+     },
+     "push": {
+      "type": "object",
+      "properties": {
+       "enabled": {
+        "type": "boolean"
+       },
+       "url": {
+        "type": "string"
+       },
+       "hasToken": {
+        "type": "boolean"
+       },
+       "lastSentAt": {
+        "type": "number"
+       },
+       "lastError": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "enabled",
+       "url",
+       "hasToken",
+       "lastSentAt",
+       "lastError"
+      ],
+      "additionalProperties": {}
+     },
+     "fileTransfer": {
+      "type": "object",
+      "properties": {
+       "fromPhone": {
+        "type": "string"
+       },
+       "toPhone": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "fromPhone",
+       "toPhone",
+       "maxBytes"
+      ],
+      "additionalProperties": {}
+     }
+    },
+    "required": [
+     "enabled",
+     "listening",
+     "address",
+     "lanAddresses",
+     "advertisedHost",
+     "discoverable",
+     "pairingHost",
+     "pairingReachability",
+     "pairingOpen",
+     "pairingSecs",
+     "shortCodeOpen",
+     "shortCodeSecs",
+     "devices",
+     "relay",
+     "push"
+    ],
+    "additionalProperties": {}
+   }
+  },
+  "mobileCp.setAllowPhone": {
+   "kind": "mutation",
+   "dangerous": false,
+   "surfaces": [
+    "chat",
+    "settings"
+   ],
+   "input": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "allow": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "allow"
+    ]
+   },
+   "output": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "enabled": {
+      "type": "boolean"
+     },
+     "listening": {
+      "type": "boolean"
+     },
+     "address": {
+      "type": "string"
+     },
+     "lanAddresses": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "advertisedHost": {
+      "type": "string"
+     },
+     "discoverable": {
+      "type": "boolean"
+     },
+     "pairingHost": {
+      "type": "string"
+     },
+     "pairingReachability": {
+      "type": "string",
+      "enum": [
+       "lan",
+       "tunnel",
+       "loopback"
+      ]
+     },
+     "pairingOpen": {
+      "type": "boolean"
+     },
+     "pairingSecs": {
+      "type": "number"
+     },
+     "shortCodeOpen": {
+      "default": false,
+      "type": "boolean"
+     },
+     "shortCodeSecs": {
+      "default": 0,
+      "type": "number"
+     },
+     "pendingPair": {
+      "anyOf": [
+       {
+        "type": "object",
+        "properties": {
+         "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+         },
+         "name": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "id",
+         "name"
+        ],
+        "additionalProperties": {}
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "devices": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "id": {
+         "type": "string"
+        },
+        "name": {
+         "type": "string"
+        },
+        "createdAt": {
+         "type": "number"
+        },
+        "lastSeenAt": {
+         "type": "number"
+        },
+        "relayMailbox": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "id",
+        "name",
+        "createdAt",
+        "lastSeenAt"
+       ],
+       "additionalProperties": {}
+      }
+     },
+     "relay": {
+      "type": "object",
+      "properties": {
+       "enabled": {
+        "type": "boolean"
+       },
+       "url": {
+        "type": "string"
+       },
+       "hasAccessSecret": {
+        "type": "boolean"
+       },
+       "workers": {
+        "type": "number"
+       },
+       "online": {
+        "type": "number"
+       },
+       "lastError": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "enabled",
+       "url",
+       "hasAccessSecret",
+       "workers",
+       "online",
+       "lastError"
+      ],
+      "additionalProperties": {}
+     },
+     "push": {
+      "type": "object",
+      "properties": {
+       "enabled": {
+        "type": "boolean"
+       },
+       "url": {
+        "type": "string"
+       },
+       "hasToken": {
+        "type": "boolean"
+       },
+       "lastSentAt": {
+        "type": "number"
+       },
+       "lastError": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "enabled",
+       "url",
+       "hasToken",
+       "lastSentAt",
+       "lastError"
+      ],
+      "additionalProperties": {}
+     },
+     "fileTransfer": {
+      "type": "object",
+      "properties": {
+       "fromPhone": {
+        "type": "string"
+       },
+       "toPhone": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "fromPhone",
+       "toPhone",
+       "maxBytes"
+      ],
+      "additionalProperties": {}
+     }
+    },
+    "required": [
+     "enabled",
+     "listening",
+     "address",
+     "lanAddresses",
+     "advertisedHost",
+     "discoverable",
+     "pairingHost",
+     "pairingReachability",
+     "pairingOpen",
+     "pairingSecs",
+     "shortCodeOpen",
+     "shortCodeSecs",
+     "devices",
+     "relay",
+     "push"
+    ],
+    "additionalProperties": {}
+   }
+  },
+  "mobileCp.setDiscoverable": {
+   "kind": "mutation",
+   "dangerous": false,
+   "surfaces": [
+    "chat",
+    "settings"
+   ],
+   "input": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "on": {
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "on"
+    ]
+   },
+   "output": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "enabled": {
+      "type": "boolean"
+     },
+     "listening": {
+      "type": "boolean"
+     },
+     "address": {
+      "type": "string"
+     },
+     "lanAddresses": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "advertisedHost": {
+      "type": "string"
+     },
+     "discoverable": {
+      "type": "boolean"
+     },
+     "pairingHost": {
+      "type": "string"
+     },
+     "pairingReachability": {
+      "type": "string",
+      "enum": [
+       "lan",
+       "tunnel",
+       "loopback"
+      ]
+     },
+     "pairingOpen": {
+      "type": "boolean"
+     },
+     "pairingSecs": {
+      "type": "number"
+     },
+     "shortCodeOpen": {
+      "default": false,
+      "type": "boolean"
+     },
+     "shortCodeSecs": {
+      "default": 0,
+      "type": "number"
+     },
+     "pendingPair": {
+      "anyOf": [
+       {
+        "type": "object",
+        "properties": {
+         "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+         },
+         "name": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "id",
+         "name"
+        ],
+        "additionalProperties": {}
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "devices": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "id": {
+         "type": "string"
+        },
+        "name": {
+         "type": "string"
+        },
+        "createdAt": {
+         "type": "number"
+        },
+        "lastSeenAt": {
+         "type": "number"
+        },
+        "relayMailbox": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "id",
+        "name",
+        "createdAt",
+        "lastSeenAt"
+       ],
+       "additionalProperties": {}
+      }
+     },
+     "relay": {
+      "type": "object",
+      "properties": {
+       "enabled": {
+        "type": "boolean"
+       },
+       "url": {
+        "type": "string"
+       },
+       "hasAccessSecret": {
+        "type": "boolean"
+       },
+       "workers": {
+        "type": "number"
+       },
+       "online": {
+        "type": "number"
+       },
+       "lastError": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "enabled",
+       "url",
+       "hasAccessSecret",
+       "workers",
+       "online",
+       "lastError"
+      ],
+      "additionalProperties": {}
+     },
+     "push": {
+      "type": "object",
+      "properties": {
+       "enabled": {
+        "type": "boolean"
+       },
+       "url": {
+        "type": "string"
+       },
+       "hasToken": {
+        "type": "boolean"
+       },
+       "lastSentAt": {
+        "type": "number"
+       },
+       "lastError": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "enabled",
+       "url",
+       "hasToken",
+       "lastSentAt",
+       "lastError"
+      ],
+      "additionalProperties": {}
+     },
+     "fileTransfer": {
+      "type": "object",
+      "properties": {
+       "fromPhone": {
+        "type": "string"
+       },
+       "toPhone": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "fromPhone",
+       "toPhone",
+       "maxBytes"
+      ],
+      "additionalProperties": {}
+     }
+    },
+    "required": [
+     "enabled",
+     "listening",
+     "address",
+     "lanAddresses",
+     "advertisedHost",
+     "discoverable",
+     "pairingHost",
+     "pairingReachability",
+     "pairingOpen",
+     "pairingSecs",
+     "shortCodeOpen",
+     "shortCodeSecs",
+     "devices",
+     "relay",
+     "push"
+    ],
+    "additionalProperties": {}
+   }
+  },
+  "mobileCp.setPush": {
+   "kind": "mutation",
+   "dangerous": false,
+   "surfaces": [
+    "chat",
+    "settings"
+   ],
+   "input": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "enabled": {
+      "type": "boolean"
+     },
+     "url": {
+      "type": "string",
+      "maxLength": 512
+     },
+     "token": {
+      "type": "string",
+      "maxLength": 256,
+      "pattern": "^[A-Za-z0-9._~-]*$"
+     }
+    },
+    "required": [
+     "enabled",
+     "url"
+    ]
+   },
+   "output": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "enabled": {
+      "type": "boolean"
+     },
+     "listening": {
+      "type": "boolean"
+     },
+     "address": {
+      "type": "string"
+     },
+     "lanAddresses": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "advertisedHost": {
+      "type": "string"
+     },
+     "discoverable": {
+      "type": "boolean"
+     },
+     "pairingHost": {
+      "type": "string"
+     },
+     "pairingReachability": {
+      "type": "string",
+      "enum": [
+       "lan",
+       "tunnel",
+       "loopback"
+      ]
+     },
+     "pairingOpen": {
+      "type": "boolean"
+     },
+     "pairingSecs": {
+      "type": "number"
+     },
+     "shortCodeOpen": {
+      "default": false,
+      "type": "boolean"
+     },
+     "shortCodeSecs": {
+      "default": 0,
+      "type": "number"
+     },
+     "pendingPair": {
+      "anyOf": [
+       {
+        "type": "object",
+        "properties": {
+         "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+         },
+         "name": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "id",
+         "name"
+        ],
+        "additionalProperties": {}
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "devices": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "id": {
+         "type": "string"
+        },
+        "name": {
+         "type": "string"
+        },
+        "createdAt": {
+         "type": "number"
+        },
+        "lastSeenAt": {
+         "type": "number"
+        },
+        "relayMailbox": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "id",
+        "name",
+        "createdAt",
+        "lastSeenAt"
+       ],
+       "additionalProperties": {}
+      }
+     },
+     "relay": {
+      "type": "object",
+      "properties": {
+       "enabled": {
+        "type": "boolean"
+       },
+       "url": {
+        "type": "string"
+       },
+       "hasAccessSecret": {
+        "type": "boolean"
+       },
+       "workers": {
+        "type": "number"
+       },
+       "online": {
+        "type": "number"
+       },
+       "lastError": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "enabled",
+       "url",
+       "hasAccessSecret",
+       "workers",
+       "online",
+       "lastError"
+      ],
+      "additionalProperties": {}
+     },
+     "push": {
+      "type": "object",
+      "properties": {
+       "enabled": {
+        "type": "boolean"
+       },
+       "url": {
+        "type": "string"
+       },
+       "hasToken": {
+        "type": "boolean"
+       },
+       "lastSentAt": {
+        "type": "number"
+       },
+       "lastError": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "enabled",
+       "url",
+       "hasToken",
+       "lastSentAt",
+       "lastError"
+      ],
+      "additionalProperties": {}
+     },
+     "fileTransfer": {
+      "type": "object",
+      "properties": {
+       "fromPhone": {
+        "type": "string"
+       },
+       "toPhone": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "fromPhone",
+       "toPhone",
+       "maxBytes"
+      ],
+      "additionalProperties": {}
+     }
+    },
+    "required": [
+     "enabled",
+     "listening",
+     "address",
+     "lanAddresses",
+     "advertisedHost",
+     "discoverable",
+     "pairingHost",
+     "pairingReachability",
+     "pairingOpen",
+     "pairingSecs",
+     "shortCodeOpen",
+     "shortCodeSecs",
+     "devices",
+     "relay",
+     "push"
+    ],
+    "additionalProperties": {}
+   }
+  },
+  "mobileCp.setRelay": {
+   "kind": "mutation",
+   "dangerous": false,
+   "surfaces": [
+    "chat",
+    "settings"
+   ],
+   "input": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "enabled": {
+      "type": "boolean"
+     },
+     "url": {
+      "type": "string",
+      "maxLength": 512
+     },
+     "accessSecret": {
+      "type": "string",
+      "maxLength": 256,
+      "pattern": "^[A-Za-z0-9._~-]*$"
+     }
+    },
+    "required": [
+     "enabled",
+     "url"
+    ]
+   },
+   "output": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "enabled": {
+      "type": "boolean"
+     },
+     "listening": {
+      "type": "boolean"
+     },
+     "address": {
+      "type": "string"
+     },
+     "lanAddresses": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "advertisedHost": {
+      "type": "string"
+     },
+     "discoverable": {
+      "type": "boolean"
+     },
+     "pairingHost": {
+      "type": "string"
+     },
+     "pairingReachability": {
+      "type": "string",
+      "enum": [
+       "lan",
+       "tunnel",
+       "loopback"
+      ]
+     },
+     "pairingOpen": {
+      "type": "boolean"
+     },
+     "pairingSecs": {
+      "type": "number"
+     },
+     "shortCodeOpen": {
+      "default": false,
+      "type": "boolean"
+     },
+     "shortCodeSecs": {
+      "default": 0,
+      "type": "number"
+     },
+     "pendingPair": {
+      "anyOf": [
+       {
+        "type": "object",
+        "properties": {
+         "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+         },
+         "name": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "id",
+         "name"
+        ],
+        "additionalProperties": {}
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "devices": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "id": {
+         "type": "string"
+        },
+        "name": {
+         "type": "string"
+        },
+        "createdAt": {
+         "type": "number"
+        },
+        "lastSeenAt": {
+         "type": "number"
+        },
+        "relayMailbox": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "id",
+        "name",
+        "createdAt",
+        "lastSeenAt"
+       ],
+       "additionalProperties": {}
+      }
+     },
+     "relay": {
+      "type": "object",
+      "properties": {
+       "enabled": {
+        "type": "boolean"
+       },
+       "url": {
+        "type": "string"
+       },
+       "hasAccessSecret": {
+        "type": "boolean"
+       },
+       "workers": {
+        "type": "number"
+       },
+       "online": {
+        "type": "number"
+       },
+       "lastError": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "enabled",
+       "url",
+       "hasAccessSecret",
+       "workers",
+       "online",
+       "lastError"
+      ],
+      "additionalProperties": {}
+     },
+     "push": {
+      "type": "object",
+      "properties": {
+       "enabled": {
+        "type": "boolean"
+       },
+       "url": {
+        "type": "string"
+       },
+       "hasToken": {
+        "type": "boolean"
+       },
+       "lastSentAt": {
+        "type": "number"
+       },
+       "lastError": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "enabled",
+       "url",
+       "hasToken",
+       "lastSentAt",
+       "lastError"
+      ],
+      "additionalProperties": {}
+     },
+     "fileTransfer": {
+      "type": "object",
+      "properties": {
+       "fromPhone": {
+        "type": "string"
+       },
+       "toPhone": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "fromPhone",
+       "toPhone",
+       "maxBytes"
+      ],
+      "additionalProperties": {}
+     }
+    },
+    "required": [
+     "enabled",
+     "listening",
+     "address",
+     "lanAddresses",
+     "advertisedHost",
+     "discoverable",
+     "pairingHost",
+     "pairingReachability",
+     "pairingOpen",
+     "pairingSecs",
+     "shortCodeOpen",
+     "shortCodeSecs",
+     "devices",
+     "relay",
+     "push"
+    ],
+    "additionalProperties": {}
+   }
+  },
+  "mobileCp.shortCode": {
+   "kind": "mutation",
+   "dangerous": false,
+   "surfaces": [
+    "chat",
+    "settings"
+   ],
+   "input": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema"
+   },
+   "output": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "code": {
+      "type": "string"
+     },
+     "expiresIn": {
+      "type": "number"
+     }
+    },
+    "required": [
+     "code",
+     "expiresIn"
+    ],
+    "additionalProperties": {}
+   }
+  },
+  "mobileCp.state": {
+   "kind": "query",
+   "dangerous": false,
+   "surfaces": [
+    "chat",
+    "settings"
+   ],
+   "input": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema"
+   },
+   "output": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "enabled": {
+      "type": "boolean"
+     },
+     "listening": {
+      "type": "boolean"
+     },
+     "address": {
+      "type": "string"
+     },
+     "lanAddresses": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "advertisedHost": {
+      "type": "string"
+     },
+     "discoverable": {
+      "type": "boolean"
+     },
+     "pairingHost": {
+      "type": "string"
+     },
+     "pairingReachability": {
+      "type": "string",
+      "enum": [
+       "lan",
+       "tunnel",
+       "loopback"
+      ]
+     },
+     "pairingOpen": {
+      "type": "boolean"
+     },
+     "pairingSecs": {
+      "type": "number"
+     },
+     "shortCodeOpen": {
+      "default": false,
+      "type": "boolean"
+     },
+     "shortCodeSecs": {
+      "default": 0,
+      "type": "number"
+     },
+     "pendingPair": {
+      "anyOf": [
+       {
+        "type": "object",
+        "properties": {
+         "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+         },
+         "name": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "id",
+         "name"
+        ],
+        "additionalProperties": {}
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "devices": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "id": {
+         "type": "string"
+        },
+        "name": {
+         "type": "string"
+        },
+        "createdAt": {
+         "type": "number"
+        },
+        "lastSeenAt": {
+         "type": "number"
+        },
+        "relayMailbox": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "id",
+        "name",
+        "createdAt",
+        "lastSeenAt"
+       ],
+       "additionalProperties": {}
+      }
+     },
+     "relay": {
+      "type": "object",
+      "properties": {
+       "enabled": {
+        "type": "boolean"
+       },
+       "url": {
+        "type": "string"
+       },
+       "hasAccessSecret": {
+        "type": "boolean"
+       },
+       "workers": {
+        "type": "number"
+       },
+       "online": {
+        "type": "number"
+       },
+       "lastError": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "enabled",
+       "url",
+       "hasAccessSecret",
+       "workers",
+       "online",
+       "lastError"
+      ],
+      "additionalProperties": {}
+     },
+     "push": {
+      "type": "object",
+      "properties": {
+       "enabled": {
+        "type": "boolean"
+       },
+       "url": {
+        "type": "string"
+       },
+       "hasToken": {
+        "type": "boolean"
+       },
+       "lastSentAt": {
+        "type": "number"
+       },
+       "lastError": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "enabled",
+       "url",
+       "hasToken",
+       "lastSentAt",
+       "lastError"
+      ],
+      "additionalProperties": {}
+     },
+     "fileTransfer": {
+      "type": "object",
+      "properties": {
+       "fromPhone": {
+        "type": "string"
+       },
+       "toPhone": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "fromPhone",
+       "toPhone",
+       "maxBytes"
+      ],
+      "additionalProperties": {}
+     }
+    },
+    "required": [
+     "enabled",
+     "listening",
+     "address",
+     "lanAddresses",
+     "advertisedHost",
+     "discoverable",
+     "pairingHost",
+     "pairingReachability",
+     "pairingOpen",
+     "pairingSecs",
+     "shortCodeOpen",
+     "shortCodeSecs",
+     "devices",
+     "relay",
+     "push"
+    ],
+    "additionalProperties": {}
+   }
+  },
+  "mobileCp.testPush": {
+   "kind": "mutation",
+   "dangerous": false,
+   "surfaces": [
+    "chat",
+    "settings"
+   ],
+   "input": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema"
+   },
+   "output": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "enabled": {
+      "type": "boolean"
+     },
+     "listening": {
+      "type": "boolean"
+     },
+     "address": {
+      "type": "string"
+     },
+     "lanAddresses": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      }
+     },
+     "advertisedHost": {
+      "type": "string"
+     },
+     "discoverable": {
+      "type": "boolean"
+     },
+     "pairingHost": {
+      "type": "string"
+     },
+     "pairingReachability": {
+      "type": "string",
+      "enum": [
+       "lan",
+       "tunnel",
+       "loopback"
+      ]
+     },
+     "pairingOpen": {
+      "type": "boolean"
+     },
+     "pairingSecs": {
+      "type": "number"
+     },
+     "shortCodeOpen": {
+      "default": false,
+      "type": "boolean"
+     },
+     "shortCodeSecs": {
+      "default": 0,
+      "type": "number"
+     },
+     "pendingPair": {
+      "anyOf": [
+       {
+        "type": "object",
+        "properties": {
+         "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+         },
+         "name": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "id",
+         "name"
+        ],
+        "additionalProperties": {}
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "devices": {
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "id": {
+         "type": "string"
+        },
+        "name": {
+         "type": "string"
+        },
+        "createdAt": {
+         "type": "number"
+        },
+        "lastSeenAt": {
+         "type": "number"
+        },
+        "relayMailbox": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "id",
+        "name",
+        "createdAt",
+        "lastSeenAt"
+       ],
+       "additionalProperties": {}
+      }
+     },
+     "relay": {
+      "type": "object",
+      "properties": {
+       "enabled": {
+        "type": "boolean"
+       },
+       "url": {
+        "type": "string"
+       },
+       "hasAccessSecret": {
+        "type": "boolean"
+       },
+       "workers": {
+        "type": "number"
+       },
+       "online": {
+        "type": "number"
+       },
+       "lastError": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "enabled",
+       "url",
+       "hasAccessSecret",
+       "workers",
+       "online",
+       "lastError"
+      ],
+      "additionalProperties": {}
+     },
+     "push": {
+      "type": "object",
+      "properties": {
+       "enabled": {
+        "type": "boolean"
+       },
+       "url": {
+        "type": "string"
+       },
+       "hasToken": {
+        "type": "boolean"
+       },
+       "lastSentAt": {
+        "type": "number"
+       },
+       "lastError": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "enabled",
+       "url",
+       "hasToken",
+       "lastSentAt",
+       "lastError"
+      ],
+      "additionalProperties": {}
+     },
+     "fileTransfer": {
+      "type": "object",
+      "properties": {
+       "fromPhone": {
+        "type": "string"
+       },
+       "toPhone": {
+        "type": "string"
+       },
+       "maxBytes": {
+        "type": "number"
+       }
+      },
+      "required": [
+       "fromPhone",
+       "toPhone",
+       "maxBytes"
+      ],
+      "additionalProperties": {}
+     }
+    },
+    "required": [
+     "enabled",
+     "listening",
+     "address",
+     "lanAddresses",
+     "advertisedHost",
+     "discoverable",
+     "pairingHost",
+     "pairingReachability",
+     "pairingOpen",
+     "pairingSecs",
+     "shortCodeOpen",
+     "shortCodeSecs",
+     "devices",
+     "relay",
+     "push"
+    ],
+    "additionalProperties": {}
+   }
+  },
   "nav.openVoiceSettings": {
    "kind": "mutation",
    "dangerous": false,
@@ -49196,6 +51946,211 @@
    },
    "required": [
     "busy"
+   ],
+   "additionalProperties": {}
+  },
+  "mobileCp.changed": {
+   "$schema": "https://json-schema.org/draft/2020-12/schema",
+   "type": "object",
+   "properties": {
+    "enabled": {
+     "type": "boolean"
+    },
+    "listening": {
+     "type": "boolean"
+    },
+    "address": {
+     "type": "string"
+    },
+    "lanAddresses": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     }
+    },
+    "advertisedHost": {
+     "type": "string"
+    },
+    "discoverable": {
+     "type": "boolean"
+    },
+    "pairingHost": {
+     "type": "string"
+    },
+    "pairingReachability": {
+     "type": "string",
+     "enum": [
+      "lan",
+      "tunnel",
+      "loopback"
+     ]
+    },
+    "pairingOpen": {
+     "type": "boolean"
+    },
+    "pairingSecs": {
+     "type": "number"
+    },
+    "shortCodeOpen": {
+     "default": false,
+     "type": "boolean"
+    },
+    "shortCodeSecs": {
+     "default": 0,
+     "type": "number"
+    },
+    "pendingPair": {
+     "anyOf": [
+      {
+       "type": "object",
+       "properties": {
+        "id": {
+         "type": "string",
+         "minLength": 1,
+         "maxLength": 64
+        },
+        "name": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "id",
+        "name"
+       ],
+       "additionalProperties": {}
+      },
+      {
+       "type": "null"
+      }
+     ]
+    },
+    "devices": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "properties": {
+       "id": {
+        "type": "string"
+       },
+       "name": {
+        "type": "string"
+       },
+       "createdAt": {
+        "type": "number"
+       },
+       "lastSeenAt": {
+        "type": "number"
+       },
+       "relayMailbox": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "id",
+       "name",
+       "createdAt",
+       "lastSeenAt"
+      ],
+      "additionalProperties": {}
+     }
+    },
+    "relay": {
+     "type": "object",
+     "properties": {
+      "enabled": {
+       "type": "boolean"
+      },
+      "url": {
+       "type": "string"
+      },
+      "hasAccessSecret": {
+       "type": "boolean"
+      },
+      "workers": {
+       "type": "number"
+      },
+      "online": {
+       "type": "number"
+      },
+      "lastError": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "enabled",
+      "url",
+      "hasAccessSecret",
+      "workers",
+      "online",
+      "lastError"
+     ],
+     "additionalProperties": {}
+    },
+    "push": {
+     "type": "object",
+     "properties": {
+      "enabled": {
+       "type": "boolean"
+      },
+      "url": {
+       "type": "string"
+      },
+      "hasToken": {
+       "type": "boolean"
+      },
+      "lastSentAt": {
+       "type": "number"
+      },
+      "lastError": {
+       "type": "string"
+      }
+     },
+     "required": [
+      "enabled",
+      "url",
+      "hasToken",
+      "lastSentAt",
+      "lastError"
+     ],
+     "additionalProperties": {}
+    },
+    "fileTransfer": {
+     "type": "object",
+     "properties": {
+      "fromPhone": {
+       "type": "string"
+      },
+      "toPhone": {
+       "type": "string"
+      },
+      "maxBytes": {
+       "type": "number"
+      }
+     },
+     "required": [
+      "fromPhone",
+      "toPhone",
+      "maxBytes"
+     ],
+     "additionalProperties": {}
+    }
+   },
+   "required": [
+    "enabled",
+    "listening",
+    "address",
+    "lanAddresses",
+    "advertisedHost",
+    "discoverable",
+    "pairingHost",
+    "pairingReachability",
+    "pairingOpen",
+    "pairingSecs",
+    "shortCodeOpen",
+    "shortCodeSecs",
+    "devices",
+    "relay",
+    "push"
    ],
    "additionalProperties": {}
   },

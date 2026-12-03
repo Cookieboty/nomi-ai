@@ -15,13 +15,14 @@ Nomi·诺米：让每一种 AI 能力，都为你所用。把 Claude Code、Code
 
 ### Agent 工作台
 
-| 模块                                       | 说明                                                                                    |
-| ------------------------------------------ | --------------------------------------------------------------------------------------- |
-| [agents](features/coding-agents.md)        | Claude Code / Codex / Gemini CLI / Grok / dsh：账号与第三方供应商、权限模式、工坊、会话 |
-| [Agent 看板](development/agent-board.md)   | 谁在干活、做到哪了、内存与 CPU；内存守护自动暂停 / 恢复                                 |
-| [agent 监视](features/agent-monitor.md)    | 本机编程工具的进度提醒                                                                  |
-| [斜杠命令](features/slash-commands.md)     | 输入 `/` 弹出命令，内置命令在界面里执行，其余转给 CLI                                   |
-| [隐私与安全](features/privacy-security.md) | 数据位置、仅本地模式、外发保护、权限确认、导出与清除                                    |
+| 模块                                                    | 说明                                                                                    |
+| ------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| [agents](features/coding-agents.md)                     | Claude Code / Codex / Gemini CLI / Grok / dsh：账号与第三方供应商、权限模式、工坊、会话 |
+| [Agent 看板](development/agent-board.md)                | 谁在干活、做到哪了、内存与 CPU；内存守护自动暂停 / 恢复                                 |
+| [agent 监视](features/agent-monitor.md)                 | 本机编程工具的进度提醒                                                                  |
+| [斜杠命令](features/slash-commands.md)                  | 输入 `/` 弹出命令，内置命令在界面里执行，其余转给 CLI                                   |
+| [隐私与安全](features/privacy-security.md)              | 数据位置、仅本地模式、外发保护、权限确认、导出与清除、手机连接（默认关）                |
+| [手机远程连接](features/mobile-control-reachability.md) | 用自备通道（Tailscale / WireGuard / Cloudflare Tunnel / frp）在局域网外连电脑           |
 
 ### 模型与工具
 
@@ -83,13 +84,14 @@ Desktop app (Go on Wails, `apps/desktop-go`). Nomi is an agent too, and the desk
 
 ### Agent workbench
 
-| Module                                             | About                                                                                           |
-| -------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| [Agents](features/coding-agents.md)                | Claude Code / Codex / Gemini CLI / Grok / dsh: accounts, providers, permission modes, workbench |
-| [Agent board](development/agent-board.md)          | Who is working, how far along, memory and CPU; the memory guard pauses and resumes              |
-| [Agent monitor](features/agent-monitor.md)         | Progress notices for local coding tools                                                         |
-| [Slash commands](features/slash-commands.md)       | `/` palette; built-ins run in the UI, the rest go to the CLI                                    |
-| [Privacy & security](features/privacy-security.md) | Data location, local-only mode, outbound masking, prompts, export                               |
+| Module                                                        | About                                                                                            |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| [Agents](features/coding-agents.md)                           | Claude Code / Codex / Gemini CLI / Grok / dsh: accounts, providers, permission modes, workbench  |
+| [Agent board](development/agent-board.md)                     | Who is working, how far along, memory and CPU; the memory guard pauses and resumes               |
+| [Agent monitor](features/agent-monitor.md)                    | Progress notices for local coding tools                                                          |
+| [Slash commands](features/slash-commands.md)                  | `/` palette; built-ins run in the UI, the rest go to the CLI                                     |
+| [Privacy & security](features/privacy-security.md)            | Data location, local-only mode, outbound masking, prompts, export, phone link (off by default)   |
+| [Phone reachability](features/mobile-control-reachability.md) | Reach the computer off-LAN via your own tunnel (Tailscale / WireGuard / Cloudflare Tunnel / frp) |
 
 ### Models & tools
 

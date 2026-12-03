@@ -1,0 +1,148 @@
+/* 手机控制面（设置 → 隐私与权限 → 手机）：一页里的几个分组纵向排列 */
+.groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cd-space-4);
+}
+
+/* 进行中的配对：左边二维码，右边链接、倒计时与操作 */
+.pair {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--cd-space-4);
+  padding: var(--cd-space-3) var(--cd-space-4);
+}
+
+.qr {
+  flex: none;
+  width: 148px;
+  height: 148px;
+  border-radius: var(--cd-radius-sm);
+  background: var(--cd-color-surface);
+  padding: var(--cd-space-1);
+  box-shadow: var(--cd-shadow-sm);
+  image-rendering: pixelated;
+}
+
+.pairText {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cd-space-2);
+  min-width: 0;
+  flex: 1;
+}
+
+.hint {
+  margin: 0;
+  color: var(--cd-color-text-muted);
+  font-size: var(--cd-font-size-sm);
+}
+
+/* 配对链接是口令：等宽、可换行、可选中 */
+.link {
+  display: block;
+  padding: var(--cd-space-2);
+  border-radius: var(--cd-radius-xs);
+  background: var(--cd-color-surface-sunken);
+  border: 1px solid var(--cd-color-border-subtle);
+  color: var(--cd-color-text);
+  font-family: var(--cd-font-mono);
+  font-size: var(--cd-font-size-xs);
+  word-break: break-all;
+  user-select: all;
+}
+
+.left {
+  margin: 0;
+  color: var(--cd-color-text-muted);
+  font-size: var(--cd-font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.pairActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--cd-space-2);
+  align-items: center;
+}
+
+/* 对外公布地址：输入框 + 保存按钮同一行、同一个高度 */
+.hostCtl {
+  display: flex;
+  align-items: center;
+  gap: var(--cd-space-2);
+}
+
+.hostField {
+  flex: 0 1 auto;
+  width: 260px;
+  max-width: 100%;
+}
+
+/* 现在是哪个地址 + 可达路径：一行小字 */
+.reach {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--cd-space-2);
+  margin: 0;
+  padding: 0 var(--cd-space-4) var(--cd-space-2);
+  color: var(--cd-color-text-muted);
+  font-size: var(--cd-font-size-sm);
+}
+
+.reachLabel {
+  padding: 0 var(--cd-space-2);
+  border-radius: var(--cd-radius-xs);
+  border: 1px solid var(--cd-color-border-subtle);
+  background: var(--cd-color-surface-sunken);
+  color: var(--cd-color-text);
+  font-size: var(--cd-font-size-xs);
+  line-height: var(--cd-control-h-2xs);
+  white-space: nowrap;
+}
+
+.empty {
+  margin: 0;
+  padding: var(--cd-space-3) var(--cd-space-4);
+  color: var(--cd-color-text-muted);
+  font-size: var(--cd-font-size-sm);
+}
+
+@media (max-width: 640px) {
+  .pair {
+    flex-direction: column;
+  }
+}
+
+/* 短码：等宽、大号、可点选复制；不要把短码写进日志 */
+.code {
+  display: block;
+  padding: var(--cd-space-3) var(--cd-space-4);
+  border-radius: var(--cd-radius-sm);
+  background: var(--cd-color-surface-sunken);
+  border: 1px solid var(--cd-color-border-subtle);
+  color: var(--cd-color-text);
+  font-family: var(--cd-font-mono);
+  font-size: var(--cd-font-size-lg);
+  letter-spacing: 0.14em;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  user-select: all;
+}
+
+.pending {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cd-space-2);
+  padding: var(--cd-space-3) var(--cd-space-4);
+}
+
+.pendingName {
+  margin: 0;
+  font-weight: 600;
+}
+
+.pathValue {
+  word-break: break-all;
+}

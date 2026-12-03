@@ -2,7 +2,7 @@
 
 Nomi·诺米 是本地优先的：你的数据留在你的电脑上。
 
-入口：「设置 → 隐私与权限」，分「隐私与数据」「外发保护」「数据导出」三个标签；文件授权、工具权限与操作记录在「设置 → Nomi → 桌面权限」。
+入口：「设置 → 隐私与权限」，分「隐私与数据」「外发保护」「数据导出」三个标签，「手机」是单独的标签（见 [手机连接](#手机连接可选默认关)）；文件授权、工具权限与操作记录在「设置 → Nomi → 桌面权限」。
 
 ## 数据保存在哪里
 
@@ -17,6 +17,21 @@ Nomi·诺米 是本地优先的：你的数据留在你的电脑上。
 对话记录在 `userData/conversations/`（见 [AI 对话](chat.md#会话保存在哪里)），文件权限 0600。
 
 API Key、云端识别的 Key、MCP 的密钥 / 令牌用系统安全存储加密；系统安全存储不可用时**拒绝保存**，不会降级成明文落盘。
+
+## 手机连接（可选，默认关）
+
+「设置 → 隐私与权限 → 手机」里的「允许手机连接」把手机变成电脑的第二块屏、一个遥控器。这是一个可选的本机控制服务，**默认关**。
+
+- 没打开之前，这个服务只监听本机回环地址（`127.0.0.1`），局域网里的手机连不上。
+- 打开后改听局域网（`0.0.0.0`），但**每个连接都必须认证**，靠配对密钥或配过对的手机自己的令牌；不存在「不认证」或「藏个网址当密码」的口子。
+- 电脑和手机之间的连接**一律加密**（加密的 WebSocket），没有明文 HTTP 的口子，也不会在加密失败时退回明文。电脑用的是自己签发的证书，配对二维码里带着它的公钥指纹；电脑换地址后重签证书，指纹不变，已经配好的手机不用重新配对。
+- **手机端只有 Nomi 手机 App**（不再有浏览器里的手机页面）：App 只认配对二维码里那个证书指纹，不用把电脑的证书装进手机，也不会弹「连接不安全」。指纹对不上就拒绝连接。
+- 配对是一次性二维码 / 链接，约 5 分钟有效，配上的一刻即作废，重新生成会让上一条立刻失效。**把这条链接当密码**：不要粘进聊天、不要发给任何服务器或截图分享。
+- 配上的手机，令牌只存在系统安全存储（iOS 钥匙串「仅本机」、Android Keystore，都不进备份）里；在同一个页面能看到已配对的手机，可以逐台撤销。关掉开关会断开所有手机并作废进行中的配对，已配对的记录还在，重新打开后原来的手机还能用原来的令牌连回来；在本页撤销过的令牌不能再用。
+- 撤销别的手机只能在电脑上做：手机上只能撤掉它自己（App 里也只有「这台」有撤销按钮），一台手机不能把另一台踢下线。
+- 手机只是第二块屏：会话、工具、文件系统、CLI 的登录都留在电脑上，手机拿不到供应商 API Key，也拿不到 CLI 的令牌；电脑要开着才能用。
+- 默认只走局域网：只在同一个局域网里连，没有中转、没有推送；不支持 ngrok，也不把未认证的控制口暴露到公网；电脑不提供任何网页，手机只用 Nomi 手机 App 连。
+- 局域网之外要连，用你自己搭的通道（Tailscale / Headscale / WireGuard / Cloudflare Tunnel / frp）并设置「对外公布的地址」，认证与公钥指纹都不变：见 [手机连接的远程可达](mobile-control-reachability.md)。
 
 ## 仅本地模式
 
@@ -88,12 +103,13 @@ API Key、云端识别的 Key、MCP 的密钥 / 令牌用系统安全存储加�
 
 ## 应用安全
 
-- 界面与内核之间只经本机 `127.0.0.1` 上的连接通信，每个窗口一份一次性令牌，并校验来源；界面能调用的操作都在应用契约里逐项声明。
+- 界面与内核之间只经本机 `127.0.0.1` 上的连接通信（**界面契约**的 WebSocket），每个窗口一份一次性令牌，并校验来源；界面能调用的操作都在应用契约里逐项声明。这条一直不变，也不为手机放宽。
+- 唯一的例外是上面默认关着的「允许手机连接」：它是另一个独立的控制端口，打开后才监听局域网，每次连接都要认证。除此之外没有别的端口对外。
 - 诺米的气泡、灵动岛只以纯文本渲染。
 - 访问外部地址前会检查并拒绝本机、局域网与其他内部地址（包括各种变形写法和 DNS 解析后的地址）；本机 / 局域网的模型服务要你先确认。
 
 ## 实现
 
-- [安全边界](../development/security.md)、[应用契约](../development/contract.md)。
-- 内核：桌面权限 `apps/desktop-go/internal/core/workspace/desktop`，外发保护 `internal/gateway/privacy`，用量与额度 `internal/core/provider/usage`，诊断 `internal/core/app/diagnostics`，数据导出 `internal/core/intelligence/local/hub.go`，窗口令牌 `internal/contract/websocket.go`。
-- 视图：`packages/ai-chat/src/components/SettingsView`（`PrivacySection.tsx`、`PrivacyModeSettings.tsx`、`DiagnosticsSettings.tsx`）、`DesktopPanel`。
+- [安全边界](../development/security.md)、[应用契约](../development/contract.md)、手机控制面的[设计说明](../design/mobile-control-plane.md)。
+- 内核：桌面权限 `apps/desktop-go/internal/core/workspace/desktop`，外发保护 `internal/gateway/privacy`，用量与额度 `internal/core/provider/usage`，诊断 `internal/core/app/diagnostics`，数据导出 `internal/core/intelligence/local/hub.go`，窗口令牌 `internal/contract/websocket.go`，手机控制面 `internal/core/app/mobilecp`。
+- 视图：`packages/ai-chat/src/components/SettingsView`（`PrivacySection.tsx`、`PrivacyModeSettings.tsx`、`DiagnosticsSettings.tsx`、手机页 `MobileCpSettings.tsx`）、`DesktopPanel`。
