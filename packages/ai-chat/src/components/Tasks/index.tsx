@@ -57,6 +57,7 @@ export const TasksNav: React.FC<{
       badge={needsYou}
       count={running}
       onOpen={onOpen}
+      plain
       testId="tasks-open"
     />
   );

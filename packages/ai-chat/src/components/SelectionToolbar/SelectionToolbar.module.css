@@ -25,3 +25,10 @@
 .toolbar button:focus-visible {
   background: var(--cd-color-hover);
 }
+
+/* 自定义背景图：选中文字工具条与「文件浏览正文」同底（二级档 --cd-overlay-surface，不透明度 70%） */
+:global(html[data-chat-bg]) .toolbar {
+  background: var(--cd-overlay-surface);
+  backdrop-filter: var(--cd-overlay-blur);
+  -webkit-backdrop-filter: var(--cd-overlay-blur);
+}

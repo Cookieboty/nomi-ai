@@ -9,6 +9,16 @@
   overflow: hidden;
   background: var(--cd-color-surface);
 }
+/* 图片主题（自定义背景图）：页面底色透明，底图透出来；卡片 / 浮层仍各自压一层半透明表面。
+   整栏的底色由 SideWorkspace 用统一的图片底色令牌（一级档 --cd-panel-surface-sunken，不透明度 45%）压一层。 */
+:global(html[data-chat-bg]) .page {
+  background: transparent;
+}
+
+:global(html[data-chat-bg]) .hero {
+  /* 打开网页 / 打开文件的晕染底在图片主题下同样透明，不与整栏那层叠成实色 */
+  background: transparent;
+}
 
 .page[hidden],
 .side[hidden],
@@ -220,13 +230,18 @@
 .side {
   flex: 0 0 16.25rem;
   width: 16.25rem;
-  min-width: 12.5rem;
+  /* 最小宽度跟随实际拖拽宽度：往右拖到底时（宽度 < 12.5rem）不再被这个下限锁住，
+     能一路收窄到 0，松手后由拖动逻辑收起目录栏（条与栏都不再占位）。 */
+  min-width: min(12.5rem, var(--tree-rail-w, 12.5rem));
   max-width: 26.25rem;
   min-height: 0;
   border-left: 1px solid var(--cd-color-border);
   display: flex;
   flex-direction: column;
   background: var(--cd-color-surface);
+}
+:global(html[data-chat-bg]) .side {
+  background: transparent;
 }
 
 .side[data-opening] {
@@ -422,6 +437,45 @@
 .fallbackActionBtn:focus-visible {
   outline: 2px solid var(--cd-color-accent-strong);
   outline-offset: 2px;
+}
+
+/* 图片主题（自定义背景图）：页面 / 树栏底色已透明（见上），地址栏、网页占位与兜底按钮
+   统一用对话框底色令牌 --cd-component-surface；描边用半透明边框。 */
+:global(html[data-chat-bg]) .side {
+  border-left-color: var(--cd-panel-border);
+}
+:global(html[data-chat-bg]) .searchWrap {
+  border-color: var(--cd-panel-border);
+  background: var(--cd-component-surface);
+}
+:global(html[data-chat-bg]) .searchWrap:focus-within {
+  border-color: var(--cd-color-accent-strong);
+  background: var(--cd-component-surface);
+}
+:global(html[data-chat-bg]) .suggest {
+  border-color: var(--cd-panel-border);
+  background: var(--cd-component-surface);
+}
+:global(html[data-chat-bg]) .suggest button:hover,
+:global(html[data-chat-bg]) .suggest button[data-active] {
+  background: var(--cd-chat-hover-overlay);
+}
+:global(html[data-chat-bg]) .browserBar {
+  border-bottom-color: var(--cd-panel-border);
+}
+:global(html[data-chat-bg]) .browserSurface {
+  background: var(--cd-component-surface);
+}
+:global(html[data-chat-bg]) .frame {
+  background: var(--cd-component-surface);
+}
+:global(html[data-chat-bg]) .fallbackActionBtn {
+  border-color: var(--cd-panel-border);
+  background: var(--cd-component-surface);
+}
+:global(html[data-chat-bg]) .fallbackActionBtn:hover {
+  border-color: var(--cd-color-accent-strong);
+  background: var(--cd-chat-hover-bg);
 }
 
 @media (prefers-reduced-motion: reduce) {

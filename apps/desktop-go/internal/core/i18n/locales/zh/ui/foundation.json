@@ -183,6 +183,7 @@
   "ui.foundation.scanning-files": "正在扫描文件…",
   "ui.foundation.semantic-recall-on-top-of-keyword-bm25-search": "在关键词（BM25）之外按语义召回。推荐本机 Ollama：ollama pull nomic-embed-text 或 bge-m3。开启后会重新建立索引。",
   "ui.foundation.server-url": "服务器地址",
+  "ui.foundation.app-menu": "用户菜单",
   "ui.foundation.settings": "设置",
   "ui.foundation.show-finished-reminders": "显示已结束的提醒",
   "ui.foundation.single-file": "单个文件",

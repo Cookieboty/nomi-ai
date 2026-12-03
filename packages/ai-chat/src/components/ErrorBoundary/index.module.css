@@ -104,3 +104,9 @@
 .refreshButton:hover {
   background-color: var(--cd-color-hover);
 }
+
+/* 自定义背景图：全屏兜底错误页也跟随图片主题，不再突然铺一块实心画布色。
+   用统一出口令牌（与对话框 / 卡片 / 菜单同一个值），错误信息照样读得清。 */
+:global(html[data-chat-bg]) .errorBoundary {
+  background-color: var(--cd-component-surface);
+}

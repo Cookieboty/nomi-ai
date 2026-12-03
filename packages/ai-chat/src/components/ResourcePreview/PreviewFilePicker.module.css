@@ -19,6 +19,8 @@
   padding-inline: var(--cd-space-2);
   border-radius: var(--cd-radius-full);
   background: var(--cd-chat-popover-bg);
+  backdrop-filter: var(--cd-overlay-blur, none);
+  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
   box-shadow: var(--cd-shadow-sm);
   font-size: var(--cd-font-size-sm);
 }
@@ -81,6 +83,8 @@
   flex-direction: column;
   overflow: auto;
   background: var(--cd-chat-popover-bg);
+  backdrop-filter: var(--cd-overlay-blur, none);
+  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
   color: var(--cd-color-text);
   border: 1px solid var(--cd-panel-border);
   border-radius: var(--cd-radius-lg);

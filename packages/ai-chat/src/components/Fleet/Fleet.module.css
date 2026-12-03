@@ -178,6 +178,12 @@
   white-space: nowrap;
   font-size: var(--cd-font-size-sm);
 }
+/* 自定义背景图：Fleet 弹层浮在内容之上，用二级（浮层）档。 */
+:global(html[data-chat-bg]) .popover {
+  background: var(--cd-overlay-surface);
+  backdrop-filter: var(--cd-overlay-blur);
+  -webkit-backdrop-filter: var(--cd-overlay-blur);
+}
 @media (prefers-reduced-motion: reduce) {
   .indicator,
   .indicatorSeg > svg,

@@ -9,6 +9,7 @@
   "ui.providers-schedule.choose-a-coding-assistant": "选择 agent",
   "ui.providers-schedule.claude-code-codex-dsh-grok-gemini-cli-plus": "本机的 agent CLI 与 Nomi 里的 agent 标签。",
   "ui.providers-schedule.close": "关闭",
+  "ui.providers-schedule.drag-to-resize-drawer": "拖动调整宽度；向右拖到底隐藏",
   "ui.providers-schedule.coding-agents": "CLI Agents",
   "ui.providers-schedule.connection-add": "连接应用",
   "ui.providers-schedule.connection-add-github": "连接 GitHub",

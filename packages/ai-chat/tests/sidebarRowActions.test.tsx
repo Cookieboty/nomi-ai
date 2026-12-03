@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetConfirmDialogForTest } from '../src/components/ConfirmDialog';
 import { Sidebar } from '../src/components/Sidebar';
 import { HarnessTabsProvider } from '../src/contexts/HarnessTabsContext';
-import { setChatMode } from '../src/services/chatPrefs';
+import { setChatMode, setAgentFilter } from '../src/services/chatPrefs';
 import { CONVERSATIONS_CHANGED_EVENT } from '../src/services/conversationStore';
 import type { HistorySession } from '../src/services/historyClient';
 
@@ -191,11 +191,18 @@ describe('sidebar row actions', () => {
       expect(b.getAttribute('aria-label')).toBe(label);
       expect(b.getAttribute('title')).toBeNull();
     }
-    expect(within(row(r, 'c1')).queryByTestId('row-delete')).toBeNull();
+    expect(within(row(r, 'n2')).queryByTestId('row-delete')).toBeNull();
     // 不为每行常驻挂载菜单
     expect(r.queryByTestId('conversation-context-menu')).toBeNull();
     // 按钮是兄弟节点，不是嵌套在行按钮里
     expect(row(r, 'n2').querySelectorAll('button button')).toHaveLength(0);
+    // CLI 行在它自己的 agent 视图里同样只有置顶 / 更多两枚图标
+    fireEvent.click(r.getByTestId('agent-filter-claude'));
+    await waitFor(() =>
+      expect(r.container.querySelector('[data-conversation-id="c1"]')).not.toBeNull(),
+    );
+    expect(within(row(r, 'c1')).getByTestId('row-more')).toBeTruthy();
+    expect(within(row(r, 'c1')).queryByTestId('row-delete')).toBeNull();
   });
 
   it('没有重命名按钮；悬停卡片里点标题改名：Enter 保存，Esc 取消', async () => {
@@ -269,6 +276,8 @@ describe('sidebar row actions', () => {
     'recent CLI deletion (%s) confirms and deletes native history rather than only closing',
     async (status) => {
       tabStatus = status;
+      // CLI 会话只在自己的 agent 视图里出现
+      setAgentFilter('claude');
       const r = mount();
       await waitFor(() => r.getAllByTestId('history-item'));
       fireEvent.click(within(row(r, 'c1')).getByTestId('row-more'));
@@ -301,7 +310,11 @@ describe('sidebar row actions', () => {
     expect(onForkRequest).toHaveBeenCalledWith('n2');
     // 收起时先放完淡出动画再卸载
     await waitFor(() => expect(r.queryByTestId('conversation-context-menu')).toBeNull());
-    // 右键得到同一份菜单
+    // 右键得到同一份菜单（CLI 行在 claude 的视图里）
+    fireEvent.click(r.getByTestId('agent-filter-claude'));
+    await waitFor(() =>
+      expect(r.container.querySelector('[data-conversation-id="c1"]')).not.toBeNull(),
+    );
     fireEvent.contextMenu(r.container.querySelector('[data-conversation-id="c1"]')!);
     expect(
       within(r.getByTestId('conversation-context-menu')).getByTestId('conversation-close'),
@@ -321,6 +334,8 @@ describe('sidebar row actions', () => {
   });
 
   it('disk history rows: no rename / fork; "more" opens in a tab or deletes', async () => {
+    // 磁盘历史跟着当前 agent：这条是 codex 的会话
+    setAgentFilter('codex');
     const r = mount();
     const item = await waitFor(() => r.getByTestId('history-session-item'));
     const hrow = item.closest('[data-testid="history-session-row"]') as HTMLElement;
@@ -339,6 +354,7 @@ describe('sidebar row actions', () => {
   });
 
   it('deleting a disk history row asks in-app first, then permanently deletes it and refreshes the list', async () => {
+    setAgentFilter('codex');
     const r = mount();
     const item = await waitFor(() => r.getByTestId('history-session-item'));
     const w = within(item.closest('[data-testid="history-session-row"]') as HTMLElement);

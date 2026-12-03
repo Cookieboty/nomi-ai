@@ -2,19 +2,13 @@ import { useCallback, useMemo } from 'react';
 
 import type { useHarnessTabs } from '../../contexts/HarnessTabsContext';
 import { useCliHistory } from '../../hooks/useCliHistory';
-import {
-  orderEndpoints,
-  visibleEndpoints,
-  type ConversationListView,
-  type EndpointVisibilityMap,
-} from '../../services/chatPrefs';
 import { MAIN_TAB_ID } from '../../services/harnessClient';
 import {
   HISTORY_BACKENDS,
   type HistoryBackend,
   type HistorySession,
 } from '../../services/historyClient';
-import { CONVERSATION_BACKENDS, type ConversationBackend } from '../../types/chat';
+import type { ConversationBackend } from '../../types/chat';
 
 import type { Meta } from './types';
 
@@ -25,31 +19,27 @@ interface SidebarHistoryOptions {
   list: Meta[];
   bins: Record<string, string | null>;
   tabs: Tabs;
-  view: ConversationListView;
-  endpointFilter: ConversationBackend;
-  endpointVisibility: EndpointVisibilityMap;
-  endpointOrder: readonly ConversationBackend[] | null;
-  counts: Record<ConversationBackend, number>;
+  /** 顶部图标条当前选中的 agent（null = 全部）：本机历史跟着一起隔离 */
+  activeAgent?: ConversationBackend | null;
 }
 
 /**
- * 侧栏的本机历史与端点活动：磁盘历史、已打开会话键、历史过滤与端点机关顺序的派生都在这里。
+ * 侧栏的本机历史：磁盘历史、已打开会话键与历史过滤。
+ * 项目树全项目唯一，但顶部选中某个 agent 时，磁盘历史也只显示这个 agent 的会话。
  */
-export function useSidebarHistory({
-  isDev,
-  list,
-  bins,
-  tabs,
-  view,
-  endpointFilter,
-  endpointVisibility,
-  endpointOrder,
-  counts,
-}: SidebarHistoryOptions) {
+export function useSidebarHistory({ isDev, list, bins, tabs, activeAgent }: SidebarHistoryOptions) {
   // 开发模式：磁盘上的 CLI 历史会话（每端 50 条一页）
-  const histBackends = useMemo(() => HISTORY_BACKENDS.filter((b) => Boolean(bins[b])), [bins]);
+  // 数据还是按已装端点全量拉（切回去不用再等），展示与搜索按当前 agent 收窄。
+  const installed = useMemo(() => HISTORY_BACKENDS.filter((b) => Boolean(bins[b])), [bins]);
+  // Nomi 没有磁盘历史：筛它时这一段整段不出现
+  const scope = activeAgent ?? null;
+  const cliScope = scope && scope !== 'nomi' ? scope : null;
+  const histBackends = useMemo(
+    () => (scope === 'nomi' ? [] : cliScope ? installed.filter((b) => b === cliScope) : installed),
+    [installed, scope, cliScope],
+  );
   const tabsKey = (tabs.state?.tabs ?? []).map((x) => `${x.id}:${x.cliSessionId ?? ''}`).join('|');
-  const history = useCliHistory(isDev, histBackends, tabsKey);
+  const history = useCliHistory(isDev, installed, tabsKey);
 
   // 镜像条目与本机历史使用同一个稳定键：CLI 后端 + 原生会话 id。
   // 主进程会尽量提前排除已打开的会话，但这里还要防住历史扫描与标签同步的竞态，
@@ -67,56 +57,30 @@ export function useSidebarHistory({
   }, [list, tabs.state]);
 
   const historyItems = useCallback(
-    (backend?: HistoryBackend) => history.items(backend).filter((h) => !openSessionKeys.has(h.key)),
-    [history, openSessionKeys],
+    (backend?: HistoryBackend) =>
+      history
+        .items(backend)
+        .filter((h) => !openSessionKeys.has(h.key) && (!scope || h.backend === scope)),
+    [history, openSessionKeys, scope],
   );
 
-  const histScope: HistoryBackend | undefined =
-    view === 'by-endpoint' && endpointFilter !== 'nomi'
-      ? (endpointFilter as HistoryBackend)
-      : undefined;
+  const histScope: HistoryBackend | undefined = undefined;
   // 磁盘历史扫描由主进程按各 CLI 的本地格式完成，包含 Grok 的 updates.jsonl。
-  const histScopeSupported =
-    histScope === undefined || (HISTORY_BACKENDS as readonly string[]).includes(histScope);
-  const histItems: HistorySession[] =
-    !histScopeSupported || (view === 'by-endpoint' && endpointFilter === 'nomi')
-      ? []
-      : historyItems(histScope);
+  const histScopeSupported = true;
+  const histItems: HistorySession[] = historyItems(undefined);
 
-  // 侧栏「按端」：对话数（CLI 标签已镜像进对话列表）+ 磁盘历史；都为 0 且没有显式设置的端点不显示
-  const endpointActivity = useMemo(() => {
-    const a: Partial<Record<ConversationBackend, number>> = { ...counts };
-    for (const b of histBackends) a[b] = (a[b] ?? 0) + historyItems(b).length;
-    return a;
-  }, [counts, histBackends, historyItems]);
-
-  const shownEndpoints = useMemo(() => {
-    const shown = visibleEndpoints(
-      CONVERSATION_BACKENDS,
-      endpointVisibility,
-      endpointActivity,
-      (b) => Boolean(bins[b]),
-    );
-    // 正在看的端点（没被显式隐藏）始终保留，避免数据还没加载完时按钮跳动
-    if (!shown.includes(endpointFilter) && endpointVisibility[endpointFilter] !== 'hide')
-      return CONVERSATION_BACKENDS.filter((b) => b === endpointFilter || shown.includes(b));
-    return shown;
-  }, [endpointVisibility, endpointActivity, endpointFilter, bins]);
-
-  // 导航栏够高：全部端点按顺序竖排（Nomi 最前，其余按自定义顺序或对话数）
-  const railEndpoints = useMemo(
-    () => orderEndpoints(shownEndpoints, endpointActivity, endpointOrder),
-    [shownEndpoints, endpointActivity, endpointOrder],
-  );
-
-  // 本机历史随当前筛选合在同一个列表里：Nomi 没有磁盘历史，不显示
-  const histVisible =
-    isDev &&
-    history.available &&
-    histBackends.length > 0 &&
-    histScopeSupported &&
-    !(view === 'by-endpoint' && endpointFilter === 'nomi');
+  // 本机历史随最近的会话合在同一个列表里：Nomi 没有磁盘历史，不显示
+  const histVisible = isDev && history.available && histBackends.length > 0;
   const histScanning = histVisible && histItems.length === 0 && history.loading && !history.loaded;
+  // 「加载更多」也只翻当前 agent 的那一页（否则会一次把别的 agent 也翻上去）
+  const histHasMore = useCallback(
+    () => (cliScope ? history.hasMore(cliScope as HistoryBackend) : history.hasMore()),
+    [history, cliScope],
+  );
+  const histLoadMore = useCallback(() => {
+    if (cliScope) history.loadMore(cliScope as HistoryBackend);
+    else history.loadMore();
+  }, [history, cliScope]);
 
   return {
     histBackends,
@@ -127,10 +91,9 @@ export function useSidebarHistory({
     histScope,
     histScopeSupported,
     histItems,
-    endpointActivity,
-    shownEndpoints,
-    railEndpoints,
     histVisible,
     histScanning,
+    histHasMore,
+    histLoadMore,
   };
 }

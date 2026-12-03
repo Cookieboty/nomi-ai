@@ -3,6 +3,8 @@ export const FILES_RAIL_W_KEY = 'nomi.filesRailWidth';
 export const FILES_RAIL_W_DEFAULT = 260;
 export const FILES_RAIL_W_MIN = 200;
 export const FILES_RAIL_W_MAX = 420;
+/** 往右拖得比这个还窄，松手就把目录栏收起（不必一路拖到 0） */
+export const FILES_RAIL_W_COLLAPSE = 140;
 
 export const FILES_RAIL_OPEN_KEY = 'nomi.filesRailOpen';
 export const WORKSPACE_TREE_OPEN_KEY = 'nomi.workspaceTreeOpen';

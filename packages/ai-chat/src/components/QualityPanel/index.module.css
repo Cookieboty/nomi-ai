@@ -1016,3 +1016,10 @@
     transition: none;
   }
 }
+
+/* 自定义背景图：质量面板的悬浮提示浮在表格之上，用二级（浮层）档。 */
+:global(html[data-chat-bg]) .pop {
+  background: var(--cd-overlay-surface);
+  backdrop-filter: var(--cd-overlay-blur);
+  -webkit-backdrop-filter: var(--cd-overlay-blur);
+}

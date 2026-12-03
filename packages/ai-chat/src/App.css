@@ -16,9 +16,10 @@ body {
 
 .ai-chat-app {
   /*
-   * 四栏（侧栏 = 导航 52 + 会话面板 --sidebar-panel-w | 对话 | 中栏 Diff/预览 | 右栏文件）的最小宽度随窗口收缩。
+   * 四栏（侧栏 = 会话面板 --sidebar-panel-w | 对话 | 中栏 Diff/预览 | 右栏文件）的最小宽度随窗口收缩。
+   * 52px 导航栏已移除，可用宽度不再为它让位。
    * 旧版写死 360 + 360 + 200，加侧栏恰好约 1240px；窗口再窄，右栏就被挤出屏外（body 是 overflow:hidden，看起来像「被切掉」）。
-   * 这里按「侧栏（52 + 会话面板）+ 对话卡片右外边距 8 与边框 2 + 分割线 / 边框约 16px 之后的剩余宽度」分配：对话 40% / 中栏 38% / 右栏 18%，
+   * 这里按「侧栏（会话面板）+ 对话卡片右外边距 8 与边框 2 + 分割线 / 边框约 16px 之后的剩余宽度」分配：对话 40% / 中栏 38% / 右栏 18%，
    * 各自有上限（宽屏沿用原来的 360 / 360 / 200）与下限；窗口最小 760px 时三栏之和仍不超过剩余宽度。
    * 数值与不溢出的约束由 tests/narrowWindowLayout.test.ts 校验。
    */
@@ -27,7 +28,7 @@ body {
    * 窗口窄时封顶到 max(260px, 100vw − 500px)：760px 窗口仍是 260，与原来的四栏布局一致，不挤掉右边各栏。
    */
   --sidebar-panel-w: min(var(--sidebar-panel-w-user, 260px), max(260px, calc(100vw - 500px)));
-  --cd-pane-avail: calc(100vw - 78px - var(--sidebar-panel-w));
+  --cd-pane-avail: calc(100vw - 26px - var(--sidebar-panel-w));
   --cd-chat-col-min: clamp(172px, calc(var(--cd-pane-avail) * 0.4), 360px);
   /* 会话并排、又不与文件区分栏时每一列的最小宽度：两列 + 5px 分割线要放得进对话列（约为它的一半） */
   --cd-chat-col-min-split: max(120px, calc(var(--cd-chat-col-min) / 2));
@@ -41,6 +42,40 @@ body {
   position: relative;
   /* 自成层叠上下文：工作台背景层用负 z-index 垫在侧栏 / 主区 / 右栏之下 */
   isolation: isolate;
+}
+/*
+ * 图片主题：取消 isolation，否则 app 内所有 backdrop-filter 都采样不到背景图。
+ *
+ * 背景图 `.chat-bg-layer` 是 **portal 到 body** 的（position: fixed; z-index: -1），
+ * 而本元素带 `isolation: isolate` → 它自己就成了一个 **backdrop root**，
+ * 内部元素的 backdrop-filter 只能采样 root 内部画的东西（本元素自己的半透明底色），
+ * 背景图在 root 外面，根本进不来。于是卡片上的毛玻璃看上去「完全没生效」。
+ *
+ * 取消后 backdrop root 上提到 body：那里同时装着背景层与本元素，
+ * 卡片就能真正模糊到背景图。
+ *
+ * 层叠安全性：
+ *   · app 内只有两处负 z-index，都在**自成层叠上下文的父级**里，不会跑出去：
+ *     `.panel::after`（父级有 position: relative + z-index: 0）、
+ *     `.app-titlebar::after`（父级 position: fixed + z-index: 2000）。
+ *   · 弹层都 portal 到 body、z-index 远高于本元素，不受影响。
+ */
+html[data-chat-bg] .ai-chat-app {
+  isolation: auto;
+  /*
+   * 整个工作台不再铺一层 45% 的面板底。
+   *
+   * 背景图就在 body 上（ChatBackgroundLayer portal 到 body、fixed、z-index: -1），
+   * 任何落在 app 上的不透明/半透明底都会**压在图上**，跟内嵌元素自己的 45% 叠起来：
+   *   1 - 0.55 × 0.55 ≈ 0.70 —— 气泡 / 输入框 / 欢迎页对话框全部变成 70% 的实色块。
+   * 而作为视觉标准的「文件变更浮窗」是 portal 到 body 的浮层，不经过 app，
+   * 只有 45% 单层 —— 这就是它看着透、像玻璃，而内嵌元素发实发深的真正原因。
+   *
+   * 所以：结构性区域（工作台、主区、对话列）一律零覆盖、完全 follow 底图，
+   * 半透明只出现在真正的实体上（内嵌元素 / 浮层 / 侧边玻璃）。
+   * 正文文字直接压在图上，可读性靠文字自身颜色与投影，不再靠一层全局蒙皮。
+   */
+  background: transparent;
 }
 
 /* 会话与功能页保活；设置在同一张内容卡片里展示，左侧应用导航始终可用。 */
@@ -177,6 +212,23 @@ html[data-platform] .workspace-card {
 html[data-chat-bg] .workspace-card {
   background: transparent;
 }
+/*
+ * 图片主题下这不再是「浮在工作区底色上的圆角纸卡片」，而是直接铺在底图上的一层：
+ * 基础样式的 border-radius 是 `20px 0 20px 0`（左右下角各鼓一个），
+ * 平时会话面板展开会被 `[data-panel='open'] + .workspace-card { border-top-left-radius: 0 }` 盖住左上角；
+ * 一旦收起会话列表（面板不在了），左上角那个 20px 圆角就单独露出来 → 「主会话左上角又是个椭圆角」。
+ * 外边距（上 8px / 右 2px / 下 2px）同理：图片主题下窗口边缘不应留缝。
+ *
+ * 选择器多带一个 [data-platform] 只为提高特异性——底下的
+ * `html[data-platform] .workspace-card { height: calc(100vh - titlebar - 2px) }` 写在文件末尾，
+ * 同特异性会把它赢回去，高度就白白短 2px。
+ */
+html[data-chat-bg][data-platform] .workspace-card {
+  margin: 0;
+  height: calc(100vh - var(--cd-titlebar-h));
+  border-radius: 0;
+  box-shadow: none;
+}
 
 /* Codex 四栏：打开工作区时 main-content 内横排 chat-column | 旁列（全高）。
    默认各占一半（50% : 50%），拖动分割线按比例调节（见 chatColumnWidth）。 */
@@ -185,7 +237,7 @@ html[data-chat-bg] .workspace-card {
   align-items: stretch;
   /* 主区自己的最小宽度 = 对话列 + 中栏 + 分割线：窗口再窄时先把右栏（flex-shrink: 1）压到它的最小宽度，
      而不是让主区缩到 0、子栏溢出压到右栏上。窄窗仍保持横排，只压缩列宽（不要默认堆成单列）。 */
-  min-width: calc(var(--cd-chat-col-min) + var(--cd-center-pane-min) + 5px);
+  min-width: calc(var(--cd-chat-col-min) + var(--cd-center-pane-min) + 1px);
 }
 
 .chat-column {
@@ -217,26 +269,50 @@ html[data-chat-bg] .workspace-card {
 }
 
 .center-changes-splitter {
-  width: 5px;
-  margin: 0 -2px;
+  /* 对话列与旁列之间不留缝：分隔条本身只占 1px（原来是 5px + 负边距，会漏出底色的一小段空缝），
+   * 拖拽热区用绝对定位的 ::before 往两侧各扩 3px，不占布局。 */
+  width: 1px;
+  margin: 0;
   flex-shrink: 0;
   cursor: col-resize;
   position: relative;
   z-index: 3;
-  background: transparent;
+  background: var(--cd-color-pane-divider);
+  border: 0;
+  padding: 0;
   touch-action: none;
   align-self: stretch;
 }
-.center-changes-splitter::after {
+.center-changes-splitter::before {
   content: '';
   position: absolute;
-  inset: 0 2px;
-  background: var(--cd-color-pane-divider);
+  inset: 0 -3px;
 }
-.center-changes-splitter:hover::after,
-.center-changes-splitter:active::after {
+.center-changes-splitter:hover,
+.center-changes-splitter:active {
   background: var(--cd-color-pane-divider-hover);
-  inset: 0 2px;
+}
+/* 已经拉到对话列最小宽度、再往左就要铺满全屏：分隔条亮起来给个预告，
+   否则「拖到底」那一段指针在动、界面不动，看着像卡住了。
+   分隔条本身只有 1px，用 box-shadow 向两侧各扩 1px，变亮时才看得出来。 */
+.main-content--with-changes[data-cover-armed] > .center-changes-splitter {
+  background: var(--cd-color-accent-strong);
+  box-shadow: 0 0 0 1px var(--cd-color-accent-strong);
+}
+
+/*
+ * 旁栏向右拖到位：解除最小宽度，让它一直收窄到 0（拖动中跟随指针，松手才真正隐藏）。
+ * 与文件列表 / 文档目录拖动收起的观感一致：先看着它变窄，松手直接消失。
+ */
+.main-content--with-changes[data-side-narrow] [data-testid='center-changes-pane'],
+.main-content--with-changes[data-side-narrow] [data-testid='center-preview-pane'],
+.main-content--with-changes[data-side-narrow] [data-testid='side-workspace'] {
+  min-width: 0;
+}
+/* 已经拖到“松手就收起”的位置：分隔条亮起来预告一下 */
+.main-content--with-changes[data-side-armed] > .center-changes-splitter {
+  background: var(--cd-color-accent-strong);
+  box-shadow: 0 0 0 1px var(--cd-color-accent-strong);
 }
 
 /* 旁列：按比例与对话列分栏（默认各占一半），最小宽度兜底防过窄 */
@@ -356,6 +432,22 @@ html[data-chat-bg] .workspace-card {
   /* 自成层叠上下文：背景层与内容的 z-index 只在本容器内比较，
      不会和底部输入区（及其弹出的斜杠面板 / 菜单）抢层级。 */
   isolation: isolate;
+}
+/*
+ * 图片主题：取消 isolation，否则消息里的毛玻璃全部失效。
+ *
+ * 原因：`isolation: isolate` 会形成一个 **backdrop root**（与 filter / opacity<1 /
+ * mix-blend-mode / contain:paint 同类）。它一旦出现，内部的 backdrop-filter 只能采样
+ * **这个 root 内部**绘制的内容——而本容器自己是最透的，内部没有底图，没什么可模糊，
+ * 于是卡片上的毛玻璃看上去就像「没生效」（背景图在 root 外面）。
+ *
+ * 为什么输入框看上去正常：`.input-container` 是本容器的**兄弟节点**，不在这个 root 里。
+ *
+ * 去掉后层叠不会乱：`.chat-container > *` 的 --cd-z-chat-content 与输入区的
+ * --cd-z-chat-input 仍然在同一个父级上下文里比较，输入区本来就更高层。
+ */
+html[data-chat-bg] .chat-container {
+  isolation: auto;
 }
 
 /* 全局自定义背景：独立于应用与弹层的窗口底层。 */
@@ -483,28 +575,57 @@ html[data-platform='darwin'] .app-titlebar {
   padding-left: 78px; /* 红绿灯 */
   padding-right: 78px;
 }
-.app-titlebar-toggle {
+/*
+ * 顶栏左侧工具组（小房子 / 用户菜单 / 模式切换 / 负载监控）：直接坐在顶栏上，没有胶囊底。
+ * macOS 普通视窗：红绿灯占 78px，工具组紧跟其后；全屏时红绿灯整组消失，一律回到 8px，
+ * 不然左边会空出一大块（这就是之前「留白」的来源）。
+ * Windows / Linux：左侧没有系统按钮，直接从 8px 开始，右侧给自绘窗口按钮让位（已有 padding-right）。
+ */
+.app-titlebar-lead {
   position: absolute;
-  left: var(--cd-space-2);
-  top: 50%;
-  transform: translateY(-50%);
+  top: 0;
+  bottom: 0;
+  left: 78px;
+  display: flex;
+  align-items: center;
+  gap: var(--cd-space-0-5);
+  min-width: 0;
   z-index: 2;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+  --wails-draggable: no-drag;
+}
+html[data-platform]:not([data-platform='darwin']) .app-titlebar-lead {
+  left: var(--cd-space-2);
+}
+/* macOS 全屏：红绿灯不见了，左侧留白一并收掉 */
+html[data-platform='darwin'][data-window-fullscreen] .app-titlebar {
+  padding-left: var(--cd-space-2);
+}
+html[data-platform='darwin'][data-window-fullscreen] .app-titlebar-lead {
+  left: var(--cd-space-2);
+}
+html[data-platform='darwin'][data-window-fullscreen] .app-titlebar[data-sidebar='collapsed'] {
+  --cd-titlebar-main-left: 52px;
+}
+.app-titlebar-toggle {
+  /* 现在住在顶栏胶囊里（不再是绝对定位）：参与胶囊内部 flex 排版 */
+  flex: none;
   width: var(--cd-control-h-ms);
   height: var(--cd-control-h-ms);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   border: none;
-  border-radius: var(--cd-radius-md);
+  border-radius: var(--cd-radius-full);
   background: transparent;
   color: var(--cd-color-text-muted);
   cursor: pointer;
 }
-/* macOS：紧跟红绿灯，位置固定（侧栏收起 / 展开都不动） */
-html[data-platform='darwin'] .app-titlebar-toggle {
-  left: 78px;
-}
-.app-titlebar-toggle:hover {
+/* 胶囊内按钮的圆底反馈。macOS 红绿灯避让由胶囊的 --cd-titlebar-main-left 统一处理，
+   不再需要 main 旧结构里那条 `.app-titlebar-toggle { left: 78px }`（按钮已不在绝对定位体系里）。 */
+.app-titlebar-toggle:hover,
+.app-titlebar-toggle[aria-pressed='true'] {
   background: var(--cd-color-nav-bg);
   color: var(--cd-color-text);
 }
@@ -512,24 +633,14 @@ html[data-platform='darwin'] .app-titlebar-toggle {
   outline: 2px solid var(--cd-color-accent-strong);
   outline-offset: -2px;
 }
-/* 负载指示的宽度：TitleBar 量出来写到标题栏上（没有指示时为 0） */
+/* 左侧工具组（小房子 / 用户菜单 / 模式切换 / 负载监控）坐在顶栏上：
+   TitleBar 量出它的右边缘写进 --cd-titlebar-lead-right；右侧操作区的宽度写进
+   --cd-titlebar-actions-w。会话标题用这两个值在整条顶栏里绝对居中。 */
 .app-titlebar {
-  --cd-titlebar-lead-w: 0px;
+  --cd-titlebar-lead-right: 0px;
+  --cd-titlebar-actions-w: 96px;
   /* 右端文件栏开关的实测宽度（usePanelColumns 写入），正文列据此让位 */
   --cd-titlebar-rail-toggle-w: 0px;
-}
-/* 紧跟在收起按钮后面（Agent 看板的负载指示） */
-.app-titlebar-lead {
-  position: absolute;
-  left: calc(var(--cd-space-2) + var(--cd-control-h-ms) + var(--cd-space-1));
-  top: 50%;
-  transform: translateY(-50%);
-  z-index: 2;
-  display: flex;
-  align-items: center;
-}
-html[data-platform='darwin'] .app-titlebar-lead {
-  left: calc(78px + var(--cd-control-h-ms) + var(--cd-space-1));
 }
 /* Go 宿主（Windows / Linux）自绘的窗口按钮：占右侧给原生 overlay 留的 140px（3 × 46） */
 .app-window-controls {
@@ -575,19 +686,14 @@ html[data-platform='darwin'] .app-window-controls {
   position: absolute;
   top: 0;
   bottom: 0;
-  left: var(--cd-titlebar-main-left, 312px);
-  right: var(--cd-space-2);
+  /* 铺满整条顶栏：会话标题按窗口中心居中（不再从对话卡片左边起） */
+  left: 0;
+  right: 0;
   display: flex;
   align-items: center;
   gap: var(--cd-space-2);
-  padding: 0 var(--cd-space-2) 0 var(--cd-space-3);
+  padding: 0 var(--cd-space-2);
   min-width: 0;
-  transition: left 0.22s var(--cd-ease-out);
-}
-@media (prefers-reduced-motion: reduce) {
-  .app-titlebar-main {
-    transition: none;
-  }
 }
 .app-titlebar[data-sidebar='collapsed'] {
   --cd-titlebar-main-left: 52px;
@@ -595,19 +701,27 @@ html[data-platform='darwin'] .app-window-controls {
 html[data-platform='darwin'] .app-titlebar[data-sidebar='collapsed'] {
   --cd-titlebar-main-left: 116px;
 }
-/* 收起时会话名让出负载指示的宽度（TitleBar 量出来写进 --cd-titlebar-lead-w） */
-.app-titlebar[data-sidebar='collapsed'] .app-titlebar-main {
-  left: calc(var(--cd-titlebar-main-left) + var(--cd-titlebar-lead-w, 0px));
-}
-/* Windows / Linux：右侧给窗口按钮留位 */
-html[data-platform]:not([data-platform='darwin']) .app-titlebar-main {
-  right: var(--cd-titlebar-window-controls-w, 140px);
-}
+/* 会话标题：在主会话列内按左右实测边界居中（避免 transform 破坏 fixed 菜单包含块）。 */
 .app-titlebar-title {
-  flex: 1;
-  min-width: 0;
+  position: absolute;
+  left: max(var(--titlebar-main-left, 0px), var(--cd-titlebar-lead-right, 0px));
+  right: calc(
+    max(
+        var(--titlebar-main-right, 0px),
+        calc(
+          var(--cd-titlebar-rail-toggle-right, 0px) + var(--cd-titlebar-rail-toggle-w, 0px) +
+            var(--cd-space-1)
+        )
+      ) +
+      var(--cd-titlebar-actions-w, 0px)
+  );
+  margin-inline: auto;
+  width: fit-content;
   display: flex;
   align-items: center;
+  justify-content: center;
+  min-width: 0;
+  max-width: 100%;
 }
 .app-titlebar-session {
   display: inline-flex;
@@ -628,7 +742,9 @@ html[data-platform]:not([data-platform='darwin']) .app-titlebar-main {
 }
 .app-titlebar-session-cwd {
   flex: 0 1 auto;
-  max-width: 10rem;
+  /* 工作空间路径尽量展示完整：不再卡 10rem，按标题可用的宽度自然伸缩，
+     只在真溢出的那一刻才省略（名字那边自己有 18rem 上限，不会把路径挤没）。 */
+  max-width: none;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -639,6 +755,8 @@ html[data-platform]:not([data-platform='darwin']) .app-titlebar-main {
 }
 .app-titlebar-actions {
   flex: none;
+  /* 标题已绝对居中：操作区用 auto 外边距靠右（不受标题宽度影响） */
+  margin-left: auto;
   display: flex;
   align-items: center;
   gap: var(--cd-space-0-5);
@@ -712,18 +830,40 @@ html[data-chat-bg] .files-rail {
 html[data-chat-bg] .app-titlebar {
   background: transparent;
 }
-html[data-chat-bg] .center-changes-splitter::after,
+/* 图片主题：整条顶栏压一层四件套玻璃，走 ::after 防止 fixed 弹层偏位。 */
+html[data-chat-bg] .app-titlebar::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--cd-overlay-surface);
+  backdrop-filter: var(--cd-overlay-blur, none);
+  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
+  box-shadow:
+    inset 1px 0 0 var(--cd-panel-border),
+    inset -1px 0 0 var(--cd-panel-border),
+    var(--cd-embed-shadow, 0 0 #0000);
+}
+html[data-chat-bg] .center-changes-splitter {
+  background: var(--cd-panel-border);
+  transition: background-color var(--cd-duration-fast) var(--cd-ease);
+}
 html[data-chat-bg] .files-rail-splitter::after {
   inset: 0 2px;
   background: var(--cd-panel-border);
   opacity: 1;
   transition: background-color var(--cd-duration-fast) var(--cd-ease);
 }
-html[data-chat-bg] .center-changes-splitter:hover::after,
-html[data-chat-bg] .center-changes-splitter:active::after,
+html[data-chat-bg] .center-changes-splitter:hover,
+html[data-chat-bg] .center-changes-splitter:active,
 html[data-chat-bg] .files-rail-splitter:hover::after,
 html[data-chat-bg] .files-rail-splitter:active::after {
   background: color-mix(in srgb, var(--cd-color-accent-strong) 55%, transparent);
+}
+/* 图片主题下同样是「再往左就全屏」的预告色 */
+html[data-chat-bg] .main-content--with-changes[data-cover-armed] > .center-changes-splitter {
+  background: var(--cd-color-accent-strong);
 }
 html[data-chat-bg] .main-content--with-changes [data-testid='center-changes-pane'],
 html[data-chat-bg] .main-content--with-changes [data-testid='center-preview-pane'] {
@@ -828,7 +968,7 @@ html[data-chat-bg] .main-content--with-changes [data-testid='center-preview-pane
 }
 
 @media (prefers-reduced-motion: reduce) {
-  html[data-chat-bg] .center-changes-splitter::after,
+  html[data-chat-bg] .center-changes-splitter,
   html[data-chat-bg] .files-rail-splitter::after {
     transition: none;
   }
@@ -847,26 +987,12 @@ html[data-chat-bg] .main-content--with-changes [data-testid='center-preview-pane
   margin-bottom: var(--cd-space-1);
 }
 
-/* Side preview reserves space; only expansion covers the body. Chat/stream stay mounted. */
-.main-content--resource-preview {
-  flex-direction: row;
-  min-width: 0;
-}
-.main-content--resource-preview > .session-panes,
-.main-content--resource-preview > .chat-column {
-  width: calc(100% - var(--resource-preview-width)) !important;
-  flex: none !important;
-  max-width: none !important;
-  min-width: 0 !important;
-}
-.main-content--resource-preview > .center-changes-splitter,
-.main-content--resource-preview > [data-testid='center-changes-pane'],
-.main-content--resource-preview > [data-testid='center-preview-pane'] {
-  display: none;
-}
-/* The same conversation and composer become a movable window above the document. */
-.main-content--resource-expanded > .session-panes,
-.main-content--resource-expanded > .chat-column {
+/*
+ * 文件区拖到最左（比例 0，见 chatColumnWidth 的 CHAT_COL_RATIO_COVERED）：
+ * 旁栏铺满整个主区，对话列绝对值定位、变成可移动的浮窗（与原来文件预览全屏的浮窗一致）。
+ * 主对话在 `.session-panes` 里，所以浮窗外壳是它；收成按钮 / 展开的标记也在它上面。
+ */
+.main-content--with-changes[data-chat-covered] > .session-panes {
   position: absolute;
   inset-block-end: var(--cd-space-4);
   inset-inline-start: 50%;
@@ -885,14 +1011,12 @@ html[data-chat-bg] .main-content--with-changes [data-testid='center-preview-pane
   box-shadow: var(--cd-shadow-lg);
   overflow: hidden;
 }
-/* 收成右下角的圆形按钮：对话与输入框照样挂着（不丢草稿、不断流），只露出按钮。
-   对话列是 inline-size 容器（container），宽度不能靠内容撑开，所以按钮尺寸写死、并关掉容器 */
-.main-content--resource-expanded > .chat-column[data-preview-chat-min] {
+/* 收起成右下角的圆形按钮：浮窗外壳缩成圆，只剩里面那个 Nomi 按钮 */
+.main-content--with-changes[data-chat-covered] > .session-panes[data-preview-chat-min] {
   inset-inline-start: auto;
   inset-inline-end: var(--cd-space-5);
   inset-block-end: var(--cd-space-5);
   transform: none;
-  container-type: normal;
   width: 3.25rem !important;
   height: 3.25rem;
   border-color: var(--cd-color-border);
@@ -901,37 +1025,38 @@ html[data-chat-bg] .main-content--with-changes [data-testid='center-preview-pane
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
 }
-.main-content--resource-expanded
-  > .chat-column[data-preview-chat-min]
-  > :not([data-preview-chat-pill]) {
+.main-content--with-changes[data-chat-covered]
+  > .session-panes[data-preview-chat-min]
+  > [data-testid='session-pane'] {
   display: none;
 }
-.main-content--resource-expanded > .chat-column[data-preview-chat-open] {
+/* 浮窗顶栏贴在外壳顶上（标签 / 收起按钮都在这里） */
+.main-content--with-changes[data-chat-covered] > .session-panes > [data-preview-chat-header] {
+  flex: none;
+  padding-inline: var(--cd-space-2);
+}
+/* 展开：浮窗高度上限；会话头与待带入前文条不再占位，只留会话内容与输入框 */
+.main-content--with-changes[data-chat-covered] > .session-panes[data-preview-chat-open] {
   height: min(70%, 48rem);
 }
-.main-content--resource-expanded .chat-column > [data-testid='chat-header'],
-.main-content--resource-expanded .chat-session-bar,
-.main-content--resource-expanded .chat-column:not([data-preview-chat-open]) > .chat-container {
+.main-content--with-changes[data-chat-covered]
+  > .session-panes:not([data-preview-chat-open])
+  .chat-column
+  > .chat-container,
+.main-content--with-changes[data-chat-covered]
+  > .session-panes
+  .chat-column
+  > [data-testid='chat-header'],
+.main-content--with-changes[data-chat-covered] > .session-panes .chat-column > .chat-session-bar {
   display: none;
 }
-.main-content--resource-expanded .input-container {
+.main-content--with-changes[data-chat-covered] > .session-panes .chat-column .input-container {
   flex: none;
   width: 100%;
   padding: 0;
   border: 0;
   background: transparent;
   box-shadow: none;
-}
-.main-content--resource-expanded .input-container > [data-testid='new-chat-context'] {
-  display: none;
-}
-.main-content--resource-expanded .chat-container {
-  border-block-end: 1px solid var(--cd-panel-border);
-}
-.main-content--resource-expanded > [data-testid='resource-preview-splitter'] {
-  /* Keep the entire grab area inside the clipped main-content when snapped to 100%. */
-  inset-inline-start: 0;
-  transform: none;
 }
 
 /* 对话旁的标签区（子任务 + 文件）：隐藏的标签只隐藏不卸载 */

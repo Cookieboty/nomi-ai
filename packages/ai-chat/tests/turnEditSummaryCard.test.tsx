@@ -8,6 +8,7 @@ import {
   INLINE_DIFF_MAX_FILES,
   TurnEditSummaryCard,
 } from '../src/components/SessionWorkspace';
+import { ResourceScopeProvider } from '../src/contexts/ResourceContext';
 import { harnessClient } from '../src/services/harnessClient';
 import type { ChangeEntry } from '../src/utils/sessionChanges';
 import type { FileDiff } from '../src/utils/toolTrace';
@@ -74,6 +75,29 @@ describe('TurnEditSummaryCard', () => {
     expect(screen.queryByTestId('turn-show-more')).toBeNull();
     expect(screen.getByTestId('turn-view-changes')).toBeTruthy();
     expect(screen.getByTestId('turn-open-fullscreen')).toBeTruthy();
+  });
+
+  it('only shows the change record, with an "open to the side" button when a preview is available', () => {
+    const entries = [entry('a.ts', 0), entry('b.ts', 1)];
+    const open = vi.fn();
+    render(
+      <ResourceScopeProvider
+        value={{ scope: { id: 'nomi:1', cwd: '/tmp' }, open, openDiff: vi.fn() }}
+      >
+        <ChangesUiProvider>
+          <TurnEditSummaryCard messageId="m1" entries={entries} cwd="/tmp" />
+        </ChangesUiProvider>
+      </ResourceScopeProvider>,
+    );
+    // 只有变更记录，没有跳转到源文件（点击行仍是看变更）
+    const buttons = screen.getAllByTestId('turn-open-in-side');
+    expect(buttons).toHaveLength(2);
+    // 已改成文字按钮（不再是图标 + aria-label）
+    expect(buttons[0]!.textContent).toBe('打开文件');
+    expect(buttons[0]!.getAttribute('aria-label')).toBeNull();
+    expect(buttons[0]!.getAttribute('title')).toBeNull();
+    fireEvent.click(buttons[0]!);
+    expect(open).toHaveBeenCalledWith('/tmp/a.ts', expect.objectContaining({ cwd: '/tmp' }));
   });
 
   it('uses compact file list when file count ≥ 4', () => {

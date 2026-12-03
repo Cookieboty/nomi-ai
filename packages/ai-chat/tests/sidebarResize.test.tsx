@@ -8,8 +8,8 @@ import { clampSidebarWidth, readSidebarWidth, SIDEBAR_WIDTH_KEY } from '../src/u
 
 vi.mock('@nomi-ai/ui', () => ({ t: (key: string) => key }));
 
-function Probe({ enabled = true }: { enabled?: boolean }) {
-  const { width, splitter } = useSidebarResize(enabled);
+function Probe({ enabled = true, onCollapse }: { enabled?: boolean; onCollapse?: () => void }) {
+  const { width, splitter } = useSidebarResize(enabled, onCollapse);
   return (
     <div data-testid="width" data-width={width}>
       {splitter}
@@ -102,6 +102,34 @@ describe('left sidebar resize', () => {
     view.unmount();
     expect(document.body.style.cursor).toBe('');
     expect(localStorage.getItem(SIDEBAR_WIDTH_KEY)).toBeNull();
+  });
+
+  it('拖到比最小宽度还窄就收起，不存在「回弹到最小宽度再拖才隐藏」的死区', () => {
+    // 曾经收起阈值是 132，而最小宽度是 200：拖到 132~200 之间松手会被 clamp 拉回 200，
+    // 看起来就是「回弹一下、再接着拖才隐藏」。现在阈值就用最小宽度，那一整段都属于收起。
+    for (const [dragTo, shouldCollapse, expectWidth] of [
+      [210, false, 210], // 比最小宽度宽 → 停在该值
+      [200, false, 200], // 正好等于最小宽度 → 不算收起（严格 < 才收）
+      [199, true, 199], // 离最小宽度还差一像素 → 收起，且宽度保持窄值（供滑出动画用）
+      [150, true, 150], // 当初的回弹死区中间值 → 现在直接收起
+      [60, true, 60], // 拖到底
+    ] as const) {
+      const onCollapse = vi.fn();
+      render(<Probe onCollapse={onCollapse} />);
+      start(); // 起点 260（clientX 312）
+      move(312 - (260 - dragTo));
+      fireEvent.pointerUp(window, { pointerId: 1 });
+      if (shouldCollapse) {
+        expect(onCollapse, `${dragTo}px 应收起`).toHaveBeenCalledTimes(1);
+        // 收起路径不写回全宽：面板按拖到的窄值滑出去，这就是「先弹回去再隐藏」的反面
+        expect(width(), `${dragTo}px 收起时宽度应保持窄值`).toBe(expectWidth);
+      } else {
+        expect(onCollapse, `${dragTo}px 不该收起`).not.toHaveBeenCalled();
+        expect(width()).toBe(expectWidth);
+      }
+      cleanup();
+      localStorage.clear();
+    }
   });
 
   it('supports keyboard bounds and double-click reset, ignores secondary buttons', () => {

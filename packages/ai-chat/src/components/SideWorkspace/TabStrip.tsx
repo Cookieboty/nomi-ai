@@ -14,12 +14,11 @@ import {
   IconColumns2 as Columns2,
   IconFileText as FileText,
   IconFolderOpen as FolderOpen,
+  IconListTree as ListTree,
   IconGitCompare as GitCompareArrows,
   IconWorld as Globe,
-  IconArrowsMaximize as Maximize2,
   IconMessageCirclePlus as MessageCirclePlus,
   IconMessage as MessageSquare,
-  IconArrowsMinimize as Minimize2,
   IconPlus as Plus,
   IconRoute as RouteIcon,
   IconExternalLink as SquareArrowOutUpRight,
@@ -140,9 +139,9 @@ export const SideTabStrip: React.FC<{
   /** 主列消息（主会话里进程内子代理的悬停卡片用） */
   columnMessages?: readonly ConvMessage[];
   /**
-   * 分栏时放进桌面标题栏的中栏槽位（和左边会话标题同一行），不在这一栏顶上再占一行：
-   * 否则子任务会话被整体压低一截，和主对话对不齐。没有标题栏（浏览器预览 / 独立窗口）时原地渲染。
-   * 铺满时由 App 画在整个对话区顶上（主会话也是一个标签），不进标题栏。
+   * 是否把标签栏 portal 到桌面标题栏的中栏槽位。
+   * 现在默认不用：标签栏排在会话标题下方自成一行（二级栏目），顶栏只留会话标题，
+   * 不会跟右侧的文件栏开关 / 会话工具挤在一起。保留给将来需要「标签行与标题同排」的布局。
    */
   inTitlebar?: boolean;
   /** 操作按钮（拆分 / 弹出 / 全屏）是否固定到桌面标题栏右侧槽位（设置页或整页隐藏主内容时禁用） */
@@ -169,7 +168,6 @@ export const SideTabStrip: React.FC<{
   // 这次拖拽是否从关闭按钮上按下的（dragstart 的 target 总是整个 tab，只能靠 pointerdown 记起点）
   const dragFromClose = useRef(false);
   const [dropAt, setDropAt] = useState<{ key: string; after: boolean } | null>(null);
-  const [splitHot, setSplitHot] = useState(false);
   const [mainDropHot, setMainDropHot] = useState(false);
   // 键盘排序后焦点跟着标签走（排好后的下一次渲染里聚焦）
   const refocus = useRef<string | null>(null);
@@ -264,7 +262,6 @@ export const SideTabStrip: React.FC<{
     dragFromClose.current = false;
     setDrag(null);
     setDropAt(null);
-    setSplitHot(false);
     setMainDropHot(false);
   };
   return (
@@ -522,22 +519,27 @@ export const SideTabStrip: React.FC<{
                 {t('ui.session-workspace.side-tab-detach')}
               </button>
             )}
-            <button
-              type="button"
-              role="menuitem"
-              data-testid="side-tab-split"
-              onClick={() => {
-                setTabMenu(null);
-                model.toggleSplit(tabMenu.item);
-              }}
-            >
-              <Icon icon={Columns2} size={14} />
-              {t(
-                model.split
-                  ? 'ui.session-workspace.side-tab-unsplit'
-                  : 'ui.session-workspace.side-tab-split',
-              )}
-            </button>
+
+            {(tabMenu.item.kind === 'file' ||
+              tabMenu.item.kind === 'open-file' ||
+              tabMenu.item.kind === 'changes') && (
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="side-tab-toggle-tree"
+                onClick={() => {
+                  setTabMenu(null);
+                  model.toggleTree();
+                }}
+              >
+                <Icon icon={ListTree} size={14} />
+                {t(
+                  model.treeOpen
+                    ? 'ui.session-workspace.hide-file-tree'
+                    : 'ui.session-workspace.show-file-tree',
+                )}
+              </button>
+            )}
             <button
               type="button"
               role="menuitem"
@@ -558,39 +560,6 @@ export const SideTabStrip: React.FC<{
         )}
         <TitlebarContent name="workspace-actions" enabled={actionsInTitlebar && model.open}>
           <div className={styles.actions} data-testid="side-tab-actions">
-            {(sideItem || model.split) && (
-              <span
-                className={styles.dropTarget}
-                data-hot={splitHot || undefined}
-                onDragOver={(e) => {
-                  if (!drag) return;
-                  e.preventDefault();
-                  setSplitHot(true);
-                }}
-                onDragLeave={() => setSplitHot(false)}
-                onDrop={(e) => {
-                  if (!drag) return;
-                  e.preventDefault();
-                  const item = model.items.find((i) => i.key === drag);
-                  if (item && !model.split) model.toggleSplit(item);
-                  else if (item) model.activate(item);
-                  endDrag();
-                }}
-              >
-                <IconButton
-                  size="sm"
-                  label={t(
-                    model.split
-                      ? 'ui.session-workspace.side-tab-unsplit'
-                      : 'ui.session-workspace.side-tab-split',
-                  )}
-                  icon={<Icon icon={Columns2} size={14} />}
-                  aria-pressed={model.split}
-                  onClick={() => model.toggleSplit(sideItem)}
-                  data-testid="side-tab-split-toggle"
-                />
-              </span>
-            )}
             {sideItem && model.canDetach(sideItem) && (
               <IconButton
                 size="sm"
@@ -600,6 +569,7 @@ export const SideTabStrip: React.FC<{
                 data-testid="side-tab-popout"
               />
             )}
+            {/* 铺满 / 还原：图形用方框示意布局（侧边两栏 ↔ 铺满一栏），不再用斜向放大箭头 */}
             <IconButton
               size="sm"
               label={t(
@@ -607,7 +577,8 @@ export const SideTabStrip: React.FC<{
                   ? 'ui.session-workspace.side-tab-restore'
                   : 'ui.session-workspace.side-tab-maximize',
               )}
-              icon={<Icon icon={model.maximized ? Minimize2 : Maximize2} size={14} />}
+              icon={<Icon icon={Columns2} size={14} />}
+              aria-pressed={model.maximized}
               onClick={() =>
                 model.maximized ? model.restore() : model.toggleMaximized(currentItem)
               }

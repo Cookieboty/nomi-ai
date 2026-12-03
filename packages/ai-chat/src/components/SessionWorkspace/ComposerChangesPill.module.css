@@ -1,0 +1,125 @@
+/* 「N 个文件已更改」变更摘要 pill 与它的文件列表浮层。
+   从 SessionWorkspace.module.css 抽出（该文件超过 1200 行门禁），规则与顺序保持原样。 */
+
+/* Composer 上方变更摘要 pill（对齐 Codex「N 个文件已更改 +x −y」） */
+.composerChangesWrap {
+  position: relative;
+  align-self: center;
+  max-width: min(100%, var(--cd-chat-content-w));
+  width: fit-content;
+  margin: 0 auto 8px;
+}
+.composerChangesPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  max-width: var(--cd-chat-content-w);
+  width: fit-content;
+  background: color-mix(in srgb, var(--cd-color-surface-raised, #1a1a1a) 92%, transparent);
+  border: 1px solid var(--cd-color-border, #333);
+  color: var(--cd-color-text, #eee);
+  border-radius: 999px;
+  padding: 4px 12px;
+  font-size: var(--cd-font-size-sm);
+  cursor: pointer;
+  box-shadow: var(--cd-shadow-sm, none);
+}
+.composerChangesPill:hover {
+  border-color: var(--cd-color-accent-strong, #5b8def);
+  background: color-mix(in srgb, var(--cd-color-accent, #5b8def) 10%, transparent);
+}
+/* portal 到 body 的悬停弹层：固定定位由组件按视口计算，层级使用 --cd-z-tooltip 跳出卡片与侧栏的层叠上下文 */
+.composerChangesPopover {
+  position: fixed;
+  z-index: var(--cd-z-tooltip);
+  width: min(560px, calc(100vw - 24px));
+  max-height: min(420px, 60vh);
+  overflow-y: auto;
+  padding: var(--cd-space-2);
+  border: 1px solid var(--cd-color-border, #333);
+  border-radius: var(--cd-radius-lg, 12px);
+  background: var(--cd-color-surface-raised, #202020);
+  box-shadow: var(--cd-shadow-popover, 0 12px 36px rgb(0 0 0 / 32%));
+}
+.composerChangeFile {
+  display: flex;
+  align-items: center;
+  gap: var(--cd-space-3, 12px);
+  width: 100%;
+  min-width: 0;
+  padding: 7px 8px;
+  border: none;
+  border-radius: var(--cd-radius-sm, 4px);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: var(--cd-font-size-sm);
+  text-align: left;
+  cursor: pointer;
+}
+.composerChangeFile:hover {
+  background: var(--cd-color-hover, rgb(255 255 255 / 6%));
+}
+.composerChangeFile:focus-visible {
+  outline: 2px solid var(--cd-color-accent-strong);
+  outline-offset: -1px;
+}
+.composerChangePath {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.composerChangeName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--cd-color-text, #eee);
+  font-weight: 600;
+}
+.composerChangeDir {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--cd-color-text-muted, #888);
+  font-family: var(--cd-font-mono, ui-monospace, monospace);
+  font-size: var(--cd-font-size-xs);
+}
+.composerChangeStats {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: 10px;
+  font-variant-numeric: tabular-nums;
+}
+.composerChangesPill .add {
+  color: var(--cd-color-success, #3fb950);
+  font-variant-numeric: tabular-nums;
+}
+.composerChangesPill .del {
+  color: var(--cd-color-danger, #f85149);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 自定义背景图：「N 个文件已更改」的文件列表浮层（body portal，悬停在 pill 上弹出），
+   盖在对话之上，用二级浮层档（45% + 3px 毛玻璃 + --cd-embed-shadow 投影）。
+   基础样式的 --cd-shadow-popover 在浅色主题下只有 4~8%，压在底图上几乎看不见阴影，
+   所以这里显式换成图片主题那一档更重的 --cd-embed-shadow。 */
+:global(html[data-chat-bg]) .composerChangesPopover {
+  border-color: var(--cd-panel-border);
+  background: var(--cd-overlay-surface);
+  box-shadow: var(--cd-embed-shadow, none);
+  backdrop-filter: var(--cd-overlay-blur, none);
+  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
+}
+
+/* 自定义背景图：输入框上方的「N 个文件已更改」胶囊，与内嵌块同一套
+   （45% 底 + 3px 毛玻璃 + 1px 描边 + --cd-embed-shadow 投影），不再用 92% 的实色 raised。 */
+:global(html[data-chat-bg]) .composerChangesPill {
+  border-color: var(--cd-panel-border);
+  background: var(--cd-overlay-surface);
+  box-shadow: var(--cd-embed-shadow, none);
+  backdrop-filter: var(--cd-overlay-blur, none);
+  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
+}

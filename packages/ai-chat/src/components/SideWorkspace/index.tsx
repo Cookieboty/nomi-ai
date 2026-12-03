@@ -46,6 +46,7 @@ import {
   type SideTabItem,
 } from '../../utils/sideTabs';
 import type { TerminalTabController } from '../../utils/terminalSplit';
+import { dismissPreviewChat } from '../PreviewChat/dismiss';
 import type { PreviewEntry, PreviewTabsControl } from '../ResourcePreview/ResourcePreview';
 import { CenterChangesHost, useChangesUi } from '../SessionWorkspace';
 import { SideChatPane } from '../SideChat';
@@ -334,7 +335,8 @@ export function useSideWorkspace(files: SideFiles) {
     (next: boolean) => {
       if (!pane) return;
       if (next === maximized) return;
-      const target = pane.active === CHANGES_SIDE_TAB ? CHANGES_SIDE_TAB : OPEN_FILE_SIDE_TAB;
+      const target =
+        pane.active && pane.active !== MAIN_SIDE_TAB ? pane.active : OPEN_FILE_SIDE_TAB;
       if (next) pane.toggleMaximized(target);
       else pane.restore();
     },
@@ -428,7 +430,7 @@ export function useSideWorkspaceKeys(model: SideWorkspaceModel) {
         m.close(item);
         return;
       }
-      // 文件标签和内置终端的 Esc 由各自面板处理，不抢先退出铺满
+      // 铺满时 Esc 处理：保留终端、内置预览与浮窗逐级收起链，不抢先退出全屏
       if (
         e.key === 'Escape' &&
         m.maximized &&
@@ -437,8 +439,21 @@ export function useSideWorkspaceKeys(model: SideWorkspaceModel) {
         !isTerminalKey(m.active) &&
         !target?.closest('[data-terminal-surface]')
       ) {
-        if (shouldIgnoreEscape(e)) return;
         if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+        // 若焦点在浮窗内或有展开/可见浮窗，优先走浮窗逐级收起
+        if (dismissPreviewChat()) {
+          e.preventDefault();
+          return;
+        }
+        if (target?.closest('[data-chat-covered]')) return;
+        if (
+          m.active === CHANGES_SIDE_TAB &&
+          document.querySelector(
+            '[data-testid="center-changes-pane"] [data-testid="resource-preview"]:not([hidden])',
+          )
+        )
+          return;
+        if (shouldIgnoreEscape(e)) return;
         e.preventDefault();
         m.restore();
       }
@@ -452,7 +467,9 @@ export function useSideWorkspaceKeys(model: SideWorkspaceModel) {
 /**
  * 标签区主体：子任务面板（都挂着，只显示当前的）+ 文件预览（隐藏时不接管 Esc）。
  * 没有标签时退回原来的中栏挂载点（右栏的未提交 / 磁盘文件预览 portal 进来）。
- * showStrip：分栏时标签栏进桌面标题栏的中栏槽位（没有标题栏时在这一栏顶上）；铺满时由 App 画在整个对话区顶上。
+ * showStrip：标签栏就在本栏顶上一行（会话标题下方，二级栏目）；铺满时由 App 画在整个对话区顶上。
+ * 标签栏不再进桌面标题栏的中栏槽位：一眼就能坐在会话标题那一行上会与右侧的文件栏开关 / 会话工具互相挤，
+ * 窄窗下更是直接压在一起；下来自成一行就永远不会重叠。
  * 里面的面板不画自己的头（名字 / 状态在标签上），会话顶和输入框底与左边主对话对齐。
  */
 export const SideWorkspace: React.FC<{
@@ -515,7 +532,7 @@ export const SideWorkspace: React.FC<{
       data-closing={closing || undefined}
       hidden={(!model.open && !closing) || undefined}
     >
-      {showStrip && <SideTabStrip model={model} columnMessages={messages} inTitlebar />}
+      {showStrip && <SideTabStrip model={model} columnMessages={messages} />}
       <InTabStripProvider>
         <div className={styles.body} data-tab-motion={tabMotion}>
           <SubagentPane columnMessages={messages} actions={actions} tabbed />

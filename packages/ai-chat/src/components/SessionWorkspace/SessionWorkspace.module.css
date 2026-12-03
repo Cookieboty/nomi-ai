@@ -52,6 +52,8 @@
   padding: 8px 10px;
   border-radius: 8px;
   background: var(--cd-chat-popover-bg);
+  backdrop-filter: var(--cd-overlay-blur, none);
+  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
   color: var(--cd-color-text);
   font-size: var(--cd-font-size-sm);
   line-height: 1.4;
@@ -171,6 +173,7 @@
   height: 100%;
   flex: 1;
   min-height: 0;
+  min-width: 0;
   background: transparent;
 }
 .panel[data-rail][data-focused] {
@@ -710,13 +713,47 @@
   gap: 2px;
 }
 .turnFileRow {
+  display: flex;
+  align-items: center;
+  gap: 2px;
   margin: 0;
+}
+/* 行尾「打开文件」：文字按钮（不再是图标），只读的变更记录从头开原文看 */
+.turnOpenFile {
+  flex-shrink: 0;
+  /* 不贴右边：和卡片右内边距对齐，否则文字按钮会顶着边缘 */
+  margin-inline-end: var(--cd-space-3);
+  background: none;
+  border: 0;
+  padding: 2px 4px;
+  border-radius: 4px;
+  color: var(--cd-color-text-muted, #888);
+  font-size: var(--cd-font-size-sm);
+  line-height: 1.4;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.turnOpenFile:hover {
+  color: var(--cd-color-accent-strong, #5b8def);
+  background: color-mix(in srgb, var(--cd-color-accent, #5b8def) 12%, transparent);
+}
+/* 少文件模式：折叠按钮与「打开文件」同一行 */
+.turnInlineHead {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.turnInlineHead .turnInlineToggle {
+  flex: 1;
+  min-width: 0;
 }
 .turnFileBtn {
   display: flex;
   align-items: center;
   gap: 8px;
-  width: 100%;
+  flex: 1;
+  min-width: 0;
+  width: auto;
   background: none;
   border: 0;
   color: inherit;
@@ -798,6 +835,99 @@
   padding: 8px 10px;
   font-size: var(--cd-font-size-sm);
   color: var(--cd-color-text-muted, #888);
+}
+
+/* 自定义背景图：摘要卡 / 行级 Diff 与文件预览同底（半透明表面 + 描边） */
+:global(html[data-chat-bg]) .turnCardIcon,
+:global(html[data-chat-bg]) .turnInlineBlock {
+  border-color: var(--cd-panel-border);
+}
+/* 用 border-color 不要改成 border：这条基础已有 border，重写完整 border 会改变排版。
+   注意 .turnPrimary 是卡里的按钮（TurnEditSummaryCard.tsx 里嵌在 .turnCard 内），
+   不能再叠一层浮层投影（会变成双重阴影），只给轻的那档。
+
+   ⚠️ 玻璃写在 ::after 伪元素上，不是直接给 .turnCard 加 backdrop-filter。
+   原因：同一套写法在顶栏 / 会话列表上看得见模糊，直接写在卡片上却看不见——
+   本项目的 WebKit 宿主里，元素自身的 backdrop-filter 在滚动容器内不稳定，
+   而伪元素（无子元素、独立图层）一直正常。全项目统一走伪元素。 */
+:global(html[data-chat-bg]) .turnCard {
+  position: relative;
+  z-index: 0;
+  background: transparent;
+  /* 描边与投影都交给 ::after（同「文件变更浮窗」），本体清零避免描边浮在玻璃外 */
+  border-color: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+:global(html[data-chat-bg]) .turnCard::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
+  background: var(--cd-panel-surface-sunken);
+  backdrop-filter: var(--cd-embed-blur, none);
+  -webkit-backdrop-filter: var(--cd-embed-blur, none);
+  box-shadow:
+    inset 0 0 0 1px var(--cd-panel-border),
+    var(--cd-embed-shadow, 0 0 #0000);
+}
+/*
+ * 「已编辑 N 个文件」有两种行样式，图片主题下统一成**干净的无边框无底色**那种：
+ *   · 文件数 < 4 → 可展开行 .turnInlineBlock（每行一圈 1px 边框 + 6px 圆角）
+ *   · 文件数 ≥ 4 → 紧凑列表 .turnFileRow（纯文本行，无边框）
+ * 卡片外层已经有一层玻璃了，行上再叠自己的底色/边框就是「额外的深色行」。
+ *
+ * ⚠️ 这里曾经有两段同名覆盖，后面的 `.turnInlineToggle { background: var(--cd-panel-surface-sunken) }`
+ * 把前面的 `transparent` 又改回去了，于是行上仍然是一块深色底。改这里时只保留**一段**。
+ * 用 border-color: transparent 而不是 border: none——后者会把尺寸改小 2px、行高跳动。
+ */
+:global(html[data-chat-bg]) .turnInlineBlock {
+  border-color: transparent;
+  border-radius: 0;
+}
+:global(html[data-chat-bg]) .turnInlineToggle {
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+:global(html[data-chat-bg]) .turnInlineBody {
+  border-top-color: var(--cd-panel-border);
+}
+/*
+ * 卡内按钮（查看变更 / 撤销…）。
+ * 同理玻璃走 ::after：本体上的 backdrop-filter 在 scroll 容器里不生效。
+ */
+:global(html[data-chat-bg]) .turnPrimary {
+  position: relative;
+  z-index: 0;
+  background: transparent;
+  /* 描边交给 ::after；它是卡内按钮，不叠外投影（会变双重阴影） */
+  border-color: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+/*
+ * .turnPrimary 是「已编辑 N 个文件」卡里那一行（嵌在 .turnCard 内），.turnCard 已经有一层 45% 的玻璃。
+ * 它自己再叠一层 45% 就是嵌套叠加（≈70%），显示成一条发黑的行——用户明确不要「额外的深色行」。
+ * 所以这里只留边框 + 投影的点击区感知，底色只在 hover 时给一层轻蒙版。
+ */
+:global(html[data-chat-bg]) .turnPrimary::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--cd-panel-border);
+}
+:global(html[data-chat-bg]) .turnPrimary:hover::after {
+  background: var(--cd-chat-hover-bg);
 }
 
 /* —— 完整变更工作台 —— */
@@ -943,13 +1073,6 @@
   background: transparent;
 }
 
-.panel[data-rail] {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  min-width: 0;
-}
 /* 右栏头部：一行，与 ChatHeader（44px）同高、同一条底边线；控件统一 sm 高度 */
 .panel[data-rail] .panelHead {
   flex-direction: row;
@@ -1036,114 +1159,15 @@
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--cd-color-accent, #5b8def) 35%, transparent);
 }
 
-/* Composer 上方变更摘要 pill（对齐 Codex「N 个文件已更改 +x −y」） */
-.composerChangesWrap {
-  position: relative;
-  align-self: center;
-  max-width: min(100%, var(--cd-chat-content-w));
-  width: fit-content;
-  margin: 0 auto 8px;
-}
-.composerChangesPill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0;
-  max-width: var(--cd-chat-content-w);
-  width: fit-content;
-  background: color-mix(in srgb, var(--cd-color-surface-raised, #1a1a1a) 92%, transparent);
-  border: 1px solid var(--cd-color-border, #333);
-  color: var(--cd-color-text, #eee);
-  border-radius: 999px;
-  padding: 4px 12px;
-  font-size: var(--cd-font-size-sm);
-  cursor: pointer;
-  box-shadow: var(--cd-shadow-sm, none);
-}
-.composerChangesPill:hover {
-  border-color: var(--cd-color-accent-strong, #5b8def);
-  background: color-mix(in srgb, var(--cd-color-accent, #5b8def) 10%, transparent);
-}
-/* portal 到 body 的悬停弹层：固定定位由组件按视口计算，层级使用 --cd-z-tooltip 跳出卡片与侧栏的层叠上下文 */
-.composerChangesPopover {
-  position: fixed;
-  z-index: var(--cd-z-tooltip);
-  width: min(560px, calc(100vw - 24px));
-  max-height: min(420px, 60vh);
-  overflow-y: auto;
-  padding: var(--cd-space-2);
-  border: 1px solid var(--cd-color-border, #333);
-  border-radius: var(--cd-radius-lg, 12px);
-  background: var(--cd-color-surface-raised, #202020);
-  box-shadow: var(--cd-shadow-popover, 0 12px 36px rgb(0 0 0 / 32%));
-}
-.composerChangeFile {
-  display: flex;
-  align-items: center;
-  gap: var(--cd-space-3, 12px);
-  width: 100%;
-  min-width: 0;
-  padding: 7px 8px;
-  border: none;
-  border-radius: var(--cd-radius-sm, 4px);
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-size: var(--cd-font-size-sm);
-  text-align: left;
-  cursor: pointer;
-}
-.composerChangeFile:hover {
-  background: var(--cd-color-hover, rgb(255 255 255 / 6%));
-}
-.composerChangeFile:focus-visible {
-  outline: 2px solid var(--cd-color-accent-strong);
-  outline-offset: -1px;
-}
-.composerChangePath {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  min-width: 0;
-  flex: 1;
-  overflow: hidden;
-  white-space: nowrap;
-}
-.composerChangeName {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--cd-color-text, #eee);
-  font-weight: 600;
-}
-.composerChangeDir {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: var(--cd-color-text-muted, #888);
-  font-family: var(--cd-font-mono, ui-monospace, monospace);
-  font-size: var(--cd-font-size-xs);
-}
-.composerChangeStats {
-  display: inline-flex;
-  flex-shrink: 0;
-  gap: 10px;
-  font-variant-numeric: tabular-nums;
-}
-.composerChangesPill .add {
-  color: var(--cd-color-success, #3fb950);
-  font-variant-numeric: tabular-nums;
-}
-.composerChangesPill .del {
-  color: var(--cd-color-danger, #f85149);
-  font-variant-numeric: tabular-nums;
-}
-
-/* 中栏 Diff / 预览与其他面板共用全局背景。 */
+/* 中栏 Diff / 预览：图片主题下完全 follow 全局（跟会话列表同一规则：不给自己的底色、也不给自己的玻璃）。
+   以前这里叠了两层 45%（.centerChanges 一层 + .centerChanges .preview 又一层），
+   合起来约 70%，看着就是“纯色块”，底图完全透不出来。 */
 :global(html[data-chat-bg]) .centerChanges {
   position: relative;
-  background: var(--cd-panel-surface-raised);
+  background: transparent;
 }
 :global(html[data-chat-bg]) .centerChanges .preview {
-  background: var(--cd-panel-surface-sunken);
+  background: transparent;
 }
 
 /* 右栏顶部：当前分支（只读） */

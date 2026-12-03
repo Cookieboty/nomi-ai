@@ -1,8 +1,9 @@
-import React, { createContext, useContext, useId, useRef } from 'react';
+import React, { createContext, useContext, useEffect, useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
 
 import { cx } from './cx';
 import { t } from './i18n';
+import { useDrawerResize } from './useDrawerResize';
 import { useFocusTrap } from './useFocusTrap';
 
 export interface ModalProps {
@@ -22,6 +23,18 @@ export interface ModalProps {
   layer?: 'default' | 'top';
   children?: React.ReactNode;
   'data-testid'?: string;
+  /** 抽屉（drawer）的初始宽度；不传用 DRAWER_W_DEF（560）。由 useDrawerResize 夹到 [MIN, 92vw] */
+  drawerWidth?: number;
+  /** 拖动结束后持久化宽度（拖动中不调） */
+  onDrawerWidthChange?: (width: number) => void;
+  /** 抽屉宽度的 localStorage 键（没传 onDrawerWidthChange 时用它记忆宽度）；按抽屉区分 */
+  drawerStorageKey?: string;
+  /**
+   * 抽屉的最大宽度（px）。用来把「向右变宽」封顶在某个区域里：
+   * 比如端详情只允许盖住主会话列（workspace-card），不压到左侧会话列表；
+   * 会话列表收起后 workspace-card 就是全宽，自然又能拖满。
+   */
+  drawerMaxWidth?: () => number;
 }
 
 /**
@@ -51,6 +64,10 @@ export const Modal: React.FC<ModalProps> = ({
   className,
   bodyClassName,
   layer = 'default',
+  drawerWidth,
+  onDrawerWidthChange,
+  drawerStorageKey = 'nomi:drawer-width',
+  drawerMaxWidth,
   children,
   'data-testid': testId,
 }) => {
@@ -58,10 +75,32 @@ export const Modal: React.FC<ModalProps> = ({
   const host = useContext(ModalHostContext);
   const inline = host?.mode === 'inline';
   const dialogRef = useRef<HTMLDivElement>(null);
+  const pointerDownInsideRef = useRef(false);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   // 焦点进入 / Tab 循环 / Esc 关闭最上层 / 关闭后焦点归还
   useFocusTrap(dialogRef, open && !inline, () => closeRef.current());
+  /*
+   * 抽屉宽度拖拽 + 拖动收起（四条硬规矩见 useDrawerResize 的注释）。
+   * ⚠️ 必须在 `if (!open) return null` **之前**调用：open 由 false 变 true 时，
+   * 放在 return 之后会让本次渲染比上次多出几个 hook，React 直接抛
+   * 「Rendered more hooks than during the previous render」。
+   */
+  const drawerResize = useDrawerResize({
+    onCollapse: onClose,
+    initialWidth: drawerWidth,
+    persist: onDrawerWidthChange,
+    // 没传 persist 时自己存：抽屉关闭会卸载组件，state 会没，
+    // 存下来的宽度才能让「下次打开」回到收起前那档（硬规矩 2）。按抽屉区分 key。
+    storageKey: drawerStorageKey,
+    maxWidth: drawerMaxWidth,
+  });
+  const prevOpenRef = useRef(open);
+  useEffect(() => {
+    const reopened = open && !prevOpenRef.current;
+    prevOpenRef.current = open;
+    if (reopened && host?.mode === 'drawer') drawerResize.restoreOnReopen();
+  }, [open, host?.mode, drawerResize.restoreOnReopen]);
 
   if (!open) return null;
   const body = (
@@ -95,7 +134,16 @@ export const Modal: React.FC<ModalProps> = ({
         layer === 'top' && 'cd-modal-overlay--top',
       )}
       data-testid={testId ? `${testId}-overlay` : undefined}
-      onClick={closeOnOverlay ? onClose : undefined}
+      onPointerDown={(e) => {
+        pointerDownInsideRef.current = e.target !== e.currentTarget;
+      }}
+      onClick={(e) => {
+        if (!closeOnOverlay) return;
+        const fromInside = pointerDownInsideRef.current;
+        pointerDownInsideRef.current = false;
+        // 若 pointerdown 从弹窗/手柄发起并拖到遮罩松手，不误关闭抽屉；同时兼容直接 click(overlay)
+        if (!fromInside && e.target === e.currentTarget) onClose();
+      }}
     >
       <div
         ref={dialogRef}
@@ -109,9 +157,23 @@ export const Modal: React.FC<ModalProps> = ({
           drawer && 'cd-modal--drawer',
           className,
         )}
+        style={drawer ? { width: drawerResize.width } : undefined}
+        data-resizing={drawer && drawerResize.resizing ? 'true' : undefined}
+        data-collapse-armed={drawer && drawerResize.armed ? 'true' : undefined}
         onClick={(e) => e.stopPropagation()}
         data-testid={testId}
       >
+        {drawer && (
+          <div
+            className="cd-modal__resize"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label={t('ui.providers-schedule.drag-to-resize-drawer')}
+            data-testid={testId ? `${testId}-resize` : 'cd-modal-resize'}
+            onPointerDown={drawerResize.onPointerDown}
+            onDoubleClick={drawerResize.onDoubleClick}
+          />
+        )}
         <div className="cd-modal__header">
           <h2 id={titleId} className="cd-modal__title">
             {title}

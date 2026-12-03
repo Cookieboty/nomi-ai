@@ -2,6 +2,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
 import {
+  CHAT_COL_RATIO_COVER_SNAP,
+  CHAT_COL_RATIO_COVERED,
   CHAT_COL_RATIO_DEFAULT,
   CHAT_COL_RATIO_KEY,
   CHAT_COL_RATIO_MAX,
@@ -112,5 +114,18 @@ describe('chatColumnRatio', () => {
     expect(readChatColumnRatio()).toBe(CHAT_COL_RATIO_MIN);
     persistChatColumnRatio(0.99);
     expect(readChatColumnRatio()).toBe(CHAT_COL_RATIO_MAX);
+  });
+
+  it('keeps an explicit "covered" ratio (0) so the side pane can fill the main area', () => {
+    expect(CHAT_COL_RATIO_COVERED).toBe(0);
+    expect(CHAT_COL_RATIO_COVER_SNAP).toBeGreaterThan(0);
+    expect(CHAT_COL_RATIO_COVER_SNAP).toBeLessThan(CHAT_COL_RATIO_MIN);
+    persistChatColumnRatio(CHAT_COL_RATIO_COVERED);
+    expect(readChatColumnRatio()).toBe(CHAT_COL_RATIO_COVERED);
+    localStorage.setItem(CHAT_COL_RATIO_KEY, '0');
+    expect(readChatColumnRatio()).toBe(CHAT_COL_RATIO_COVERED);
+    // 其它小值仍夹到正常下限，不会误判成覆盖
+    localStorage.setItem(CHAT_COL_RATIO_KEY, '0.02');
+    expect(readChatColumnRatio()).toBe(CHAT_COL_RATIO_MIN);
   });
 });

@@ -14,35 +14,10 @@ html[data-platform]:not([data-platform='darwin']) .app-titlebar {
  * Windows / Linux 的开关位置已经含窗口按钮区，所以同一个式子也不会压到最小化 / 最大化 / 关闭。
  */
 .app-titlebar-main {
-  left: max(
-    var(--titlebar-main-left, calc(52px + var(--sidebar-panel-w))),
-    calc(52px + var(--cd-titlebar-lead-w, 0px))
-  );
-  padding-inline: var(--cd-space-3) 0;
-}
-html[data-platform='darwin'] .app-titlebar-main {
-  left: max(
-    var(--titlebar-main-left, calc(52px + var(--sidebar-panel-w))),
-    calc(116px + var(--cd-titlebar-lead-w, 0px))
-  );
-}
-/* usePanelColumns 逐帧实时同步列边界后关闭 CSS 二次 left 延迟，确保顶栏短线与下方分割线帧级严丝合缝 */
-.app-titlebar[data-columns-synced='true'] .app-titlebar-main {
-  transition: none;
-}
-/* 带平台前缀的一条要盖过 App.css 里 Windows / Linux 的 right（只写 right，不碰 left） */
-.app-titlebar-main,
-html[data-platform]:not([data-platform='darwin']) .app-titlebar-main {
-  right: max(
-    var(--titlebar-main-right, 0px),
-    calc(
-      var(--cd-titlebar-rail-toggle-right) + var(--cd-titlebar-rail-toggle-w, 0px) +
-        var(--cd-space-1)
-    )
-  );
-}
-.app-titlebar[data-sidebar='collapsed'] .app-titlebar-main {
-  left: max(var(--titlebar-main-left, 52px), calc(116px + var(--cd-titlebar-lead-w, 0px)));
+  /* 会话标题在整条顶栏里绝对居中：主列铺满整宽。
+     原来按对话列左边界定位是为了让标题与卡片对齐，居中后不再需要。 */
+  left: 0;
+  padding-inline: 0;
 }
 .app-titlebar-column {
   position: absolute;
@@ -54,7 +29,7 @@ html[data-platform]:not([data-platform='darwin']) .app-titlebar-main {
   gap: var(--cd-space-0-5);
   padding-inline: var(--cd-space-2);
 }
-.app-titlebar-main::before,
+/* 主列铺满整宽后，左侧那条短分隔线会跑到窗口最左边，不再有意义；只给分栏列保留 */
 .app-titlebar-column::before {
   content: '';
   position: absolute;
@@ -65,6 +40,17 @@ html[data-platform]:not([data-platform='darwin']) .app-titlebar-main {
   transform: translateY(-50%);
   background: var(--cd-color-pane-divider);
   pointer-events: none;
+}
+/* 右侧让位（文件栏开关 / 窗口按钮）原来写在外层主列的 right 上；
+   主列现在铺满整宽，改由操作区用末尾外边距让位，语义不变、只换成不让标题偏心。 */
+.app-titlebar-actions {
+  margin-inline-end: max(
+    var(--titlebar-main-right, 0px),
+    calc(
+      var(--cd-titlebar-rail-toggle-right) + var(--cd-titlebar-rail-toggle-w, 0px) +
+        var(--cd-space-1)
+    )
+  );
 }
 .app-titlebar-center {
   left: var(--titlebar-center-left);
@@ -183,6 +169,7 @@ html[data-platform]:not([data-platform='darwin']) .app-titlebar-files {
 /*
  * 中栏（标签区的标签栏）右边缘和窗口右边缘重合时，给文件栏开关（Windows / Linux 还有窗口按钮）让位：
  * 让出的宽度 = 开关左边到窗口右边的距离 − 中栏右边到窗口右边的距离，至少常规的 space-2。
+ * 现在标签栏不在顶栏（排在会话标题下方自成一行），这段规则只在将来又把标签栏放回中栏槽位时生效。
  */
 .app-titlebar[data-center]:not([data-files]) .app-titlebar-center {
   padding-inline-end: max(
@@ -237,7 +224,7 @@ html[data-platform]:not([data-platform='darwin']) .app-titlebar-files {
 .app-titlebar-split-pane[data-pane-index='0'] {
   left: max(
     var(--titlebar-pane-0-left, var(--titlebar-main-left, calc(52px + var(--sidebar-panel-w)))),
-    calc(52px + var(--cd-titlebar-lead-w, 0px))
+    var(--cd-titlebar-lead-right, 0px)
   );
   right: var(--titlebar-pane-0-right, 50%);
   width: auto;
@@ -245,7 +232,7 @@ html[data-platform]:not([data-platform='darwin']) .app-titlebar-files {
 html[data-platform='darwin'] .app-titlebar-split-pane[data-pane-index='0'] {
   left: max(
     var(--titlebar-pane-0-left, var(--titlebar-main-left, calc(52px + var(--sidebar-panel-w)))),
-    calc(116px + var(--cd-titlebar-lead-w, 0px))
+    var(--cd-titlebar-lead-right, 0px)
   );
 }
 .app-titlebar-split-pane[data-pane-index='1'] {

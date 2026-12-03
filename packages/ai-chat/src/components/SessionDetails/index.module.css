@@ -17,6 +17,13 @@
   color: var(--cd-color-text);
   font-size: var(--cd-font-size-sm);
 }
+/* 自定义背景图：会话详情浮层与模型浮层、文件浏览正文同底
+   （二级档 --cd-overlay-surface，不透明度 70%），不再用色板层的不透明灰卡。 */
+:global(html[data-chat-bg]) .panel {
+  background: var(--cd-overlay-surface);
+  backdrop-filter: var(--cd-overlay-blur);
+  -webkit-backdrop-filter: var(--cd-overlay-blur);
+}
 /* 始终浮在对话区域右上角，不挤占内容宽度。 */
 .floating {
   position: absolute;

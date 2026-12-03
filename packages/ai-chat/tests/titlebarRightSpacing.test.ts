@@ -30,19 +30,20 @@ describe('titlebar right edge spacing', () => {
     );
   });
 
-  it('the main column ends one icon gap left of the toggle, without stacking it on the column edge', () => {
-    const right = rule("html[data-platform]:not([data-platform='darwin']) .app-titlebar-main");
-    // 取较大者（更靠左），不是相加
-    expect(right).toMatch(/right: max\( var\(--titlebar-main-right, 0px\), calc\(/);
-    expect(right).toContain(
+  it('主列铺满整宽（标题居中），右侧让位改由操作区的末尾外边距承担', () => {
+    // 会话标题要在整条顶栏里绝对居中：主列不再按对话列左边界定位
+    const main = rule('.app-titlebar-main');
+    expect(main).toContain('left: 0');
+    expect(main).toContain('padding-inline: 0');
+    // 原先写在外层主列 right 上的让位，现在落到操作区（同一个取较大者的式子）
+    const actions = rule('.app-titlebar-actions');
+    expect(actions).toMatch(/margin-inline-end: max\( var\(--titlebar-main-right, 0px\), calc\(/);
+    expect(actions).toContain(
       'var(--cd-titlebar-rail-toggle-right) + var(--cd-titlebar-rail-toggle-w, 0px) + var(--cd-space-1)',
     );
-    // 同一条也作用于 macOS（选择器并列），且不再有 space-8 的右内边距
-    expect(css).toMatch(
-      /\.app-titlebar-main, html\[data-platform\]:not\(\[data-platform='darwin'\]\) \.app-titlebar-main \{/,
-    );
-    expect(rule('.app-titlebar-main')).toContain('padding-inline: var(--cd-space-3) 0');
-    expect(css).not.toMatch(/\.app-titlebar-main \{[^}]*var\(--cd-space-8\)/);
+    // 主列铺满后左侧那条短分隔线会跑到窗口最左边，只留给分栏列
+    expect(css).not.toContain('.app-titlebar-main::before');
+    expect(css).toContain('.app-titlebar-column::before');
   });
 
   it('the side tab strip in the center slot stops one icon gap left of the toggle / window controls', () => {
@@ -60,6 +61,58 @@ describe('titlebar right edge spacing', () => {
     expect(splitRight).toMatch(/padding-inline-end: max\( var\(--cd-space-2\), calc\(/);
     expect(splitRight).toContain(
       'var(--cd-titlebar-rail-toggle-right) + var(--cd-titlebar-rail-toggle-w, 0px) + var(--cd-space-1) - var(--titlebar-pane-1-right, 0px)',
+    );
+  });
+});
+
+describe('titlebar 居中标题与左侧工具组的三个约束', () => {
+  const appCss = readFileSync(resolve(__dirname, '../src/App.css'), 'utf8')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\s+/g, ' ');
+
+  function appRule(selector: string): string {
+    const esc = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const m = new RegExp(`(?:^|\\}|,)\\s*${esc}\\s*(?:,[^{]*)?\\{([^}]*)\\}`).exec(appCss);
+    if (!m) throw new Error(`App.css 缺少 ${selector}`);
+    return m[1]!;
+  }
+
+  it('标题居中不能用 transform：它会成为后代 fixed 菜单的包含块，让菜单跑偏', () => {
+    const title = appRule('.app-titlebar-title');
+    expect(title).not.toContain('transform');
+    // left/right 锚在主会话列与左右工具边界上 + width:fit-content + margin-inline:auto
+    expect(title).toContain(
+      'left: max(var(--titlebar-main-left, 0px), var(--cd-titlebar-lead-right, 0px))',
+    );
+    expect(title).toMatch(/right: calc\( max\( var\(--titlebar-main-right/);
+    expect(title).toContain('width: fit-content');
+    expect(title).toContain('margin-inline: auto');
+  });
+
+  it('标题只在自己的列里居中：同时让开左侧工具组与右侧操作区、不叠加重复内边距', () => {
+    const title = appRule('.app-titlebar-title');
+    expect(title).not.toContain('calc(100% - 2 * max(');
+    expect(title).toContain('max-width: 100%');
+    // 右侧必须把主会话列边界 / 开关留白与操作区宽度相加
+    expect(title).toContain('var(--cd-titlebar-actions-w, 0px)');
+    expect(title).toContain('var(--cd-titlebar-rail-toggle-right, 0px)');
+    // Windows / Linux 不再给 .app-titlebar-main 叠加重复 padding-right（由 .app-titlebar-actions 统一让位）
+    expect(appCss).not.toMatch(
+      /html\[data-platform\]:not\(\[data-platform='darwin'\]\)\s*\.app-titlebar-main\s*\{[^}]*padding-right/,
+    );
+  });
+
+  it('工作空间路径不再被 10rem 截断', () => {
+    const cwd = appRule('.app-titlebar-session-cwd');
+    expect(cwd).toContain('max-width: none');
+    expect(cwd).not.toContain('max-width: 10rem');
+  });
+
+  it('macOS 全屏：红绿灯位留白收掉，普通视窗仍保留 78px', () => {
+    expect(appRule('.app-titlebar-lead')).toContain('left: 78px');
+    const full = readFileSync(resolve(__dirname, '../src/App.css'), 'utf8').replace(/\s+/g, ' ');
+    expect(full).toMatch(
+      /html\[data-platform='darwin'\]\[data-window-fullscreen\] \.app-titlebar-lead \{ left: var\(--cd-space-2\)/,
     );
   });
 });

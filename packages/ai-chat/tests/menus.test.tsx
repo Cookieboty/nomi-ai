@@ -1,12 +1,12 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { resetConfirmDialogForTest } from '../src/components/ConfirmDialog';
 import { Sidebar } from '../src/components/Sidebar';
 import { HarnessTabsProvider } from '../src/contexts/HarnessTabsContext';
-import { setChatMode, setGroupByWorkspace } from '../src/services/chatPrefs';
+import { setAgentFilter, setChatMode, setGroupByWorkspace } from '../src/services/chatPrefs';
 import type { HarnessTabMeta, HarnessTabsState } from '../src/services/harnessClient';
 import { __setProjectsForTest } from '../src/services/projects';
 
@@ -104,6 +104,8 @@ function mockIpc() {
 
 beforeEach(() => {
   setChatMode('dev');
+  // 侧栏视图挂在单个 agent 上（默认 Nomi）：要看哪一端的会话就在用例里 scopeTo()
+  setAgentFilter(null);
   updateMeta.mockClear();
   loadChatHistory.mockClear();
   clearChatHistory.mockClear();
@@ -139,11 +141,15 @@ const mountSidebar = () =>
     </HarnessTabsProvider>,
   );
 
+/** 侧栏视图只属于一个 agent：需要看哪一端的会话就把视图切过去 */
+const scopeTo = (b: 'nomi' | 'codex') => act(() => setAgentFilter(b));
+
 describe('one conversation context menu', () => {
   it('CLI conversation: rename / pin / fork / close / delete', async () => {
+    scopeTo('codex');
     mockIpc();
     const r = mountSidebar();
-    await waitFor(() => expect(r.getAllByTestId('history-item')).toHaveLength(2));
+    await waitFor(() => expect(r.getAllByTestId('history-item')).toHaveLength(1));
     fireEvent.contextMenu(r.getAllByTestId('history-item')[0]!);
     const m = r.getByTestId('conversation-context-menu');
     expect(m.querySelectorAll('[role=menuitem]').length).toBe(5);
@@ -158,10 +164,11 @@ describe('one conversation context menu', () => {
   });
 
   it('deleting a CLI conversation confirms permanent deletion and delegates shutdown and record removal to the kernel', async () => {
+    scopeTo('codex');
     const invoke = mockIpc();
     list[0]!.cliSessionId = 'sess-1';
     const r = mountSidebar();
-    await waitFor(() => expect(r.getAllByTestId('history-item')).toHaveLength(2));
+    await waitFor(() => expect(r.getAllByTestId('history-item')).toHaveLength(1));
     const chans = () => invoke.mock.calls.map((c) => c[0]);
     fireEvent.contextMenu(r.getAllByTestId('history-item')[0]!);
     fireEvent.click(r.getByTestId('conversation-delete'));
@@ -188,8 +195,8 @@ describe('one conversation context menu', () => {
   it('Nomi conversation: rename / fork / fork-cross / delete, no close', async () => {
     mockIpc();
     const r = mountSidebar();
-    await waitFor(() => expect(r.getAllByTestId('history-item')).toHaveLength(2));
-    fireEvent.contextMenu(r.getAllByTestId('history-item')[1]!);
+    await waitFor(() => expect(r.getAllByTestId('history-item')).toHaveLength(1));
+    fireEvent.contextMenu(r.getAllByTestId('history-item')[0]!);
     expect(r.getByTestId('conversation-delete')).toBeTruthy();
     expect(r.queryByTestId('conversation-close')).toBeNull();
   });
@@ -210,7 +217,7 @@ describe('one conversation context menu', () => {
         <Sidebar collapsed={false} onToggle={() => undefined} onNewChat={onNewChat} />
       </HarnessTabsProvider>,
     );
-    await waitFor(() => expect(r.getAllByTestId('history-item')).toHaveLength(3));
+    await waitFor(() => expect(r.getAllByTestId('history-item')).toHaveLength(2));
     fireEvent.contextMenu(
       r.getByTestId('conversation-list').querySelector('[data-conversation-id="b"]')!,
     );
@@ -248,7 +255,7 @@ describe('one conversation context menu', () => {
         <Sidebar collapsed={false} onToggle={() => undefined} onNewChat={onNewChat} />
       </HarnessTabsProvider>,
     );
-    await waitFor(() => expect(r.getAllByTestId('history-item')).toHaveLength(2));
+    await waitFor(() => expect(r.getAllByTestId('history-item')).toHaveLength(1));
 
     fireEvent.click(r.getByTestId('new-chat'));
     fireEvent.click(r.getByTestId('new-chat-nomi'));
@@ -256,14 +263,18 @@ describe('one conversation context menu', () => {
     expect(updateMeta).not.toHaveBeenCalled();
 
     release();
-    await waitFor(() => expect(r.getAllByTestId('history-item')).toHaveLength(3));
+    await waitFor(() => expect(r.getAllByTestId('history-item')).toHaveLength(2));
     expect(updateMeta).not.toHaveBeenCalled();
-    expect(
-      r.getByTestId('conversation-list').querySelector('[data-conversation-id="a"]'),
-    ).toBeTruthy();
+    // 新建的 Nomi 会话出现在自己的视图里；原来那条 CLI 会话没被改写也不混进来
     expect(
       r.getByTestId('conversation-list').querySelector('[data-conversation-id="n2"]'),
     ).toBeTruthy();
+    expect(
+      r.getByTestId('conversation-list').querySelector('[data-conversation-id="b"]'),
+    ).toBeTruthy();
+    expect(
+      r.getByTestId('conversation-list').querySelector('[data-conversation-id="a"]'),
+    ).toBeNull();
   });
 
   it('新建 Nomi 对话带上新建菜单里选的项目；没选时不放进项目', async () => {
@@ -288,7 +299,7 @@ describe('one conversation context menu', () => {
         <Sidebar collapsed={false} onToggle={() => undefined} onNewChat={onNewChat} />
       </HarnessTabsProvider>,
     );
-    await waitFor(() => expect(r.getAllByTestId('history-item')).toHaveLength(2));
+    await waitFor(() => expect(r.getAllByTestId('history-item')).toHaveLength(1));
     fireEvent.click(r.getByTestId('new-chat'));
     fireEvent.click(r.getByTestId('new-chat-nomi'));
     await waitFor(() => expect(onNewChat).toHaveBeenCalledWith({ projectId: null }));
@@ -307,7 +318,7 @@ describe('one conversation context menu', () => {
         <Sidebar collapsed={false} onToggle={() => undefined} onNewChat={onNewChat} />
       </HarnessTabsProvider>,
     );
-    await waitFor(() => expect(r.getAllByTestId('history-item')).toHaveLength(2));
+    await waitFor(() => expect(r.getAllByTestId('history-item')).toHaveLength(1));
     fireEvent.contextMenu(
       r.getByTestId('conversation-list').querySelector('[data-conversation-id="b"]')!,
     );
@@ -323,14 +334,18 @@ describe('one conversation context menu', () => {
   it('rename in the sidebar updates the Nomi conversation title and CLI tab title', async () => {
     const invoke = mockIpc();
     const r = mountSidebar();
-    await waitFor(() => expect(r.getAllByTestId('history-item')).toHaveLength(2));
-    fireEvent.contextMenu(r.getAllByTestId('history-item')[1]!);
+    // Nomi 的视图：重命名会话自己的标题
+    await waitFor(() => expect(r.getAllByTestId('history-item')).toHaveLength(1));
+    fireEvent.contextMenu(r.getAllByTestId('history-item')[0]!);
     fireEvent.click(r.getByTestId('conversation-rename'));
     const input = await waitFor(() => r.getByTestId('conversation-rename-input'));
     fireEvent.change(input, { target: { value: '天气闲聊' } });
     fireEvent.keyDown(input, { key: 'Enter' });
     expect(updateMeta).toHaveBeenCalledWith('b', { name: '天气闲聊' });
 
+    // 切到 CLI 的视图：CLI 会话重命名写回标签标题
+    scopeTo('codex');
+    await waitFor(() => expect(r.getAllByTestId('history-item')).toHaveLength(1));
     fireEvent.contextMenu(r.getAllByTestId('history-item')[0]!);
     fireEvent.click(r.getByTestId('conversation-rename'));
     const input2 = await waitFor(() => r.getByTestId('conversation-rename-input'));
@@ -344,7 +359,7 @@ describe('one conversation context menu', () => {
   it('Escape closes the menu; arrow keys move focus between items', async () => {
     mockIpc();
     const r = mountSidebar();
-    await waitFor(() => expect(r.getAllByTestId('history-item')).toHaveLength(2));
+    await waitFor(() => expect(r.getAllByTestId('history-item')).toHaveLength(1));
     fireEvent.contextMenu(r.getAllByTestId('history-item')[0]!);
     const first = r.getByTestId('conversation-rename');
     expect(document.activeElement).toBe(first);

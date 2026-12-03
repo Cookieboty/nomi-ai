@@ -657,3 +657,10 @@
   color: var(--cd-color-warning);
   font-size: var(--cd-font-size-sm);
 }
+
+/* 自定义背景图：看板列菜单浮在卡片之上，用二级（浮层）档。 */
+:global(html[data-chat-bg]) .menu {
+  background: var(--cd-overlay-surface);
+  backdrop-filter: var(--cd-overlay-blur);
+  -webkit-backdrop-filter: var(--cd-overlay-blur);
+}

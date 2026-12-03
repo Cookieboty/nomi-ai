@@ -276,6 +276,8 @@
   padding-inline: var(--cd-space-1);
   border-radius: var(--cd-radius-full);
   background: var(--cd-chat-popover-bg);
+  backdrop-filter: var(--cd-overlay-blur, none);
+  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
   box-shadow: var(--cd-shadow-sm);
   pointer-events: auto;
 }
@@ -358,9 +360,6 @@
   border-inline-end: 1px solid var(--cd-panel-border);
   font-size: var(--cd-font-size-sm);
 }
-.outlinePane[data-collapsed] {
-  width: var(--cd-control-h-lg);
-}
 .outline {
   flex: 1;
   min-height: 0;
@@ -377,10 +376,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.outlinePane[data-collapsed] .outlineHead {
-  padding-inline: var(--cd-space-1);
-  justify-content: center;
 }
 .outline > button {
   display: flex;
@@ -554,6 +549,11 @@
 :global(html[data-chat-bg]) .panel {
   background: var(--cd-panel-surface-sunken);
   box-shadow: none;
+}
+/* 变更页里的预览：follow 侧边栏（完全透明），玻璃由外层 .centerChanges 统一提供。
+   否则这里又叠一层 45%，两层合起来又变成“纯色块”。 */
+:global(html[data-chat-bg]) :global([data-testid='changes-tab']) .panel {
+  background: transparent;
 }
 :global(html[data-chat-bg]) .outlineHead {
   background: transparent;

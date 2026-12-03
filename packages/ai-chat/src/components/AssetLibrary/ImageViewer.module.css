@@ -415,3 +415,10 @@
   gap: var(--cd-space-2);
   margin-top: auto;
 }
+
+/* 自定义背景图：图片查看器的下拉菜单浮在内容之上，用二级（浮层）档，避免透出下层文字。 */
+:global(html[data-chat-bg]) .menu {
+  background: var(--cd-overlay-surface);
+  backdrop-filter: var(--cd-overlay-blur);
+  -webkit-backdrop-filter: var(--cd-overlay-blur);
+}

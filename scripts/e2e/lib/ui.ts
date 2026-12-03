@@ -116,7 +116,7 @@ export class E2E {
   }
 
   /**
-   * 进入 CLI 模式：2.5.6 默认 Agents 模式只有 Nomi，侧栏端点栏只在 CLI 模式出现。
+   * 进入 CLI 模式：2.5.6 默认 Agents 模式只有 Nomi，侧边端点栏只在 CLI 模式出现。
    * 右上角模式切换按钮（装了 agent 才渲染）写的是要去的模式：无障碍名称是「切换到 CLI 模式…」就是在
    * Agents 模式，点一下切过去，等按钮变成「切换到 Agents 模式…」再返回。已经在 CLI 模式就不点。
    *
@@ -140,20 +140,22 @@ export class E2E {
     await expect(inCli).toBeVisible();
   }
 
-  /** 侧栏端点栏点 Grok：新建（或回到）一个 Grok 会话 */
+  /** 从「新建会话」菜单新建一个 Grok 会话（先进入 CLI 模式再从菜单选 Grok） */
   async openGrok(): Promise<void> {
     await this.waitSplash();
     await this.enterCliMode();
-    await this.page.getByTestId('endpoint-filter-grok').click();
+    await this.page.getByRole('button', { name: '新建会话' }).click();
+    await this.page.getByTestId('new-chat-grok').click();
     await expect(this.page.getByRole('button', { name: /^权限模式/ }).first()).toBeVisible();
   }
 
-  /** 新建一个空白 Grok 会话（当前端点是 Grok 时，侧栏「新建会话」建在 Grok 下） */
+  /** 新建一个空白 Grok 会话（CLI 模式下「新建会话」总打开菜单，从菜单选 Grok） */
   async newGrokSession(): Promise<void> {
     const history = this.page.getByRole('navigation', { name: '历史对话' });
     const fresh = history.getByRole('button', { name: /^Grok \d+$/ });
     const before = await fresh.count();
     await this.page.getByRole('button', { name: '新建会话' }).click();
+    await this.page.getByTestId('new-chat-grok').click();
     // 新会话出现在侧栏（「Grok 2」这类默认名），打开它
     await expect(fresh).toHaveCount(before + 1);
     await fresh.first().click();

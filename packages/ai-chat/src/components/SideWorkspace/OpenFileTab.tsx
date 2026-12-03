@@ -5,6 +5,7 @@ import React from 'react';
 
 import type { SplitWidth } from '../../app/useSplitWidths';
 import type { EmbeddedPreviewProps } from '../../hooks/useResourcePreview';
+import { useRestoreOnReopen } from '../../hooks/useRestoreOnReopen';
 import { FILES_RAIL_W_MAX, FILES_RAIL_W_MIN } from '../../services/filesRailPrefs';
 import type { ConvMessage } from '../../types/conversation';
 import type { PreviewTabsControl } from '../ResourcePreview/ResourcePreview';
@@ -53,6 +54,8 @@ export const OpenFileTab: React.FC<{
   const showTree = treeOpen || !preview;
   const treeP = usePresence(showTree, 190);
   const treeRendered = !!treeP.value;
+  // 收起后再展开时把目录栏宽度回到收起前的值（标准见 hooks/useRestoreOnReopen）。
+  useRestoreOnReopen(showTree, railSplit.restore);
   // 仅在用户收起目录后再次点展开时播滑入推拉，避免首次进入打开文件页时右栏无谓跳动
   const [wasTreeHidden, setWasTreeHidden] = React.useState(!showTree);
   if (!showTree && !wasTreeHidden) setWasTreeHidden(true);
@@ -76,7 +79,11 @@ export const OpenFileTab: React.FC<{
         aria-valuenow={railSplit.width}
         aria-valuemin={FILES_RAIL_W_MIN}
         aria-valuemax={FILES_RAIL_W_MAX}
-        onPointerDown={railSplit.onPointerDown}
+        onPointerDown={(e) =>
+          // 没有预览时目录树常驻（showTree 恒 true），拖窄也收不起来：就不给收起回调，
+          // 拖动被钳在最小宽度，避免出现「窄了一半但还挂在右边的常驻目录树」。
+          railSplit.onPointerDown(e, preview ? onToggleTree : undefined)
+        }
         onDoubleClick={railSplit.onDoubleClick}
         title={t('ui.session-workspace.drag-to-resize-chat-vs-workspace-double-click')}
       />

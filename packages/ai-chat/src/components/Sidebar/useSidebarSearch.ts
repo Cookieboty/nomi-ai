@@ -2,10 +2,8 @@ import { t } from '@nomi-ai/ui';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { MAX_RESULTS, useHistorySearchIndex } from '../../hooks/useHistorySearchIndex';
-import type { ConversationListView } from '../../services/chatPrefs';
 import type { HarnessTabMeta } from '../../services/harnessClient';
 import type { HistoryBackend, HistorySession } from '../../services/historyClient';
-import type { ConversationBackend } from '../../types/chat';
 import { rankItems } from '../../utils/fuzzy';
 import { isImeComposing } from '../../utils/keyboard';
 
@@ -15,8 +13,6 @@ import { useSidebarSearchShortcut } from './useSidebarRename';
 
 interface SidebarSearchOptions {
   isDev: boolean;
-  view: ConversationListView;
-  endpointFilter: ConversationBackend;
   visible: Meta[];
   tabById: Map<string, HarnessTabMeta>;
   ipc:
@@ -27,8 +23,6 @@ interface SidebarSearchOptions {
   tabsKey: string;
   historyItems: (backend?: HistoryBackend) => HistorySession[];
   openSessionKeys: ReadonlySet<string>;
-  histScope: HistoryBackend | undefined;
-  histScopeSupported: boolean;
   open: (id: string) => void;
   openHistory: (h: HistorySession) => void;
 }
@@ -36,8 +30,6 @@ interface SidebarSearchOptions {
 /** 侧栏搜索：展开状态、防抖查询、结果排序、键盘选择与「打开」 */
 export function useSidebarSearch({
   isDev,
-  view,
-  endpointFilter,
   visible,
   tabById,
   ipc,
@@ -45,8 +37,6 @@ export function useSidebarSearch({
   tabsKey,
   historyItems,
   openSessionKeys,
-  histScope,
-  histScopeSupported,
   open,
   openHistory,
 }: SidebarSearchOptions) {
@@ -62,8 +52,8 @@ export function useSidebarSearch({
   useEffect(() => {
     if (searchOpen) inputRef.current?.focus();
   }, [searchOpen]);
-  // 普通 / 开发模式切换后端点范围变了，丢掉光标（在渲染期根据键变化重置，避免 effect 内 setState 触发级联渲染）
-  const activeIdxKey = `${debounced}\u0001${isDev ? 1 : 0}\u0001${view}\u0001${endpointFilter}`;
+  // 普通 / 开发模式切换后搜索范围变了，丢掉光标（在渲染期根据键变化重置，避免 effect 内 setState 触发级联渲染）
+  const activeIdxKey = `${debounced}\u0001${isDev ? 1 : 0}`;
   const [prevActiveIdxKey, setPrevActiveIdxKey] = useState(activeIdxKey);
   if (prevActiveIdxKey !== activeIdxKey) {
     setPrevActiveIdxKey(activeIdxKey);
@@ -105,10 +95,9 @@ export function useSidebarSearch({
         cwd: (m.tabId ? tabById.get(m.tabId)?.cwd : '') ?? '',
       });
     }
-    if (isDev && histScopeSupported && !(view === 'by-endpoint' && endpointFilter === 'nomi')) {
+    if (isDev) {
       // 已加载的分页 + 搜索索引合并，同一会话（backend:sessionId）只保留一条
-      for (const h of [...historyItems(histScope), ...searchIndex.items]) {
-        if (histScope && h.backend !== histScope) continue;
+      for (const h of [...historyItems(), ...searchIndex.items]) {
         if (openSessionKeys.has(h.key)) continue;
         if (seen.has(h.key)) continue;
         seen.add(h.key);
@@ -121,12 +110,8 @@ export function useSidebarSearch({
     visible,
     tabById,
     isDev,
-    view,
-    endpointFilter,
     historyItems,
     openSessionKeys,
-    histScope,
-    histScopeSupported,
     searchIndex.items,
     debounced,
     firstUserMessage,

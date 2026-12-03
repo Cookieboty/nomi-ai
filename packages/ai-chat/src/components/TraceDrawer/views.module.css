@@ -981,3 +981,66 @@
     transition: none;
   }
 }
+
+/* 自定义背景图：轨迹图工具栏 / 画布 / 分组框 / 节点卡片统一用对话框底色令牌
+   --cd-component-surface；画布原来一整块实色 --cd-color-bg，改成透明 + 弱化点阵，底图透出来。 */
+:global(html[data-chat-bg]) .graphToolbar,
+:global(html[data-chat-bg]) .graphGroup,
+:global(html[data-chat-bg]) .nodeCard,
+:global(html[data-chat-bg]) .clusterCard,
+:global(html[data-chat-bg]) .segmented,
+:global(html[data-chat-bg]) .turnDividerBtn {
+  border-color: var(--cd-panel-border);
+  background: var(--cd-component-surface);
+}
+
+:global(html[data-chat-bg]) .graphViewport {
+  background-color: transparent;
+  background-image: radial-gradient(var(--cd-panel-border) 1px, transparent 1px);
+}
+
+:global(html[data-chat-bg]) .graphGroup[data-group-kind='subagent'] {
+  background: var(--cd-component-surface);
+}
+
+:global(html[data-chat-bg]) .nodeCard,
+:global(html[data-chat-bg]) .clusterCard {
+  box-shadow: none;
+}
+
+:global(html[data-chat-bg]) .nodeCard:hover,
+:global(html[data-chat-bg]) .clusterCard:hover {
+  border-color: var(--cd-color-border-strong);
+  background: var(--cd-chat-hover-overlay);
+}
+
+:global(html[data-chat-bg]) .toolBtn:hover,
+:global(html[data-chat-bg]) .iconActionBtn:hover {
+  background: var(--cd-chat-hover-overlay);
+}
+
+/* 图谱 / 时间线的子控件（展开药丸、分段开关、轮次分隔行）同样改用图片底色令牌，
+   避免透明页面里嵌出一堆灰块。 */
+:global(html[data-chat-bg]) .subTogglePill,
+:global(html[data-chat-bg]) .segBtn[aria-pressed='true'] {
+  border-color: var(--cd-panel-border);
+  background: var(--cd-component-surface);
+  box-shadow: none;
+}
+
+:global(html[data-chat-bg]) .segmented,
+:global(html[data-chat-bg]) .turnDividerBtn {
+  border-color: var(--cd-panel-border);
+  background: var(--cd-component-surface);
+}
+
+:global(html[data-chat-bg]) .subTogglePill:hover,
+:global(html[data-chat-bg]) .turnDividerBtn:hover {
+  background: var(--cd-chat-hover-overlay);
+}
+
+/* 自定义背景图：运行轨迹的图形画布跟随图片主题，不再铺一块实心画布色；
+   18px 的网格点保留（它是坐标系的一部分，不是底图）。 */
+:global(html[data-chat-bg]) .graphViewport {
+  background-color: var(--cd-component-surface);
+}

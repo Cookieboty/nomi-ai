@@ -5,6 +5,10 @@ All notable changes to Nomi. Generated from [changesets](.changeset/) by
 
 ## Unreleased
 
+### Features
+
+- **chat:** 侧栏删掉 52px 独立导航栏并将任务/看板/素材库/设置收进顶栏用户菜单；CLI 模式会话列表左侧新增竖排 agent 视图切换列（会话/项目树/历史/搜索按 agent 隔离）；下线端信息卡；变更摘要卡每行可「打开文件」，文件区铺满时对话收成浮窗；统一图片主题玻璃体系与侧栏/抽屉拖拽收起标准。 (`@nomi-ai/ai-chat` minor)
+
 ### Maintenance
 
 - **release:** empty changeset after archiving 2.5.11

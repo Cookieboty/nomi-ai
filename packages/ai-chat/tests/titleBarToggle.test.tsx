@@ -16,23 +16,12 @@ afterEach(() => {
 });
 
 describe('窗口标题栏', () => {
-  it('红绿灯旁固定一个收起 / 展开侧栏按钮，文案随状态切换', () => {
-    const onToggle = vi.fn();
-    const view = render(<AppTitleBar sidebarCollapsed={false} onToggleSidebar={onToggle} />);
-    // 不再显示产品名：会话名由调用方放进 title
-    expect(view.getByTestId('app-titlebar').textContent).toBe('');
-    const btn = view.getByTestId('titlebar-sidebar-toggle');
-    expect(btn.getAttribute('aria-label')).toBe('收起侧边栏');
-    expect(btn.getAttribute('aria-pressed')).toBe('true');
-    fireEvent.click(btn);
-    expect(onToggle).toHaveBeenCalledTimes(1);
-    const openIcon = btn.innerHTML;
-    view.rerender(<AppTitleBar sidebarCollapsed onToggleSidebar={onToggle} />);
-    expect(view.getByTestId('titlebar-sidebar-toggle').getAttribute('aria-label')).toBe(
-      '展开侧边栏',
-    );
-    // 图标随状态变（收起 / 展开两种）
-    expect(view.getByTestId('titlebar-sidebar-toggle').innerHTML).not.toBe(openIcon);
+  it('顶栏不再有收起 / 展开侧栏按钮（已迁进侧栏顶部胶囊），只留会话名与右侧工具', () => {
+    const view = render(<AppTitleBar sidebarCollapsed={false} title={<span>会话标题</span>} />);
+    // 小房子按钮迁到侧栏胶囊里：顶栏里不再有它
+    expect(view.queryByTestId('titlebar-sidebar-toggle')).toBeNull();
+    // 顶栏还能正常承载会话名（与对话卡片左边对齐）
+    expect(view.getByTestId('titlebar-title').textContent).toBe('会话标题');
   });
 
   it('标题与右侧按钮放进标题栏主体', () => {
@@ -90,5 +79,33 @@ describe('窗口标题栏', () => {
     expect(win.ToggleMaximise).toHaveBeenCalledTimes(1);
     fireEvent.doubleClick(view.getByTestId('app-titlebar'));
     expect(win.ToggleMaximise).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('macOS 全屏：红绿灯留白的判定', () => {
+  const setScreen = (height: number, availHeight: number, inner: number) => {
+    Object.defineProperty(window, 'innerHeight', { value: inner, configurable: true });
+    Object.defineProperty(window.screen, 'height', { value: height, configurable: true });
+    Object.defineProperty(window.screen, 'availHeight', { value: availHeight, configurable: true });
+  };
+
+  it('全屏（盖住菜单栏，只差几像素取整误差）也算全屏；zoom 最大化不算', () => {
+    document.documentElement.dataset.platform = 'darwin';
+    // 整屏 1117，菜单栏 25（availHeight 1092）
+    setScreen(1117, 1092, 1117);
+    render(<AppTitleBar sidebarCollapsed={false} />);
+    expect(document.documentElement.dataset.windowFullscreen).toBe('true');
+
+    // 绿色按钮的 zoom：只到 availHeight，红绿灯还在，不能当全屏（否则工具组会压住红绿灯）
+    setScreen(1117, 1092, 1092);
+    cleanup();
+    render(<AppTitleBar sidebarCollapsed={false} />);
+    expect(document.documentElement.dataset.windowFullscreen).toBeUndefined();
+
+    // 全屏但有 6px 取整 / 缩放误差：仍在容差内，判成全屏
+    setScreen(1117, 1092, 1111);
+    cleanup();
+    render(<AppTitleBar sidebarCollapsed={false} />);
+    expect(document.documentElement.dataset.windowFullscreen).toBe('true');
   });
 });

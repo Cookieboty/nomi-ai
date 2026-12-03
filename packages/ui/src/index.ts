@@ -72,3 +72,6 @@ export type { Logger } from './logger';
 export { usePresence, EXIT_MS } from './usePresence';
 export { useTabIndicator } from './useTabIndicator';
 export type { TabIndicatorRect } from './useTabIndicator';
+export { startSplitDrag } from './splitDrag';
+export { useDrawerResize } from './useDrawerResize';
+export type { DrawerResize } from './useDrawerResize';
