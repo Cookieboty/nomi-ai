@@ -7,6 +7,64 @@
   border-radius: var(--cd-radius-lg);
   background: var(--cd-color-surface);
 }
+/*
+ * 边框光效（Prism Flow）——与对话框输入框 `.inputWrapper::before` **完全同一套**：
+ * 同一组令牌（--cd-prism-flow-1/2/3）、同一个角度变量（--cd-flow-angle，@property 可插值）、
+ * 同一个 8s 周期。用 conic-gradient 转角度，比 radial 那种“跟着鼠标跑”更像对话框那圈流光。
+ *
+ * 形制：1px 宽的环 —— mask + mask-composite: exclude 从一整块里掏出描边（只描边不填色）。
+ * 节奏：默认暂停 + 隐藏；hover / 聚焦时起**持续动画**（与标签栏、输入框手感一致）。
+ */
+.card::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1.5px;
+  background: conic-gradient(
+    from var(--cd-flow-angle),
+    transparent 0deg,
+    var(--cd-prism-flow-1) 24deg,
+    var(--cd-prism-flow-2) 86deg,
+    var(--cd-prism-flow-3) 144deg,
+    transparent 196deg,
+    color-mix(in srgb, var(--cd-prism-flow-2) 48%, transparent) 248deg,
+    color-mix(in srgb, var(--cd-prism-flow-1) 52%, transparent) 294deg,
+    transparent 340deg
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 2;
+  opacity: 0;
+  transition: opacity var(--cd-duration-smooth) var(--cd-ease-out);
+  animation: cdEndpointPrismFlow 8s linear infinite;
+  animation-play-state: paused;
+}
+.card:hover::before,
+.card:focus-within::before {
+  opacity: 0.88;
+  animation-play-state: running;
+  animation-duration: 6s;
+}
+@keyframes cdEndpointPrismFlow {
+  to {
+    --cd-flow-angle: 360deg;
+  }
+}
+/* 降低动态：不转角度，只留一圈静态描边 */
+@media (prefers-reduced-motion: reduce) {
+  .card::before {
+    animation: none;
+    background: var(--cd-prism-flow-1);
+  }
+}
 .card:hover,
 .card:focus-within {
   border-color: var(--cd-color-border-strong);
@@ -273,11 +331,10 @@
   -webkit-backdrop-filter: var(--cd-embed-blur, none);
   box-shadow: var(--cd-embed-shadow, none);
 }
-/* hover / 聚焦保留原来的加深反馈（半透明边框令牌，不退回实色） */
+/* 图片主题：hover / 聚焦时**只让上面那圈 Prism Flow 亮起来**，
+   不再额外加 `0 0 0 1px accent-strong` —— 那会和流光描边叠成两圈，看着像双重边框。 */
 :global(html[data-chat-bg]) .card:hover,
 :global(html[data-chat-bg]) .card:focus-within {
   border-color: var(--cd-panel-border);
-  box-shadow:
-    var(--cd-embed-shadow, none),
-    0 0 0 1px var(--cd-color-accent-strong);
+  box-shadow: var(--cd-embed-shadow, none);
 }

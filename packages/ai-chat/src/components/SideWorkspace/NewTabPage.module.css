@@ -95,8 +95,8 @@
 }
 
 .searchWrap:focus-within {
-  border-color: var(--cd-color-accent-strong);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cd-color-accent-strong) 14%, transparent);
+  /* 聚焦也不再换边框色 / 加 3px 实色光圈：交给 cd-prism-ring 那圈 conic 流光。 */
+  border-color: var(--cd-color-border-strong);
 }
 
 .search {
@@ -224,6 +224,8 @@
 }
 
 .card {
+  /* cd-prism-ring 的定位基准（它用绝对定位铺成上一圈描边） */
+  position: relative;
   display: flex;
   align-items: center;
   gap: var(--cd-space-3);
@@ -244,9 +246,9 @@
 }
 
 .card:hover {
+  /* 悬停不再铺底色、也不换边框色：区分完全交给 cd-prism-ring 那圈流光。
+     底色会在胶囊里出现一块实心圆角块，与卡片形状叠在一起显得脏。 */
   transform: translateY(-1px);
-  border-color: color-mix(in srgb, var(--cd-color-accent-strong) 45%, var(--cd-color-border));
-  background: var(--cd-color-hover);
   box-shadow: var(--cd-shadow-sm);
 }
 
@@ -364,8 +366,9 @@
 }
 
 :global(html[data-chat-bg]) .card:hover {
-  border-color: color-mix(in srgb, var(--cd-color-accent-strong) 45%, var(--cd-panel-border));
-  background: var(--cd-chat-hover-overlay);
+  /* 图片主题：只让那圈 Prism Flow 亮起来（与标签栏 / API 密钥卡一个手感）。
+     上一版这里还叠了 --cd-chat-hover-overlay，卡片会变成一块深色板。 */
+  border-color: var(--cd-panel-border);
   box-shadow: none;
 }
 

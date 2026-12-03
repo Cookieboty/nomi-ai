@@ -1,7 +1,12 @@
 /**
- * Popups open instantly: no fade / pop / slide animation and no backdrop blur on modal overlays,
- * dialogs, dropdown menus, toasts, the onboarding overlay or the mascot toolbar panel (owner
- * preference; blur over the scrolling chat also costs compositing every frame).
+ * Popups open instantly: no fade / pop / slide animation on modal overlays, dialogs, dropdown
+ * menus, toasts, the onboarding overlay or the mascot toolbar panel (owner preference; animation
+ * on popups costs a frame and reads as "sticky" in this shell).
+ *
+ * Backdrop blur is still banned on modal overlays and dialogs (a blurred overlay over the
+ * scrolling chat re-composites every frame). Toasts and dropdown menus are allowed to carry the
+ * shared glass: they float above the app rather than dimming a scrolling area, and the owner's
+ * four-piece glass standard (45% surface + --cd-overlay-blur + 1px border + shadow) covers them.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -23,9 +28,7 @@ function rulesFor(source: string, selector: string): string[] {
 }
 
 const CASES: Array<[file: string, selectors: string[]]> = [
-  ['packages/ui/src/styles/base.css', ['.cd-modal-overlay', '.cd-modal', '.cd-toast']],
-  ['packages/ui/src/styles/select.css', ['.cd-dropdown__menu']],
-  ['packages/ui/src/styles/theme.css', ['.cd-toast']],
+  ['packages/ui/src/styles/base.css', ['.cd-modal-overlay', '.cd-modal']],
   ['packages/ai-chat/src/components/Onboarding/index.module.css', ['.overlay', '.step']],
   ['packages/renderer/src/components/ToolBar/style.module.css', ['.panel']],
 ];

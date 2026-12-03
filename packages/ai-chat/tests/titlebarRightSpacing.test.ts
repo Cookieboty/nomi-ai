@@ -80,11 +80,22 @@ describe('titlebar 居中标题与左侧工具组的三个约束', () => {
   it('标题居中不能用 transform：它会成为后代 fixed 菜单的包含块，让菜单跑偏', () => {
     const title = appRule('.app-titlebar-title');
     expect(title).not.toContain('transform');
-    // 改用 left/right 都锚 0 + width:fit-content + margin-inline:auto
-    expect(title).toContain('left: 0');
-    expect(title).toContain('right: 0');
+    // left/right 锚在主会话列边界上 + width:fit-content + margin-inline:auto
+    expect(title).toContain('left: var(--titlebar-main-left');
+    expect(title).toMatch(/right: max\(var\(--titlebar-main-right/);
     expect(title).toContain('width: fit-content');
     expect(title).toContain('margin-inline: auto');
+  });
+
+  it('标题只在自己的列里居中：不再按整窗宽度算可用宽度', () => {
+    const title = appRule('.app-titlebar-title');
+    // 旧写法 `max-width: calc(100% - 2 * max(lead-right, actions-w))` 是以整条顶栏为基准
+    expect(title).not.toContain('calc(100% - 2 * max(');
+    expect(title).toContain('max-width: 100%');
+    // 右侧必须同时让开主会话列边界与操作区（文件栏收起时不钻到按钮底下）
+    expect(title).toMatch(
+      /right: max\(var\(--titlebar-main-right, 0px\), var\(--cd-titlebar-actions-w, 0px\)\)/,
+    );
   });
 
   it('工作空间路径不再被 10rem 截断', () => {

@@ -9,16 +9,106 @@
   background: var(--cd-workspace-bg);
   border-left: 1px solid var(--cd-color-border);
 }
-/* 图片主题：文件主窗口统一压一层与文件预览同底的半透明深色（--cd-panel-surface-sunken，
-   底图透出来、文字不直接压在图上），各标签页自己不再叠一层；标签栏（上面的文件栏）保持
-   跟主会话同样的色调（--cd-chat-header-bg，与对话头同一值），不跟内容区一起变浅 ——
-   上下两段颜色分得开，与左边对话列之间那条 1px 分隔也就不适眼了。 */
+/*
+ * 图片主题：右侧边栏整块 follow 左侧会话列表的玻璃——四件套走 ::after，本体清零。
+ *
+ * 之前这里是「平铺一层 --cd-panel-surface-sunken（45%）」，没有模糊、没有阴影，
+ * 所以右栏看着像一块不透的暗色实板，跟左栏的玻璃质感明显不同。
+ *
+ * 为什么走 ::after 而不是给 .workspace 本体加 backdrop-filter：
+ *   本体内有 .menuFixed（position: fixed，右键菜单跟着鼠标），
+ *   一旦 .workspace 自己带 backdrop-filter 就会成为「包含块」，fixed 菜单会整体偏位。
+ *   伪元素没有子元素，不会影响它。z-index: 0 只建层叠上下文、不建包含块，fixed 仍然相对视口。
+ *
+ * 阴影镜像左侧会话列表：向左投两层柔阴影（同参数旋转 90°），不画 1px 硬描边，
+ * 否则会跟左侧那条 `.center-changes-splitter` 的 1px 分隔线叠成双线。
+ * 也不用 --cd-embed-shadow：那串自带的 inset 0 1px 0 顶亮边会让右栏顶部与 titlebar 之间多一道白线。
+ */
 :global(html[data-chat-bg]) .workspace {
-  border-left-color: var(--cd-panel-border);
-  background: var(--cd-panel-surface-sunken);
+  position: relative;
+  z-index: 0;
+  border-left-color: transparent;
+  background: transparent;
 }
+:global(html[data-chat-bg]) .workspace::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: var(--cd-overlay-surface);
+  backdrop-filter: var(--cd-overlay-blur, none);
+  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
+  box-shadow:
+    -1px 0 3px color-mix(in srgb, #000 30%, transparent),
+    -10px 0 26px -6px color-mix(in srgb, #000 38%, transparent);
+}
+/* 顶部标签栏不能自己再铺一层 45%：会跟下面的玻璃叠成 ≈70% 的实色块，
+   分出一条深色带；分隔线换成半透明令牌，不再用实色 border。
+   标签栏本体做成**椭圆胶囊玻璃**（四件套走 ::after，与项目栏 / 顶栏同一套）：
+   条自身有左右外边距，所以是一片浮在右栏顶上的胶囊，而不是一条横贯的带子。 */
 :global(html[data-chat-bg]) .strip {
-  background: var(--cd-chat-header-bg);
+  position: relative;
+  z-index: 0;
+  margin: var(--cd-space-1-5) var(--cd-space-2);
+  padding: 0 var(--cd-space-1);
+  min-height: 0;
+  border-bottom-color: transparent;
+  border-radius: var(--cd-radius-full);
+  background: transparent;
+}
+:global(html[data-chat-bg]) .strip::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
+  background: var(--cd-overlay-surface);
+  backdrop-filter: var(--cd-overlay-blur, none);
+  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
+  box-shadow:
+    inset 0 0 0 1px var(--cd-panel-border),
+    var(--cd-embed-shadow, 0 0 #0000);
+}
+/* 选中标签在图片主题下不再用实色块（那会在胶囊里出现一块深色实心）。
+   改为：完全透明 + 一圈 1px 描边（::after）+ 常驻流光（::before）——
+   这样它跟 hover 只有“亮度 / 有无描边”的差别，不靠填色区分。
+   注：标签栏本身已 45%，再叠一层就是 ≈70%（§0.3 双层叠加陷阱）。 */
+:global(html[data-chat-bg]) .tab[data-active] {
+  background: transparent;
+}
+:global(html[data-chat-bg]) .tab[data-active]::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: inset 0 0 0 1px var(--cd-panel-border);
+  z-index: 1;
+}
+:global(html[data-chat-bg]) .tab:hover {
+  background: transparent;
+}
+
+/*
+ * 铺满（文件区拉满整屏）：标签栏不再做胶囊，改成**占满整行**的容器，
+ * 玻璃加厚到 blur(10px)——面积大了，3px 在整条通栏上看不出玻璃。
+ * 只画下边一条描边（上边贴着 titlebar），阴影也不再往上投。
+ */
+:global(html[data-chat-bg]) :global(.main-content--side-max) > .strip {
+  margin: 0;
+  padding: var(--cd-space-1) var(--cd-space-3);
+  border-radius: 0;
+}
+:global(html[data-chat-bg]) :global(.main-content--side-max) > .strip::after {
+  border-radius: 0;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow:
+    inset 0 -1px 0 var(--cd-panel-border),
+    0 1px 3px color-mix(in srgb, #000 30%, transparent),
+    0 10px 26px -6px color-mix(in srgb, #000 38%, transparent);
 }
 
 .body {
@@ -131,7 +221,8 @@
   min-width: 6.5rem;
   max-width: 14rem;
   height: var(--cd-control-h-ms);
-  border-radius: var(--cd-radius-md);
+  /* 椭圆胶囊：标签本身也是一枚 pill（与项目栏、顶栏胶囊同一套圆角语言） */
+  border-radius: var(--cd-radius-full);
   color: var(--cd-color-text-muted);
   transition:
     background-color var(--cd-duration-press) var(--cd-ease-out),
@@ -147,13 +238,81 @@
     transform: translateY(3px) scale(0.95);
   }
 }
+/* 悬停不再铺底色：靠边框流光提示（与下面选中态同一套 Prism 光效）。
+   底色会在胶囊里出现一块实心圆角块，与标签形状叠在一起显得脏。 */
 .tab:hover {
-  background: var(--cd-color-hover);
   color: var(--cd-color-text);
 }
+/* 选中态也不铺底色：完全靠那圈持续流动的边框光效区分（与对话框输入框同一套）。 */
 .tab[data-active] {
-  background: var(--cd-color-active);
   color: var(--cd-color-text);
+}
+
+/*
+ * 边框光效（Prism Flow）——**直接复用对话框输入框那一套**：
+ * `.inputWrapper::before` 用的是 conic-gradient + @property --cd-flow-angle 角度动画，
+ * 这里用同一组令牌（--cd-prism-flow-1/2/3）、同一个 8s 周期，所以两者的观感是同一语言。
+ *
+ * 形制：1px 宽的环 → mask + mask-composite: exclude 从一整块里掏成描边；
+ * 状态：默认 paused + opacity 0；hover 起持续动画（弱一档）；选中常驻且更亮、转得更快。
+ * 只描边不填色，所以不会在胶囊里出现实心块，也不会与标签栏自己的 45% 底叠成 = 70%。
+ */
+.tab::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: conic-gradient(
+    from var(--cd-flow-angle),
+    transparent 0deg,
+    var(--cd-prism-flow-1) 24deg,
+    var(--cd-prism-flow-2) 86deg,
+    var(--cd-prism-flow-3) 144deg,
+    transparent 196deg,
+    color-mix(in srgb, var(--cd-prism-flow-2) 48%, transparent) 248deg,
+    color-mix(in srgb, var(--cd-prism-flow-1) 52%, transparent) 294deg,
+    transparent 340deg
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 2;
+  opacity: 0;
+  transition: opacity var(--cd-duration-smooth) var(--cd-ease-out);
+  animation: cdTabPrismFlow 8s linear infinite;
+  animation-play-state: paused;
+}
+/* 未选中：hover 才起持续动画（比选中态弱一档、转速慢一档） */
+.tab:hover::before {
+  opacity: 0.66;
+  animation-play-state: running;
+}
+/* 选中：常驻流动，更亮、更快 */
+.tab[data-active]::before {
+  opacity: 0.94;
+  animation-play-state: running;
+  animation-duration: 6s;
+}
+
+@keyframes cdTabPrismFlow {
+  to {
+    --cd-flow-angle: 360deg;
+  }
+}
+
+/* 降低动态偏好的用户：不转角度，只留一圈静态描边（仍然能区分选中 / 悬停） */
+@media (prefers-reduced-motion: reduce) {
+  .tab::before {
+    animation: none;
+    background: var(--cd-prism-flow-1);
+  }
 }
 
 .tabMain {

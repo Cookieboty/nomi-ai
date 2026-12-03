@@ -706,27 +706,26 @@ html[data-platform]:not([data-platform='darwin']) .app-titlebar-main {
   padding-right: calc(var(--cd-titlebar-window-controls-w, 140px) + var(--cd-space-2));
 }
 /*
- * 会话标题：在整条顶栏里水平居中，两侧各让出实测量到的占位里更大的那个，
- * 所以只在窗真窄时才被压缩省略，平时不会压在工具组或操作区上。
- *
- * 居中用「left/right 都锚 0 + width:fit-content + margin-inline:auto」，
- * **不用 transform**：transform 会让这个元素成为后代 position:fixed 的包含块，
- * 会话标题唤出的菜单（ConversationMenu 是 fixed + 视口坐标）就会按标题自身的盒去解，
- * 位置大幅偏右。margin 居中不创建包含块，菜单照旧相对视口。
+ * 会话标题：在**主会话列**里居中（不是整条顶栏）。
+ * 按整窗居中时，右侧中栏 / 文件栏一宽就把标题推去顶到操作区上（! 按钮压字）。
+ * 用 usePanelColumns 实测量的列边界 --titlebar-main-left / --titlebar-main-right，
+ * 窗口拖拽、侧栏开合、文件栏挤压时都跟着变。
+ * 右侧取 max(主会话列右边界, 操作区宽度)：文件栏收起（main-right ≈ 0）时退回按操作区让位。
+ * 居中不用 transform（会成为后代 fixed 菜单的包含块，菜单跑偏）；
+ * left/right + fit-content + margin-inline:auto 不创建包含块。
  */
 .app-titlebar-title {
   position: absolute;
-  left: 0;
-  right: 0;
+  left: var(--titlebar-main-left, 0px);
+  right: max(var(--titlebar-main-right, 0px), var(--cd-titlebar-actions-w, 0px));
   margin-inline: auto;
   width: fit-content;
   display: flex;
   align-items: center;
   justify-content: center;
   min-width: 0;
-  max-width: calc(
-    100% - 2 * max(var(--cd-titlebar-lead-right, 0px), var(--cd-titlebar-actions-w, 96px))
-  );
+  /* 可用宽度已由 left/right 限定成主会话列，这里只需不溢出 */
+  max-width: 100%;
 }
 .app-titlebar-session {
   display: inline-flex;

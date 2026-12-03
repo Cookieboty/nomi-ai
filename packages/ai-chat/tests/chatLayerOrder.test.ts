@@ -171,7 +171,13 @@ describe('全局背景层', () => {
     const embedStart = conv.indexOf(':is(\n    .userBubble');
     expect(embedStart).toBeGreaterThan(-1);
     const embedRule = conv.slice(embedStart, conv.indexOf('}', embedStart));
-    for (const sel of ['.minimalHeader', '.minimalSteps[data-open=\'true\']', '.editBox', '.permSource', '.noticeBar']) {
+    for (const sel of [
+      '.minimalHeader',
+      ".minimalSteps[data-open='true']",
+      '.editBox',
+      '.permSource',
+      '.noticeBar',
+    ]) {
       expect(embedRule).toContain(sel);
     }
     expect(embedRule).toContain('background: transparent');
@@ -187,7 +193,7 @@ describe('全局背景层', () => {
       .map((m) => m[1] ?? '')
       .find((sel) => sel.includes('.editBox'));
     expect(glassSel).toBeDefined();
-    expect(glassSel).toContain('.minimalSteps[data-open=\'true\']');
+    expect(glassSel).toContain(".minimalSteps[data-open='true']");
     expect(glassSel).toContain('.userBubble');
     expect(conv).toMatch(/backdrop-filter: var\(--cd-embed-blur/);
     // 底色各自覆盖，气泡用 --cd-chat-user-bg
@@ -245,6 +251,25 @@ describe('全局背景层', () => {
     expect(epCard).toContain('background: var(--cd-component-surface)');
     expect(epCard).toContain('backdrop-filter: var(--cd-embed-blur');
     expect(epCard).toContain('box-shadow: var(--cd-embed-shadow');
+
+    // 左下角「API 密钥」卡：边框光效与对话框输入框同一套（Prism Flow）。
+    // 默认暂停，hover / 聚焦起持续动画；只描边不填色（1px 环）—— 排版会被 prettier 折行，先归一化。
+    const epFlat = squash(endpoint);
+    const epGlow = /\.card::before \{[^}]*\}/.exec(epFlat)?.[0] ?? '';
+    expect(epGlow).toContain('conic-gradient');
+    expect(epGlow).toContain('from var(--cd-flow-angle)');
+    expect(epGlow).toContain('var(--cd-prism-flow-1)');
+    expect(epGlow).toContain('mask-composite: exclude');
+    expect(epGlow).toContain('animation-play-state: paused');
+    expect(epFlat).toMatch(
+      /\.card:hover::before, \.card:focus-within::before \{[^}]*animation-play-state: running/,
+    );
+    expect(epFlat).toMatch(/@keyframes cdEndpointPrismFlow \{[^}]*--cd-flow-angle: 360deg/);
+    // 图片主题 hover 不要再叠第二圈描边（会与流光叠成双重边框）
+    const epHover =
+      /:global\(html\[data-chat-bg\]\) \.card:hover[^{]*\{[^}]*\}/.exec(epFlat)?.[0] ?? '';
+    expect(epHover).not.toBe('');
+    expect(epHover).not.toContain('accent-strong');
 
     // 预览内查找条浮在文档上，同样要模糊
     const find = read('src/components/ResourcePreview/PreviewFind.module.css');
@@ -306,9 +331,7 @@ describe('全局背景层', () => {
     // 玻璃基色只能两种来源：① 引用主题令牌（当前用 var(--cd-color-bg-subtle)，中性灰那套）；
     // ② 纯黑/纯白。#fff/#000 与主题灰都合法；**禁止写死的中间灰**（如 #313131）——
     // 那种既不跟主题走、又容易被看成一块突兀的灰卡。
-    expect(customTokens).toMatch(
-      /--cd-glass-base:\s*(?:var\(--cd-color-[a-z-]+\)|#(?:000|fff))/,
-    );
+    expect(customTokens).toMatch(/--cd-glass-base:\s*(?:var\(--cd-color-[a-z-]+\)|#(?:000|fff))/);
     expect(customTokens).toMatch(
       /--cd-color-surface:\s*color-mix\(in srgb, var\(--cd-glass-base\) \d+%, transparent\)/,
     );
@@ -542,8 +565,8 @@ describe('全局背景层', () => {
     expect(custom).not.toMatch(/--cd-overlay-blur:[^;]*brightness\(0\./);
     // saturate：**不要求、也不推荐**。纯黑不引入色相（不灰），而增饱和会把文字背后的颜色也推艳，
     // 压低文字对比度（读起来发糊）。这里只限制「万一有人加了」时的上限。
-    const glassAlpha = /--cd-color-surface:\s*color-mix\(in srgb, var\(--cd-glass-base\) (\d+)%/
-      .exec(custom)?.[1];
+    const glassAlpha =
+      /--cd-color-surface:\s*color-mix\(in srgb, var\(--cd-glass-base\) (\d+)%/.exec(custom)?.[1];
     expect(glassAlpha, '玻璃底色不透明度未找到').toBeTruthy();
     const sat = /--cd-overlay-blur:[^;]*saturate\((\d+)%\)/.exec(custom)?.[1];
     // 不写 saturate = 完全不干预（按 100% 算）；写了也不能把净饱和推高
@@ -583,10 +606,17 @@ describe('全局背景层', () => {
     expect(modal).toContain('background: var(--cd-modal-bg)');
     // 对话框同样必须有毛玻璃：45% + 深模糊才不透字
     expect(modal).toContain('backdrop-filter: var(--cd-overlay-blur, none)');
-    // 抽屉（端详情 / 用量）也算浮层，同样要深毛玻璃
-    const drawer = ruleBody(shared, '.cd-modal--drawer');
+    // 抽屉（端详情 / 用量）也算浮层，但它用**独立的一档 10px**（--cd-drawer-blur）：
+    // 整屏高的竖条面积大，3px 在这么大的面上看不出来，看不出玻璃质感。
+    // 选择器必须是 `.cd-modal.cd-modal--drawer`（0,2,0）：上面那条
+    // `.cd-modal:not(.cd-modal--inline)` 的 :not() 也计一个类，单写类名会被它压住。
+    const drawer = ruleBody(shared, '.cd-modal.cd-modal--drawer');
     expect(drawer).toContain('background: var(--cd-modal-bg)');
-    expect(drawer).toContain('backdrop-filter: var(--cd-overlay-blur, none)');
+    expect(drawer).toContain('backdrop-filter: var(--cd-drawer-blur, none)');
+    expect(drawer).not.toContain('--cd-overlay-blur');
+    // 抽屉不再盖遮罩：视觉上只剩右侧那块玻璃详情（规则在 select.css）
+    const selectCss = readFileSync(repoPath('packages/ui/src/styles/select.css'), 'utf8');
+    expect(ruleBody(selectCss, '.cd-modal-overlay--drawer')).toContain('background: transparent');
     expect(ruleBody(shared, '.cd-modal-overlay')).toContain('--cd-color-overlay');
     expect(ruleBody(shared, '.cd-modal')).toContain('--cd-panel-surface-raised');
     const workspace = read('src/components/SessionWorkspace/SessionWorkspace.module.css');
