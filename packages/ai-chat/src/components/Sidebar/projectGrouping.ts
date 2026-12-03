@@ -49,6 +49,8 @@ export function groupByProject(
   opts?: {
     allItems?: readonly Meta[];
     pinnedProjects?: Readonly<Record<string, number>>;
+    /** 过滤视图（CLI 模式按 agent 筛选）时把没会话的项目也隐藏掉 */
+    dropEmpty?: boolean;
   },
 ): { groups: ProjectGroup[]; rest: Meta[] } {
   const byKey = new Map<string, ProjectGroup>();
@@ -87,12 +89,14 @@ export function groupByProject(
   for (const g of byKey.values()) {
     if (!g.items.length) g.updatedAt = allUpdatedAt.get(g.key) || g.project.updatedAt;
   }
-  const groups = [...byKey.values()].sort((a, b) => {
-    if (a.pinnedAt && b.pinnedAt) return b.pinnedAt - a.pinnedAt;
-    if (a.pinnedAt) return -1;
-    if (b.pinnedAt) return 1;
-    return b.updatedAt - a.updatedAt;
-  });
+  const groups = [...byKey.values()]
+    .filter((g) => !opts?.dropEmpty || g.items.length > 0)
+    .sort((a, b) => {
+      if (a.pinnedAt && b.pinnedAt) return b.pinnedAt - a.pinnedAt;
+      if (a.pinnedAt) return -1;
+      if (b.pinnedAt) return 1;
+      return b.updatedAt - a.updatedAt;
+    });
   return { groups, rest };
 }
 
@@ -104,6 +108,8 @@ export function useProjectGrouping(
   enabled: boolean,
   allItems?: readonly Meta[],
   pinnedProjects?: Readonly<Record<string, number>>,
+  /** 过滤视图（CLI 模式按 agent 筛选）：没会话的项目不占位置 */
+  dropEmpty = false,
 ): { groups: ProjectGroup[]; rest: Meta[]; grouped: boolean } {
   const r = useMemo(
     () =>
@@ -111,9 +117,9 @@ export function useProjectGrouping(
         visible,
         projects,
         (m) => m.projectId ?? (m.tabId ? tabById.get(m.tabId)?.projectId : undefined),
-        { allItems, pinnedProjects },
+        { allItems, pinnedProjects, dropEmpty },
       ),
-    [visible, projects, tabById, allItems, pinnedProjects],
+    [visible, projects, tabById, allItems, pinnedProjects, dropEmpty],
   );
   return { ...r, grouped: enabled };
 }

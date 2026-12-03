@@ -853,5 +853,17 @@
   "ui.chat-settings.accent-tone-cobalt": "Cobalt",
   "ui.chat-settings.accent-tone-iris": "Iris",
   "ui.chat-settings.accent-tone-amber": "Amber",
-  "ui.chat-settings.accent-tone-mono": "Graphite mono"
+  "ui.chat-settings.accent-tone-mono": "Graphite mono",
+  "ui.chat-settings.agent-filter-tip": "{0} · {1} conversations",
+  "ui.chat-settings.agent-shown-row": "\"{0}\" in this left column: visibility and position",
+  "ui.chat-settings.move-agent-up": "Move \"{0}\" up",
+  "ui.chat-settings.move-agent-down": "Move \"{0}\" down",
+  "ui.chat-settings.show-agent": "Show \"{0}\" icon",
+  "ui.chat-settings.hide-agent": "Hide \"{0}\" icon",
+  "ui.chat-settings.agent-always-shown": "\"{0}\" is always the first icon in the strip and can't be hidden",
+  "ui.chat-settings.agents-shown-in-the-sidebar": "Agents in the conversation filter strip",
+  "ui.chat-settings.choose-which-agents-show-in-the-sidebar": "Choose which agents show, and their order",
+  "ui.chat-settings.agent-filter-hint": "This column on the left switches the agent view: click an icon to see only that agent's conversations and projects; the same project keeps its own view per agent. Nomi is always the first icon, and every installed CLI agent is listed below it (uninstalled ones never show up here).",
+  "ui.chat-settings.sort-by-conversation-count": "Sort by conversation count",
+  "ui.chat-settings.sorted-by-conversation-count": "Sorted by conversation count"
 }

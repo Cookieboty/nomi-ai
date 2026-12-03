@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Sidebar } from '../src/components/Sidebar';
 import sidebarStyles from '../src/components/Sidebar/index.module.css';
-import { setChatMode } from '../src/services/chatPrefs';
+import { setChatMode, setAgentFilter } from '../src/services/chatPrefs';
 
 // 会话面板的收回动画比通用退出动画长（Sidebar 里 usePresence(…, 220)，和 .panel[data-closing] 的 0.2s 对齐）
 const PANEL_EXIT_MS = Math.max(EXIT_MS, 220);
@@ -115,25 +115,45 @@ describe('Sidebar rows', () => {
     const r = render(
       <Sidebar collapsed={false} onToggle={() => undefined} onNewChat={() => undefined} />,
     );
-    await waitFor(() => expect(r.getAllByTestId('history-item')).toHaveLength(5));
+    // 视图挂在 Nomi 上：先看 Nomi 那几行
+    await waitFor(() => expect(r.getAllByTestId('history-item')).toHaveLength(3));
     const rows = r.getAllByTestId('history-item');
-    const byBackend = (b: string) => rows.find((x) => x.getAttribute('data-backend') === b)!;
-    const codex = byBackend('codex');
-    const nomi = byBackend('nomi');
-    const claude = byBackend('claude');
+    expect(rows.every((x) => x.getAttribute('data-backend') === 'nomi')).toBe(true);
     const lead = (row: HTMLElement) => row.querySelector('[data-testid="thread-backend"]')!;
-    // 常驻：每一行都有，而且是自己那一行的底座
-    expect(lead(codex).querySelector('[data-testid="endpoint-icon-codex"]')).toBeTruthy();
+    const nomi = rows[0]!;
     expect(lead(nomi).querySelector('[data-testid="endpoint-icon-nomi"]')).toBeTruthy();
-    expect(lead(claude).querySelector('[data-testid="endpoint-icon-claude"]')).toBeTruthy();
     // 图标在标题之前（行首）
-    const title = Array.from(codex.querySelectorAll('span')).find(
-      (x) => x.textContent === '修复登录',
+    const title = Array.from(nomi.querySelectorAll('span')).find(
+      (x) => x.textContent === '聊聊天气',
     )!;
     expect(
-      title.compareDocumentPosition(lead(codex)) & Node.DOCUMENT_POSITION_PRECEDING,
+      title.compareDocumentPosition(lead(nomi)) & Node.DOCUMENT_POSITION_PRECEDING,
     ).toBeTruthy();
     // 行尾不再重复标一次端点
+    expect(nomi.querySelector('[data-testid="thread-endpoint"]')).toBeNull();
+
+    // CLI 行在各自的视图里，行首同样是自己的图标
+    for (const [backend, name] of [
+      ['codex', '修复登录'],
+      ['claude', '重构模块'],
+    ] as const) {
+      act(() => setAgentFilter(backend));
+      const row = await waitFor(() => {
+        const found = r.getAllByTestId('history-item').find((x) => x.textContent?.includes(name));
+        if (!found) throw new Error(`${backend} row not ready`);
+        return found;
+      });
+      expect(lead(row).querySelector(`[data-testid="endpoint-icon-${backend}"]`)).toBeTruthy();
+      expect(row.querySelector('[data-testid="thread-endpoint"]')).toBeNull();
+    }
+  });
+
+  it('行尾不再重复标端点；行内文字里没有端点名', async () => {
+    const r = render(
+      <Sidebar collapsed={false} onToggle={() => undefined} onNewChat={() => undefined} />,
+    );
+    await waitFor(() => expect(r.getAllByTestId('history-item')).toHaveLength(3));
+    const rows = r.getAllByTestId('history-item');
     for (const row of rows) expect(row.querySelector('[data-testid="thread-endpoint"]')).toBeNull();
     // 去掉 svg 后，行内文本只有标题，没有文字徽标
     for (const row of rows) {
@@ -152,9 +172,11 @@ describe('Sidebar rows', () => {
     await waitFor(() => r.getAllByTestId('history-item'));
     expect(r.queryByTestId('endpoint-rail')).toBeNull();
     expect(r.queryByTestId('endpoint-filter-codex')).toBeNull();
-    // 不按端点筛选：其它端的会话照常列出
-    expect(r.getAllByTestId('history-item').map((x) => x.getAttribute('data-backend'))).toEqual(
-      expect.arrayContaining(['nomi', 'codex', 'claude']),
-    );
+    // 视图只挂在一个 agent 上（默认 Nomi）：列表里不会混进别的端的会话
+    expect(r.getAllByTestId('history-item').map((x) => x.getAttribute('data-backend'))).toEqual([
+      'nomi',
+      'nomi',
+      'nomi',
+    ]);
   });
 });

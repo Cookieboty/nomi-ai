@@ -853,5 +853,17 @@
   "ui.chat-settings.accent-tone-cobalt": "钴蓝",
   "ui.chat-settings.accent-tone-iris": "鸢尾紫",
   "ui.chat-settings.accent-tone-amber": "琥珀金",
-  "ui.chat-settings.accent-tone-mono": "石墨单色"
+  "ui.chat-settings.accent-tone-mono": "石墨单色",
+  "ui.chat-settings.agent-filter-tip": "{0} · {1} 个会话",
+  "ui.chat-settings.agent-shown-row": "「{0}」在左侧这一列里的显示与位置",
+  "ui.chat-settings.move-agent-up": "「{0}」上移一位",
+  "ui.chat-settings.move-agent-down": "「{0}」下移一位",
+  "ui.chat-settings.show-agent": "显示「{0}」的图标",
+  "ui.chat-settings.hide-agent": "收起「{0}」的图标",
+  "ui.chat-settings.agent-always-shown": "「{0}」常驻在筛选条第一枚，不能收起",
+  "ui.chat-settings.agents-shown-in-the-sidebar": "会话列表筛选条里的 agent",
+  "ui.chat-settings.choose-which-agents-show-in-the-sidebar": "选择展示哪些 agent、调整顺序",
+  "ui.chat-settings.agent-filter-hint": "左边这一列是 agent 视图的切换器：点图标切到那个 agent 的视图，会话列表与项目树都只属于它，同一个项目在各 agent 下各看各的。Nomi 常驻第一枚，后面排已安装的 CLI（装了几个就排几个，没装的不会出现在这里）。",
+  "ui.chat-settings.sort-by-conversation-count": "按会话数排序",
+  "ui.chat-settings.sorted-by-conversation-count": "已按会话数排序"
 }

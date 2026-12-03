@@ -204,6 +204,90 @@ export function setProjectPinned(projectId: string, pinned: boolean, ts = Date.n
   listSubs.forEach((fn) => fn());
 }
 
+// ───── CLI 模式：会话列表顶部的 agent 图标筛选条 ─────
+//
+// 与 main 上的「端点图标列」同一套语义（点选中 → 只看这个 agent；再点一次 → 回到全部），
+// 但摆到了会话列表顶部横排。两份偏好：
+//   · filter：当前选中的 agent（null = 全部）；
+//   · order：竖排这一列显示哪些 CLI agent 与它们的顺序（null = 自动按会话多的在前；装了几个排几个，不截断；
+//     Nomi 常驻第一枚、不写进这份列表也能在，取数见 components/Sidebar/agentStrip.ts）。收起一枚 = 从这份列表里去掉。
+const AGENT_FILTER_KEY = 'ai-chat:sidebarAgentFilter';
+const AGENT_ORDER_KEY = 'ai-chat:sidebarAgentOrder';
+
+const readJson = <T>(key: string, fallback: T): T => {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return fallback;
+    const raw = window.localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+};
+
+/**
+ * 给 useSyncExternalStore 用的稳定快照：
+ * getSnapshot 每次 render 都会被调，返回新数组会让 React 认为「一直在变」而无限重渲染
+ * （实测：Maximum update depth exceeded）。同一个 raw 字符串只算一次，引用不变。
+ */
+const listCache = new Map<string, { raw: string | null; value: readonly ConversationBackend[] }>();
+const stableAgentList = (key: string): readonly ConversationBackend[] => {
+  let raw: string | null;
+  try {
+    raw = window.localStorage?.getItem(key) ?? null;
+  } catch {
+    raw = null;
+  }
+  const hit = listCache.get(key);
+  if (hit && hit.raw === raw) return hit.value;
+  let parsed: unknown;
+  try {
+    parsed = raw ? JSON.parse(raw) : null;
+  } catch {
+    parsed = null;
+  }
+  const value = agentsOnly(parsed);
+  listCache.set(key, { raw, value });
+  return value;
+};
+
+/** 只保留合法的 agent（Nomi 也算一枚：它的会话跟 CLI 会话一样要能单独筛） */
+const agentsOnly = (v: unknown): ConversationBackend[] =>
+  Array.isArray(v)
+    ? [...new Set(v.filter((x): x is ConversationBackend => isConversationBackend(x)))]
+    : [];
+
+/** 当前筛选的 agent；null = 全部（CLI 模式下才有意义） */
+export function getAgentFilter(): ConversationBackend | null {
+  const v = readJson<unknown>(AGENT_FILTER_KEY, null);
+  return isConversationBackend(v) ? v : null;
+}
+
+export function setAgentFilter(backend: ConversationBackend | null): void {
+  if (backend === null) write(AGENT_FILTER_KEY, 'null');
+  else if (!isConversationBackend(backend)) return;
+  else write(AGENT_FILTER_KEY, JSON.stringify(backend));
+  listSubs.forEach((fn) => fn());
+}
+
+/** 自定义顺序（也就是条上显示哪几枚）；null = 自动（会话多的前 5 个） */
+export function getAgentOrder(): readonly ConversationBackend[] | null {
+  const raw = readJson<unknown>(AGENT_ORDER_KEY, null);
+  if (!Array.isArray(raw)) return null;
+  const list = stableAgentList(AGENT_ORDER_KEY);
+  return list.length ? list : null;
+}
+
+export function setAgentOrder(order: readonly ConversationBackend[] | null): void {
+  if (!order?.length) write(AGENT_ORDER_KEY, 'null');
+  else write(AGENT_ORDER_KEY, JSON.stringify(agentsOnly(order)));
+  // 条上不显示的 agent 不能再是当前筛选：否则列表被一个看不见的图标过滤着
+  // （Nomi 常驻条上，不进 order 也照样在）
+  const filtered = getAgentFilter();
+  if (filtered && filtered !== 'nomi' && order?.length && !order.includes(filtered))
+    write(AGENT_FILTER_KEY, 'null');
+  listSubs.forEach((fn) => fn());
+}
+
 // ───── 供应商页当前端点（设置 → 供应商 顶部的端点切换） ─────
 const PROVIDER_ENDPOINT_KEY = 'ai-chat:providerEndpoint';
 const providerEpSubs = new Set<Listener>();

@@ -4,8 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { Sidebar } from '../src/components/Sidebar';
 import type * as HarnessTabs from '../src/contexts/HarnessTabsContext';
-import { setChatMode } from '../src/services/chatPrefs';
-
+import { setChatMode, setAgentFilter, getAgentFilter } from '../src/services/chatPrefs';
 const now = Date.now();
 const list = [
   { id: 'new', name: 'Codex 2', backend: 'codex', createdAt: 2, updatedAt: now, tabId: 't2' },
@@ -75,6 +74,8 @@ vi.mock('../src/contexts/HarnessTabsContext', async (importOriginal) => {
 
 beforeEach(() => {
   setChatMode('dev');
+  // 视图始终挂在某一个 agent 上（默认 Nomi）：这些用例看的是 codex 的会话
+  setAgentFilter('codex');
   current.id = 'old';
 });
 afterEach(() => {
@@ -94,10 +95,12 @@ describe('Sidebar 高亮项', () => {
     const r = render(
       <Sidebar collapsed={false} onToggle={() => undefined} onNewChat={() => undefined} />,
     );
-    await waitFor(() => expect(r.getAllByTestId('conversation-row')).toHaveLength(4));
+    // 视图只列当前视图 agent 的会话：这里是 codex 的两条
+    await waitFor(() => expect(r.getAllByTestId('conversation-row')).toHaveLength(2));
     const active = activeRows(r);
     expect(active).toHaveLength(1);
     expect(active[0]).toContain('Codex 2');
+    await waitFor(() => expect(getAgentFilter()).toBe('codex'));
   });
 
   it('在主标签时仍按当前会话高亮', async () => {
@@ -105,15 +108,13 @@ describe('Sidebar 高亮项', () => {
     const r = render(
       <Sidebar collapsed={false} onToggle={() => undefined} onNewChat={() => undefined} />,
     );
-    await waitFor(() => expect(r.getAllByTestId('conversation-row')).toHaveLength(4));
+    // 主标签看的是 codex 的当前会话（old）
+    await waitFor(() => expect(r.getAllByTestId('conversation-row')).toHaveLength(2));
     const active = activeRows(r);
     expect(active).toHaveLength(1);
     expect(active[0]).toContain('你是什么模型');
   });
 });
-
-const cardEndpoint = (r: ReturnType<typeof render>) =>
-  r.getByTestId('endpoint-info-card').getAttribute('data-endpoint');
 
 describe('Sidebar 回到对话', () => {
   it('任务页 / 素材库打开时点会话（包括当前这个）：先关掉整页回到对话', async () => {
@@ -128,7 +129,7 @@ describe('Sidebar 回到对话', () => {
         onLeavePage={leave}
       />,
     );
-    await waitFor(() => expect(r.getAllByTestId('conversation-row')).toHaveLength(4));
+    await waitFor(() => expect(r.getAllByTestId('conversation-row')).toHaveLength(2));
     const row = r
       .getAllByTestId('conversation-row')
       .find((x) => x.textContent?.includes('你是什么模型'))!;
@@ -137,42 +138,25 @@ describe('Sidebar 回到对话', () => {
   });
 });
 
-describe('左下角端信息卡', () => {
-  it('跟随当前会话所在的端：Claude Code 标签显示 Claude Code 的卡', async () => {
+describe('左下角的端信息卡已整个下线', () => {
+  it('侧栏里不再有端信息卡；切到别的 agent 的标签时图标条跟着选中它', async () => {
     tabsState.activeTabId = 't3';
     const r = render(
       <Sidebar collapsed={false} onToggle={() => undefined} onNewChat={() => undefined} />,
     );
-    await waitFor(() => expect(cardEndpoint(r)).toBe('claude'));
-  });
-
-  it('在主标签看 Nomi 对话时显示 Nomi 的卡', async () => {
-    tabsState.activeTabId = 'main';
-    current.id = 'chat';
-    const r = render(
-      <Sidebar collapsed={false} onToggle={() => undefined} onNewChat={() => undefined} />,
-    );
-    await waitFor(() => expect(cardEndpoint(r)).toBe('nomi'));
-  });
-
-  it('端点图标不再排在导航栏里：信息卡只跟随当前会话所在的端', async () => {
-    tabsState.activeTabId = 't3';
-    const r = render(
-      <Sidebar collapsed={false} onToggle={() => undefined} onNewChat={() => undefined} />,
-    );
-    await waitFor(() => expect(cardEndpoint(r)).toBe('claude'));
-    // 项目树全项目唯一：导航栏里没有端点筛选图标
+    await waitFor(() => expect(r.getByTestId('agent-filter-rail')).toBeTruthy());
+    // 老的端点图标列与左下角卡片都不在了
     expect(r.queryByTestId('endpoint-rail')).toBeNull();
-    expect(r.queryByTestId('endpoint-filter-nomi')).toBeNull();
+    expect(r.queryByTestId('endpoint-info-card')).toBeNull();
     tabsState.activeTabId = 't2';
     r.rerender(
       <Sidebar collapsed={false} onToggle={() => undefined} onNewChat={() => undefined} />,
     );
-    expect(cardEndpoint(r)).toBe('codex');
+    expect(getAgentFilter()).toBe('codex');
     tabsState.activeTabId = 't3';
     r.rerender(
       <Sidebar collapsed={false} onToggle={() => undefined} onNewChat={() => undefined} />,
     );
-    expect(cardEndpoint(r)).toBe('claude');
+    await waitFor(() => expect(getAgentFilter()).toBe('claude'));
   });
 });

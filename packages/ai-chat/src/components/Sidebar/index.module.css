@@ -322,9 +322,16 @@
   font-weight: var(--cd-font-weight-medium);
   opacity: 0.7;
 }
+/* rail + 会话列表：CLI 模式的 agent 图标竖排在列表左侧，窄屏下也能各自滚动 */
+.listBody {
+  display: flex;
+  align-items: stretch;
+  flex: 1;
+  min-height: 0;
+}
 .threads {
-  /* 撑到面板右边缘：滚动条贴边（Codex 式），内容仍按原来的内边距排 */
-  margin-inline: calc(-1 * var(--cd-space-2));
+  /* 右侧撑到面板边缘：滚动条贴边（Codex 式），内容仍按原来的内边距排 */
+  margin-inline: 0 calc(-1 * var(--cd-space-2));
   padding-inline: var(--cd-space-2);
   margin-top: var(--cd-space-0-5);
   display: flex;
@@ -335,6 +342,7 @@
   scrollbar-gutter: stable both-edges;
   scrollbar-width: thin;
   min-height: 0;
+  min-width: 0;
   flex: 1;
 }
 .sectionTitle {
