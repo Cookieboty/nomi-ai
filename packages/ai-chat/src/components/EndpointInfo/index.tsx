@@ -275,6 +275,14 @@ const EndpointDrawer: React.FC<{
   onClose: () => void;
   onOpenSettings: (s: 'coding' | 'usage') => void;
 }> = ({ info, installed, running, last, onClose, onOpenSettings }) => {
+  /**
+   * 抽屉变宽时的封顶：最多盖住主会话那一块（workspace-card），不压到左侧会话列表。
+   * 会话列表收起时 workspace-card 就是全宽，自然又能拖满整窗。
+   * 拖动开始时实时量（见 useDrawerResize 的 maxWidth），不用缓存旧值。
+   */
+  const drawerMaxWidth = () =>
+    document.querySelector('[data-testid="workspace-card"]')?.getBoundingClientRect().width ??
+    window.innerWidth * 0.92;
   const { backend, cli, quota, usage, now } = info;
   const fx = useUsageFx();
   const name = ENDPOINT_FULL[backend]();
@@ -295,6 +303,8 @@ const EndpointDrawer: React.FC<{
         onClose={onClose}
         size="lg"
         data-testid="endpoint-drawer"
+        drawerStorageKey="nomi:drawer-width:endpoint"
+        drawerMaxWidth={drawerMaxWidth}
         bodyClassName={styles.drawerBody}
         title={
           <span className={styles.drawerTitle}>

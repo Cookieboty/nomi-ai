@@ -285,14 +285,80 @@
   justify-content: flex-end;
   align-items: stretch;
   padding: 0;
+  /*
+   * 【抽屉不盖遮罩】打开右侧详情时不去暗整页，也看不到黑纱：
+   *   · 遮罩本身透明，视觉上只剩右侧那一块玻璃详情；
+   *   · 仍然保留可点层（closeOnOverlay 依旧生效：点左侧空白处关掉抽屉）；
+   *   · 同时是玻璃能看见底图的前提：遮罩若有 30% 黑色，10px 模糊的也是“遮罩 + 底图”，
+   *     会把玻璃质感抹平。
+   */
+  background: transparent;
 }
 .cd-modal--drawer {
+  /* 宽度由 useDrawerResize 控（默认 560、最小 340、最大 92vw）；
+     这里的值只是未传 drawerWidth 且 SSR 时的兑底 */
   width: min(560px, 92vw);
   max-width: none;
   max-height: none;
   height: 100%;
   border-radius: 0;
   border-width: 0 0 0 1px;
+  /*
+   * 往右拖到最小宽度以下（拖动中，松手才收起）：内容按最小宽度排版，
+   * 超出这一层的部分裁在这里——否则标题与正文会被挤成「一柱字」，
+   * 底部按钮还会跑到抽屉左边外面。340 与 useDrawerResize 的 DRAWER_W_MIN 同步。
+   */
+  --cd-drawer-min-w: 340px;
+  overflow: hidden;
+}
+/*
+ * 三条横带各自保持最小宽度排版：339 = 340 − 左边框 1px（内部的 padding 不变，
+ * 可用宽正好等于抽屉宽度 340 时那份）。宽度 ≥ 340 时 min-width 不起作用。
+ */
+.cd-modal--drawer > .cd-modal__header,
+.cd-modal--drawer > .cd-modal__body,
+.cd-modal--drawer > .cd-modal__footer {
+  min-width: calc(var(--cd-drawer-min-w) - 1px);
+}
+/* 正文本来纵向滚动；窄态下横向没地方滚（多出来的已被上面裁掉），不要出滚动条 */
+.cd-modal--drawer > .cd-modal__body {
+  overflow-x: hidden;
+}
+/*
+ * 抽屉左边缘的拖拽手柄（拖动调宽 / 向右拖到底隐藏）。
+ * 手感对齐侧边栏的 .resizeHandle：5px 命中区 + 2px 可见线，
+ * 平时不画线（图片主题下硬线压底图像划痕），hover / 拖动时才用强调色提示可拖。
+ */
+.cd-modal__resize {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  /* 命中区整个落在抽屉内部：抽屉为了裁窄态溢出的内容加了 overflow: hidden，
+     往左边（负偏移）伸出去的那截会被裁掉，拖起来就只能点到 2–3px。 */
+  left: 0;
+  width: 6px;
+  cursor: col-resize;
+  touch-action: none;
+  z-index: 3;
+}
+.cd-modal__resize::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 2px;
+  width: 1px;
+  background: transparent;
+  transition: background-color var(--cd-duration-fast) var(--cd-ease);
+}
+.cd-modal__resize:hover::after,
+.cd-modal--drawer[data-resizing='true'] .cd-modal__resize::after {
+  background: color-mix(in srgb, var(--cd-color-accent-strong) 55%, transparent);
+}
+/* 已拖过收起阈值：线条换成「即将关闭」的提示色（与侧边栏 data-armed 同一套预告） */
+.cd-modal--drawer[data-collapse-armed='true'] .cd-modal__resize::after {
+  background: var(--cd-color-accent-strong);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--cd-color-accent-strong) 35%, transparent);
 }
 /* 内嵌：设置页里的分区，无遮罩、无阴影；放进纵向 flex 宿主时撑满剩余高度，面板可自行固定顶部、内容滚动 */
 .cd-modal--inline {
