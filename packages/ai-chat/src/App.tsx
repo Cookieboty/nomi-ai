@@ -1,6 +1,7 @@
 import type { ClientAIClient } from '@nomi-ai/ai-sdk-client';
 import * as AISdkReact from '@nomi-ai/ai-sdk-client/react';
-import { t, usePresence } from '@nomi-ai/ui';
+import { Icon, t, usePresence } from '@nomi-ai/ui';
+import { IconSmartHome as House } from '@tabler/icons-react';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 
 import { ActiveChatColumn } from './app/ActiveChatColumn';
@@ -64,9 +65,11 @@ import {
   WorkspacePanesProvider,
   type SubagentPaneActions,
 } from './components/SubagentPane';
+import { sidebarToggleLabels } from './components/TitleBar';
 import { AppTitleBar, hasAppTitleBar } from './components/TitleBar';
 import { TitlebarPanelsProvider } from './components/TitleBar/panels';
 import { SessionTools, TitleBarTitle } from './components/TitleBar/SessionTitle';
+import { UserMenu } from './components/UserMenu';
 import { AiChatContextProvider } from './contexts/AiChatContext';
 import type { AiChatState } from './contexts/AiChatContext';
 import {
@@ -95,6 +98,7 @@ import { useIslandOpenItem } from './hooks/useIslandOpenItem';
 import { useMainPages } from './hooks/useMainPages';
 import { useResourcePreview } from './hooks/useResourcePreview';
 import { useRestoreNomiOnMain } from './hooks/useRestoreNomiOnMain';
+import { useRestoreOnReopen } from './hooks/useRestoreOnReopen';
 import { useSemanticAura } from './hooks/useSemanticAura';
 import { useSessionComposerDrafts } from './hooks/useSessionComposerDrafts';
 import { useWorkspaceLayoutMotion } from './hooks/useTabMotion';
@@ -445,6 +449,37 @@ const AiChatContent: React.FC = () => {
 
   // 详情与文件栏开关：桌面应用在标题栏右侧，更多操作与详细程度归入左侧标题下拉
   const titleBar = hasAppTitleBar();
+
+  /**
+   * 顶栏左侧工具组：小房子（会话栏开合）→ 用户菜单 → 模式切换 → 负载监控。
+   * 桌面端坐在顶栏上（有顶栏时不留胶囊底，靠顶栏自己的留白对齐红绿灯）；浏览器调试没有顶栏，
+   * 退回侧栏顶部那一行，保证这几个入口不会消失。
+   */
+  const sidebarLead = (
+    <>
+      <button
+        type="button"
+        className="app-titlebar-toggle"
+        // 在整页（设置 / 任务 / 素材库）里：先回到对话，再按状态开合会话栏
+        onClick={() => {
+          if (panels.settings || mainHidden) leaveSettingsPage();
+          else panels.toggleSidebar();
+        }}
+        aria-label={sidebarToggleLabels(panels.sidebarCollapsed).label}
+        aria-pressed={!panels.sidebarCollapsed}
+        data-testid="pill-sidebar-toggle"
+      >
+        <Icon icon={House} size={16} />
+      </button>
+      <UserMenu
+        nav={mainPages.topNav}
+        settingsActive={!!panels.settings}
+        onSettings={panels.openSettings}
+      />
+      <ModeSwitch />
+      {mainPages.fleetIndicator}
+    </>
+  );
   const sideMaximized = side.maximized;
   const restoreSide = side.restore;
   const toggleSidePane = useCallback(() => {
@@ -468,6 +503,8 @@ const AiChatContent: React.FC = () => {
   const centerOpen = side.open;
   const centerP = usePresence(centerOpen, 205);
   const centerRendered = !!centerP.value;
+  // 拖动收起后再次展开：把分栏比例回到收起前的值（标准见 hooks/useRestoreOnReopen）
+  useRestoreOnReopen(centerOpen, split.chatColumn.restore);
   const sideMax = centerOpen && side.maximized;
   // 铺满时向右拆分：左主会话、右当前标签，中间分割线
   const sideSplit = sideMax && side.split;
@@ -551,6 +588,7 @@ const AiChatContent: React.FC = () => {
                右栏工具在面板自己头上；两者都不再 portal 进顶栏，顶栏也就不会和会话标题挤在一起。 */
             filesOpen={false}
             centerOpen={false}
+            lead={titleBar ? sidebarLead : undefined}
             /* layoutKey 带上模式：切 Agents / CLI 时顶栏重挂一次（main 新增的模式语义） */
             layoutKey={`${panels.settings}:${openPage}:${sideMax}:${sideSplit}:${details?.visible}:${paneLayout.split}:${hasAgents}:${uiMode}`}
             onToggleSidebar={panels.toggleSidebar}
@@ -588,21 +626,18 @@ const AiChatContent: React.FC = () => {
                 </>
               ) : undefined
             }
-            lead={titleBar && !panels.settings ? mainPages.fleetIndicator : undefined}
-            modeSwitch={titleBar ? <ModeSwitch /> : undefined}
           />
           <Sidebar
             collapsed={panels.sidebarCollapsed}
             panelHidden={!!panels.settings}
+            pill={titleBar ? undefined : sidebarLead}
             onToggle={panels.toggleSidebar}
             onNewChat={handleNewChat}
             onForkRequest={commands.onForkRequest}
             onNotice={setToast}
             onOpenSettings={panels.openSettings}
-            footer={panels.sidebarFooter}
             pageOpen={mainHidden || !!panels.settings}
             onLeavePage={leaveSettingsPage}
-            topNav={mainPages.topNav}
             onOpenTask={mainPages.openTask}
             onOpenAsset={mainPages.openAsset}
             onOpenToSide={sessionPanes?.openToSide}
@@ -765,7 +800,13 @@ const AiChatContent: React.FC = () => {
                       )}
                       aria-valuemin={Math.round(CHAT_COL_RATIO_COVERED * 100)}
                       aria-valuemax={Math.round(CHAT_COL_RATIO_MAX * 100)}
-                      onPointerDown={split.chatColumn.onPointerDown}
+                      onPointerDown={(ev) =>
+                        split.chatColumn.onPointerDown(
+                          ev,
+                          // 往右拖到旁栏比阈值还窄：收起整栏（与文件列表拖隐同一套手感）
+                          () => pane?.hidePane?.(),
+                        )
+                      }
                       onDoubleClick={split.chatColumn.onDoubleClick}
                       title={t('ui.session-workspace.drag-to-resize-chat-and-diff-double-click')}
                     />

@@ -156,51 +156,84 @@ describe('全局背景层', () => {
     );
     expect(tokens).not.toContain('--cd-chat-surface-blur');
 
-    // 正文里的内嵌实体都要有：45% 底 + 3px 毛玻璃（+ 1px 描边 + 浮层同款投影）
+    // 正文里的内嵌实体都要有：45% 底 + 毛玻璃（+ 1px 描边 + 浮层同款投影）
     const custom = ruleBody(tokens, 'html[data-chat-bg]');
     const conv = read('src/components/Conversation/index.module.css');
-    expect(conv).toContain('data-chat-bg]) .userBubble');
-    expect(ruleBody(conv, ':global(html[data-chat-bg]) .userBubble')).toContain(
-      'backdrop-filter: var(--cd-overlay-blur',
+    // 内嵌实体共用一条基规则（:is 分组）：本体只留定位，四件套全部挂在 ::after 上。
+    // 【为什么要全挂 ::after】本体 border 在 ::after 外面，那 1px 里没有玻璃底色，
+    // 描边会浮在玻璃外、边缘露细缝（参考物「文件变更浮窗」是同一个盒子）。
+    const embedStart = conv.indexOf(':is(\n    .userBubble');
+    expect(embedStart).toBeGreaterThan(-1);
+    const embedRule = conv.slice(embedStart, conv.indexOf('}', embedStart));
+    for (const sel of ['.minimalHeader', '.minimalSteps[data-open=\'true\']', '.editBox', '.permSource', '.noticeBar']) {
+      expect(embedRule).toContain(sel);
+    }
+    expect(embedRule).toContain('background: transparent');
+    expect(embedRule).toContain('border-color: transparent');
+    expect(embedRule).toContain('box-shadow: none');
+    expect(embedRule).toContain('backdrop-filter: none');
+    // 玻璃走 ::after 层（与顶栏 / 会话列表 / 变更卡统一）：
+    // 直接写在元素自身上的 backdrop-filter 在 .chat-container（滚动容器）里不重新采样，看不见模糊。
+    const glassRule = conv.slice(
+      conv.indexOf(':is(.userBubble'),
+      conv.indexOf('backdrop-filter', conv.indexOf(':is(.userBubble')),
     );
-    expect(ruleBody(conv, ':global(html[data-chat-bg]) .userBubble')).toContain(
-      'border: 1px solid var(--cd-panel-border)',
-    );
-    // 与模型列表浮层同一套：边框之外还要有投影，否则 coup 不上浮层的层次
-    expect(ruleBody(conv, ':global(html[data-chat-bg]) .userBubble')).toContain(
-      'box-shadow: var(--cd-embed-shadow',
-    );
-    expect(custom).toMatch(/--cd-embed-shadow:\s*var\(--cd-shadow-popover\)/);
+    expect(glassRule).toContain('.minimalSteps[data-open=\'true\']');
+    expect(glassRule).toContain('.editBox');
+    expect(conv).toMatch(/backdrop-filter: var\(--cd-embed-blur/);
+    // 底色各自覆盖，气泡用 --cd-chat-user-bg
+    expect(conv).toMatch(/data-chat-bg\]\) \.userBubble::after \{[^}]*--cd-chat-user-bg/);
+    // 与模型列表浮层同一套：描边（inset 1px）+ 投影都要在 ::after 上，缺投影会「平」
     expect(conv).toMatch(
-      /data-chat-bg\]\) \.minimalHeader[^{]*\{[^}]*backdrop-filter: var\(--cd-overlay-blur/,
+      /backdrop-filter: var\(--cd-embed-blur[\s\S]{0,200}box-shadow: inset 0 0 0 1px var\(--cd-panel-border\), var\(--cd-embed-shadow/,
     );
-    // 展开后**整体**（header + body）也要是一张卡片：否则展开的内容仍直接压在底图上
+    // 内嵌块与浮层同档 3px（保留独立令牌便于将来单独调）
+    expect(custom).toMatch(/--cd-embed-blur:\s*blur\(\d+px\)/);
+    expect(custom).toMatch(/--cd-overlay-blur:\s*blur\(\d+px\)/);
+    // 阴影必须比 --cd-shadow-popover 重：那一档在浅色主题下只有 4~8%，压在底图上看不见阴影边
+    expect(custom).toMatch(/--cd-embed-shadow:/);
+    expect(custom).not.toMatch(/--cd-embed-shadow:\s*var\(--cd-shadow-popover\)/);
+    expect(custom).toMatch(/--cd-embed-shadow:[^;]*color-mix\(in srgb, #000/);
+    // 折叠态的折叠条玻璃也在上面那条 :is(...)::after 里（与气泡同一份规则）
     expect(conv).toMatch(
-      /data-chat-bg\]\) \.minimalSteps\[data-open='true'\] \{[^}]*background: var\(--cd-panel-surface-sunken\)/,
+      /data-chat-bg\]\) :is\(\.minimalHeader, \.minimalHeader:has\([^\n]*\)::after \{[^}]*background: var\(--cd-panel-surface-sunken\)/,
+    );
+    // 展开后**整体**（header + body）也要是一张卡片；底色与玻璃都在 ::after 层，本体只留定位。
+    expect(conv).toMatch(
+      /data-chat-bg\]\) \.minimalSteps\[data-open='true'\] \{[^}]*position: relative/,
     );
     expect(conv).toMatch(
-      /data-chat-bg\]\) \.minimalSteps\[data-open='true'\] \{[^}]*backdrop-filter: var\(--cd-overlay-blur/,
+      /data-chat-bg\]\) :is\(\.minimalSteps\[data-open='true'\][^\n]*\)::after \{[^}]*background: var\(--cd-panel-surface-sunken\)/,
     );
     // 展开时折叠头不能自铺一层底（会与父级叠成 ~70% 实色）
     expect(conv).toMatch(
       /data-chat-bg\]\) \.minimalSteps\[data-open='true'\] \.minimalHeader \{[^}]*background: transparent/,
     );
 
-    const tool = read('src/components/Conversation/Tool.module.css');
-    expect(tool).toMatch(
-      /data-chat-bg\]\) \.pre[^{]*\{[^}]*backdrop-filter: var\(--cd-overlay-blur/,
+    // 【回归·毛玻璃真凶】`.scroll` 的 mask 会建立 backdrop root，导致 backdrop-filter
+    // 采样不到 portal 到 body 的背景图层（CSS 全对、画面零模糊）。图片主题必须把它关掉。
+    expect(conv).toMatch(
+      /data-chat-bg\]\) \.scroll \{[^}]*mask-image: none/,
     );
 
+    const tool = read('src/components/Conversation/Tool.module.css');
+    // 工具卡同样走 ::after（本体写法在滚动容器里不生效）
+    expect(tool).toMatch(/data-chat-bg\]\) :is\(\.pre, \.diff, \.planCard\)::after \{[^}]*backdrop-filter: var\(--cd-embed-blur/);
+
     const input = read('src/components/MessageInput/index.module.css');
-    expect(ruleBody(input, ':global(html[data-chat-bg]) .inputWrapper')).toContain(
-      'backdrop-filter: var(--cd-overlay-blur',
-    );
+    // 输入框玻璃也走 ::after：本体自己写 backdrop-filter 时底色会把对比度吃掉一半，3px 不可见
+    const inputRule = ruleBody(input, ':global(html[data-chat-bg]) .inputWrapper:not(.floating)');
+    expect(inputRule).toContain('background: transparent');
+    expect(inputRule).toContain('backdrop-filter: none');
+    expect(
+      ruleBody(input, ':global(html[data-chat-bg]) .inputWrapper:not(.floating)::after'),
+    ).toContain('backdrop-filter: var(--cd-embed-blur');
 
     // 侧栏左下角的「按端」信息卡（API 密钥 / 今日花费）也是内嵌实体
     const endpoint = read('src/components/EndpointInfo/index.module.css');
     const epCard = ruleBody(endpoint, ':global(html[data-chat-bg]) .card');
     expect(epCard).toContain('background: var(--cd-component-surface)');
-    expect(epCard).toContain('backdrop-filter: var(--cd-overlay-blur');
+    expect(epCard).toContain('backdrop-filter: var(--cd-embed-blur');
     expect(epCard).toContain('box-shadow: var(--cd-embed-shadow');
 
     // 预览内查找条浮在文档上，同样要模糊
@@ -255,10 +288,24 @@ describe('全局背景层', () => {
     // 在图片主题下就还是实心灰板，而且以后新加组件会不断漏。色相不变（都是 bg-subtle 系），只改 alpha。
     // 文字 / 强调 / 语义状态色、以及画布底色（--cd-color-bg）仍然禁止改写。
     expect(customTokens).not.toMatch(/--cd-color-(?:bg|text|accent|success|danger)\s*:/);
-    // 不写死具体百分比：调不透明度是设计要求（现在 40%），断言只保证「底色色板被收口成半透明」
+    // 不写死具体百分比：调不透明度是设计要求，断言只保证「底色色板被收口成半透明」
+    // 防「偏黑」与防「发灰」两条都锁：
+    //   玻璃基色必须是**纯黑/纯白**（深色用黑、浅色用白），不能是中性灰——
+    //   中性灰叠在彩色底图上会去饱和，那就是用户反复反馈的「偏灰」。
+    //   不透明度要**够低**（≤ α）才透得出来；靠 saturate 与 brightness 补回质感。
+    // 玻璃基色只能两种来源：① 引用主题令牌（当前用 var(--cd-color-bg-subtle)，中性灰那套）；
+    // ② 纯黑/纯白。#fff/#000 与主题灰都合法；**禁止写死的中间灰**（如 #313131）——
+    // 那种既不跟主题走、又容易被看成一块突兀的灰卡。
     expect(customTokens).toMatch(
-      /--cd-color-surface:\s*color-mix\(in srgb, var\(--cd-color-bg-subtle\) \d+%, transparent\)/,
+      /--cd-glass-base:\s*(?:var\(--cd-color-[a-z-]+\)|#(?:000|fff))/,
     );
+    expect(customTokens).toMatch(
+      /--cd-color-surface:\s*color-mix\(in srgb, var\(--cd-glass-base\) \d+%, transparent\)/,
+    );
+    // 玻璃只做「模糊 + 明度」，不碰色彩：必须带 blur；
+    // brightness **不强制**：黑色底需要它补亮度，白色底本身就是提亮，再叠就是双重提亮洗白。
+    // saturate 同样不强制（增饱和会推艳文字背后的颜色、压低对比度）。
+    expect(customTokens).toMatch(/--cd-overlay-blur:\s*blur\([23]px\)/);
   });
 
   it('图片主题的消息、工具详情、Tab 和输入框与侧栏使用同色深，其他主题保留原色', () => {
@@ -277,11 +324,16 @@ describe('全局背景层', () => {
       expect(custom).toContain(`${name}: var(--cd-panel-bg-subtle)`);
     }
     const sidebar = read('src/components/Sidebar/index.module.css');
-    // 52px 图标栏 / 项目树 / 会话列表：完全 follow 全局——连“图片主题覆盖”都不应该有
-    // （有覆盖就意味着它自带底色或毛玻璃，而不是跟全局）
-    for (const sel of ['.rail', '.panel:not(.panelFloating)']) {
-      expect(sidebar).not.toContain(`:global(html[data-chat-bg]) ${sel} {`);
-    }
+    // 52px 图标栏：完全 follow 全局——连“图片主题覆盖”都不应该有
+    expect(sidebar).not.toContain(':global(html[data-chat-bg]) .rail {');
+    // 会话列表：图片主题下压一层玻璃（45% 底 + 3px），但玻璃写在 ::after 伪元素上——
+    // 直接给面板本体加 backdrop-filter 会把搜索遮罩等 fixed 元素变成相对面板定位。
+    expect(
+      ruleBody(sidebar, ':global(html[data-chat-bg]) .panel:not(.panelFloating)'),
+    ).not.toContain('backdrop-filter');
+    expect(
+      ruleBody(sidebar, ':global(html[data-chat-bg]) .panel:not(.panelFloating)::after'),
+    ).toContain('backdrop-filter: var(--cd-overlay-blur');
     // 也不该再有“玻璃面”这种中间档令牌（侧栏直接跟全局）
     expect(custom).not.toContain('--cd-glass-blur');
     const conversation = read('src/components/Conversation/index.module.css');
@@ -473,9 +525,24 @@ describe('全局背景层', () => {
     // 图片主题下浮层颜色指回二级出口；二级底色与一级同档，靠深毛玻璃挡字
     expect(custom).toContain('--cd-chat-popover-bg: var(--cd-overlay-surface)');
     expect(custom).toMatch(/--cd-overlay-surface:\s*var\(--cd-color-surface\)/);
-    // 二级浮层用淡毛玻璃（2-3px）；不写 brightness，否则会把整块压成深色
+    // 二级浮层用淡毛玻璃（2-3px）
     expect(custom).toMatch(/--cd-overlay-blur:\s*blur\([23]px\)/);
-    expect(custom).not.toMatch(/--cd-overlay-blur:[^;]*brightness/);
+    // 允许轻微提亮（brightness > 1，避免深色底图在玻璃后面成黑洞），
+    // 但**绝不允许压暗**（brightness < 1）：那会把整块变成接近深色的实心块。
+    expect(custom).not.toMatch(/--cd-overlay-blur:[^;]*brightness\(0\./);
+    // saturate：**不要求、也不推荐**。纯黑不引入色相（不灰），而增饱和会把文字背后的颜色也推艳，
+    // 压低文字对比度（读起来发糊）。这里只限制「万一有人加了」时的上限。
+    const glassAlpha = /--cd-color-surface:\s*color-mix\(in srgb, var\(--cd-glass-base\) (\d+)%/
+      .exec(custom)?.[1];
+    expect(glassAlpha, '玻璃底色不透明度未找到').toBeTruthy();
+    const sat = /--cd-overlay-blur:[^;]*saturate\((\d+)%\)/.exec(custom)?.[1];
+    // 不写 saturate = 完全不干预（按 100% 算）；写了也不能把净饱和推高
+    const satFactor = sat ? Number(sat) / 100 : 1;
+    const netSat = satFactor * (1 - Number(glassAlpha) / 100);
+    expect(
+      netSat,
+      `净饱和度 ${netSat.toFixed(2)} 偏高（增饱和会推艳文字背后的颜色，压低对比度）`,
+    ).toBeLessThanOrEqual(0.75);
     expect(custom).toContain('--cd-component-surface: var(--cd-color-surface)');
     const workspace = read('src/components/SessionWorkspace/SessionWorkspace.module.css');
     const tip = ruleBody(workspace, '.contextRingTip');

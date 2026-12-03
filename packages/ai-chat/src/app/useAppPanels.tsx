@@ -6,7 +6,6 @@
 import type { ModalHost } from '@nomi-ai/ui';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { AppEntries } from '../components/AppEntries';
 import { OPEN_MODELS_EVENT } from '../components/Onboarding/client';
 import {
   normalizeSettingsTarget,
@@ -129,11 +128,7 @@ export function useAppPanels() {
     });
     return { ext: mk('ext'), desktop: mk('nomi', 'tools') };
   }, [openSettings]);
-  // 侧栏底部的应用级入口（只有设置；知识 · 记忆、扩展 / MCP 从输入栏菜单、快捷键打开）
-  const sidebarFooter = useMemo(
-    () => <AppEntries collapsed active={!!settings} onSettings={openGeneralSettings} />,
-    [openGeneralSettings, settings],
-  );
+  // 应用级入口（设置）已收进侧栏顶部胶囊的用户菜单，这里不再单独拼 footer
 
   return {
     settings,
@@ -165,7 +160,6 @@ export function useAppPanels() {
     toggleSidebar,
     expandSidebar,
     drawerHost,
-    sidebarFooter,
   };
 }
 

@@ -43,10 +43,8 @@ import { useProjectPeekController } from './ProjectPeek';
 import { SearchIcon } from './searchSupport';
 import { useSessionPeekController } from './SessionPeek';
 import { SidebarOverlays } from './SidebarOverlays';
-import { SidebarRail } from './SidebarRail';
 import { SidebarThreads } from './SidebarThreads';
 import type { Meta } from './types';
-import { useFloatingPanel } from './useFloatingPanel';
 import { useRowBackends } from './useRowBackends';
 import { useSessionActions } from './useSessionActions';
 import { useModeRedirect } from './useSidebarEndpoints';
@@ -69,10 +67,12 @@ interface SidebarProps {
   onNotice?: (message: string) => void;
   /** 跳到设置的某个分区 / 标签：「按端」信息卡、「开始使用」清单 */
   onOpenSettings?: (section: SettingsSectionInput, tab?: SettingsTab) => void;
-  /** 侧栏底部的应用级入口（设置 / 知识 / 扩展 / 本机），由 App 传入 */
-  footer?: React.ReactNode;
+  /**
+   * 侧栏顶部的椭圆毛玻璃胶囊（小房子 / 用户菜单 / 模式切换 / 负载监控）。
+   * 放在会话栏内部而不是应用顶栏：展开时与会话栏同宽、跟随拖动；收起时悬浮在左上角固定位置。
+   */
+  pill?: React.ReactNode;
   /** 会话列表上方的固定入口（素材库），由 App 传入 */
-  topNav?: React.ReactNode;
   /** topNav 里的整页（任务 / 素材库）正打开着：会话行不再显示选中，免得侧栏同时亮两处 */
   pageOpen?: boolean;
   /** 点会话、新建会话、打开历史会话：先关掉 topNav 的整页，回到对话（点的就是当前会话也回去） */
@@ -108,8 +108,7 @@ const SidebarImpl: React.FC<SidebarProps> = ({
   onForkRequest,
   onNotice,
   onOpenSettings,
-  footer,
-  topNav,
+  pill,
   pageOpen,
   onLeavePage,
   onOpenTask,
@@ -259,22 +258,10 @@ const SidebarImpl: React.FC<SidebarProps> = ({
   const rowActiveId = pageOpen ? undefined : highlightId;
   // 每一行实际使用的 agent 底座（Nomi 对话可能被托管成 Claude Code / Codex…）：行标题左边常驻的图标
   const store = ipc?.conversationStore?.();
-  const float = useFloatingPanel(collapsed);
-  const resize = useSidebarResize(!collapsed);
-  // 会话面板收起时先放完收回动画再卸载，同时记住收起前是停靠还是浮层
-  const panelMode: 'docked' | 'floating' | null = !collapsed
-    ? 'docked'
-    : float.floating
-      ? 'floating'
-      : null;
-  const panelP = usePresence(panelMode, 220);
-  const isFloating = panelP.value === 'floating';
-  // 浮层里选了会话 / 新建了会话（高亮换了）：收起浮层
-  const [floatFor, setFloatFor] = useState(highlightId);
-  if (floatFor !== highlightId) {
-    setFloatFor(highlightId);
-    if (float.floating) float.hide();
-  }
+  // 会话面板左边缘拖到底（比最小宽度还窄）直接收起：与小房子 / 顶栏开关同一个状态
+  const resize = useSidebarResize(!collapsed, onToggle);
+  // 会话面板收起时先放完收回动画再卸载
+  const panelP = usePresence(collapsed ? null : 'docked', 220);
   // 普通模式：侧栏只列 Nomi 会话（CLI 标签仍在后台运行，切回开发模式即可看到）
   const navList = useMemo(() => {
     // 归档的对话不在侧栏显示（设置 → Nomi → 已归档的对话 里找回）
@@ -556,32 +543,36 @@ const SidebarImpl: React.FC<SidebarProps> = ({
       backends,
     ],
   );
-  // 收起退场动画（panelP.closing）期间，停靠面板保持宽位放推拉退场；浮层始终保持 rail 52px 宽度
-  const railOnly = !panelP.value || isFloating || panelHidden;
+  // 收起退场动画（panelP.closing）期间，停靠面板保持宽位放推拉退场；浮层保持收起宽度。
+  // 52px 导航栏已整条移除：任务 / Agent 看板 / 素材库 / 设置收进顶栏的用户菜单，
+  // 会话栏开合改由顶栏的小房子控制，所以这里只剩「有没有会话面板」两态。
+  const collapsedOnly = !panelP.value || panelHidden;
+  // 打开设置时整页占满内容区、会话面板隐藏；但顶部胶囊必须留着（它是返回对话的唯一入口）
+  if (panelHidden && !pill) return null;
   return (
     <aside
-      className={`${styles.sidebar} ${railOnly ? styles.collapsed : ''}`}
+      className={`${styles.sidebar} ${collapsedOnly ? styles.collapsed : ''}`}
       data-testid="chat-sidebar"
+      // 有胶囊才给会话列表让出顶部那一行（桌面端胶囊在顶栏里，这里就不让了）
+      data-pill={pill ? '' : undefined}
       data-panel={collapsed || panelHidden ? undefined : 'open'} // 展开：与右边对话卡片拼成一张（App.css）
-      onMouseEnter={!panelHidden && float.floating ? float.cancelHide : undefined}
-      onMouseLeave={!panelHidden && collapsed ? float.scheduleHide : undefined}
     >
-      {!panelHidden && resize.splitter}
-      <SidebarRail
-        panelHidden={panelHidden}
-        collapsed={collapsed}
-        pageOpen={pageOpen}
-        topNav={topNav}
-        footer={footer}
-        onShowFloat={float.show}
-        onLeavePage={() => leaveRef.current?.()}
-      />
-      {panelP.value && (
+      {/* 顶部胶囊：展开时与会话栏同宽、跟着拖动；收起时悬浮在左上角固定位置 */}
+      {pill && (
         <div
-          className={`${styles.panel} ${isFloating ? styles.panelFloating : ''}`}
+          className={styles.topPill}
+          data-testid="sidebar-top-pill"
+          data-collapsed={collapsedOnly || undefined}
+        >
+          {pill}
+        </div>
+      )}
+      {!panelHidden && resize.splitter}
+      {!panelHidden && panelP.value && (
+        <div
+          className={styles.panel}
           data-testid="sidebar-panel"
           hidden={panelHidden}
-          data-floating={isFloating || undefined}
           data-closing={panelP.closing || undefined}
           aria-hidden={panelP.closing || undefined}
         >

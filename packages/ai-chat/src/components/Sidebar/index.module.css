@@ -1,12 +1,14 @@
 .sidebar {
-  /* 左侧固定导航栏（52px）+ 会话面板（默认 260px，可拖动，见 App.css 的 --sidebar-panel-w）；收起时只剩导航栏 */
+  /* 只有会话面板（默认 260px，可拖动，见 App.css 的 --sidebar-panel-w）。
+     52px 导航栏已整条移除：任务 / Agent 看板 / 素材库 / 设置收进顶栏的用户菜单，
+     会话栏开合由顶栏的小房子控制；收起时这一列整体折成 0 宽（不留窄条）。 */
   flex-shrink: 0;
   display: flex;
   flex-direction: row;
   /* 与应用底色连成一片：右边是对话卡片，不再画分割线 */
   background: transparent;
   position: relative;
-  /* 导航栏里端点菜单向右弹出，盖在对话区上面 */
+  /* 收起态下会话面板的浮层向右弹出，盖在对话区上面 */
   z-index: 3;
   min-height: 0;
   /* 悬浮与选中共用导航浅底；按下时才加深。 */
@@ -18,35 +20,9 @@
    */
   --sb-gutter: 0px;
 }
+/* 收起：整列不占宽度（导航栏移除后没有「只剩图标条」这一态了） */
 .collapsed {
-  width: 52px;
-}
-.rail {
-  flex: none;
-  width: 52px;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--cd-space-1);
-  padding: 10px var(--cd-space-2);
-  box-sizing: border-box;
-}
-.railNav {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  width: 100%;
-  /* 第一个图标与右边面板顶行（.top，高 44）居中对齐：两边同样的上内边距，再让出 (44 − 图标高) / 2 */
-  margin-top: calc((44px - var(--cd-control-h-ms)) / 2);
-}
-.railSpacer {
-  flex: 1;
-  min-height: var(--cd-space-2);
-}
-.rail > [data-testid='app-entries'] {
-  width: 100%;
+  width: 0;
 }
 /*
  * #57：展开时面板内容固定按最终宽度排版，只用裁剪 + 负外边距做滑出动画，
@@ -71,6 +47,15 @@
   background: var(--cd-workspace-bg);
   border: none;
   border-radius: var(--cd-radius-xl) 0 0 0;
+}
+/*
+ * 图片主题：会话面板的玻璃不要圆角。
+ * 基础样式给的是 `border-radius: 20px 0 0 0`（左上角圆角，用于跟右边的对话卡片拼成一张）；
+ * 但图片主题下面板是一层通到窗口边缘的玻璃，左上角那个 20px 圆角会单独鼓出一个「椭圆角」。
+ * 玻璃的 ::after 用 border-radius: inherit，所以改这里就能一起收。
+ */
+:global(html[data-chat-bg]) .panel:not(.panelFloating) {
+  border-radius: 0;
 }
 :global(html[data-platform]) .panel:not(.panelFloating) {
   margin-top: 0;
@@ -714,31 +699,69 @@
   white-space: nowrap;
 }
 
-/* 导航栏里会触发浮层的区域（对话 / 端点）：悬停与聚焦事件挂在这一层 */
-.railHover {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  width: 100%;
-}
-/* 收起时悬停弹出的会话浮层：贴在导航栏右侧，盖在对话区上面 */
+/* 收起时悬停弹出的会话浮层：贴着窗口左侧盖在对话区上面（导航栏已移除，不再让 52px） */
 .panelFloating {
   position: absolute;
   top: var(--cd-space-2);
   bottom: var(--cd-space-2);
-  left: 52px;
+  left: 0;
   z-index: 5;
   background: var(--cd-color-surface-raised);
   border: 1px solid var(--cd-panel-border);
   border-radius: var(--cd-radius-xl);
   box-shadow: var(--cd-shadow-popover);
 }
-/* 自定义背景图：侧栏仍压一层面板色，文字不直接压在图上 */
+/* 图片主题：侧栏本体透明，底色全交给下面的 ::after 玻璃 */
 :global(html[data-chat-bg]) .sidebar {
   background: transparent;
 }
-/* 自定义背景图：52px 图标栏不设任何自己的底色/模糊，完全 follow 全局
-   （基础样式本来就没有背景，图片主题下全局底色是 transparent → 直接看到底图）。 */
+/* 图片主题：收起后悬停弹出的会话浮层——贴窗口左上角，不留圆角（否则像主会话左上角鼓出一块） */
+:global(html[data-chat-bg]) .panelFloating {
+  border-top-left-radius: 0;
+  background: var(--cd-overlay-surface);
+  backdrop-filter: var(--cd-overlay-blur, none);
+  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
+  box-shadow: var(--cd-embed-shadow, none);
+}
+/*
+ * 图片主题：会话面板的四件套（同「文件变更列表」）：--cd-overlay-surface 45% +
+ * --cd-overlay-blur + --cd-panel-border 描边 + 阴影。走 ::after 而不给本体加：
+ * backdrop-filter 会把容器变成 fixed 的包含块，里面按视口定位的搜索遮罩会偏位。
+ * 描边用 inset 画（不用 border：伪元素 inset: 0 会溢出 1px）。
+ */
+:global(html[data-chat-bg]) .panel:not(.panelFloating) {
+  position: relative;
+  z-index: 0;
+  /* 贴合 titlebar：基础样式有 margin-top: space-2，图片主题下会漏一条缝 */
+  margin-top: 0;
+  border-radius: 0;
+}
+:global(html[data-chat-bg]) .panel:not(.panelFloating)::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
+  background: var(--cd-overlay-surface);
+  backdrop-filter: var(--cd-overlay-blur, none);
+  -webkit-backdrop-filter: var(--cd-overlay-blur, none);
+  /* 顶部与 titlebar 无缝贴合：不画顶边，也不套 --cd-embed-shadow（那串自带
+     `inset 0 1px 0` 顶亮边，在大面板上就是一条“顶部边框”）。
+     右侧不画硬线条，follow titlebar 的阴影边框：把两档柔阴影向右投（同参数，方向转 90°）。 */
+  box-shadow:
+    1px 0 3px color-mix(in srgb, #000 30%, transparent),
+    10px 0 26px -6px color-mix(in srgb, #000 38%, transparent);
+}
+/* 图片主题：拖动手柄那条 1px 硬分割线不要（那正是侧边栏右边看到的灰边框），
+   分隔感交给 .panel::after 的柔阴影；悬停 / 拖动时才用强调色提示可拖。 */
+:global(html[data-chat-bg]) .resizeHandle::after {
+  background: transparent;
+}
+:global(html[data-chat-bg]) .resizeHandle:hover::after,
+:global(html[data-chat-bg]) .resizeHandle.resizing::after {
+  background: color-mix(in srgb, var(--cd-color-accent-strong) 55%, transparent);
+}
 
 /* Codex 式紧凑行（侧栏会话列表）：32 高，标题直接起头；状态点压在行首内边距里，不占一列 */
 .thread[data-layout] {
@@ -1091,6 +1114,11 @@
 .panel:not(.panelFloating) {
   box-shadow: var(--cd-shadow-workspace);
 }
+/* 图片主题：外层投影关掉，否则它会往上投出一道阴影落在 titlebar 下沿，
+   看上去就是「会话列表顶部有一条边框 / 条状阴影」。玻璃与描边由 ::after 统一管。 */
+:global(html[data-chat-bg]) .panel:not(.panelFloating) {
+  box-shadow: none;
+}
 
 .threads:has(.virtualList) {
   overflow: hidden;
@@ -1129,3 +1157,41 @@
 
 /* 自定义背景图：会话列表面板（含项目树）不给自己的底色、也不给自己的毛玻璃——完全 follow 全局。
    （基础样式用 --cd-workspace-bg，图片主题下即 transparent；所以这里不需要任何覆盖。） */
+
+/* ───── 顶部椭圆毛玻璃胶囊（小房子 / 用户菜单 / 模式切换 / 负载监控）─────
+   放在会话栏内部而不是应用顶栏：展开时与会话栏同宽、跟着拖动；收起时悬浮在左上角固定位置。
+   背景按主题走：非图片主题用面板色，图片主题用 45% 底 + 3px 毛玻璃 + 描边 + 投影（四件套）。 */
+.topPill {
+  position: absolute;
+  /* 与 .panel 的内容起点对齐（panel padding-top 会让出这一行的高度） */
+  top: 10px;
+  left: var(--cd-space-2);
+  z-index: 5;
+  box-sizing: border-box;
+  width: calc(var(--sidebar-panel-w, 260px) - var(--cd-space-2) * 2);
+  height: calc(var(--cd-control-h-ms) + var(--cd-space-2));
+  display: flex;
+  align-items: center;
+  gap: var(--cd-space-1);
+  padding-inline: var(--cd-space-1-5);
+  border-radius: var(--cd-radius-full);
+  /* 不再做胶囊：透明底、无描边，图标直接坐在顶栏 / 会话栏底色上 */
+  border: none;
+  background: transparent;
+  color: var(--cd-color-text);
+  /* 展开时内容不换行、超宽就裁掉（拖动变窄时胶囊跟着收窄） */
+  overflow: hidden;
+}
+/* 只有胶囊真在这一栏里（浏览器调试，没有顶栏）才让出顶部那一行；
+   桌面端胶囊已搬进顶栏，会话列表直接顶到最上面（这就是之前「太下来、留空」的原因：多让了一行）。 */
+.sidebar[data-pill]:not(.collapsed) .panel {
+  padding-top: calc(10px + var(--cd-control-h-ms) + var(--cd-space-2) + var(--cd-space-1));
+}
+/* 收起：会话栏折成 0 宽，胶囊仍留在会话 topbar 的位置上——只向右侧溢出悬浮，
+   不用 position: fixed 贴到窗口左上角（那会跑到应用 titleBar 那一行去）。 */
+.topPill[data-collapsed] {
+  width: max-content;
+  max-width: calc(100vw - var(--cd-space-4));
+  z-index: var(--cd-z-tooltip);
+}
+/* 图片主题也不再给胶囊上玻璃：这一排按钮属于顶栏，透出底图即可（用户明确要求去掉这层毛玻璃） */

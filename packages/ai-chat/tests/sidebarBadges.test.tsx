@@ -55,9 +55,12 @@ afterEach(() => {
 });
 
 describe('Sidebar rows', () => {
-  it('the rail starts with 对话 (no logo); the panel top row is 新建会话 on the left and search on the right, no mode menu', async () => {
+  it('52px 导航栏已整条移除：面板顶行是 新建会话 + 搜索，没有 logo / 模式菜单 / 收起按钮', async () => {
     const props = { onToggle: vi.fn(), onNewChat: () => undefined };
     const view = render(<Sidebar {...props} collapsed={false} />);
+    // 导航栏（含「对话」入口）整条移除，任务 / 看板 / 素材库 / 设置都收进用户菜单
+    expect(view.queryByTestId('app-rail')).toBeNull();
+    expect(view.queryByTestId('nav-chats')).toBeNull();
     expect(view.queryByTestId('sidebar-toggle')).toBeNull();
     expect(view.queryByTestId('sidebar-brand-mark')).toBeNull();
     expect(view.queryByTestId('chat-mode-trigger')).toBeNull();
@@ -65,60 +68,32 @@ describe('Sidebar rows', () => {
     const buttons = Array.from(top.querySelectorAll('button'));
     expect(buttons[0]!.textContent).toBe('新建会话');
     expect(buttons[buttons.length - 1]!.getAttribute('data-testid')).toBe('sidebar-search-toggle');
-    expect(view.getByTestId('nav-chats').getAttribute('aria-current')).toBe('page');
-
-    view.rerender(<Sidebar {...props} collapsed />);
-    // 收起时先放完收回动画再卸载
-    await waitFor(() => expect(view.queryByTestId('sidebar-panel')).toBeNull());
-    expect(view.getByTestId('nav-chats')).toBeTruthy();
   });
 
-  it('collapsed: hovering 对话 on the rail floats the chat panel; leaving or Esc hides it', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    const view = render(
-      <Sidebar collapsed onToggle={() => undefined} onNewChat={() => undefined} />,
+  it('收起时胶囊仍然渲染并悬浮，点里面的小房子能展开；展开态胶囊跟着会话栏', async () => {
+    const onToggle = vi.fn();
+    const pill = (
+      <button type="button" data-testid="pill-sidebar-toggle">
+        home
+      </button>
     );
+    const view = render(
+      <Sidebar collapsed onToggle={onToggle} onNewChat={() => undefined} pill={pill} />,
+    );
+    // 收起：胶囊不随面板一起消失，改为悬浮在左上角固定位置
+    const top = view.getByTestId('sidebar-top-pill');
+    expect(top.hasAttribute('data-collapsed')).toBe(true);
+    expect(view.getByTestId('pill-sidebar-toggle')).toBeTruthy();
+    // 面板本身已退场
     expect(view.queryByTestId('sidebar-panel')).toBeNull();
-    fireEvent.mouseEnter(view.getByTestId('nav-chats'));
-    expect(view.getByTestId('sidebar-panel').getAttribute('data-floating')).toBe('true');
-    expect(view.getByTestId('chat-sidebar').classList.contains(sidebarStyles.collapsed)).toBe(true);
-    // 移出侧栏稍等一下才收起；中途回来不收
-    fireEvent.mouseLeave(view.getByTestId('chat-sidebar'));
-    fireEvent.mouseEnter(view.getByTestId('chat-sidebar'));
-    vi.advanceTimersByTime(400);
+    fireEvent.click(view.getByTestId('pill-sidebar-toggle'));
+
+    // 展开：胶囊不再悬浮，回到会话栏顶部那一行
+    view.rerender(
+      <Sidebar collapsed={false} onToggle={onToggle} onNewChat={() => undefined} pill={pill} />,
+    );
+    expect(view.getByTestId('sidebar-top-pill').hasAttribute('data-collapsed')).toBe(false);
     expect(view.getByTestId('sidebar-panel')).toBeTruthy();
-    fireEvent.mouseLeave(view.getByTestId('chat-sidebar'));
-    act(() => void vi.advanceTimersByTime(400));
-    // 收起退场期间必须保持浮层定位与 52px 侧栏宽度，绝不掉回文档流挤动右侧卡片
-    expect(view.getByTestId('sidebar-panel').hasAttribute('data-closing')).toBe(true);
-    expect(view.getByTestId('sidebar-panel').getAttribute('data-floating')).toBe('true');
-    expect(view.getByTestId('chat-sidebar').classList.contains(sidebarStyles.collapsed)).toBe(true);
-    act(() => void vi.advanceTimersByTime(PANEL_EXIT_MS));
-    expect(view.queryByTestId('sidebar-panel')).toBeNull();
-    fireEvent.mouseEnter(view.getByTestId('nav-chats'));
-    fireEvent.keyDown(window, { key: 'Escape' });
-    act(() => void vi.advanceTimersByTime(PANEL_EXIT_MS));
-    expect(view.queryByTestId('sidebar-panel')).toBeNull();
-    vi.useRealTimers();
-  });
-
-  it('floating state resets when sidebar expands, so collapsing again cleanly unmounts the panel', async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
-    const props = { onToggle: () => undefined, onNewChat: () => undefined };
-    const view = render(<Sidebar {...props} collapsed />);
-    fireEvent.mouseEnter(view.getByTestId('nav-chats'));
-    expect(view.getByTestId('sidebar-panel').getAttribute('data-floating')).toBe('true');
-
-    // 浮层打开时展开侧栏，切为停靠面板
-    view.rerender(<Sidebar {...props} collapsed={false} />);
-    expect(view.getByTestId('sidebar-panel').hasAttribute('data-floating')).toBe(false);
-
-    // 再次收起后应正常退场并卸载，不残留上次的浮层 open 状态
-    view.rerender(<Sidebar {...props} collapsed />);
-    expect(view.getByTestId('sidebar-panel').hasAttribute('data-closing')).toBe(true);
-    act(() => void vi.advanceTimersByTime(PANEL_EXIT_MS));
-    expect(view.queryByTestId('sidebar-panel')).toBeNull();
-    vi.useRealTimers();
   });
 
   it('floating panel uses GPU-only keyframes without margin-right or clip-path', async () => {
