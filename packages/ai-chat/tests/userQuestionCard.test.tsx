@@ -130,7 +130,10 @@ describe('UserQuestionCard', () => {
   it('does not animate the card open', () => {
     const css = viewCss();
     expect(css).not.toMatch(/(^|[;\s])animation\s*:/);
-    expect(css).not.toMatch(/backdrop-filter\s*:/);
+    // 图片主题下整张卡要毛玻璃四件套，但普通主题不能有；
+    // 把 data-chat-bg 那几段删掉，剩下的（默认主题）必须一点 backdrop 都没有。
+    const withoutImageTheme = css.replace(/[^{}]*html\[data-chat-bg\][^{}]*\{[^{}]*\}/g, '');
+    expect(withoutImageTheme).not.toMatch(/backdrop-filter\s*:/);
   });
 });
 
