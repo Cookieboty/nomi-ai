@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"time"
 
 	cr "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/conversationruntime"
 )
@@ -306,6 +307,15 @@ func (l *ManagedLease) BindProjectIfUnset(projectID string) error {
 	if projectID == "" {
 		return errors.New("projectId is required")
 	}
+	return l.writeProjectID(projectID, true)
+}
+
+// SetProjectID 更新托管会话的 projectId（空串表示解除项目绑定），保留 createdAt/backend 等受保护字段。
+func (l *ManagedLease) SetProjectID(projectID string) error {
+	return l.writeProjectID(strings.TrimSpace(projectID), false)
+}
+
+func (l *ManagedLease) writeProjectID(projectID string, requireUnset bool) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.closed {
@@ -342,16 +352,28 @@ func (l *ManagedLease) BindProjectIfUnset(projectID string) error {
 	if err = dec.Decode(&meta); err != nil || meta == nil {
 		return ErrManagedCorrupt
 	}
-	if cur, _ := meta["projectId"].(string); strings.TrimSpace(cur) != "" {
-		if strings.TrimSpace(cur) == projectID {
+	cur, _ := meta["projectId"].(string)
+	cur = strings.TrimSpace(cur)
+	if requireUnset && cur != "" {
+		if cur == projectID {
 			return nil
 		}
 		return errors.New("projectId is already bound")
 	}
+	if !requireUnset && cur == projectID {
+		return nil
+	}
 	origCreatedAt, hasCreatedAt := meta["createdAt"]
 	origBackend, hasBackend := meta["backend"]
 	meta["id"] = l.id
-	meta["projectId"] = projectID
+	if projectID == "" {
+		delete(meta, "projectId")
+	} else {
+		meta["projectId"] = projectID
+	}
+	if !requireUnset {
+		meta["updatedAt"] = time.Now().UnixMilli()
+	}
 	if hasCreatedAt {
 		meta["createdAt"] = origCreatedAt
 	} else {

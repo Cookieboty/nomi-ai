@@ -164,6 +164,11 @@ func (c *Session) Approve(ctx context.Context, token AttemptToken, id string, al
 
 // ApproveOption routes an explicit approval decision with an optional runtime optionId.
 func (c *Session) ApproveOption(ctx context.Context, token AttemptToken, id string, allow bool, optionID string) error {
+	return c.ApproveDetail(ctx, token, id, allow, optionID, "")
+}
+
+// ApproveDetail routes an explicit approval decision with optional optionId and rejection feedback.
+func (c *Session) ApproveDetail(ctx context.Context, token AttemptToken, id string, allow bool, optionID, feedback string) error {
 	if ctx == nil {
 		return ErrBadEdit
 	}
@@ -194,7 +199,7 @@ func (c *Session) ApproveOption(ctx context.Context, token AttemptToken, id stri
 	operationCtx, cancel := context.WithCancel(ctx)
 	stop := context.AfterFunc(a.ctx, cancel)
 	defer func() { stop(); cancel() }()
-	err := a.target.Runtime.Approve(operationCtx, ApprovalDecision{Token: token, NativeSessionID: nativeID, ApprovalID: id, Allow: allow, OptionID: optionID})
+	err := a.target.Runtime.Approve(operationCtx, ApprovalDecision{Token: token, NativeSessionID: nativeID, ApprovalID: id, Allow: allow, OptionID: optionID, Feedback: feedback})
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !c.ownerLocked(a) {

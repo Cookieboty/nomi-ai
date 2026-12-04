@@ -72,6 +72,14 @@
 	<string>Connect to your paired computer on this network. 连接同一网络里已配对的电脑。</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Choose photos to send to your paired computer. 选取要发到已配对电脑的照片。</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Use the microphone to dictate messages to your AI agents. 使用麦克风语音输入对话指令。</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Recognize speech into message text for AI agents. 将语音识别为对话输入文字。</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
+	<key>NSSupportsLiveActivitiesFrequentUpdates</key>
+	<true/>
 	<key>UIFileSharingEnabled</key>
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>

@@ -87,6 +87,7 @@ func (c *conn) loop(ctx context.Context) {
 	defer c.t.Close()
 	defer c.s.abortShortOffer(c)
 	defer c.s.files.abortConn(c)
+	defer c.s.imgUploads.abortConn(c)
 	for {
 		b, err := c.t.Read(ctx)
 		if err != nil {

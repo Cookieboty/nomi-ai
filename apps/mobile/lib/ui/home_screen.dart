@@ -10,6 +10,7 @@ import 'devices_screen.dart';
 import 'features_screen.dart';
 import 'format.dart';
 import 'icons.dart';
+import 'model_sheet.dart';
 import 'push_settings_screen.dart';
 import 'scope.dart';
 import 'session_screen.dart';
@@ -23,7 +24,10 @@ import 'widgets.dart';
 /// Pull sessions from the computer; offline it nudges a reconnect.
 Future<void> refreshAll(NomiClient c, {bool quiet = false}) async {
   if (c.phase != Phase.online) {
-    if (!quiet) c.resume();
+    if (!quiet) {
+      c.resume();
+      await c.connect();
+    }
     return;
   }
   try {
@@ -199,6 +203,10 @@ class WorkbenchTab extends StatelessWidget {
                         onOpenAll: () => onOpenSessions(AgentFilter.all),
                         onOpenHost: () => push(context, const DeviceDetailScreen()),
                       ),
+                      if (online) ...[
+                        const SizedBox(height: Space.x3_5),
+                        _HomeQuotaCard(client: client),
+                      ],
                       const SizedBox(height: Space.x5),
                       SectionHeader(title: s.quickActionsGrid),
                       _ToolCard(
@@ -493,6 +501,182 @@ class _ToolCard extends StatelessWidget {
           NomiIcon(NomiIconData.chevronRight, size: IconSizes.sm, color: c.textTertiary),
         ],
       ),
+    );
+  }
+}
+
+class _HomeQuotaCard extends StatefulWidget {
+  const _HomeQuotaCard({required this.client});
+  final NomiClient client;
+
+  @override
+  State<_HomeQuotaCard> createState() => _HomeQuotaCardState();
+}
+
+class _HomeQuotaCardState extends State<_HomeQuotaCard> {
+  List<QuotaEntry> _entries = const [];
+  bool _supported = true;
+  bool _refreshing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+  }
+
+  Future<void> _load() async {
+    try {
+      final list = await widget.client.listQuotas();
+      if (!mounted) return;
+      setState(() {
+        _entries = list;
+        _supported = true;
+      });
+    } on Object {
+      if (mounted) setState(() => _supported = false);
+    }
+  }
+
+  Future<void> _refreshAll() async {
+    if (_refreshing || !mounted) return;
+    setState(() => _refreshing = true);
+    try {
+      final rep = await widget.client.refreshQuota();
+      if (!mounted) return;
+      setState(() {
+        _entries = rep.entries;
+        _refreshing = false;
+      });
+    } on Object {
+      if (mounted) setState(() => _refreshing = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_supported) return const SizedBox.shrink();
+    final s = S.of(context);
+    final c = context.colors;
+    final t = context.type;
+    final active = _entries.where((e) => e.windows.isNotEmpty || e.id == 'antigravity').toList();
+    if (_entries.isEmpty && !_refreshing) {
+      return AppCard(
+        key: const Key('home-quota-card'),
+        onTap: () => unawaited(showQuotaSheet(context, client: widget.client)),
+        padding: const EdgeInsets.symmetric(horizontal: Space.x3_5, vertical: Space.x3),
+        child: Row(
+          children: [
+            Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(color: c.accentSoft, borderRadius: BorderRadius.circular(Radii.sm)),
+              alignment: Alignment.center,
+              child: NomiIcon(NomiIconData.sparkles, size: IconSizes.sm, color: c.accentText),
+            ),
+            const SizedBox(width: Space.x3),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(s.quotaTitle, style: t.rowTitle.copyWith(fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 2),
+                  Text(s.quotaSub, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.footnote),
+                ],
+              ),
+            ),
+            NomiIcon(NomiIconData.chevronRight, size: IconSizes.sm, color: c.textTertiary),
+          ],
+        ),
+      );
+    }
+
+    final displayList = active.isNotEmpty ? active : _entries.take(2).toList();
+    return AppCard(
+      key: const Key('home-quota-card'),
+      onTap: () => unawaited(showQuotaSheet(context, client: widget.client)),
+      padding: const EdgeInsets.all(Space.x3_5),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              NomiIcon(NomiIconData.sparkles, size: IconSizes.sm, color: c.accentText),
+              const SizedBox(width: Space.x2),
+              Expanded(
+                child: Text(s.quotaTitle, style: t.rowTitle.copyWith(fontWeight: FontWeight.w600)),
+              ),
+              Pressable(
+                onTap: _refreshing ? () {} : _refreshAll,
+                borderRadius: BorderRadius.circular(Radii.pill),
+                child: Padding(
+                  padding: const EdgeInsets.all(4),
+                  child: _refreshing
+                      ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 1.8))
+                      : NomiIcon(NomiIconData.refresh, size: IconSizes.sm, color: c.textSecondary),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: Space.x2_5),
+          for (var i = 0; i < displayList.length; i++) ...[
+            if (i > 0) const SizedBox(height: Space.x2),
+            _HomeQuotaSummaryRow(entry: displayList[i]),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _HomeQuotaSummaryRow extends StatelessWidget {
+  const _HomeQuotaSummaryRow({required this.entry});
+  final QuotaEntry entry;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = S.of(context);
+    final c = context.colors;
+    final t = context.type;
+    final name = entry.label.isNotEmpty ? entry.label : entry.id;
+    final rem = entry.minRemainingPercent;
+    final tight = entry.tightestWindow;
+    final color = (tight?.isDanger ?? false)
+        ? c.danger
+        : ((tight?.isWarning ?? false) ? const Color(0xFFD97706) : c.accentText);
+
+    return Row(
+      children: [
+        AgentIcon(backend: entry.id, fallback: NomiIconData.sparkles, size: 18),
+        const SizedBox(width: Space.x2),
+        Expanded(
+          child: Row(
+            children: [
+              Flexible(
+                child: Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: t.caption.copyWith(color: c.text, fontWeight: FontWeight.w500),
+                ),
+              ),
+              if (entry.plan.isNotEmpty) ...[
+                const SizedBox(width: 4),
+                Text(
+                  entry.plan,
+                  style: t.caption.copyWith(color: c.accentText, fontSize: 10.5, fontWeight: FontWeight.w600),
+                ),
+              ],
+            ],
+          ),
+        ),
+        Text(
+          rem != null ? s.quotaRemaining(rem) : (entry.status == 'unavailable' ? '—' : s.quotaRefresh),
+          style: t.caption.copyWith(
+            color: rem != null ? color : c.textTertiary,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ],
     );
   }
 }

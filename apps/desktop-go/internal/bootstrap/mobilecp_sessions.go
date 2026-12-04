@@ -21,16 +21,20 @@ import (
 	"errors"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/app/mobilecp"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/askuser"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/chatassets"
 	cr "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/conversationruntime"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/convstore"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/mainchat"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/projects"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/shellhandlers"
 
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/coding/cli/accounts"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/coding/cli/harness"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/provider/gwstore"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/provider/usage"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
@@ -78,18 +82,28 @@ type mainchatRegistryView interface {
 	Cancel(ctx context.Context, id string) (cr.CancelResult, error)
 	CancelTurn(ctx context.Context, id, turn string, before uint64) (cr.CancelResult, error)
 	Approve(ctx context.Context, id string, token cr.AttemptToken, approval string, allow bool) error
+	ApproveOption(ctx context.Context, id string, token cr.AttemptToken, approval string, allow bool, optionID string) error
 	Choices(id string) []mainchat.RuntimeChoice
 	AdoptWithOptions(id, name string, confirm bool, opts mainchat.SwitchOptions) error
 	Switch(ctx context.Context, id string, opts mainchat.SwitchOptions) (cr.SwitchOutcome, error)
 	Resolve(id, decision string, confirm bool, expected *uint64) error
 	BindProjectIfUnset(id, projectID string) error
+	SetProject(ctx context.Context, id, projectID string) error
 }
 
 // mobilecpSessionSource：手机控制面的会话适配器（对话 + CLI 标签）。
 type mobilecpSessionSource struct {
-	store    *convstore.Store
-	runtimes mainchatRegistryView
-	projects *projects.Store
+	store              *convstore.Store
+	runtimes           mainchatRegistryView
+	projects           *projects.Store
+	chatAssets         *chatassets.Library
+	chatImagesDir      string
+	gatewaySvc         *gwstore.Service
+	usageSvc           func() *usage.UsageService
+	accountsSvc        func() *accounts.AccountService
+	askBroker          *askuser.Broker
+	checkProtectedDir  func(string) string
+	checkProjectFolder func(string) (string, string)
 	// harness 由 编排器自带互斥，这里直接读标签表（不再经已删除的 jsrt GIL）
 	harness func() *harness.Orchestrator
 	// onEvent：门面的 SourceEvent（main 里在 mobilecp.New 之后接成 phoneCtl.SourceEvent）
@@ -101,15 +115,20 @@ type mobilecpSessionSource struct {
 	pendingFlush map[string]bool
 	// approvals：会话 id + capSep + approvalId → 推给过手机的卡片种类（解决时补一条 approvalResolved）
 	approvals map[string]string
+	// questions：会话 id + capSep + questionId → 已推给手机的问题卡
+	questions map[string]bool
 	// states：会话 id → 上次推过的状态摘要（status / title / backend 没变不重复推）
 	states map[string]string
 	// seen：会话 id → 已经出现在水位里的消息 / 批准卡 id（只推新的）
 	seen     map[string]map[string]bool
 	seenInit map[string]bool
-	// lastPartial：对话最后一次推过的半截文本（避免每次 50ms 节拍重复推送同一文本）
+	// lastPartial：对话最后一次推过的半截文本与结构化轨迹指纹（避免每次 50ms 节拍重复推送）
 	lastPartial map[string]string
-	// tabPartial：CLI 标签实时流式拼出来的当前半截回答
-	tabPartial map[string]string
+	// tabPartial / tabLiveTraces：CLI 标签实时流式拼出来的当前半截回答与工具轨迹
+	tabPartial    map[string]string
+	tabLiveTraces map[string][]mobilecp.TraceItem
+	// sessionToolGrants：用户在手机上勾选「本会话允许同类工具」的缓存表
+	sessionToolGrants map[string]map[string]bool
 	// legacyTabs / tabMirrors：CLI 侧栏镜像对话 id ↔ 活跃编排器标签 id 的映射
 	legacyTabs map[string]string
 	tabMirrors map[string]string
@@ -119,18 +138,21 @@ type mobilecpSessionSource struct {
 // wireMobilecpSessions 里接上（phoneCtl 之后才存在）。
 func newMobilecpSessionSource(store *convstore.Store, runtimes mainchatRegistryView, orch func() *harness.Orchestrator) *mobilecpSessionSource {
 	return &mobilecpSessionSource{
-		store:        store,
-		runtimes:     runtimes,
-		harness:      orch,
-		pendingFlush: map[string]bool{},
-		approvals:    map[string]string{},
-		states:       map[string]string{},
-		seen:         map[string]map[string]bool{},
-		seenInit:     map[string]bool{},
-		lastPartial:  map[string]string{},
-		tabPartial:   map[string]string{},
-		legacyTabs:   map[string]string{},
-		tabMirrors:   map[string]string{},
+		store:             store,
+		runtimes:          runtimes,
+		harness:           orch,
+		pendingFlush:      map[string]bool{},
+		approvals:         map[string]string{},
+		questions:         map[string]bool{},
+		states:            map[string]string{},
+		seen:              map[string]map[string]bool{},
+		seenInit:          map[string]bool{},
+		lastPartial:       map[string]string{},
+		tabPartial:        map[string]string{},
+		tabLiveTraces:     map[string][]mobilecp.TraceItem{},
+		sessionToolGrants: map[string]map[string]bool{},
+		legacyTabs:        map[string]string{},
+		tabMirrors:        map[string]string{},
 	}
 }
 
@@ -166,6 +188,8 @@ func wireMobilecpSessions(src *mobilecpSessionSource, phoneCtl *mobilecp.Service
 	if harnessOrch != nil {
 		wireMobilecpHarnessEvents(src, harnessOrch)
 	}
+	cb := src.syncAskQuestions
+	mobilecpAskListener.Store(&cb)
 }
 
 // AddRuntimeListeners：订阅主会话运行时的变化与流式增量（shellhandlers.InstallConversationRuntime 里留的后挂口）。
@@ -251,15 +275,23 @@ func (m *mobilecpSessionSource) conversations() []mobilecp.SessionSummary {
 				}
 			}
 		}
+		pid, pname := m.resolveProjectName(meta.ProjectID, meta.Cwd)
 		sum := mobilecp.SessionSummary{ID: mobilecpConvPrefix + meta.ID, Kind: mobilecp.KindConversation,
 			Title: conversationTitle(meta, st.Previews[meta.ID]), Status: mobilecp.StatusIdle,
-			Backend: meta.Backend, UpdatedAt: meta.UpdatedAt}
+			Backend: meta.Backend, ProjectID: pid, ProjectName: pname, UpdatedAt: meta.UpdatedAt}
 		if rt, err := m.runtimeState(meta.ID); err == nil {
 			sum.Status = runtimeStatus(rt)
 			sum.PendingApprovals = convPendingApprovalCount(rt)
 			if rt.Backend != "" {
 				sum.Backend = rt.Backend
 			}
+			sum.Model, sum.ModelLabel, sum.Effort = m.summarizeConvModel(meta, &rt)
+		} else {
+			sum.Model, sum.ModelLabel, sum.Effort = m.summarizeConvModel(meta, nil)
+		}
+		if qCount := len(m.pendingQuestionsForSession(sum.ID)); qCount > 0 {
+			sum.PendingApprovals += qCount
+			sum.Status = mobilecp.StatusWaitingApproval
 		}
 		out = append(out, sum)
 	}
@@ -440,9 +472,20 @@ func (m *mobilecpSessionSource) tabs() []mobilecp.SessionSummary {
 				continue // nomi 标签跑的是内置对话，不是 CLI
 			}
 			updatedAt, _ := util.Num(tab.Get("updatedAt"))
-			out = append(out, mobilecp.SessionSummary{ID: mobilecpTabPrefix + id, Kind: mobilecp.KindAgentTab,
-				Title: util.Str(tab.Get("title")), Status: tabStatus(tab, orch), Backend: backend,
-				PendingApprovals: orch.PendingPermissions(id), UpdatedAt: int64(updatedAt)})
+			pid, pname := m.resolveProjectName(util.Str(tab.Get("projectId")), util.Str(tab.Get("cwd")))
+			tModel, tModelLabel, tEffort := m.summarizeTabModel(tab)
+			tabSID := mobilecpTabPrefix + id
+			tabSt := tabStatus(tab, orch)
+			pending := orch.PendingPermissions(id)
+			if qCount := len(m.pendingQuestionsForSession(tabSID)); qCount > 0 {
+				pending += qCount
+				tabSt = mobilecp.StatusWaitingApproval
+			}
+			out = append(out, mobilecp.SessionSummary{ID: tabSID, Kind: mobilecp.KindAgentTab,
+				Title: util.Str(tab.Get("title")), Status: tabSt, Backend: backend,
+				Model: tModel, ModelLabel: tModelLabel, Effort: tEffort,
+				ProjectID: pid, ProjectName: pname,
+				PendingApprovals: pending, UpdatedAt: int64(updatedAt)})
 		}
 	})
 	return out
@@ -504,164 +547,11 @@ func (m *mobilecpSessionSource) History(ctx context.Context, id string) (mobilec
 }
 
 func (m *mobilecpSessionSource) convHistory(cid string) (mobilecp.SessionHistory, error) {
-	meta, preview, ok := m.convMeta(cid)
-	if !ok {
-		return mobilecp.SessionHistory{}, mobilecp.ErrSessionNotFound
-	}
-	raw, err := m.store.Messages(cid, mobilecpHistoryLimit+1)
-	if err != nil {
-		if errors.Is(err, convstore.ErrNotFound) || errors.Is(err, convstore.ErrBadID) {
-			return mobilecp.SessionHistory{}, mobilecp.ErrSessionNotFound
-		}
-		return mobilecp.SessionHistory{}, err
-	}
-	more := len(raw) > mobilecpHistoryLimit
-	if more {
-		raw = raw[len(raw)-mobilecpHistoryLimit:]
-	}
-	h := mobilecp.SessionHistory{
-		Session:   mobilecp.SessionSummary{ID: mobilecpConvPrefix + cid, Kind: mobilecp.KindConversation, Title: conversationTitle(meta, preview), Status: mobilecp.StatusIdle, Backend: meta.Backend, UpdatedAt: meta.UpdatedAt},
-		Events:    make([]mobilecp.HistoryMessage, 0, len(raw)),
-		Approvals: []mobilecp.PendingApproval{},
-		More:      more,
-	}
-	sid := mobilecpConvPrefix + cid
-	seen := make(map[string]bool, len(raw))
-	for i, r := range raw {
-		msg := convStoredMessage(cid, i, r)
-		mid := convMessageID(cid, r, i)
-		seen[mid] = true
-		h.Events = append(h.Events, msg)
-	}
-	m.mu.Lock()
-	if m.seen == nil {
-		m.seen = map[string]map[string]bool{}
-	}
-	if m.seenInit == nil {
-		m.seenInit = map[string]bool{}
-	}
-	cur := m.seen[sid]
-	if cur == nil {
-		m.seen[sid] = seen
-	} else {
-		for k := range seen {
-			cur[k] = true
-		}
-	}
-	m.seenInit[sid] = true
-	m.mu.Unlock()
-	// 运行时是活的（打开过 / 跑过）：状态与半截回答以它为准
-	if rt, err := m.runtimeState(cid); err == nil {
-		h.Session.Status = runtimeStatus(rt)
-		h.Session.PendingApprovals = convPendingApprovalCount(rt)
-		if rt.Backend != "" {
-			h.Session.Backend = rt.Backend
-		}
-		if isStreamingPhase(rt.Phase) && rt.Partial != "" {
-			h.Events = append(h.Events, mobilecp.HistoryMessage{ID: partialMessageID(cid), Role: "assistant",
-				Text: clipRunes(rt.Partial, mobilecpTextLimit), Timestamp: time.Now().UnixMilli(), Partial: true})
-		}
-		if len(rt.Approvals) > 0 {
-			info := map[string]cr.ApprovalInfo{}
-			for _, a := range rt.ApprovalDetails {
-				info[a.ID] = a
-			}
-			for _, aid := range rt.Approvals {
-				h.Approvals = append(h.Approvals, convApproval(aid, info[aid]))
-			}
-		} else if rt.Recovery.Kind == cr.RecoveryError {
-			// 恢复失败：桌面这时会问「开新会话 / 回滚 / 放弃」，手机上只能显示它（见 Approval）
-			app := mobilecp.PendingApproval{ID: mobilecpPendingApproval, Kind: "plan", Summary: rt.Recovery.Detail}
-			if app.Summary == "" {
-				app.Summary = "recovery"
-			}
-			h.Approvals = append(h.Approvals, app)
-		}
-	} else if m.store != nil && isLegacyCLIMirror(meta, m.store.IsManaged(cid)) {
-		if tid := m.lookupMirrorTab(cid, meta); tid != "" {
-			if tabH, err := m.tabHistory(tid); err == nil {
-				h.Session.Status = tabH.Session.Status
-				h.Session.PendingApprovals = tabH.Session.PendingApprovals
-				if tabH.Session.Backend != "" {
-					h.Session.Backend = tabH.Session.Backend
-				}
-				h.Approvals = tabH.Approvals
-				if len(tabH.Events) > 0 && tabH.Events[len(tabH.Events)-1].Partial {
-					h.Events = append(h.Events, tabH.Events[len(tabH.Events)-1])
-				}
-			}
-		}
-	}
-	return h, nil
+	return m.convHistoryPage(cid, 0, "", mobilecpHistoryLimit, false)
 }
 
 func (m *mobilecpSessionSource) tabHistory(tid string) (mobilecp.SessionHistory, error) {
-	orch := m.orchestrator()
-	if orch == nil || !mobilecpTabIDOK(tid) {
-		return mobilecp.SessionHistory{}, mobilecp.ErrSessionNotFound
-	}
-	var view mobilecpTabView
-	var ok bool
-	if err := callOrchSafe(func() {
-		if !orch.HasTab(tid) {
-			return
-		}
-		v := mobilecpTabView{id: tid}
-		items, _ := orch.ListTabs().Get("tabs").([]any)
-		for _, x := range items {
-			o, _ := x.(*util.Obj)
-			if o != nil && util.Str(o.Get("id")) == tid {
-				v.title = util.Str(o.Get("title"))
-				v.backend = util.Str(o.Get("backend"))
-				v.status = tabStatus(o, orch)
-				updatedAt, _ := util.Num(o.Get("updatedAt"))
-				v.updatedAt = int64(updatedAt)
-				break
-			}
-		}
-		v.messages = orch.TabMessages(tid)
-		v.perms = orch.PendingPermissionList()
-		view = v
-		ok = true
-	}); err != nil || !ok {
-		return mobilecp.SessionHistory{}, mobilecp.ErrSessionNotFound
-	}
-	sid := mobilecpTabPrefix + tid
-	h := mobilecp.SessionHistory{
-		Session:   mobilecp.SessionSummary{ID: sid, Kind: mobilecp.KindAgentTab, Title: view.title, Status: view.status, Backend: view.backend, UpdatedAt: view.updatedAt},
-		Events:    make([]mobilecp.HistoryMessage, 0, len(view.messages)),
-		Approvals: []mobilecp.PendingApproval{},
-	}
-	msgs := view.messages
-	if len(msgs) > mobilecpHistoryLimit {
-		h.More = true
-		msgs = msgs[len(msgs)-mobilecpHistoryLimit:]
-	}
-	for _, msg := range msgs {
-		h.Events = append(h.Events, tabMessage(msg))
-	}
-	for _, p := range view.perms {
-		if p.TabID == tid {
-			h.Approvals = append(h.Approvals, tabApproval(p))
-		}
-	}
-	h.Session.PendingApprovals = len(h.Approvals)
-	// 若标签仍在实时流式回答，附上当前的半截文本
-	m.mu.Lock()
-	partial := m.tabPartial[sid]
-	m.mu.Unlock()
-	if partial != "" {
-		h.Events = append(h.Events, mobilecp.HistoryMessage{
-			ID:        tabPartialMessageID(tid),
-			Role:      "assistant",
-			Text:      clipRunes(partial, mobilecpTextLimit),
-			Timestamp: time.Now().UnixMilli(),
-			Partial:   true,
-		})
-	}
-	// 历史里已经带着的卡记成「见过」：之后解决时不凭空多补一条，列表也不再重复推同一张卡
-	m.markApprovalsSeen(sid, h.Approvals)
-	return h, nil
+	return m.tabHistoryPage(tid, 0, "", mobilecpHistoryLimit, false)
 }
 
 // markApprovalsSeen：把批准卡记成已经在列表 / 历史里出现过。

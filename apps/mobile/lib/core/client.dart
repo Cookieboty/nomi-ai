@@ -13,7 +13,9 @@
 // credential is wiped; other pairings stay.
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
+import 'dart:typed_data';
 
 import 'discovery.dart';
 import 'short_code.dart';
@@ -94,6 +96,9 @@ class NomiClient {
   bool _suspended = false;
   bool _revoking = false;
   bool _pendingCacheClear = false;
+  bool _loadingMore = false;
+  final Map<String, Future<Uint8List?>> _imageInflight = {};
+  final Map<String, Uint8List> _imageCache = {};
   HostBook _book = HostBook();
 
   Duration backoff(int attempt) {
@@ -803,23 +808,180 @@ class NomiClient {
 
   Future<PushConfig> testPush() async => PushConfig.fromJson(await _call('push.test'));
 
-  Future<void> send(SessionStream s, String text) async {
+  Future<void> send(SessionStream s, String text, {List<PendingImageAttachment> images = const []}) async {
     final t = text.trim();
-    if (t.isEmpty) return;
-    final echo = s.addPending(t);
+    if (t.isEmpty && images.isEmpty) return;
+    final previewItems = images
+        .map((im) => MessageImage(mime: im.mime, localBytes: im.bytes))
+        .toList();
+    final echo = s.addPending(t, imageItems: previewItems);
     try {
-      await _call('sessions.send', {'sessionId': s.id, 'text': t});
+      final payloads = <Map<String, Object?>>[];
+      for (final img in images) {
+        if (img.bytes.length > 72 * 1024) {
+          final url = await _uploadChatImage(s.id, img);
+          payloads.add({'url': url, 'mime': img.mime, 'name': img.name});
+        } else {
+          payloads.add({'mime': img.mime, 'data': base64Encode(img.bytes), 'name': img.name});
+        }
+      }
+      await _call('sessions.send', {
+        'sessionId': s.id,
+        'text': t,
+        if (payloads.isNotEmpty) 'images': payloads,
+      });
     } on Object {
       s.dropPending(echo);
       rethrow;
     }
   }
 
+  Future<String> _uploadChatImage(String sessionId, PendingImageAttachment img) async {
+    final start = await _call('sessions.image.start', {
+      'sessionId': sessionId,
+      'mime': img.mime,
+      'size': img.bytes.length,
+    });
+    final id = '${start['id'] ?? ''}';
+    final maxChunk = (start['maxChunk'] as num?)?.toInt() ?? 48 * 1024;
+    final chunkLen = maxChunk.clamp(4096, 48 * 1024);
+    var offset = 0;
+    while (offset < img.bytes.length) {
+      final end = min(offset + chunkLen, img.bytes.length);
+      final slice = img.bytes.sublist(offset, end);
+      await _call('sessions.image.chunk', {
+        'id': id,
+        'offset': offset,
+        'data': base64Encode(slice),
+      });
+      offset = end;
+    }
+    final fin = await _call('sessions.image.finish', {'id': id});
+    final url = '${fin['url'] ?? ''}';
+    if (url.isEmpty) throw RpcError('INTERNAL', 'missing uploaded image url');
+    return url;
+  }
+
+  Future<Uint8List?> fetchChatImage(String assetUrl) {
+    final cached = _imageCache[assetUrl];
+    if (cached != null) return Future.value(cached);
+    return _imageInflight.putIfAbsent(assetUrl, () async {
+      try {
+        final out = BytesBuilder(copy: false);
+        var offset = 0;
+        while (true) {
+          final r = await _call('sessions.image.get', {
+            'url': assetUrl,
+            'offset': offset,
+            'length': 64 * 1024,
+          });
+          final b64 = '${r['data'] ?? ''}';
+          if (b64.isNotEmpty) {
+            final chunk = base64Decode(b64);
+            out.add(chunk);
+            offset += chunk.length;
+          }
+          if (r['done'] == true || b64.isEmpty) break;
+        }
+        final bytes = out.takeBytes();
+        if (_imageCache.length >= 24) {
+          _imageCache.remove(_imageCache.keys.first);
+        }
+        _imageCache[assetUrl] = bytes;
+        return bytes;
+      } on Object {
+        return null;
+      } finally {
+        _imageInflight.remove(assetUrl);
+      }
+    });
+  }
+
   Future<void> cancel(SessionStream s) => _call('sessions.cancel', {'sessionId': s.id});
 
-  Future<void> answer(SessionStream s, PendingApproval a, {required bool approve}) async {
-    await _call(approve ? 'sessions.approve' : 'sessions.reject', {'sessionId': s.id, 'approvalId': a.id});
+  Future<void> answer(
+    SessionStream s,
+    PendingApproval a, {
+    required bool approve,
+    String? optionId,
+    String? choice,
+    String? feedback,
+  }) async {
+    final params = <String, Object?>{'sessionId': s.id, 'approvalId': a.id};
+    if (optionId != null && optionId.isNotEmpty) params['optionId'] = optionId;
+    if (choice != null && choice.isNotEmpty) params['choice'] = choice;
+    if (feedback != null && feedback.trim().isNotEmpty) params['feedback'] = feedback.trim();
+    await _call(approve ? 'sessions.approve' : 'sessions.reject', params);
     s.removeApproval(a.id);
+  }
+
+  Future<void> answerQuestion(
+    SessionStream s,
+    PendingQuestion q, {
+    required String action,
+    List<QuestionAnswerPick> answers = const [],
+    String? details,
+  }) async {
+    final params = <String, Object?>{
+      'sessionId': s.id,
+      'questionId': q.id,
+      'action': action,
+      if (action == 'answer') 'answers': answers.map((a) => a.toJson()).toList(),
+      if (details != null && details.trim().isNotEmpty) 'details': details.trim(),
+    };
+    await _call('sessions.answerQuestion', params);
+    s.removeQuestion(q.id);
+  }
+
+  /// Approve or reject the first pending approval in [sessionId] even if no [SessionStream] is open.
+  Future<bool> quickAnswerSession(String sessionId, {required bool approve, String? feedback}) async {
+    PendingApproval? target;
+    final opened = open;
+    if (opened != null && opened.id == sessionId && opened.approvals.isNotEmpty) {
+      target = opened.approvals.first;
+    } else {
+      final h = await _call('sessions.history', {'sessionId': sessionId, 'limit': 20});
+      final list = (h['approvals'] as List? ?? const []).map(PendingApproval.fromJson).whereType<PendingApproval>().toList();
+      if (list.isNotEmpty) target = list.first;
+    }
+    if (target == null) return false;
+    if (target.id == 'pending-plan') return false;
+    if (approve && target.isPlan && !target.canApprovePlan) return false;
+    final params = <String, Object?>{'sessionId': sessionId, 'approvalId': target.id};
+    if (approve && target.isPlan) params['choice'] = 'manual';
+    if (!approve && feedback != null && feedback.trim().isNotEmpty) params['feedback'] = feedback.trim();
+    await _call(approve ? 'sessions.approve' : 'sessions.reject', params);
+    if (opened != null && opened.id == sessionId) {
+      opened.removeApproval(target.id);
+    }
+    unawaited(refreshSessions());
+    return true;
+  }
+
+  Future<bool> loadOlderHistory(SessionStream s, {int limit = 50}) async {
+    if (!s.more || _loadingMore || _rpc == null) return false;
+    _loadingMore = true;
+    try {
+      final params = <String, Object?>{'sessionId': s.id, 'limit': limit};
+      if (s.oldestSeq != null) {
+        params['beforeSeq'] = s.oldestSeq;
+      }
+      if (s.oldestId != null) {
+        params['beforeId'] = s.oldestId;
+      }
+      final h = await _call('sessions.history', params);
+      if (identical(open, s)) {
+        s.prependOlderHistory(h);
+      }
+      return true;
+    } finally {
+      _loadingMore = false;
+    }
+  }
+
+  Future<SessionChanges> getSessionChanges(String sessionId) async {
+    final r = await _call('sessions.changes', {'sessionId': sessionId});
+    return SessionChanges.fromJson(r);
   }
 
   Future<SessionRuntimes> getSessionRuntimes([String? sessionId]) async {
@@ -828,6 +990,90 @@ class NomiClient {
       params['sessionId'] = sessionId;
     }
     return SessionRuntimes.fromJson(await _call('sessions.runtimes', params));
+  }
+
+  Future<SessionModelCatalog> getSessionModelCatalog({
+    String? sessionId,
+    String? backend,
+    String? source,
+    bool refresh = false,
+  }) async {
+    final params = <String, Object?>{};
+    if (sessionId != null && sessionId.isNotEmpty) params['sessionId'] = sessionId;
+    if (backend != null && backend.isNotEmpty) params['backend'] = backend;
+    if (source != null && source.isNotEmpty) params['source'] = source;
+    if (refresh) params['refresh'] = true;
+    return SessionModelCatalog.fromJson(await _call('sessions.modelCatalog', params));
+  }
+
+  Future<SessionModelState> setSessionModel({
+    required String sessionId,
+    String? backend,
+    String? source,
+    String? model,
+    String? effort,
+    String? accountId,
+    String? projectId,
+  }) async {
+    final params = <String, Object?>{'sessionId': sessionId};
+    if (backend != null && backend.isNotEmpty) params['backend'] = backend;
+    if (source != null && source.isNotEmpty) params['source'] = source;
+    if (model != null && model.isNotEmpty) params['model'] = model;
+    if (effort != null && effort.isNotEmpty) params['effort'] = effort;
+    if (accountId != null && accountId.isNotEmpty) params['accountId'] = accountId;
+    if (projectId != null && projectId.isNotEmpty) params['projectId'] = projectId;
+    final res = await _call('sessions.setModel', params);
+    final st = SessionModelState.fromJson(res['state']);
+    final idx = sessions.indexWhere((x) => x.id == sessionId);
+    if (idx >= 0) {
+      sessions[idx] = sessions[idx].copyWith(
+        backend: st.backend.isNotEmpty ? st.backend : null,
+        model: st.model,
+        modelLabel: st.displayModel,
+        effort: st.effort,
+        projectId: projectId != null && projectId.isNotEmpty ? projectId : null,
+      );
+      if (open != null && open!.id == sessionId) {
+        open!.summary = sessions[idx];
+        open!.changed.notify();
+      }
+      changed.notify();
+    }
+    return st;
+  }
+
+  Future<WorkspaceDirsResult> listWorkspaceDirs({String path = ''}) async {
+    final params = <String, Object?>{};
+    if (path.isNotEmpty) params['path'] = path;
+    return WorkspaceDirsResult.fromJson(await _call('workspace.dirs', params));
+  }
+
+  Future<ProjectOption> pickWorkspaceDir({required String path, String? name}) async {
+    final params = <String, Object?>{'path': path};
+    if (name != null && name.trim().isNotEmpty) params['name'] = name.trim();
+    final res = await _call('workspace.pickDir', params);
+    final proj = ProjectOption.fromJson(res['project']);
+    if (proj == null) throw RpcError('INTERNAL', 'missing project in workspace.pickDir response');
+    return proj;
+  }
+
+  Future<SessionSummary> setSessionProject({required String sessionId, required String projectId}) async {
+    final res = await _call('sessions.setProject', {'sessionId': sessionId, 'projectId': projectId});
+    final sum = SessionSummary.fromJson(res['session']);
+    if (sum == null) throw RpcError('INTERNAL', 'missing session in sessions.setProject response');
+    _upsertSessionSummary(sum);
+    return sum;
+  }
+
+  Future<List<QuotaEntry>> listQuotas() async {
+    final res = await _call('quota.list', const {});
+    return parseQuotaEntries(res['entries']);
+  }
+
+  Future<QuotaRefreshResult> refreshQuota({String? tool}) async {
+    final params = <String, Object?>{};
+    if (tool != null && tool.isNotEmpty) params['tool'] = tool;
+    return QuotaRefreshResult.fromJson(await _call('quota.refresh', params));
   }
 
   Future<SessionSummary> switchRuntime(String sessionId, {required String backend, String? projectId}) async {

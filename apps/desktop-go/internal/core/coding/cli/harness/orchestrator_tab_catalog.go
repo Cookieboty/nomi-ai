@@ -355,6 +355,22 @@ func (o *Orchestrator) cachedCatalogFor(backend string, scope *string) *util.Obj
 	return cat
 }
 
+// PeekModelCatalog 非阻塞读取已缓存的 CLI 模型目录（或 thirdParty 网关目录），绝不启动子进程探测。
+func (o *Orchestrator) PeekModelCatalog(backend, source string) *util.Obj {
+	if !isBuiltin(backend) {
+		return nil
+	}
+	if source == "thirdParty" {
+		return o.gatewayCatalog(backend)
+	}
+	var scope *string
+	if source != "" {
+		s := source
+		scope = &s
+	}
+	return o.cachedCatalogFor(backend, scope)
+}
+
 // CachedModelIDs 返回已缓存的官方/本机模型 ID 列表；缓存尚未预热且 CLI 已安装时触发一次异步后台拉取。
 func (o *Orchestrator) CachedModelIDs(backend, source string) []string {
 	var scope *string

@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/client.dart';
 import '../core/signal.dart';
+import '../platform/live_activity.dart';
+import '../platform/speech.dart';
 import 'prefs.dart';
 
 /// Hands the client and prefs down the tree.
@@ -12,6 +14,8 @@ class AppScope extends InheritedWidget {
     required this.prefs,
     required this.scanner,
     this.onLink,
+    this.liveActivity,
+    this.speech,
     this.showMascot = false,
     required super.child,
   });
@@ -24,13 +28,21 @@ class AppScope extends InheritedWidget {
   /// The app's pairing-link handler (asks before replacing a paired computer).
   final Future<void> Function(String raw)? onLink;
 
+  final LiveActivityController? liveActivity;
+  final SpeechInputController? speech;
+
   /// Mirrors [Prefs.showMascot] so pages that draw the character rebuild when it flips.
   final bool showMascot;
 
   static AppScope of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<AppScope>()!;
 
   @override
-  bool updateShouldNotify(AppScope old) => client != old.client || prefs != old.prefs || showMascot != old.showMascot;
+  bool updateShouldNotify(AppScope old) =>
+      client != old.client ||
+      prefs != old.prefs ||
+      showMascot != old.showMascot ||
+      liveActivity != old.liveActivity ||
+      speech != old.speech;
 }
 
 /// Whether to draw the Nomi character (the welcome page ignores this and always shows it).

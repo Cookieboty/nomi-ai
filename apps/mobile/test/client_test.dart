@@ -197,6 +197,26 @@ void main() {
     await _settle();
     expect(s.approvals, isEmpty);
     expect(s.messages.length, 2);
+    // final assistant message with a different ID replaces temporary partial-* bubble in place
+    server.push('session.message', {
+      'sessionId': 'c:a',
+      'seq': 16,
+      'message': {'id': 'partial-c:a', 'role': 'assistant', 'text': '半截内容', 'partial': true}
+    });
+    await _settle();
+    expect(s.messages.length, 3);
+    expect(s.messages.last.partial, isTrue);
+    server.push('session.message', {
+      'sessionId': 'c:a',
+      'seq': 17,
+      'message': {'id': 'm_final_1', 'role': 'assistant', 'text': '完整内容', 'partial': false}
+    });
+    await _settle();
+    expect(s.messages.length, 3);
+    expect(s.messages.last.id, 'm_final_1');
+    expect(s.messages.last.text, '完整内容');
+    expect(s.messages.last.partial, isFalse);
+    expect(s.messages.any((m) => m.partial), isFalse);
     await c.dispose();
   });
 

@@ -11,6 +11,7 @@ import 'icons.dart';
 import 'md/highlight.dart';
 import 'md/math.dart';
 import 'md/policy.dart';
+import 'scope.dart';
 import 'strings.dart';
 import 'theme.dart';
 
@@ -856,8 +857,13 @@ class MarkdownImage extends StatelessWidget {
       provider = MemoryImage(bytes);
     } else if (lower.startsWith('https://')) {
       provider = NetworkImage(safe);
+    } else if (lower.startsWith('chat-asset://')) {
+      final scope = context.dependOnInheritedWidgetOfExactType<AppScope>();
+      if (scope == null) {
+        return _note(context, 'md-img-remote', NomiIconData.deviceLaptop, s.mdImageOnComputer);
+      }
+      return _ChatAssetMarkdownImage(assetUrl: safe, alt: alt);
     } else {
-      // blob: / chat-asset:// point at the desktop's own resources; the phone cannot load them.
       return _note(context, 'md-img-remote', NomiIconData.deviceLaptop, s.mdImageOnComputer);
     }
     final image = Image(
@@ -883,6 +889,95 @@ class MarkdownImage extends StatelessWidget {
         constraints: const BoxConstraints(maxHeight: 320),
         child: ClipRRect(borderRadius: BorderRadius.circular(Radii.sm), child: image),
       ),
+    );
+  }
+}
+
+class _ChatAssetMarkdownImage extends StatefulWidget {
+  const _ChatAssetMarkdownImage({required this.assetUrl, required this.alt});
+  final String assetUrl;
+  final String alt;
+
+  @override
+  State<_ChatAssetMarkdownImage> createState() => _ChatAssetMarkdownImageState();
+}
+
+class _ChatAssetMarkdownImageState extends State<_ChatAssetMarkdownImage> {
+  Future<Uint8List?>? _future;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _future ??= AppScope.of(context).client.fetchChatImage(widget.assetUrl);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = S.of(context);
+    final c = context.colors;
+    return FutureBuilder<Uint8List?>(
+      future: _future,
+      builder: (context, snap) {
+        final bytes = snap.data;
+        if (bytes != null && bytes.isNotEmpty) {
+          final provider = MemoryImage(bytes);
+          return GestureDetector(
+            onTap: () => showDialog<void>(
+              context: context,
+              builder: (ctx) => GestureDetector(
+                onTap: () => Navigator.of(ctx).pop(),
+                child: InteractiveViewer(
+                  child: Center(child: Image(image: provider)),
+                ),
+              ),
+            ),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 320),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(Radii.sm),
+                child: Image(
+                  key: const ValueKey('md-img'),
+                  image: provider,
+                  semanticLabel: widget.alt.isEmpty ? null : widget.alt,
+                  fit: BoxFit.contain,
+                ),
+              ),
+            ),
+          );
+        }
+        if (snap.connectionState == ConnectionState.waiting) {
+          return Container(
+            width: 140,
+            height: 84,
+            decoration: BoxDecoration(
+              color: c.surfaceMuted,
+              borderRadius: BorderRadius.circular(Radii.sm),
+              border: Border.all(color: c.cardBorder, width: 0.6),
+            ),
+            alignment: Alignment.center,
+            child: NomiIcon(NomiIconData.photo, size: IconSizes.lg, color: c.textTertiary),
+          );
+        }
+        return Container(
+          key: const ValueKey('md-img-remote'),
+          padding: const EdgeInsets.symmetric(horizontal: Space.x2, vertical: 3),
+          decoration: BoxDecoration(
+            color: c.surfaceMuted,
+            borderRadius: BorderRadius.circular(Radii.xs),
+            border: Border.all(color: c.cardBorder, width: 0.6),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              NomiIcon(NomiIconData.deviceLaptop, size: IconSizes.xs, color: c.textTertiary),
+              const SizedBox(width: Space.x1_5),
+              Flexible(
+                child: Text(s.mdImageOnComputer, style: context.type.footnote, maxLines: 2, overflow: TextOverflow.ellipsis),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

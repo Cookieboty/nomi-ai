@@ -968,6 +968,7 @@ void main() {
       srv.handlers['sessions.runtimes'] = (p) => {
             'sessionId': p['sessionId'] ?? '',
             'current': currentBackend,
+            'projectId': (p['sessionId'] ?? '') == 'c:new' ? 'p1' : '',
             'canSwitch': true,
             'runtimes': [
               {'id': 'api', 'available': true, 'status': 'ready'},
@@ -978,6 +979,21 @@ void main() {
               {'id': 'p1', 'name': 'Demo Repo', 'folder': 'demo-repo'},
             ],
           };
+      srv.handlers['sessions.modelCatalog'] = (p) {
+        final b = '${p['backend'] ?? currentBackend}';
+        return {
+          'state': {
+            'sessionId': p['sessionId'] ?? '',
+            'backend': b,
+            'source': 'local',
+            'availableSources': ['local'],
+            'model': '',
+            'supportedEfforts': ['low', 'medium', 'high'],
+            'canSwitchModel': true,
+          },
+          'models': const [],
+        };
+      };
       srv.handlers['sessions.create'] = (p) {
         currentBackend = '${p['backend']}';
         return {
@@ -987,6 +1003,8 @@ void main() {
             'title': '${p['title'] ?? '新对话'}',
             'status': 'idle',
             'backend': currentBackend,
+            'projectId': '${p['projectId'] ?? ''}',
+            'projectName': '${p['projectId'] ?? ''}' == 'p1' ? 'Demo Repo' : '',
             'updatedAt': DateTime.now().millisecondsSinceEpoch,
           }
         };
@@ -1000,6 +1018,8 @@ void main() {
             'title': 'Mobile Created',
             'status': 'idle',
             'backend': currentBackend,
+            'projectId': '${p['projectId'] ?? 'p1'}',
+            'projectName': 'Demo Repo',
             'updatedAt': DateTime.now().millisecondsSinceEpoch,
           }
         };
@@ -1044,22 +1064,19 @@ void main() {
       await settle(t, 16);
 
       expect(find.text('Mobile Created'), findsWidgets);
-      expect(find.byKey(const Key('runtime-switch-chip')), findsOneWidget);
+      expect(find.byKey(const Key('model-selector-pill')), findsOneWidget);
 
-      // 2) 在会话内切换底座到 Codex
-      await t.tap(find.byKey(const Key('runtime-switch-chip')));
+      // 2) 在一体化的底座与模型抽屉内切换底座到 Codex
+      await t.tap(find.byKey(const Key('model-selector-pill')));
       await settle(t, 12);
-      expect(find.byKey(const Key('runtime-switch-sheet')), findsOneWidget);
-      await t.tap(find.byKey(const Key('runtime-option-codex')));
-      await settle(t);
-      await t.tap(find.byKey(const Key('runtime-confirm')));
-      await settle(t, 16);
-      expect(find.descendant(of: find.byKey(const Key('runtime-switch-chip')), matching: find.text('Codex')), findsOneWidget);
-      expect(find.text('已切换底座'), findsOneWidget);
-
-      // 等底部切换提示退场，避免遮挡输入栏
-      await t.pump(const Duration(seconds: 5));
-      await settle(t);
+      expect(find.byKey(const Key('model-selector-sheet')), findsOneWidget);
+      await t.tap(find.byKey(const Key('model-runtime-chip-codex')));
+      await settle(t, 8);
+      await t.tap(find.byKey(const Key('model-switch-runtime-only')));
+      await settle(t, 12);
+      await t.tap(find.byKey(const Key('model-sheet-close')));
+      await settle(t, 10);
+      expect(find.descendant(of: find.byKey(const Key('model-selector-pill')), matching: find.text('Codex')), findsOneWidget);
 
       // 3) 发送失败时显示服务端具体原因而非笼统文案
       await t.enterText(find.byKey(const Key('composer')), 'hello');

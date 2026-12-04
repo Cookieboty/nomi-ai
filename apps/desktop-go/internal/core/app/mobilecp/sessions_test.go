@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -460,5 +461,452 @@ func TestNewErrorRejectsUnknownCodes(t *testing.T) {
 	}
 	if got := NewError(CodeForbidden, "x"); !errors.Is(got, got) || got.(*Error).Code != CodeForbidden {
 		t.Fatalf("known code: %v", got)
+	}
+}
+
+type extTestSource struct {
+	fakeSource
+	pages     int
+	lastAns   ApprovalAnswer
+	lastImgs  []SendImagePayload
+	imported  []byte
+	changes   SessionChanges
+}
+
+func (e *extTestSource) HistoryPage(_ context.Context, id string, beforeSeq *int, beforeID string, limit int) (SessionHistory, error) {
+	e.pages++
+	return SessionHistory{
+		Session: SessionSummary{ID: id, Kind: KindConversation, Title: "Paged", Status: StatusIdle, ProjectID: "p1", ProjectName: "Repo"},
+		Events: []HistoryMessage{
+			{ID: "m1", Seq: 1, Role: "user", Text: "one", Trace: []TraceItem{{Kind: "thinking", Detail: "plan"}}},
+		},
+		More: beforeSeq != nil || beforeID != "" || limit == 1,
+	}, nil
+}
+
+func (e *extTestSource) ApprovalWithOptions(_ context.Context, id, approvalID string, ans ApprovalAnswer) error {
+	e.lastAns = ans
+	return e.Approval(context.Background(), id, approvalID, ans.Allow)
+}
+
+func (e *extTestSource) SendWithImages(_ context.Context, id, text string, images []SendImagePayload) error {
+	e.lastImgs = append([]SendImagePayload(nil), images...)
+	return e.Send(context.Background(), id, text)
+}
+
+func (e *extTestSource) ImportChatImage(_ context.Context, _ string, mime string, raw []byte) (ImportedChatImage, error) {
+	e.imported = append([]byte(nil), raw...)
+	return ImportedChatImage{URL: "chat-asset://images/user-1.png", Mime: mime, Width: 2, Height: 2}, nil
+}
+
+func (e *extTestSource) ReadChatImageChunk(_ context.Context, assetURL string, offset int64, length int) (ChatImageChunk, error) {
+	return ChatImageChunk{URL: assetURL, Mime: "image/png", Size: 3, Offset: offset, Data: "QUJD", Done: true}, nil
+}
+
+func (e *extTestSource) Changes(_ context.Context, _ string) (SessionChanges, error) {
+	return e.changes, nil
+}
+
+func TestSessionsExtPaginationImagesApprovalAndChanges(t *testing.T) {
+	ext := &extTestSource{
+		fakeSource: fakeSource{
+			sessions: []SessionSummary{{ID: "c:chat1", Kind: KindConversation, Title: "Chat 1", Status: StatusWaitingApproval}},
+			history:  map[string][]HistoryMessage{},
+			approve:  map[string][]PendingApproval{"c:chat1": {{ID: "ap-opt", Kind: "tool"}}},
+		},
+		changes: SessionChanges{
+			Available: true,
+			Branch:    "main",
+			Project:   "Repo",
+			Additions: 3,
+			Deletions: 1,
+			Files:     []ChangedFile{{Path: "lib/a.dart", Status: "M", Additions: 3, Deletions: 1, Patch: "@@ -1 +1 @@"}},
+		},
+	}
+	s, _ := newTestService(t, true)
+	s.sessions.src = ext
+	startService(t, s)
+	out := pair(t, s, decodeSecret(t, s))
+	c, _ := dial(t, s, out.Token, "")
+
+	res, code := call(t, c, "p1", "sessions.history", map[string]any{"sessionId": "c:chat1", "beforeSeq": 5, "limit": 1})
+	if code != "" || ext.pages != 1 {
+		t.Fatalf("paged history code=%q pages=%d", code, ext.pages)
+	}
+	var h SessionHistory
+	_ = json.Unmarshal(res, &h)
+	if h.Session.ProjectName != "Repo" || len(h.Events) != 1 || len(h.Events[0].Trace) != 1 || h.Events[0].Seq != 1 {
+		t.Fatalf("unexpected paged history: %+v", h)
+	}
+
+	if _, code := call(t, c, "img1", "sessions.send", map[string]any{
+		"sessionId": "c:chat1",
+		"text":      "",
+		"images":    []map[string]any{{"url": "chat-asset://images/user-1.png", "mime": "image/png"}},
+	}); code != "" || len(ext.lastImgs) != 1 {
+		t.Fatalf("send with image failed code=%q imgs=%+v", code, ext.lastImgs)
+	}
+
+	stRes, code := call(t, c, "up1", "sessions.image.start", map[string]any{
+		"sessionId": "c:chat1", "mime": "image/png", "size": 3,
+	})
+	if code != "" {
+		t.Fatalf("image.start code=%q", code)
+	}
+	var stObj struct{ ID string `json:"id"` }
+	_ = json.Unmarshal(stRes, &stObj)
+	if _, code := call(t, c, "up2", "sessions.image.chunk", map[string]any{"id": stObj.ID, "offset": 0, "data": "QUJD"}); code != "" {
+		t.Fatalf("image.chunk code=%q", code)
+	}
+	if _, code := call(t, c, "up3", "sessions.image.finish", map[string]any{"id": stObj.ID}); code != "" || string(ext.imported) != "ABC" {
+		t.Fatalf("image.finish code=%q imported=%q", code, string(ext.imported))
+	}
+	if _, code := call(t, c, "get1", "sessions.image.get", map[string]any{"url": "chat-asset://images/user-1.png", "offset": 0}); code != "" {
+		t.Fatalf("image.get code=%q", code)
+	}
+	if _, code := call(t, c, "getBad", "sessions.image.get", map[string]any{"url": "chat-asset://images/../secret.png"}); code != CodeBadInput {
+		t.Fatalf("traversal image.get code=%q", code)
+	}
+
+	if _, code := call(t, c, "ap1", "sessions.approve", map[string]any{
+		"sessionId": "c:chat1", "approvalId": "ap-opt", "optionId": "allow_session", "choice": "manual",
+	}); code != "" || ext.lastAns.OptionID != "allow_session" || !ext.lastAns.Allow {
+		t.Fatalf("approve with options code=%q ans=%+v", code, ext.lastAns)
+	}
+	if _, code := call(t, c, "rj1", "sessions.reject", map[string]any{
+		"sessionId": "c:chat1", "approvalId": "ap-opt", "feedback": "换个方案",
+	}); code != "" || ext.lastAns.Allow || ext.lastAns.Feedback != "换个方案" {
+		t.Fatalf("reject with feedback code=%q ans=%+v", code, ext.lastAns)
+	}
+
+	chRes, code := call(t, c, "ch1", "sessions.changes", map[string]any{"sessionId": "c:chat1"})
+	if code != "" {
+		t.Fatalf("changes code=%q", code)
+	}
+	var ch SessionChanges
+	_ = json.Unmarshal(chRes, &ch)
+	if !ch.Available || ch.Branch != "main" || len(ch.Files) != 1 || ch.Files[0].Path != "lib/a.dart" {
+		t.Fatalf("unexpected changes: %+v", ch)
+	}
+}
+
+type modelQuotaTestSource struct {
+	extTestSource
+	catalog SessionModelCatalogResult
+	lastSet SetSessionModelReq
+	quotas  []QuotaEntryView
+	refTool string
+}
+
+func (m *modelQuotaTestSource) ModelCatalog(_ context.Context, _ SessionModelCatalogReq) (SessionModelCatalogResult, error) {
+	return m.catalog, nil
+}
+
+func (m *modelQuotaTestSource) SetSessionModel(_ context.Context, req SetSessionModelReq) (SessionModelState, error) {
+	m.lastSet = req
+	m.catalog.State.Model = req.Model
+	m.catalog.State.Effort = req.Effort
+	return m.catalog.State, nil
+}
+
+func (m *modelQuotaTestSource) ListQuotas(context.Context) ([]QuotaEntryView, error) {
+	return m.quotas, nil
+}
+
+func (m *modelQuotaTestSource) RefreshQuota(_ context.Context, tool string) (QuotaRefreshView, error) {
+	m.refTool = tool
+	return QuotaRefreshView{
+		Entries: m.quotas,
+		Tools: map[string]QuotaToolRefreshView{
+			tool: {State: "ok"},
+		},
+	}, nil
+}
+
+func TestMobilecpModelsAndQuotaRPCAndRedaction(t *testing.T) {
+	src := &modelQuotaTestSource{
+		extTestSource: extTestSource{
+			fakeSource: fakeSource{
+				sessions: []SessionSummary{{ID: "c:m1", Kind: KindConversation, Title: "M1", Status: StatusIdle}},
+				history:  map[string][]HistoryMessage{},
+			},
+		},
+		catalog: SessionModelCatalogResult{
+			State: SessionModelState{
+				SessionID:        "c:m1",
+				Backend:          "antigravity",
+				Source:           "local",
+				Model:            "gemini-4-neon",
+				ModelLabel:       "Gemini 4 Neon",
+				Effort:           "xhigh",
+				SupportedEfforts: []string{"off", "low", "medium", "high", "xhigh"},
+				CanSwitchModel:   true,
+			},
+			Models: []ModelOptionView{
+				{
+					ID:          "gemini-4-neon",
+					Label:       "Gemini 4 Neon",
+					Description: "secret path /Users/alice/.config/token sk-supersecretkey123456",
+					Reasoning:   true,
+					Efforts:     []string{"off", "low", "medium", "high", "xhigh"},
+				},
+			},
+			Error: "failed at /Users/alice/secret with sk-abc123456789xyz",
+		},
+		quotas: []QuotaEntryView{
+			{
+				ID:     "antigravity",
+				Label:  "Antigravity CLI",
+				Status: "ok",
+				Plan:   "Pro",
+				Windows: []QuotaWindowView{
+					{ID: "gemini-5h", UsedPercent: 18},
+					{ID: "3p-5h", UsedPercent: 5},
+				},
+			},
+		},
+	}
+
+	s, _ := newTestService(t, true)
+	s.sessions.src = src
+	startService(t, s)
+	out := pair(t, s, decodeSecret(t, s))
+	c, _ := dial(t, s, out.Token, "")
+
+	// hello capabilities check
+	rawHello, code := call(t, c, "h1", "hello", map[string]any{})
+	if code != "" {
+		t.Fatalf("hello code=%q", code)
+	}
+	var h Hello
+	_ = json.Unmarshal(rawHello, &h)
+	hasModelsCap, hasQuotaCap := false, false
+	for _, capName := range h.Capabilities {
+		if capName == "sessions.models" {
+			hasModelsCap = true
+		}
+		if capName == "quota" {
+			hasQuotaCap = true
+		}
+	}
+	if !hasModelsCap || !hasQuotaCap {
+		t.Fatalf("missing capabilities in hello: %v", h.Capabilities)
+	}
+
+	// modelCatalog filters off/none and redacts local paths & sk- keys
+	catRes, code := call(t, c, "mc1", "sessions.modelCatalog", map[string]any{"sessionId": "c:m1"})
+	if code != "" {
+		t.Fatalf("modelCatalog code=%q", code)
+	}
+	rawJSON := string(catRes)
+	if strings.Contains(rawJSON, "/Users/alice") || strings.Contains(rawJSON, "sk-supersecret") || strings.Contains(rawJSON, "sk-abc123") {
+		t.Fatalf("sensitive info leaked in modelCatalog: %s", rawJSON)
+	}
+	var cat SessionModelCatalogResult
+	_ = json.Unmarshal(catRes, &cat)
+	if len(cat.State.SupportedEfforts) != 4 || cat.State.SupportedEfforts[0] != "low" {
+		t.Fatalf("expected off filtered from supportedEfforts, got %v", cat.State.SupportedEfforts)
+	}
+
+	// setModel
+	setRes, code := call(t, c, "sm1", "sessions.setModel", map[string]any{
+		"sessionId": "c:m1",
+		"model":     "gemini-4-neon",
+		"effort":    "high",
+	})
+	if code != "" || src.lastSet.Effort != "high" {
+		t.Fatalf("setModel code=%q lastSet=%+v res=%s", code, src.lastSet, string(setRes))
+	}
+
+	// quota.list & quota.refresh
+	qRes, code := call(t, c, "ql1", "quota.list", map[string]any{})
+	if code != "" {
+		t.Fatalf("quota.list code=%q", code)
+	}
+	var qList struct {
+		Entries []QuotaEntryView `json:"entries"`
+	}
+	_ = json.Unmarshal(qRes, &qList)
+	if len(qList.Entries) != 1 || qList.Entries[0].ID != "antigravity" || len(qList.Entries[0].Windows) != 2 {
+		t.Fatalf("unexpected quota.list: %+v", qList)
+	}
+
+	if _, code := call(t, c, "qrBad", "quota.refresh", map[string]any{"tool": "unknown-cli"}); code != CodeBadInput {
+		t.Fatalf("expected BAD_INPUT for invalid quota tool, got %q", code)
+	}
+	if _, code := call(t, c, "qrOk", "quota.refresh", map[string]any{"tool": "antigravity"}); code != "" || src.refTool != "antigravity" {
+		t.Fatalf("quota.refresh code=%q tool=%q", code, src.refTool)
+	}
+}
+
+type questionWorkspaceTestSource struct {
+	fakeSource
+	questions   map[string][]PendingQuestion
+	lastAns     AnswerQuestionReq
+	dirsResult  WorkspaceDirsResult
+	pickedProj  ProjectOption
+	setProjSum  SessionSummary
+	lastSetProj SetSessionProjectReq
+}
+
+func (q *questionWorkspaceTestSource) History(ctx context.Context, id string) (SessionHistory, error) {
+	h, err := q.fakeSource.History(ctx, id)
+	if err != nil {
+		return h, err
+	}
+	h.Questions = append([]PendingQuestion(nil), q.questions[id]...)
+	return h, nil
+}
+
+func (q *questionWorkspaceTestSource) AnswerQuestion(_ context.Context, req AnswerQuestionReq) error {
+	q.lastAns = req
+	delete(q.questions, req.SessionID)
+	return nil
+}
+
+func (q *questionWorkspaceTestSource) ListWorkspaceDirs(_ context.Context, _ string) (WorkspaceDirsResult, error) {
+	return q.dirsResult, nil
+}
+
+func (q *questionWorkspaceTestSource) PickWorkspaceDir(_ context.Context, path, name string) (ProjectOption, error) {
+	p := q.pickedProj
+	p.Folder = path
+	if name != "" {
+		p.Name = name
+	}
+	return p, nil
+}
+
+func (q *questionWorkspaceTestSource) SetSessionProject(_ context.Context, sessionID, projectID string) (SessionSummary, error) {
+	q.lastSetProj = SetSessionProjectReq{SessionID: sessionID, ProjectID: projectID}
+	return q.setProjSum, nil
+}
+
+func TestMobilecpQuestionWorkspaceRPCAndAuthGate(t *testing.T) {
+	src := &questionWorkspaceTestSource{
+		fakeSource: fakeSource{
+			sessions: []SessionSummary{{ID: "c:q1", Kind: KindConversation, Title: "Q1", Status: StatusWaitingApproval}},
+			history:  map[string][]HistoryMessage{},
+		},
+		questions: map[string][]PendingQuestion{
+			"c:q1": {{
+				ID:     "q_123",
+				Source: "nomi",
+				Questions: []QuestionItemView{{
+					ID:     "city",
+					Prompt: "想查哪个城市的天气？",
+					Header: "地点",
+					Options: []QuestionOptionView{
+						{ID: "a", Label: "北京"},
+						{ID: "b", Label: "上海"},
+					},
+				}},
+				ExpiresAt: 1796500000000,
+			}},
+		},
+		dirsResult: WorkspaceDirsResult{
+			CurrentPath:  "/Users/alice/projects",
+			DisplayPath:  "~/projects",
+			ParentPath:   "/Users/alice",
+			CanSelect:    true,
+			SelectReason: "failed at /Users/alice/secret",
+			Entries:      []WorkspaceDirEntry{{Name: "nomi", Path: "/Users/alice/projects/nomi", IsGit: true}},
+		},
+		pickedProj: ProjectOption{ID: "p_new", Name: "nomi"},
+		setProjSum: SessionSummary{ID: "c:q1", Kind: KindConversation, Title: "Q1", Status: StatusIdle, ProjectID: "p_new", ProjectName: "nomi"},
+	}
+
+	s, _ := newTestService(t, true)
+	s.sessions.src = src
+	startService(t, s)
+
+	// 未认证连接访问 workspace.dirs / sessions.answerQuestion 一律被拒
+	unauth, _ := dial(t, s, "", "")
+	if _, code := call(t, unauth, "u1", "workspace.dirs", map[string]any{}); code != CodeUnauthorized {
+		t.Fatalf("expected UNAUTHORIZED for unauthenticated workspace.dirs, got %q", code)
+	}
+	if _, code := call(t, unauth, "u2", "sessions.answerQuestion", map[string]any{
+		"sessionId": "c:q1", "questionId": "q_123", "action": "skip",
+	}); code != CodeUnauthorized {
+		t.Fatalf("expected UNAUTHORIZED for unauthenticated answerQuestion, got %q", code)
+	}
+	_ = unauth.CloseNow()
+
+	out := pair(t, s, decodeSecret(t, s))
+	c, _ := dial(t, s, out.Token, "")
+
+	// history 与 subscribe 均带 questions
+	hRaw, code := call(t, c, "h1", "sessions.history", map[string]any{"sessionId": "c:q1"})
+	if code != "" {
+		t.Fatalf("history code=%q", code)
+	}
+	var hist SessionHistory
+	_ = json.Unmarshal(hRaw, &hist)
+	if len(hist.Questions) != 1 || hist.Questions[0].ID != "q_123" || hist.Questions[0].Questions[0].Header != "地点" {
+		t.Fatalf("unexpected history questions: %+v", hist.Questions)
+	}
+
+	// answerQuestion 参数校验与提交
+	if _, code := call(t, c, "aqBad", "sessions.answerQuestion", map[string]any{
+		"sessionId": "c:q1", "questionId": "q_123", "action": "unknown",
+	}); code != CodeBadInput {
+		t.Fatalf("expected BAD_INPUT for bad action, got %q", code)
+	}
+	if _, code := call(t, c, "aqOk", "sessions.answerQuestion", map[string]any{
+		"sessionId":  "c:q1",
+		"questionId": "q_123",
+		"action":     "answer",
+		"answers":    []map[string]any{{"questionId": "city", "selected": []string{"a"}}},
+		"details":    "顺便看明天",
+	}); code != "" || src.lastAns.Action != "answer" || src.lastAns.Details != "顺便看明天" {
+		t.Fatalf("answerQuestion code=%q ans=%+v", code, src.lastAns)
+	}
+
+	// workspace.dirs / pickDir / setProject
+	dRaw, code := call(t, c, "wd1", "workspace.dirs", map[string]any{})
+	if code != "" {
+		t.Fatalf("workspace.dirs code=%q", code)
+	}
+	var dr WorkspaceDirsResult
+	_ = json.Unmarshal(dRaw, &dr)
+	if dr.DisplayPath != "~/projects" || len(dr.Entries) != 1 || !dr.Entries[0].IsGit || strings.Contains(dr.SelectReason, "/Users/alice") {
+		t.Fatalf("unexpected workspace dirs result: %+v", dr)
+	}
+	if _, code := call(t, c, "wp1", "workspace.pickDir", map[string]any{"path": "/Users/alice/projects/nomi"}); code != "" {
+		t.Fatalf("workspace.pickDir code=%q", code)
+	}
+	// sessions.setProject 在返回响应的同时会并发推一条 session.update 异步事件帧，读取时跳过无 id 事件帧。
+	reqFrame, _ := json.Marshal(map[string]any{
+		"id":     "sp1",
+		"method": "sessions.setProject",
+		"params": map[string]any{"sessionId": "c:q1", "projectId": "p_new"},
+	})
+	spCtx, spCancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer spCancel()
+	if err := c.Write(spCtx, websocket.MessageText, reqFrame); err != nil {
+		t.Fatalf("write sp1: %v", err)
+	}
+	for {
+		_, raw, err := c.Read(spCtx)
+		if err != nil {
+			t.Fatalf("read sp1: %v", err)
+		}
+		var rf struct {
+			ID    string `json:"id"`
+			Error *struct {
+				Code string `json:"code"`
+			} `json:"error"`
+		}
+		_ = json.Unmarshal(raw, &rf)
+		if rf.ID == "" {
+			continue // 跳过服务端并发推送的 session.update 事件帧
+		}
+		if rf.ID != "sp1" || rf.Error != nil {
+			t.Fatalf("sessions.setProject frame=%s err=%+v", raw, rf.Error)
+		}
+		break
+	}
+	if src.lastSetProj.ProjectID != "p_new" {
+		t.Fatalf("sessions.setProject last=%+v", src.lastSetProj)
 	}
 }

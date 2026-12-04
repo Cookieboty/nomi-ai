@@ -468,6 +468,140 @@ class S {
   String get runtimeLoadFailed => _t('读取底座列表失败，请确认电脑端已更新并重试', 'Could not load runtimes. Check your computer app is up to date.');
   String get runtimeNeedsDesktopUpgrade => _t('请先重启或更新电脑端 Nomi 以启用底座切换与新建会话', 'Restart or update Nomi on your computer to switch runtimes or create chats.');
 
+  // ---- Dynamic Island / Live Updates ----
+  String get liveIsland => _t('灵动岛与实时状态条', 'Dynamic Island & Live Updates');
+  String get liveIslandSub => _t('任务运行或待确认时在系统灵动岛与顶部胶囊实时显示', 'Mirror active runs and approvals on Dynamic Island & top pill');
+  String get liveIslandFooter => _t('开启后会在应用顶部展示实时胶囊，并在支持的 iOS 灵动岛与 Android 通知栏同步进度与一键批准。', 'Shows a live pill in app and syncs progress & quick approve to iOS Dynamic Island and Android Live Updates.');
+  String get islandApprovalPending => _t('待确认操作', 'Action pending');
+  String get islandRunning => _t('正在执行', 'Running');
+  String get islandQuickApprove => _t('批准', 'Approve');
+  String get quickApproveDone => _t('已通过远程通知批准操作', 'Approved from quick action');
+  String get quickRejectDone => _t('已通过远程通知拒绝操作', 'Rejected from quick action');
+  String get quickActionSkipped => _t('请进入会话页面处理此请求', 'Open the chat to handle this request');
+
+  // ---- Workspace Diff & Changes ----
+  String get diffChipLabel => _t('改动', 'Changes');
+  String get diffTitle => _t('工作区文件改动', 'Workspace changes');
+  String get diffEmpty => _t('当前工作区没有未提交的改动', 'No uncommitted changes in this workspace');
+  String get diffUnavailable => _t('当前会话没有关联的 Git 工作区', 'No Git repository attached to this session');
+  String diffFilesCount(int n) => _t('$n 个文件改动', n == 1 ? '1 file changed' : '$n files changed');
+  String get diffTruncatedNotice => _t('部分过长改动已截断，请在电脑端查看完整 Diff', 'Large patches were truncated; view full diff on computer');
+
+  // ---- Granular Approvals, Traces & Multimodal Composer ----
+  String get planApproveReady => _t('可以直接在手机端确认执行此计划', 'You can approve this plan directly from your phone');
+  String get planModeManual => _t('逐步确认执行', 'Confirm steps');
+  String get planModeAuto => _t('自动允许改文件', 'Auto-accept edits');
+  String get allowForSession => _t('本会话始终允许', 'Allow for session');
+  String get rejectWithFeedback => _t('附修改建议并拒绝', 'Reject with note');
+  String get rejectFeedbackHint => _t('告诉智能体为什么拒绝或如何调整…', 'Tell the agent what to change instead…');
+  String get sendRejection => _t('发送拒绝说明', 'Send rejection');
+  String get attachImage => _t('添加图片', 'Attach image');
+  String get removeImage => _t('移除图片', 'Remove image');
+  String get slashCommands => _t('快捷指令', 'Quick commands');
+  String get voiceInput => _t('语音输入', 'Voice dictation');
+  String get voiceListening => _t('正在聆听，点击停止…', 'Listening, tap to stop…');
+  String get voiceUnavailable => _t('当前设备不支持语音输入或未授权麦克风', 'Speech recognition unavailable or permission denied');
+  String get loadOlder => _t('加载更早的消息', 'Load earlier messages');
+  String get loadingOlder => _t('正在加载更早的消息…', 'Loading earlier messages…');
+  String get searchSessionsHint => _t('搜索标题、底座或项目…', 'Search chats, runtime or project…');
+  String get allProjectsFilter => _t('全部项目', 'All projects');
+  String get noProjectOption => _t('不绑定项目文件夹', 'No project folder');
+  String get noProjectOptionSub => _t('以通用对话方式运行，无需访问本地代码仓库', 'General chat without workspace folder binding');
+  String get agentTaskLabel => _t('子智能体', 'Subagent');
+  String get stoppedTag => _t('已停止', 'Stopped');
+
+  // ---- Model selector, reasoning depth & subscription quotas ----
+  String get modelSelectTitle => _t('选择模型与思考深度', 'Model & Thinking');
+  String get modelSearchHint => _t('搜索模型或供应商…', 'Search models or providers…');
+  String get modelFollowDefault => _t('跟随默认模型', 'Follow default');
+  String get modelFollowDefaultSub => _t('由当前底座或全局路由自动决定', 'Uses the default runtime model');
+  String get modelEmpty => _t('暂无可选模型，请检查电脑端供应商或 CLI 登录状态', 'No models available');
+  String get modelLoading => _t('正在同步可用模型列表…', 'Loading available models…');
+  String get modelAutoEffortNote => _t('当前模型由系统自动调度思考深度', 'Thinking depth is chosen automatically by this model');
+  String get thinkingDepthLabel => _t('思考深度', 'Thinking depth');
+  String get sourceOfficial => _t('官方账号', 'Official');
+  String get sourceLocal => _t('本机登录', 'Local login');
+  String get sourceThirdParty => _t('第三方 API', 'Third-party');
+  String get accountLabel => _t('账号', 'Account');
+  String get localSignedIn => _t('本机 CLI 已登录', 'Local CLI signed in');
+  String get localNotSignedIn => _t('电脑端本机 CLI 尚未登录，请先在电脑端完成登录', 'Not signed in locally on the computer');
+  String get quotaTitle => _t('账号与订阅额度', 'Account Quotas');
+  String get quotaSub => _t('查看 Antigravity / Claude / Codex / Grok 剩余额度', 'Check subscription quota windows');
+  String get quotaRefresh => _t('刷新额度', 'Refresh');
+  String get quotaRefreshing => _t('正在刷新…', 'Refreshing…');
+  String get quotaExhausted => _t('已达限额', 'Limit reached');
+  String get quotaEmpty => _t('暂无订阅额度快照，点右上角刷新从电脑端获取', 'No quota snapshot yet. Tap refresh to fetch.');
+  String quotaRemaining(int pct) => _t('剩余 $pct%', '$pct% left');
+  String quotaThrottled(int secs) => _t('请求过于频繁，${secs}s 后可重试', 'Throttled, retry in ${secs}s');
+
+  // ---- Ask User Question Card ----
+  String get questionTitle => _t('想问你', 'Quick question');
+  String questionTimeLeft(String mmss) => _t('还剩 $mmss', '$mmss left');
+  String get questionMultiHint => _t('可多选', 'Select all that apply');
+  String get questionCustomHint => _t('自己写一个', 'Type your own answer');
+  String get questionDetailsHint => _t('再补充一点（可选）', 'Add extra context (optional)');
+  String get questionSkip => _t('先跳过', 'Skip');
+  String get questionNext => _t('下一题', 'Next');
+  String get questionSubmit => _t('提交回答', 'Submit');
+  String questionPage(int cur, int total) => '$cur / $total';
+  String get questionFailed => _t('提交回答失败，请重试', 'Could not submit answer, try again');
+
+  // ---- Workspace Folder Browser ----
+  String get folderPickerTitle => _t('选择电脑工作目录', 'Choose computer folder');
+  String get folderBrowseComputer => _t('浏览电脑文件夹…', 'Browse computer folders…');
+  String get folderSavedProjects => _t('常用项目', 'Saved projects');
+  String get folderShortcutsTitle => _t('电脑常用位置', 'Quick locations');
+  String get folderUpLevel => _t('上一级', 'Up');
+  String get folderSearchHint => _t('筛选当前目录下的文件夹…', 'Filter subfolders…');
+  String folderSelectCurrent(String name) => _t('选择「$name」', 'Use "$name"');
+  String get folderSelectPrompt => _t('请先进入具体子文件夹后再选择', 'Open a specific subfolder to select');
+  String get folderEmpty => _t('当前目录下没有子文件夹', 'No subfolders here');
+  String get folderUnbound => _t('选择文件夹', 'Folder');
+  String get folderAddedBadge => _t('已添加', 'Saved');
+  String get folderLoadFailed => _t('读取电脑文件夹失败', 'Could not list computer folders');
+  String get folderSwitchedNotice => _t('已更新会话工作目录', 'Updated session workspace folder');
+  String get folderCreateNewSession => _t('用此文件夹新建会话', 'New session in this folder');
+
+  // ---- Unified Runtime & Model Workbench ----
+  String get runtimeAndModelTitle => _t('底座与模型', 'Runtime & Model');
+  String get allProvidersLabel => _t('全部', 'All');
+  String get runtimeSectionLabel => _t('执行底座', 'Runtime');
+  String switchToRuntimeBtn(String name) => _t('仅切换到 $name', 'Switch to $name');
+  String get bindFolderToUseCli => _t('该底座需要绑定电脑工作目录后才可使用', 'Select a computer folder to use this runtime');
+  String get pickFolderAction => _t('选择电脑文件夹', 'Choose folder');
+  String get viewAllQuotas => _t('全部额度', 'All quotas');
+  String quotaUpdatedAgo(double? updatedAtMs) {
+    if (updatedAtMs == null || updatedAtMs <= 0) return '';
+    final diffMin = ((DateTime.now().millisecondsSinceEpoch - updatedAtMs) / 60000).floor();
+    if (diffMin <= 0) return _t('刚刚更新', 'Updated just now');
+    if (diffMin < 60) return _t('$diffMin 分钟前更新', '${diffMin}m ago');
+    final h = diffMin ~/ 60;
+    return _t('$h 小时前更新', '${h}h ago');
+  }
+
+  String effortLabel(String effort) {
+    switch (effort.trim().toLowerCase()) {
+      case 'minimal':
+        return _t('极简', 'Minimal');
+      case 'low':
+        return _t('轻度', 'Low');
+      case 'medium':
+        return _t('中', 'Medium');
+      case 'high':
+        return _t('高', 'High');
+      case 'xhigh':
+        return _t('极高', 'Extra high');
+      case 'max':
+        return _t('最高', 'Max');
+      case 'ultra':
+        return _t('ultra', 'Ultra');
+      case 'on':
+        return _t('思考开', 'On');
+      default:
+        return effort;
+    }
+  }
+
   String sendError(Object err) {
     if (err is RpcError) {
       if (err.code == 'DISCONNECTED' || err.code == 'TIMEOUT' || err.code == 'UNREACHABLE') {

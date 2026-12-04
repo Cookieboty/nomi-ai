@@ -283,7 +283,7 @@ func (s *Service) pushes() *pusher {
 // 只看两种事件：新的批准卡（同一张只推一次）与会话从 running 变成 idle（这一轮完成了，同一会话 60 秒内
 // 只推一次）。任意两次推送至少隔 5 秒。消息流（session.message）不触发推送。
 func (s *Service) pushFromEvent(sessionID string, ev SourceEvent) {
-	if ev.Type != EventApproval && ev.Type != EventUpdate {
+	if ev.Type != EventApproval && ev.Type != EventQuestion && ev.Type != EventUpdate {
 		return
 	}
 	p := s.pushes()
@@ -294,6 +294,15 @@ func (s *Service) pushFromEvent(sessionID string, ev SourceEvent) {
 	case EventApproval:
 		key := sessionID + "\x00" + ev.Approval.ID
 		if _, seen := p.approvals[key]; !seen && ev.Approval.ID != "" {
+			p.approvals[key] = struct{}{}
+			if len(p.approvals) > 4096 {
+				p.approvals = map[string]struct{}{key: {}}
+			}
+			kind = PushApproval
+		}
+	case EventQuestion:
+		key := sessionID + "\x00q:" + ev.Question.ID
+		if _, seen := p.approvals[key]; !seen && ev.Question.ID != "" {
 			p.approvals[key] = struct{}{}
 			if len(p.approvals) > 4096 {
 				p.approvals = map[string]struct{}{key: {}}

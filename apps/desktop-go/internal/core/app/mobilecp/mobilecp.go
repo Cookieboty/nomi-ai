@@ -49,6 +49,8 @@ type Settings struct {
 	Relay RelaySettings `json:"relay"`
 	// Push：可选的推送提醒（默认关，只发到用户自己的 ntfy，见 push.go）
 	Push PushSettings `json:"push"`
+	// Port：记住上次控制服务实际监听的端口（重启或开发态热重载时优先复用，减少手机重寻址失败）
+	Port int `json:"port,omitempty"`
 }
 
 // SettingsStore：userData/settings.json 的一个分区（`mobileCp`），与其他设置共用同一个文件；
@@ -82,7 +84,23 @@ func (s *SettingsStore) Load() Settings {
 	}
 	out.Relay = loadRelaySettings(top)
 	out.Push = loadPushSettings(top)
+	if v, ok := top["port"].(float64); ok && v == float64(int(v)) {
+		if p := int(v); p >= 1 && p <= 65535 {
+			out.Port = p
+		}
+	}
 	return out
+}
+
+// SavePort：记住上次控制服务实际监听的端口（mobileCp.port），保留文件里的其他键。
+func (s *SettingsStore) SavePort(port int) error {
+	return s.Update(func(next map[string]any) {
+		if port < 1 || port > 65535 {
+			delete(next, "port")
+			return
+		}
+		next["port"] = port
+	})
 }
 
 // Save：改 mobileCp.allowPhone，保留文件里的其他键。

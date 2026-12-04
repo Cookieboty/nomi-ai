@@ -348,13 +348,16 @@ func (m *mobilecpSessionSource) SwitchRuntime(ctx context.Context, sessionID, ba
 			}
 		}
 		m.notifyConvChanged(cid)
+		pid, pname := m.resolveProjectName(meta.ProjectID, meta.Cwd)
 		sum := mobilecp.SessionSummary{
-			ID:        sessionID,
-			Kind:      mobilecp.KindConversation,
-			Title:     conversationTitle(meta, preview),
-			Status:    mobilecp.StatusIdle,
-			Backend:   target,
-			UpdatedAt: meta.UpdatedAt,
+			ID:          sessionID,
+			Kind:        mobilecp.KindConversation,
+			Title:       conversationTitle(meta, preview),
+			Status:      mobilecp.StatusIdle,
+			Backend:     target,
+			ProjectID:   pid,
+			ProjectName: pname,
+			UpdatedAt:   meta.UpdatedAt,
 		}
 		if rt, err := m.runtimeState(cid); err == nil {
 			sum.Status = runtimeStatus(rt)
@@ -422,6 +425,9 @@ func (m *mobilecpSessionSource) SwitchRuntime(ctx context.Context, sessionID, ba
 			if b := util.Str(updated.Get("backend")); b != "" {
 				sum.Backend = b
 			}
+			pid, pname := m.resolveProjectName(util.Str(updated.Get("projectId")), util.Str(updated.Get("cwd")))
+			sum.ProjectID = pid
+			sum.ProjectName = pname
 			if ua, ok := util.Num(updated.Get("updatedAt")); ok {
 				sum.UpdatedAt = int64(ua)
 			}
@@ -492,14 +498,17 @@ func (m *mobilecpSessionSource) CreateSession(ctx context.Context, backend, proj
 		return mobilecp.SessionSummary{}, err
 	}
 	m.notifyConvChanged(cid)
+	pid, pname := m.resolveProjectName(resolvedProj, "")
 	meta := convMetaInfo{ID: cid, Name: title, Backend: target, UpdatedAt: now, ProjectID: resolvedProj}
 	return mobilecp.SessionSummary{
-		ID:        mobilecpConvPrefix + cid,
-		Kind:      mobilecp.KindConversation,
-		Title:     conversationTitle(meta, ""),
-		Status:    mobilecp.StatusIdle,
-		Backend:   target,
-		UpdatedAt: now,
+		ID:          mobilecpConvPrefix + cid,
+		Kind:        mobilecp.KindConversation,
+		Title:       conversationTitle(meta, ""),
+		Status:      mobilecp.StatusIdle,
+		Backend:     target,
+		ProjectID:   pid,
+		ProjectName: pname,
+		UpdatedAt:   now,
 	}, nil
 }
 

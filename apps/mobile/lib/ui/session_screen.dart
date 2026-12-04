@@ -1,27 +1,48 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/client.dart';
 import '../core/errors.dart';
+import '../core/files.dart';
 import '../core/models.dart';
 import '../core/session_stream.dart';
+import '../platform/live_activity.dart';
+import '../platform/speech.dart';
+import '../platform/transfer_picker.dart';
 import 'chrome.dart';
+import 'diff_sheet.dart';
+import 'folder_browser_sheet.dart';
+import 'haptics.dart';
 import 'icons.dart';
 import 'markdown.dart';
-import 'runtime_sheet.dart';
+import 'model_sheet.dart';
+import 'question_card.dart';
 import 'scope.dart';
 import 'sessions_screen.dart' show sessionIcon;
 import 'strings.dart';
 import 'theme.dart';
+import 'transfer_scope.dart';
 import 'widgets.dart';
 
 /// Offset (px from the newest message) within which the transcript follows new output.
 const _followSlack = 40.0;
 
+const _quickCommands = ['/compact', '/review', '/plan', '/status', '/diff'];
+
+typedef ApprovalAnswerCallback = void Function(
+  PendingApproval a,
+  bool approve, {
+  String? optionId,
+  String? choice,
+  String? feedback,
+});
+
 /// One session: reading-style transcript, the pinned approval card, and the capsule composer
-/// with send / stop (principles 4–6 and 8).
+/// with send / stop, image attachments, slash commands, and voice dictation.
 class SessionScreen extends StatefulWidget {
   const SessionScreen({super.key, required this.summary});
   final SessionSummary summary;
@@ -32,11 +53,21 @@ class SessionScreen extends StatefulWidget {
 class _SessionScreenState extends State<SessionScreen> {
   SessionStream? _stream;
   NomiClient? _client;
+  LiveActivityController? _liveActivity;
+  SpeechInputController? _speech;
   final _scroll = ScrollController();
   final _text = TextEditingController();
+  final List<PendingImageAttachment> _attachments = [];
   bool _showLatest = false;
   bool _answering = false;
   bool _sending = false;
+  bool _loadingOlder = false;
+  bool _showSlash = false;
+  SessionChanges? _changes;
+  SessionModelState? _modelState;
+  QuotaEntry? _backendQuota;
+  String _lastStatus = '';
+  String _speechBaseText = '';
   Object _shape = const Object();
   String? _lastId;
   String? _pendingBottom;
@@ -45,15 +76,33 @@ class _SessionScreenState extends State<SessionScreen> {
   @override
   void initState() {
     super.initState();
+    _lastStatus = widget.summary.status;
     _scroll.addListener(_onScroll);
-    _text.addListener(() => setState(() {}));
+    _text.addListener(_onTextChanged);
+  }
+
+  void _onTextChanged() {
+    final trimmedLeft = _text.text.trimLeft();
+    final slashCandidate = trimmedLeft.startsWith('/') && !trimmedLeft.contains(' ') && !trimmedLeft.contains('\n');
+    if (slashCandidate != _showSlash) {
+      _showSlash = slashCandidate;
+    }
+    setState(() {});
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final scope = AppScope.of(context);
+    _liveActivity = scope.liveActivity;
+    _liveActivity?.setActiveSession(widget.summary.id);
+    if (_speech != scope.speech) {
+      _speech?.changed.unlisten(_onSpeechChanged);
+      _speech = scope.speech;
+      _speech?.changed.listen(_onSpeechChanged);
+    }
     if (_client != null) return;
-    _client = AppScope.of(context).client;
+    _client = scope.client;
     unawaited(
       _client!.openSession(widget.summary.id).then((s) {
         if (!mounted) {
@@ -63,15 +112,25 @@ class _SessionScreenState extends State<SessionScreen> {
         s.changed.listen(_onStream);
         setState(() {
           _stream = s;
+          _lastStatus = s.summary?.status ?? widget.summary.status;
           _shape = _shapeOf(s);
           _lastId = s.messages.isEmpty ? null : s.messages.last.id;
         });
+        unawaited(_refreshChanges());
+        unawaited(_refreshModelAndQuota());
       }),
     );
   }
 
   @override
   void dispose() {
+    if (_liveActivity?.activeSessionId == widget.summary.id) {
+      _liveActivity?.setActiveSession(null);
+    }
+    _speech?.changed.unlisten(_onSpeechChanged);
+    if (_speech?.listening == true) {
+      unawaited(_speech!.stop());
+    }
     final s = _stream;
     if (s != null) {
       s.changed.unlisten(_onStream);
@@ -82,6 +141,10 @@ class _SessionScreenState extends State<SessionScreen> {
     super.dispose();
   }
 
+  void _onSpeechChanged() {
+    if (mounted) setState(() {});
+  }
+
   /// What the list itself depends on. When only a message's text changes the list does not
   /// rebuild; that row repaints alone through its revision (principle 8).
   static Object _shapeOf(SessionStream s) {
@@ -90,9 +153,11 @@ class _SessionScreenState extends State<SessionScreen> {
       s.messages.length,
       last?.id.isEmpty == true ? identityHashCode(last) : last?.id,
       s.messages.isEmpty ? null : s.messages.first.id,
-      Object.hashAll(s.approvals.map((a) => a.id)),
+      Object.hashAll(s.approvals.map((a) => '${a.id}:${a.canApprovePlan}:${a.canAllowSession}')),
+      Object.hashAll(s.questions.map((q) => q.id)),
       s.summary?.status,
       s.summary?.backend,
+      s.summary?.projectId,
       s.more,
       s.live,
       s.lastError,
@@ -102,6 +167,13 @@ class _SessionScreenState extends State<SessionScreen> {
   void _onStream() {
     final s = _stream;
     if (s == null || !mounted) return;
+    final nextStatus = s.summary?.status ?? _lastStatus;
+    if (_lastStatus == SessionStatus.running &&
+        (nextStatus == SessionStatus.idle || nextStatus == SessionStatus.error)) {
+      unawaited(_refreshChanges());
+    }
+    _lastStatus = nextStatus;
+
     final shape = _shapeOf(s);
     if (shape == _shape) return;
     final last = s.messages.isEmpty ? null : s.messages.last.id;
@@ -122,6 +194,61 @@ class _SessionScreenState extends State<SessionScreen> {
     // the reader is already at the bottom.
     final away = _away;
     if (away != _showLatest) setState(() => _showLatest = away);
+
+    if (_scroll.hasClients &&
+        _scroll.position.maxScrollExtent > 0 &&
+        _scroll.position.pixels >= _scroll.position.maxScrollExtent - 160 &&
+        _stream?.more == true &&
+        !_loadingOlder &&
+        _client?.phase == Phase.online) {
+      unawaited(_loadOlder());
+    }
+  }
+
+  Future<void> _loadOlder() async {
+    final s = _stream;
+    final c = _client;
+    if (s == null || c == null || !s.more || _loadingOlder) return;
+    setState(() => _loadingOlder = true);
+    try {
+      await c.loadOlderHistory(s);
+    } on Object {
+      // Older history stays loadable on manual tap.
+    } finally {
+      if (mounted) setState(() => _loadingOlder = false);
+    }
+  }
+
+  Future<void> _refreshChanges() async {
+    final c = _client;
+    if (c == null || c.phase != Phase.online) return;
+    try {
+      final ch = await c.getSessionChanges(widget.summary.id);
+      if (mounted) setState(() => _changes = ch);
+    } on Object {
+      // Optional capability on older hosts: keep silent.
+    }
+  }
+
+  Future<void> _refreshModelAndQuota() async {
+    final c = _client;
+    if (c == null || c.phase != Phase.online) return;
+    try {
+      final cat = await c.getSessionModelCatalog(sessionId: widget.summary.id);
+      if (!mounted) return;
+      setState(() => _modelState = cat.state);
+      if (supportsSubscriptionQuota(cat.state.backend) && cat.state.source != 'thirdParty') {
+        final quotas = await c.listQuotas();
+        if (!mounted) return;
+        setState(() {
+          _backendQuota = quotas.where((e) => e.id == cat.state.backend).firstOrNull;
+        });
+      } else if (_backendQuota != null) {
+        setState(() => _backendQuota = null);
+      }
+    } on Object {
+      // Optional on older hosts: keep silent.
+    }
   }
 
   /// Called during layout when the newest row's height changes. Away from the bottom, the
@@ -152,18 +279,108 @@ class _SessionScreenState extends State<SessionScreen> {
     }
   }
 
+  static String _mimeForName(String name) {
+    final lower = name.toLowerCase();
+    if (lower.endsWith('.png')) return 'image/png';
+    if (lower.endsWith('.webp')) return 'image/webp';
+    if (lower.endsWith('.gif')) return 'image/gif';
+    return 'image/jpeg';
+  }
+
+  Future<void> _pickImages() async {
+    final str = S.of(context);
+    final picker = TransferScope.maybeOf(context)?.picker ?? FilePickerTransferPicker();
+    try {
+      final picked = await picker.pick(photos: true);
+      if (!mounted || picked.isEmpty) return;
+      final added = <PendingImageAttachment>[];
+      for (final f in picked) {
+        if (f.size > fileMaxBytes) {
+          _snack(str.transferTooLarge);
+          continue;
+        }
+        final bytes = await f.read();
+        if (!mounted) return;
+        if (bytes.length > fileMaxBytes) {
+          _snack(str.transferTooLarge);
+          continue;
+        }
+        if (bytes.isEmpty) continue;
+        added.add(PendingImageAttachment(name: f.name, mime: f.mime ?? _mimeForName(f.name), bytes: bytes));
+      }
+      if (added.isNotEmpty) {
+        unawaited(NomiHaptics.selection());
+        setState(() => _attachments.addAll(added));
+      }
+    } on Object catch (e) {
+      if (mounted) _snack(str.sendError(e));
+    }
+  }
+
+  Future<void> _toggleVoice() async {
+    final sp = _speech;
+    final str = S.of(context);
+    if (sp == null) {
+      _snack(str.voiceUnavailable);
+      return;
+    }
+    if (sp.listening) {
+      await sp.stop();
+      return;
+    }
+    _speechBaseText = _text.text;
+    final ok = await sp.start(
+      locale: str.zh ? 'zh-CN' : 'en-US',
+      onResult: (recognized, _) {
+        if (!mounted) return;
+        final trimmed = recognized.trim();
+        final base = _speechBaseText;
+        final combined = base.isEmpty ? trimmed : (trimmed.isEmpty ? base : '$base $trimmed');
+        _text.value = TextEditingValue(
+          text: combined,
+          selection: TextSelection.collapsed(offset: combined.length),
+        );
+      },
+    );
+    if (!ok && mounted) {
+      _snack(str.voiceUnavailable);
+    } else {
+      unawaited(NomiHaptics.light());
+    }
+  }
+
+  void _pickCommand(String cmd) {
+    unawaited(NomiHaptics.selection());
+    final value = '$cmd ';
+    _text.value = TextEditingValue(
+      text: value,
+      selection: TextSelection.collapsed(offset: value.length),
+    );
+    setState(() => _showSlash = false);
+  }
+
   Future<void> _send() async {
     final s = _stream;
     final text = _text.text.trim();
-    if (s == null || text.isEmpty || _sending) return;
+    final images = List<PendingImageAttachment>.from(_attachments);
+    if (s == null || (text.isEmpty && images.isEmpty) || _sending) return;
     final str = S.of(context);
-    setState(() => _sending = true);
+    if (_speech?.listening == true) {
+      await _speech!.stop();
+    }
+    setState(() {
+      _sending = true;
+      _attachments.clear();
+      _showSlash = false;
+    });
     _text.clear();
     try {
-      await _client!.send(s, text);
+      unawaited(NomiHaptics.light());
+      await _client!.send(s, text, images: images);
       if (_scroll.hasClients) _toLatest();
     } on Object catch (e) {
       if (_text.text.isEmpty) _text.text = text;
+      if (_attachments.isEmpty && images.isNotEmpty) _attachments.addAll(images);
       _snack(str.sendError(e));
     } finally {
       if (mounted) setState(() => _sending = false);
@@ -175,23 +392,53 @@ class _SessionScreenState extends State<SessionScreen> {
     if (s == null) return;
     final str = S.of(context);
     try {
+      unawaited(NomiHaptics.medium());
       await _client!.cancel(s);
     } on Object {
       _snack(str.stopFailed);
     }
   }
 
-  Future<void> _answer(PendingApproval a, bool approve) async {
+  Future<void> _answer(
+    PendingApproval a,
+    bool approve, {
+    String? optionId,
+    String? choice,
+    String? feedback,
+  }) async {
     final s = _stream;
     if (s == null || _answering) return;
     final str = S.of(context);
     setState(() => _answering = true);
     try {
-      await _client!.answer(s, a, approve: approve);
+      unawaited(NomiHaptics.medium());
+      await _client!.answer(s, a, approve: approve, optionId: optionId, choice: choice, feedback: feedback);
+      unawaited(_refreshChanges());
     } on RpcError {
       _snack(str.answerFailed);
     } on Object {
       _snack(str.answerFailed);
+    } finally {
+      if (mounted) setState(() => _answering = false);
+    }
+  }
+
+  Future<void> _answerQuestion(
+    PendingQuestion q, {
+    required String action,
+    required List<QuestionAnswerPick> answers,
+    String? details,
+  }) async {
+    final s = _stream;
+    if (s == null || _answering) return;
+    final str = S.of(context);
+    setState(() => _answering = true);
+    try {
+      unawaited(NomiHaptics.medium());
+      await _client!.answerQuestion(s, q, action: action, answers: answers, details: details);
+      unawaited(_refreshChanges());
+    } on Object catch (e) {
+      _snack(e is RpcError && e.message.isNotEmpty ? e.message : str.questionFailed);
     } finally {
       if (mounted) setState(() => _answering = false);
     }
@@ -246,47 +493,46 @@ class _SessionScreenState extends State<SessionScreen> {
             ],
           ),
           actions: [
-            Padding(
-              padding: const EdgeInsets.only(right: Space.x3),
-              child: SignalBuilder(
-                signal: _client!.changed,
-                builder: (context) {
-                  final online = _client!.phase == Phase.online;
-                  final activeBackend = summary.backend.isNotEmpty ? summary.backend : widget.summary.backend;
-                  final label = backendName(activeBackend).isNotEmpty ? backendName(activeBackend) : 'Nomi';
-                  return Pressable(
-                    onTap: () {
-                      if (!online) {
-                        _snack(s.runtimeOnlineRequired);
-                        return;
-                      }
-                      unawaited(showSwitchRuntimeSheet(context, summary: summary, stream: stream));
-                    },
-                    borderRadius: BorderRadius.circular(Radii.pill),
-                    child: Container(
-                      key: const Key('runtime-switch-chip'),
-                      padding: const EdgeInsets.symmetric(horizontal: Space.x2_5, vertical: Space.x1_5),
-                      decoration: BoxDecoration(
-                        color: context.colors.surface,
-                        borderRadius: BorderRadius.circular(Radii.pill),
-                        border: Border.all(color: context.colors.cardBorder, width: 0.75),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            label,
-                            style: t.caption.copyWith(color: context.colors.text, fontWeight: FontWeight.w600),
-                          ),
-                          const SizedBox(width: 2),
-                          NomiIcon(NomiIconData.chevronDown, size: IconSizes.xs, color: context.colors.textSecondary),
-                        ],
+            if (_changes != null && _changes!.available && (_changes!.files.isNotEmpty || _changes!.branch.isNotEmpty))
+              Padding(
+                padding: const EdgeInsets.only(right: Space.x3),
+                child: Pressable(
+                  onTap: () => unawaited(showSessionDiffSheet(context, sessionId: widget.summary.id, initial: _changes)),
+                  borderRadius: BorderRadius.circular(Radii.pill),
+                  child: Container(
+                    key: const Key('session-diff-chip'),
+                    padding: const EdgeInsets.symmetric(horizontal: Space.x2_5, vertical: Space.x1_5),
+                    decoration: BoxDecoration(
+                      color: context.colors.surface,
+                      borderRadius: BorderRadius.circular(Radii.pill),
+                      border: Border.all(
+                        color: _changes!.files.isNotEmpty
+                            ? context.colors.accent.withValues(alpha: 0.4)
+                            : context.colors.cardBorder,
+                        width: 0.75,
                       ),
                     ),
-                  );
-                },
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        NomiIcon(
+                          NomiIconData.gitBranch,
+                          size: IconSizes.xs,
+                          color: _changes!.files.isNotEmpty ? context.colors.accentText : context.colors.textSecondary,
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          _changes!.files.isNotEmpty ? '${_changes!.files.length}' : s.diffChipLabel,
+                          style: t.caption.copyWith(
+                            color: _changes!.files.isNotEmpty ? context.colors.accentText : context.colors.text,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               ),
-            ),
           ],
         ),
         body: SafeArea(
@@ -321,6 +567,8 @@ class _SessionScreenState extends State<SessionScreen> {
                         physics: _AnchorPhysics(_anchor),
                         onBottomHeight: _onBottomHeight,
                         typing: _showTyping(stream, summary) && !_away,
+                        loadingOlder: _loadingOlder,
+                        onLoadOlder: _loadOlder,
                       ),
                     Positioned(
                       bottom: Space.x3,
@@ -356,16 +604,146 @@ class _SessionScreenState extends State<SessionScreen> {
                     onAnswer: _answer,
                   ),
                 ),
+              if (stream != null && stream.questions.isNotEmpty)
+                SignalBuilder(
+                  signal: _client!.changed,
+                  builder: (context) => QuestionCard(
+                    question: stream.questions.first,
+                    busy: _answering || _client!.phase != Phase.online,
+                    offline: _client!.phase != Phase.online,
+                    onSubmit: _answerQuestion,
+                  ),
+                ),
               SignalBuilder(
                 signal: _client!.changed,
-                builder: (context) => Composer(
-                  controller: _text,
-                  online: _client!.phase == Phase.online,
-                  running: summary.status == SessionStatus.running || summary.status == SessionStatus.waitingApproval,
-                  sending: _sending,
-                  onSend: _send,
-                  onStop: _stop,
-                ),
+                builder: (context) {
+                  final online = _client!.phase == Phase.online;
+                  final activeBackend = (_modelState?.backend.isNotEmpty == true)
+                      ? _modelState!.backend
+                      : (summary.backend.isNotEmpty ? summary.backend : widget.summary.backend);
+                  final modelDisplay = (_modelState?.displayModel.isNotEmpty == true)
+                      ? _modelState!.displayModel
+                      : (summary.modelLabel.isNotEmpty
+                          ? summary.modelLabel
+                          : (summary.model.isNotEmpty ? summary.model : ''));
+                  final effortVal = (_modelState?.effort.isNotEmpty == true)
+                      ? _modelState!.effort
+                      : summary.effort;
+                  final projectLabel = summary.projectName;
+                  final showQuotaPill = supportsSubscriptionQuota(activeBackend) &&
+                      _modelState?.source != 'thirdParty' &&
+                      online;
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _SessionControlsBar(
+                        backend: activeBackend,
+                        modelDisplay: modelDisplay,
+                        effort: effortVal,
+                        projectLabel: projectLabel,
+                        hasProject: summary.projectId.isNotEmpty,
+                        quota: _backendQuota,
+                        showQuota: showQuotaPill,
+                        onTapModel: () {
+                          if (!online) {
+                            _snack(s.runtimeOnlineRequired);
+                            return;
+                          }
+                          unawaited(
+                            showModelSheet(
+                              context,
+                              client: _client!,
+                              sessionId: widget.summary.id,
+                              initialState: _modelState,
+                              summary: summary,
+                              stream: stream,
+                              onChanged: (st) {
+                                if (mounted) setState(() => _modelState = st);
+                                unawaited(_refreshModelAndQuota());
+                              },
+                              onProjectChanged: () {
+                                if (mounted) setState(() {});
+                                unawaited(_refreshChanges());
+                                unawaited(_refreshModelAndQuota());
+                              },
+                              onCreatedSession: (created) {
+                                if (!mounted) return;
+                                unawaited(
+                                  Navigator.of(context).pushReplacement(
+                                    MaterialPageRoute<void>(
+                                      builder: (_) => SessionScreen(summary: created),
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          );
+                        },
+                        onTapFolder: () async {
+                          if (!online) {
+                            _snack(s.runtimeOnlineRequired);
+                            return;
+                          }
+                          final outcome = await showFolderBrowserSheet(
+                            context,
+                            client: _client!,
+                            sessionId: widget.summary.id,
+                            currentProjectId: summary.projectId,
+                            allowClear: activeBackend == 'api',
+                            onSessionUpdated: (sum) {
+                              if (stream != null) {
+                                stream.summary = sum;
+                                stream.changed.notify();
+                              }
+                            },
+                            onCreateSessionWithProject: (proj) async {
+                              final created = await _client!.createSession(
+                                backend: activeBackend.isNotEmpty ? activeBackend : 'api',
+                                projectId: proj.id,
+                              );
+                              if (!context.mounted) return;
+                              await Navigator.of(context).pushReplacement(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => SessionScreen(summary: created),
+                                ),
+                              );
+                            },
+                          );
+                          if (!mounted || outcome == null) return;
+                          if (outcome.updatedSession != null) {
+                            setState(() {});
+                            unawaited(_refreshChanges());
+                            unawaited(_refreshModelAndQuota());
+                            _snack(s.folderSwitchedNotice);
+                          }
+                        },
+                        onTapQuota: () => unawaited(
+                          showQuotaSheet(
+                            context,
+                            client: _client!,
+                            focusBackend: activeBackend,
+                          ),
+                        ),
+                      ),
+                      Composer(
+                        controller: _text,
+                        online: online,
+                        running: summary.status == SessionStatus.running || summary.status == SessionStatus.waitingApproval,
+                        sending: _sending,
+                        onSend: _send,
+                        onStop: _stop,
+                        attachments: _attachments,
+                        onPickImages: _pickImages,
+                        onRemoveAttachment: (i) => setState(() => _attachments.removeAt(i)),
+                        showSlash: _showSlash,
+                        onToggleSlash: () => setState(() => _showSlash = !_showSlash),
+                        onPickCommand: _pickCommand,
+                        listening: _speech?.listening == true,
+                        onToggleVoice: _toggleVoice,
+                      ),
+                    ],
+                  );
+                },
               ),
             ],
           ),
@@ -464,15 +842,22 @@ class _Transcript extends StatelessWidget {
     required this.physics,
     required this.onBottomHeight,
     this.typing = false,
+    this.loadingOlder = false,
+    this.onLoadOlder,
   });
   final SessionStream stream;
   final ScrollController controller;
   final ScrollPhysics physics;
   final void Function(String id, double? old, double now) onBottomHeight;
   final bool typing;
+  final bool loadingOlder;
+  final VoidCallback? onLoadOlder;
 
   @override
   Widget build(BuildContext context) {
+    final s = S.of(context);
+    final c = context.colors;
+    final t = context.type;
     final msgs = stream.messages;
     final extra = stream.more ? 1 : 0;
     final lead = typing ? 1 : 0;
@@ -503,8 +888,33 @@ class _Transcript extends StatelessWidget {
           final iMsg = i - lead;
           if (iMsg == msgs.length) {
             return Padding(
-              padding: const EdgeInsets.symmetric(vertical: Space.x5),
-              child: Center(child: Text(S.of(context).earlierOnComputer, style: context.type.caption)),
+              padding: const EdgeInsets.symmetric(vertical: Space.x4),
+              child: Center(
+                child: Pressable(
+                  onTap: loadingOlder ? () {} : (onLoadOlder ?? () {}),
+                  borderRadius: BorderRadius.circular(Radii.pill),
+                  child: Container(
+                    key: const Key('load-older-history'),
+                    padding: const EdgeInsets.symmetric(horizontal: Space.x3_5, vertical: Space.x1_5),
+                    decoration: BoxDecoration(
+                      color: c.surfaceMuted,
+                      borderRadius: BorderRadius.circular(Radii.pill),
+                      border: Border.all(color: c.cardBorder, width: 0.75),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        NomiIcon(NomiIconData.history, size: IconSizes.xs, color: c.textSecondary),
+                        const SizedBox(width: Space.x1_5),
+                        Text(
+                          loadingOlder ? s.loadingOlder : s.loadOlder,
+                          style: t.caption.copyWith(color: c.textSecondary, fontWeight: FontWeight.w600),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
             );
           }
           final at = msgs.length - 1 - iMsg;
@@ -656,9 +1066,10 @@ class _MessageTileState extends State<MessageTile> {
     final c = context.colors;
     final t = context.type;
     final m = _m;
-    final imgs = m.images > 0 ? s.images(m.images) : '';
+    final imgs = (m.imageItems.isEmpty && m.images > 0) ? s.images(m.images) : '';
     switch (m.role) {
       case 'user':
+        final textPart = [if (m.text.isNotEmpty) m.text, if (imgs.isNotEmpty) imgs].join('\n');
         return Align(
           alignment: Alignment.centerRight,
           child: ConstrainedBox(
@@ -669,24 +1080,29 @@ class _MessageTileState extends State<MessageTile> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: c.bubble,
-                      borderRadius: const BorderRadius.only(
-                        topLeft: Radius.circular(Radii.lg),
-                        topRight: Radius.circular(Radii.lg),
-                        bottomLeft: Radius.circular(Radii.lg),
-                        bottomRight: Radius.circular(Radii.xs),
+                  if (m.imageItems.isNotEmpty) ...[
+                    _MessageImagesStrip(images: m.imageItems),
+                    if (textPart.isNotEmpty) const SizedBox(height: Space.x1_5),
+                  ],
+                  if (textPart.isNotEmpty)
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: c.bubble,
+                        borderRadius: const BorderRadius.only(
+                          topLeft: Radius.circular(Radii.lg),
+                          topRight: Radius.circular(Radii.lg),
+                          bottomLeft: Radius.circular(Radii.lg),
+                          bottomRight: Radius.circular(Radii.xs),
+                        ),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: Space.x3_5, vertical: Space.x2_5),
+                        child: LinkifiedText(
+                          textPart,
+                          style: t.body.copyWith(height: 1.52),
+                        ),
                       ),
                     ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: Space.x3_5, vertical: Space.x2_5),
-                      child: LinkifiedText(
-                        [m.text, if (imgs.isNotEmpty) imgs].join('\n'),
-                        style: t.body.copyWith(height: 1.52),
-                      ),
-                    ),
-                  ),
                   if (m.pending)
                     Padding(
                       padding: const EdgeInsets.only(top: Space.x1, right: Space.x1),
@@ -698,6 +1114,28 @@ class _MessageTileState extends State<MessageTile> {
           ),
         );
       case 'assistant':
+        if (m.trace.isNotEmpty) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (m.text.isNotEmpty) MarkdownView(text: m.text, streaming: m.partial),
+              if (m.text.isNotEmpty) const SizedBox(height: Space.x2),
+              for (var i = 0; i < m.trace.length; i++) ...[
+                if (i > 0) const SizedBox(height: Space.x1_5),
+                _buildStructuredTrace(m.trace[i]),
+              ],
+              if (m.imageItems.isNotEmpty) ...[
+                const SizedBox(height: Space.x2),
+                _MessageImagesStrip(images: m.imageItems),
+              ],
+              if (imgs.isNotEmpty) ...[const SizedBox(height: Space.x2), Text(imgs, style: t.footnote)],
+              if (m.stopped || m.durationMs >= 1000) ...[
+                const SizedBox(height: Space.x1_5),
+                _AssistantMetaLine(stopped: m.stopped, durationMs: m.durationMs),
+              ],
+            ],
+          );
+        }
         final (:body, :traces) = splitAssistantTrace(m.text);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -716,7 +1154,15 @@ class _MessageTileState extends State<MessageTile> {
                 },
               ],
             ],
+            if (m.imageItems.isNotEmpty) ...[
+              const SizedBox(height: Space.x2),
+              _MessageImagesStrip(images: m.imageItems),
+            ],
             if (imgs.isNotEmpty) ...[const SizedBox(height: Space.x2), Text(imgs, style: t.footnote)],
+            if (m.stopped || m.durationMs >= 1000) ...[
+              const SizedBox(height: Space.x1_5),
+              _AssistantMetaLine(stopped: m.stopped, durationMs: m.durationMs),
+            ],
           ],
         );
       case 'tool':
@@ -730,6 +1176,34 @@ class _MessageTileState extends State<MessageTile> {
           ),
         );
     }
+  }
+
+  Widget _buildStructuredTrace(TraceItem tr) {
+    if (tr.kind == 'thinking') {
+      return ThinkingTile(text: tr.detail.isNotEmpty ? tr.detail : tr.title);
+    }
+    if (tr.kind == 'plan') {
+      final header = tr.title.isNotEmpty ? tr.title : S.of(context).planTitle;
+      final body = tr.detail.isNotEmpty ? tr.detail : tr.output;
+      return ToolRow(
+        text: body.isEmpty ? header : '$header\n$body',
+        status: tr.status,
+        durationMs: tr.durationMs,
+        isAgent: true,
+      );
+    }
+    final title = tr.title.isNotEmpty ? tr.title : tr.name;
+    final detail = [
+      if (tr.input.isNotEmpty) tr.input,
+      if (tr.output.isNotEmpty) tr.output,
+      if (tr.input.isEmpty && tr.output.isEmpty && tr.detail.isNotEmpty) tr.detail,
+    ].join('\n');
+    return ToolRow(
+      text: detail.isEmpty ? title : '$title\n$detail',
+      status: tr.status,
+      durationMs: tr.durationMs,
+      isAgent: tr.kind == 'agent',
+    );
   }
 }
 
@@ -910,9 +1384,11 @@ class _ThinkingTileState extends State<ThinkingTile> {
 
 /// One quiet line per tool call (principle 6); tap to see the full text.
 class ToolRow extends StatefulWidget {
-  const ToolRow({super.key, required this.text, this.status});
+  const ToolRow({super.key, required this.text, this.status, this.durationMs = 0, this.isAgent = false});
   final String text;
   final String? status;
+  final int durationMs;
+  final bool isAgent;
   @override
   State<ToolRow> createState() => _ToolRowState();
 }
@@ -928,7 +1404,11 @@ class _ToolRowState extends State<ToolRow> {
     // Like the desktop, only a subagent's (Task / Agent) result is Markdown; other output is raw.
     final rest = widget.text.contains('\n') ? widget.text.substring(widget.text.indexOf('\n') + 1) : '';
     final markdown =
-        rest.trim().isNotEmpty && RegExp(r'^\W*(task|agent|subagent)\b', caseSensitive: false).hasMatch(first);
+        rest.trim().isNotEmpty &&
+        (widget.isAgent || RegExp(r'^\W*(task|agent|subagent)\b', caseSensitive: false).hasMatch(first));
+    final durLabel = widget.durationMs >= 1000
+        ? '${(widget.durationMs / 1000).toStringAsFixed(1)}s'
+        : (widget.durationMs > 0 ? '${widget.durationMs}ms' : '');
     final statusGlyph = switch (widget.status) {
       'running' => SizedBox(
           width: 12,
@@ -955,11 +1435,19 @@ class _ToolRowState extends State<ToolRow> {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                NomiIcon(toolIcon(first), size: IconSizes.xs, color: c.accent),
+                NomiIcon(
+                  widget.isAgent ? NomiIconData.sparkles : toolIcon(first),
+                  size: IconSizes.xs,
+                  color: c.accent,
+                ),
                 const SizedBox(width: Space.x2),
                 Flexible(
                   child: Text(first, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.footnote),
                 ),
+                if (durLabel.isNotEmpty) ...[
+                  const SizedBox(width: Space.x1_5),
+                  Text(durLabel, style: t.caption.copyWith(color: c.textTertiary)),
+                ],
                 if (statusGlyph != null) ...[const SizedBox(width: Space.x1_5), statusGlyph],
                 if (more) ...[
                   const SizedBox(width: Space.x1),
@@ -1006,9 +1494,8 @@ class _ToolRowState extends State<ToolRow> {
 }
 
 /// Pinned above the composer while the session waits on the user (principle 5). Visible but
-/// calm: a raised card with an accent hairline, not a coloured slab. Plans are only rejected
-/// from the phone.
-class ApprovalCard extends StatelessWidget {
+/// calm: a raised card with an accent hairline, not a coloured slab.
+class ApprovalCard extends StatefulWidget {
   const ApprovalCard({
     super.key,
     required this.approval,
@@ -1021,15 +1508,54 @@ class ApprovalCard extends StatelessWidget {
   final int more;
   final bool busy;
   final bool offline;
-  final void Function(PendingApproval a, bool approve) onAnswer;
+  final ApprovalAnswerCallback onAnswer;
+
+  @override
+  State<ApprovalCard> createState() => _ApprovalCardState();
+}
+
+class _ApprovalCardState extends State<ApprovalCard> {
+  String _planChoice = 'manual';
+  bool _showFeedback = false;
+  final _feedbackCtrl = TextEditingController();
+
+  @override
+  void didUpdateWidget(ApprovalCard old) {
+    super.didUpdateWidget(old);
+    if (widget.approval.id != old.approval.id) {
+      _planChoice = 'manual';
+      _showFeedback = false;
+      _feedbackCtrl.clear();
+    }
+  }
+
+  @override
+  void dispose() {
+    _feedbackCtrl.dispose();
+    super.dispose();
+  }
+
+  String _sessionOptionId(PendingApproval a) {
+    for (final opt in a.options) {
+      if (opt.kind == 'allow_always' || opt.id == 'allow_session') {
+        return opt.id;
+      }
+    }
+    return 'allow_session';
+  }
 
   @override
   Widget build(BuildContext context) {
     final s = S.of(context);
     final c = context.colors;
     final t = context.type;
-    final a = approval;
+    final a = widget.approval;
+    final more = widget.more;
+    final busy = widget.busy;
+    final offline = widget.offline;
     final head = a.isPlan ? s.planTitle : (a.toolName.isNotEmpty ? s.toolWants(a.toolName) : s.approvalNeeded);
+    final canApprove = a.isPlan ? a.canApprovePlan : true;
+
     return Padding(
       padding: const EdgeInsets.fromLTRB(Space.x3, Space.x1, Space.x3, Space.x2),
       child: Container(
@@ -1111,50 +1637,158 @@ class ApprovalCard extends StatelessWidget {
                       ),
               ),
             ],
-            if (a.isPlan || offline) ...[
+            if (offline) ...[
+              const SizedBox(height: Space.x2),
+              Text(s.answerNeedsOnline, key: const Key('approval-offline'), style: t.footnote),
+            ] else if (a.isPlan) ...[
               const SizedBox(height: Space.x2),
               Text(
-                offline ? s.answerNeedsOnline : s.planOnComputer,
-                key: offline ? const Key('approval-offline') : null,
+                a.canApprovePlan ? s.planApproveReady : s.planOnComputer,
                 style: t.footnote,
               ),
-            ],
-            if (a.id != 'pending-plan') ...[
-              const SizedBox(height: Space.x3_5),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      key: const Key('approval-reject'),
-                      style: OutlinedButton.styleFrom(minimumSize: const Size(0, Sizes.buttonSm + 4)),
-                      onPressed: busy ? null : () => onAnswer(a, false),
-                      child: Text(s.reject),
+              if (a.canApprovePlan) ...[
+                const SizedBox(height: Space.x2),
+                Wrap(
+                  spacing: Space.x2,
+                  children: [
+                    _PlanModeChip(
+                      key: const Key('plan-mode-manual'),
+                      label: s.planModeManual,
+                      selected: _planChoice == 'manual',
+                      onTap: busy ? null : () => setState(() => _planChoice = 'manual'),
                     ),
-                  ),
-                  if (!a.isPlan) ...[
-                    const SizedBox(width: Space.x3),
-                    Expanded(
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          gradient: busy ? null : c.accentGradient,
-                          borderRadius: BorderRadius.circular(Radii.pill),
-                        ),
-                        child: FilledButton(
-                          key: const Key('approval-approve'),
-                          style: FilledButton.styleFrom(
-                            minimumSize: const Size(0, Sizes.buttonSm + 4),
-                            backgroundColor: Colors.transparent,
-                            foregroundColor: c.onAccent,
-                            disabledBackgroundColor: c.surfaceMuted,
-                          ),
-                          onPressed: busy ? null : () => onAnswer(a, true),
-                          child: Text(s.approve),
-                        ),
-                      ),
+                    _PlanModeChip(
+                      key: const Key('plan-mode-auto'),
+                      label: s.planModeAuto,
+                      selected: _planChoice == 'acceptEdits',
+                      onTap: busy ? null : () => setState(() => _planChoice = 'acceptEdits'),
                     ),
                   ],
+                ),
+              ],
+            ],
+            if (a.id != 'pending-plan') ...[
+              if (_showFeedback) ...[
+                const SizedBox(height: Space.x2_5),
+                TextField(
+                  key: const Key('approval-feedback-input'),
+                  controller: _feedbackCtrl,
+                  enabled: !busy,
+                  maxLines: 2,
+                  minLines: 1,
+                  style: t.callout,
+                  decoration: InputDecoration(
+                    hintText: s.rejectFeedbackHint,
+                    isDense: true,
+                    filled: true,
+                    fillColor: c.surfaceMuted,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(Radii.md),
+                      borderSide: BorderSide(color: c.border),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(Radii.md),
+                      borderSide: BorderSide(color: c.border),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: Space.x2),
+                Row(
+                  children: [
+                    TextButton(
+                      onPressed: busy ? null : () => setState(() => _showFeedback = false),
+                      child: Text(s.cancel),
+                    ),
+                    const Spacer(),
+                    FilledButton(
+                      key: const Key('approval-reject-with-feedback'),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: c.danger,
+                        foregroundColor: Colors.white,
+                        minimumSize: const Size(0, Sizes.buttonSm),
+                      ),
+                      onPressed: busy
+                          ? null
+                          : () => widget.onAnswer(a, false, feedback: _feedbackCtrl.text),
+                      child: Text(s.sendRejection),
+                    ),
+                  ],
+                ),
+              ] else ...[
+                const SizedBox(height: Space.x3_5),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        key: const Key('approval-reject'),
+                        style: OutlinedButton.styleFrom(minimumSize: const Size(0, Sizes.buttonSm + 4)),
+                        onPressed: busy ? null : () => widget.onAnswer(a, false),
+                        child: Text(s.reject),
+                      ),
+                    ),
+                    if (canApprove) ...[
+                      const SizedBox(width: Space.x3),
+                      Expanded(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: busy ? null : c.accentGradient,
+                            borderRadius: BorderRadius.circular(Radii.pill),
+                          ),
+                          child: FilledButton(
+                            key: const Key('approval-approve'),
+                            style: FilledButton.styleFrom(
+                              minimumSize: const Size(0, Sizes.buttonSm + 4),
+                              backgroundColor: Colors.transparent,
+                              foregroundColor: c.onAccent,
+                              disabledBackgroundColor: c.surfaceMuted,
+                            ),
+                            onPressed: busy
+                                ? null
+                                : () => widget.onAnswer(
+                                    a,
+                                    true,
+                                    choice: a.isPlan ? _planChoice : null,
+                                  ),
+                            child: Text(s.approve),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                if (!a.isPlan && a.canAllowSession) ...[
+                  const SizedBox(height: Space.x2),
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton(
+                      key: const Key('approval-allow-session'),
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(0, Sizes.buttonSm),
+                        side: BorderSide(color: c.accent.withValues(alpha: 0.4)),
+                        foregroundColor: c.accentText,
+                      ),
+                      onPressed: busy
+                          ? null
+                          : () => widget.onAnswer(a, true, optionId: _sessionOptionId(a)),
+                      child: Text(s.allowForSession),
+                    ),
+                  ),
                 ],
-              ),
+                const SizedBox(height: Space.x1),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton(
+                    key: const Key('approval-feedback-toggle'),
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: Space.x2, vertical: 2),
+                      minimumSize: const Size(0, 28),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    onPressed: busy ? null : () => setState(() => _showFeedback = true),
+                    child: Text(s.rejectWithFeedback, style: t.caption.copyWith(color: c.textSecondary)),
+                  ),
+                ),
+              ],
             ],
           ],
         ),
@@ -1163,7 +1797,39 @@ class ApprovalCard extends StatelessWidget {
   }
 }
 
-/// Rounded capsule: text field plus one round action that morphs between send and stop.
+class _PlanModeChip extends StatelessWidget {
+  const _PlanModeChip({super.key, required this.label, required this.selected, this.onTap});
+  final String label;
+  final bool selected;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final t = context.type;
+    return Pressable(
+      onTap: onTap ?? () {},
+      borderRadius: BorderRadius.circular(Radii.pill),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: Space.x2_5, vertical: Space.x1),
+        decoration: BoxDecoration(
+          color: selected ? c.accentSoft : c.surfaceMuted,
+          borderRadius: BorderRadius.circular(Radii.pill),
+          border: Border.all(color: selected ? c.accent : c.cardBorder, width: 0.8),
+        ),
+        child: Text(
+          label,
+          style: t.caption.copyWith(
+            color: selected ? c.accentText : c.textSecondary,
+            fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Rounded capsule composer: multimodal attachments, quick slash commands, voice dictation, and send / stop.
 class Composer extends StatelessWidget {
   const Composer({
     super.key,
@@ -1173,6 +1839,14 @@ class Composer extends StatelessWidget {
     required this.sending,
     required this.onSend,
     required this.onStop,
+    this.attachments = const [],
+    this.onPickImages,
+    this.onRemoveAttachment,
+    this.showSlash = false,
+    this.onToggleSlash,
+    this.onPickCommand,
+    this.listening = false,
+    this.onToggleVoice,
   });
   final TextEditingController controller;
   final bool online;
@@ -1180,6 +1854,14 @@ class Composer extends StatelessWidget {
   final bool sending;
   final VoidCallback onSend;
   final VoidCallback onStop;
+  final List<PendingImageAttachment> attachments;
+  final VoidCallback? onPickImages;
+  final ValueChanged<int>? onRemoveAttachment;
+  final bool showSlash;
+  final VoidCallback? onToggleSlash;
+  final ValueChanged<String>? onPickCommand;
+  final bool listening;
+  final VoidCallback? onToggleVoice;
 
   @override
   Widget build(BuildContext context) {
@@ -1187,8 +1869,10 @@ class Composer extends StatelessWidget {
     final c = context.colors;
     final t = context.type;
     final hasText = controller.text.trim().isNotEmpty;
-    final canSend = online && !sending && hasText;
-    final showStop = online && running && !hasText;
+    final hasContent = hasText || attachments.isNotEmpty;
+    final canSend = online && !sending && hasContent;
+    final showStop = online && running && !hasContent;
+
     final Widget action = showStop
         ? IconButton(
             key: const Key('composer-stop'),
@@ -1223,44 +1907,427 @@ class Composer extends StatelessWidget {
               strokeWidth: 2.0,
             ),
           );
+
     return Padding(
       padding: const EdgeInsets.fromLTRB(Space.x3, Space.x1, Space.x3, Space.x3),
-      child: Container(
-        constraints: const BoxConstraints(minHeight: Space.x12),
-        padding: const EdgeInsets.fromLTRB(Space.x4, Space.x1_5, Space.x1_5, Space.x1_5),
-        decoration: BoxDecoration(
-          color: c.surface,
-          borderRadius: BorderRadius.circular(Radii.xl),
-          border: Border.all(color: c.cardBorder, width: 0.75),
-          boxShadow: c.cardShadow,
-        ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.only(bottom: Space.x1_5),
-                child: TextField(
-                  key: const Key('composer'),
-                  controller: controller,
-                  enabled: online,
-                  minLines: 1,
-                  maxLines: 6,
-                  style: t.body.copyWith(height: 1.42),
-                  textInputAction: TextInputAction.newline,
-                  decoration: InputDecoration(
-                    hintText: online ? s.composerHint : s.composerOffline,
-                    contentPadding: EdgeInsets.zero,
-                  ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (showSlash && online)
+            Container(
+              key: const Key('composer-slash-panel'),
+              margin: const EdgeInsets.only(bottom: Space.x1_5),
+              padding: const EdgeInsets.symmetric(horizontal: Space.x2, vertical: Space.x1_5),
+              decoration: BoxDecoration(
+                color: c.surface,
+                borderRadius: BorderRadius.circular(Radii.md),
+                border: Border.all(color: c.cardBorder, width: 0.75),
+                boxShadow: c.subtleShadow,
+              ),
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (var i = 0; i < _quickCommands.length; i++) ...[
+                      if (i > 0) const SizedBox(width: Space.x1_5),
+                      ActionChip(
+                        key: Key('slash-cmd-${_quickCommands[i].substring(1)}'),
+                        label: Text(_quickCommands[i], style: t.mono.copyWith(fontSize: 12.5, color: c.accentText)),
+                        backgroundColor: c.accentSoft,
+                        side: BorderSide(color: c.accent.withValues(alpha: 0.25), width: 0.6),
+                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => onPickCommand?.call(_quickCommands[i]),
+                      ),
+                    ],
+                  ],
                 ),
               ),
             ),
-            const SizedBox(width: Space.x2),
-            AnimatedSwitcher(
-              duration: Motion.fast,
-              transitionBuilder: (child, a) => ScaleTransition(scale: a, child: child),
-              child: KeyedSubtree(key: ValueKey(showStop), child: action),
+          if (attachments.isNotEmpty)
+            Container(
+              height: 68,
+              margin: const EdgeInsets.only(bottom: Space.x1_5),
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                itemCount: attachments.length,
+                separatorBuilder: (_, _) => const SizedBox(width: Space.x2),
+                itemBuilder: (context, i) => Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(Radii.sm),
+                      child: Image.memory(
+                        Uint8List.fromList(attachments[i].bytes),
+                        width: 60,
+                        height: 60,
+                        fit: BoxFit.cover,
+                      ),
+                    ),
+                    Positioned(
+                      top: -4,
+                      right: -4,
+                      child: InkWell(
+                        key: Key('composer-remove-image-$i'),
+                        onTap: () => onRemoveAttachment?.call(i),
+                        child: Container(
+                          width: 20,
+                          height: 20,
+                          decoration: BoxDecoration(
+                            color: c.danger,
+                            shape: BoxShape.circle,
+                            border: Border.all(color: c.surface, width: 1.5),
+                          ),
+                          alignment: Alignment.center,
+                          child: const NomiIcon(NomiIconData.x, size: 11, color: Colors.white),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
+          if (listening)
+            Padding(
+              padding: const EdgeInsets.only(left: Space.x2, bottom: Space.x1),
+              child: Text(
+                s.voiceListening,
+                style: t.caption.copyWith(color: c.accentText, fontWeight: FontWeight.w600),
+              ),
+            ),
+          Container(
+            constraints: const BoxConstraints(minHeight: Space.x12),
+            padding: const EdgeInsets.fromLTRB(Space.x1_5, Space.x1_5, Space.x1_5, Space.x1_5),
+            decoration: BoxDecoration(
+              color: c.surface,
+              borderRadius: BorderRadius.circular(Radii.xl),
+              border: Border.all(color: listening ? c.accent : c.cardBorder, width: listening ? 1.1 : 0.75),
+              boxShadow: c.cardShadow,
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                if (onPickImages != null)
+                  IconButton(
+                    key: const Key('composer-attach'),
+                    tooltip: s.attachImage,
+                    onPressed: online && !sending ? onPickImages : null,
+                    visualDensity: VisualDensity.compact,
+                    constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+                    padding: EdgeInsets.zero,
+                    icon: NomiIcon(
+                      NomiIconData.photo,
+                      size: IconSizes.md,
+                      color: online ? c.textSecondary : c.textTertiary,
+                    ),
+                  ),
+                if (onToggleSlash != null)
+                  IconButton(
+                    key: const Key('composer-slash'),
+                    tooltip: s.slashCommands,
+                    onPressed: online ? onToggleSlash : null,
+                    visualDensity: VisualDensity.compact,
+                    constraints: const BoxConstraints.tightFor(width: 32, height: 34),
+                    padding: EdgeInsets.zero,
+                    icon: NomiIcon(
+                      NomiIconData.command,
+                      size: IconSizes.sm,
+                      color: showSlash ? c.accentText : (online ? c.textSecondary : c.textTertiary),
+                    ),
+                  ),
+                const SizedBox(width: Space.x1),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.only(bottom: Space.x1_5),
+                    child: TextField(
+                      key: const Key('composer'),
+                      controller: controller,
+                      enabled: online,
+                      minLines: 1,
+                      maxLines: 6,
+                      style: t.body.copyWith(height: 1.42),
+                      textInputAction: TextInputAction.newline,
+                      decoration: InputDecoration(
+                        hintText: online ? s.composerHint : s.composerOffline,
+                        contentPadding: EdgeInsets.zero,
+                      ),
+                    ),
+                  ),
+                ),
+                if (onToggleVoice != null)
+                  IconButton(
+                    key: const Key('composer-voice'),
+                    tooltip: s.voiceInput,
+                    onPressed: online ? onToggleVoice : null,
+                    visualDensity: VisualDensity.compact,
+                    constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+                    padding: EdgeInsets.zero,
+                    icon: NomiIcon(
+                      NomiIconData.microphone,
+                      size: IconSizes.md,
+                      color: listening ? c.accent : (online ? c.textSecondary : c.textTertiary),
+                    ),
+                  ),
+                const SizedBox(width: Space.x1),
+                AnimatedSwitcher(
+                  duration: Motion.fast,
+                  transitionBuilder: (child, a) => ScaleTransition(scale: a, child: child),
+                  child: KeyedSubtree(key: ValueKey(showStop), child: action),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MessageImagesStrip extends StatelessWidget {
+  const _MessageImagesStrip({required this.images});
+  final List<MessageImage> images;
+
+  @override
+  Widget build(BuildContext context) {
+    return Wrap(
+      spacing: Space.x2,
+      runSpacing: Space.x2,
+      children: [
+        for (final img in images) _MessageImageThumb(image: img),
+      ],
+    );
+  }
+}
+
+class _MessageImageThumb extends StatelessWidget {
+  const _MessageImageThumb({required this.image});
+  final MessageImage image;
+
+  @override
+  Widget build(BuildContext context) {
+    if (image.localBytes != null && image.localBytes!.isNotEmpty) {
+      final bytes = Uint8List.fromList(image.localBytes!);
+      return _wrapPreview(context, bytes, Image.memory(bytes, width: 120, height: 90, fit: BoxFit.cover));
+    }
+    if (image.thumb.startsWith('data:image/')) {
+      try {
+        final bytes = UriData.parse(image.thumb).contentAsBytes();
+        return _wrapPreview(context, bytes, Image.memory(bytes, width: 120, height: 90, fit: BoxFit.cover));
+      } on Object {
+        // Fall through to remote asset URL.
+      }
+    }
+    if (image.thumb.isNotEmpty) {
+      try {
+        final bytes = base64Decode(image.thumb);
+        return _wrapPreview(context, bytes, Image.memory(bytes, width: 120, height: 90, fit: BoxFit.cover));
+      } on Object {
+        // Ignore invalid base64.
+      }
+    }
+    if (image.url.isNotEmpty) {
+      return SizedBox(
+        width: 140,
+        child: MarkdownImage(src: image.url),
+      );
+    }
+    return const SizedBox.shrink();
+  }
+
+  Widget _wrapPreview(BuildContext context, Uint8List bytes, Widget child) {
+    return GestureDetector(
+      onTap: () => showDialog<void>(
+        context: context,
+        builder: (ctx) => GestureDetector(
+          onTap: () => Navigator.of(ctx).pop(),
+          child: InteractiveViewer(child: Center(child: Image.memory(bytes))),
+        ),
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(Radii.sm),
+        child: child,
+      ),
+    );
+  }
+}
+
+class _AssistantMetaLine extends StatelessWidget {
+  const _AssistantMetaLine({required this.stopped, required this.durationMs});
+  final bool stopped;
+  final int durationMs;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final t = context.type;
+    final s = S.of(context);
+    final parts = <String>[
+      if (stopped) s.stoppedTag,
+      if (durationMs >= 1000) '${(durationMs / 1000).toStringAsFixed(1)}s',
+    ];
+    return Text(
+      parts.join(' · '),
+      style: t.caption.copyWith(color: c.textTertiary),
+    );
+  }
+}
+
+class _SessionControlsBar extends StatelessWidget {
+  const _SessionControlsBar({
+    required this.backend,
+    required this.modelDisplay,
+    required this.effort,
+    required this.projectLabel,
+    required this.hasProject,
+    required this.quota,
+    required this.showQuota,
+    required this.onTapModel,
+    required this.onTapFolder,
+    required this.onTapQuota,
+  });
+
+  final String backend;
+  final String modelDisplay;
+  final String effort;
+  final String projectLabel;
+  final bool hasProject;
+  final QuotaEntry? quota;
+  final bool showQuota;
+  final VoidCallback onTapModel;
+  final VoidCallback onTapFolder;
+  final VoidCallback onTapQuota;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = S.of(context);
+    final c = context.colors;
+    final t = context.type;
+    final fallbackBackend = backendName(backend).isNotEmpty ? backendName(backend) : 'Nomi';
+    final modelText = modelDisplay.isNotEmpty ? modelDisplay : fallbackBackend;
+    final effortText = effort.isNotEmpty ? s.effortLabel(effort) : '';
+    final fullLabel = effortText.isNotEmpty ? '$modelText · $effortText' : modelText;
+    final folderText = projectLabel.isNotEmpty ? projectLabel : s.folderUnbound;
+    final minRem = quota?.minRemainingPercent;
+    final tight = quota?.tightestWindow;
+    final quotaColor = (tight?.isDanger ?? false)
+        ? c.danger
+        : ((tight?.isWarning ?? false) ? const Color(0xFFD97706) : c.accentText);
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(Space.x3_5, Space.x1, Space.x3_5, 0),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            Pressable(
+              onTap: onTapModel,
+              borderRadius: BorderRadius.circular(Radii.pill),
+              child: Container(
+                key: const Key('model-selector-pill'),
+                constraints: const BoxConstraints(maxWidth: 210),
+                padding: const EdgeInsets.symmetric(horizontal: Space.x2_5, vertical: 5),
+                decoration: BoxDecoration(
+                  color: c.surface,
+                  borderRadius: BorderRadius.circular(Radii.pill),
+                  border: Border.all(color: c.cardBorder, width: 0.75),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    AgentIcon(backend: backend, fallback: NomiIconData.sparkles, size: 15),
+                    const SizedBox(width: 5),
+                    Flexible(
+                      child: Text(
+                        fullLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.caption.copyWith(color: c.text, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                    const SizedBox(width: 3),
+                    NomiIcon(NomiIconData.chevronDown, size: 12, color: c.textSecondary),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(width: Space.x1_5),
+            Pressable(
+              onTap: onTapFolder,
+              borderRadius: BorderRadius.circular(Radii.pill),
+              child: Container(
+                key: const Key('session-folder-pill'),
+                constraints: const BoxConstraints(maxWidth: 132),
+                padding: const EdgeInsets.symmetric(horizontal: Space.x2_5, vertical: 5),
+                decoration: BoxDecoration(
+                  color: hasProject ? c.accentSoft : c.surface,
+                  borderRadius: BorderRadius.circular(Radii.pill),
+                  border: Border.all(
+                    color: hasProject ? c.accent.withValues(alpha: 0.4) : c.cardBorder,
+                    width: 0.75,
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    NomiIcon(
+                      NomiIconData.folder,
+                      size: 13,
+                      color: hasProject ? c.accentText : c.textSecondary,
+                    ),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        folderText,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: t.caption.copyWith(
+                          color: hasProject ? c.accentText : c.textSecondary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            if (showQuota) ...[
+              const SizedBox(width: Space.x1_5),
+              Pressable(
+                onTap: onTapQuota,
+                borderRadius: BorderRadius.circular(Radii.pill),
+                child: Container(
+                  key: const Key('session-quota-pill'),
+                  padding: const EdgeInsets.symmetric(horizontal: Space.x2_5, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: c.surface,
+                    borderRadius: BorderRadius.circular(Radii.pill),
+                    border: Border.all(color: c.cardBorder, width: 0.75),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 6,
+                        height: 6,
+                        decoration: BoxDecoration(
+                          color: minRem != null ? quotaColor : c.textTertiary,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        minRem != null ? s.quotaRemaining(minRem) : s.quotaRefresh,
+                        style: t.caption.copyWith(
+                          color: minRem != null ? quotaColor : c.textSecondary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
       ),

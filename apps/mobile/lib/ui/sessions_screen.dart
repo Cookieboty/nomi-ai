@@ -29,6 +29,15 @@ class SessionsTab extends StatefulWidget {
 
 class _SessionsTabState extends State<SessionsTab> {
   AgentFilter _localFilter = AgentFilter.all;
+  final _search = TextEditingController();
+  String _query = '';
+  String _projectFilter = '';
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
 
   AgentFilter get _filter => widget.filter ?? _localFilter;
 
@@ -46,6 +55,19 @@ class _SessionsTabState extends State<SessionsTab> {
     AgentFilter.confirm => x.needsYou,
     AgentFilter.done => !(x.status == SessionStatus.running || x.needsYou),
   };
+
+  bool _matchesSearchAndProject(SessionSummary x) {
+    if (_projectFilter.isNotEmpty && x.projectId != _projectFilter) {
+      return false;
+    }
+    final q = _query.trim().toLowerCase();
+    if (q.isEmpty) return true;
+    final title = x.title.toLowerCase();
+    final backend = x.backend.toLowerCase();
+    final label = backendName(x.backend).toLowerCase();
+    final project = x.projectName.toLowerCase();
+    return title.contains(q) || backend.contains(q) || label.contains(q) || project.contains(q);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -122,14 +144,23 @@ class _SessionsTabState extends State<SessionsTab> {
                 final confirmCount = all.where((x) => x.needsYou).length;
                 final filter = _filter;
 
+                final projects = <String, String>{};
+                for (final x in all) {
+                  if (x.projectId.isNotEmpty) {
+                    projects.putIfAbsent(x.projectId, () => x.projectName.isNotEmpty ? x.projectName : x.projectId);
+                  }
+                }
+                final activeProj = projects.containsKey(_projectFilter) ? _projectFilter : '';
+                final hasExtraFilter = _query.trim().isNotEmpty || activeProj.isNotEmpty;
+
                 final pinned = all.where((x) => x.needsYou || x.status == SessionStatus.running).toList();
                 final recent = all.where((x) => !(x.needsYou || x.status == SessionStatus.running)).toList();
-                final filtered = all.where((x) => _keep(x, filter)).toList();
+                final filtered = all.where((x) => _keep(x, filter) && _matchesSearchAndProject(x)).toList();
 
                 return Column(
                   children: [
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(Space.page, 0, Space.page, Space.x2_5),
+                      padding: const EdgeInsets.fromLTRB(Space.page, 0, Space.page, Space.x2),
                       child: SlidingSegmented(
                         labels: [
                           s.filterAll,
@@ -147,12 +178,80 @@ class _SessionsTabState extends State<SessionsTab> {
                         onChanged: (i) => _setFilter(AgentFilter.values[i]),
                       ),
                     ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(Space.page, 0, Space.page, Space.x2),
+                      child: TextField(
+                        key: const Key('session-search'),
+                        controller: _search,
+                        textInputAction: TextInputAction.search,
+                        onChanged: (v) => setState(() => _query = v),
+                        style: context.type.callout,
+                        decoration: InputDecoration(
+                          hintText: s.searchSessionsHint,
+                          isDense: true,
+                          filled: true,
+                          fillColor: c.surfaceMuted.withValues(alpha: 0.72),
+                          contentPadding: const EdgeInsets.symmetric(horizontal: Space.x3, vertical: Space.x2),
+                          prefixIconConstraints: const BoxConstraints(minWidth: 36, minHeight: 34),
+                          prefixIcon: Padding(
+                            padding: const EdgeInsets.only(left: Space.x2_5, right: Space.x1),
+                            child: NomiIcon(NomiIconData.search, size: IconSizes.sm, color: c.textTertiary),
+                          ),
+                          suffixIconConstraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                          suffixIcon: _query.isNotEmpty
+                              ? IconButton(
+                                  key: const Key('session-search-clear'),
+                                  tooltip: s.cancel,
+                                  padding: EdgeInsets.zero,
+                                  onPressed: () {
+                                    _search.clear();
+                                    setState(() => _query = '');
+                                  },
+                                  icon: NomiIcon(NomiIconData.x, size: IconSizes.xs, color: c.textSecondary),
+                                )
+                              : null,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(Radii.md),
+                            borderSide: BorderSide(color: c.cardBorder, width: 0.75),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(Radii.md),
+                            borderSide: BorderSide(color: c.cardBorder, width: 0.75),
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (projects.isNotEmpty)
+                      SizedBox(
+                        height: 32,
+                        child: ListView(
+                          scrollDirection: Axis.horizontal,
+                          padding: const EdgeInsets.fromLTRB(Space.page, 0, Space.page, Space.x1_5),
+                          children: [
+                            _ProjectFilterPill(
+                              key: const Key('project-filter-all'),
+                              label: s.allProjectsFilter,
+                              selected: activeProj.isEmpty,
+                              onTap: () => setState(() => _projectFilter = ''),
+                            ),
+                            for (final entry in projects.entries) ...[
+                              const SizedBox(width: Space.x1_5),
+                              _ProjectFilterPill(
+                                key: Key('project-filter-${entry.key}'),
+                                label: entry.value,
+                                selected: activeProj == entry.key,
+                                onTap: () => setState(() => _projectFilter = entry.key),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
                     Expanded(
                       child: RefreshIndicator(
                         onRefresh: () => refreshAll(client),
                         color: c.accent,
                         backgroundColor: c.surface,
-                        child: filter == AgentFilter.all
+                        child: filter == AgentFilter.all && !hasExtraFilter
                             ? ListView(
                                 key: const Key('session-list'),
                                 padding: const EdgeInsets.fromLTRB(Space.page, Space.x1, Space.page, Space.x8),
@@ -334,7 +433,11 @@ class SessionRow extends StatelessWidget {
     final activeHighlight = highlight && x.needsYou;
     final showPill = badge || activeHighlight;
     final stamp = listTime(s, x.updatedAt);
-    final meta = [if (agent.isNotEmpty) agent, if (stamp.isNotEmpty) stamp].join(' · ');
+    final meta = [
+      if (x.projectName.isNotEmpty) x.projectName,
+      if (agent.isNotEmpty) agent,
+      if (stamp.isNotEmpty) stamp,
+    ].join(' · ');
     return AppCard(
       key: Key('session-${x.id}'),
       onTap: () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => SessionScreen(summary: x))),
@@ -384,6 +487,7 @@ class SessionRow extends StatelessWidget {
                                     ? TextStyle(color: c.success, fontWeight: FontWeight.w500)
                                     : null),
                         ),
+                        if (x.projectName.isNotEmpty) TextSpan(text: ' · ${x.projectName}'),
                         if (agent.isNotEmpty) TextSpan(text: ' · $agent'),
                       ],
                     ),
@@ -417,6 +521,40 @@ class SessionRow extends StatelessWidget {
               style: t.caption.copyWith(color: c.textTertiary, fontFeatures: const [FontFeature.tabularFigures()]),
             ),
         ],
+      ),
+    );
+  }
+}
+
+class _ProjectFilterPill extends StatelessWidget {
+  const _ProjectFilterPill({super.key, required this.label, required this.selected, required this.onTap});
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final t = context.type;
+    return Pressable(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(Radii.pill),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: Space.x2_5, vertical: 3),
+        decoration: BoxDecoration(
+          color: selected ? c.accentSoft : c.surfaceMuted.withValues(alpha: 0.72),
+          borderRadius: BorderRadius.circular(Radii.pill),
+          border: Border.all(color: selected ? c.accent.withValues(alpha: 0.45) : c.cardBorder, width: 0.75),
+        ),
+        child: Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: t.caption.copyWith(
+            color: selected ? c.accentText : c.textSecondary,
+            fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+          ),
+        ),
       ),
     );
   }

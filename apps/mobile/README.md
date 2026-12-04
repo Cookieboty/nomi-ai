@@ -44,6 +44,12 @@
 - 配色（2026-11-29 用户要求）：`theme.dart` 的 `NomiColors.light` / `.dark` 就是桌面默认的 `light` / `dark`（`packages/ui/src/tokens.css`），
   纯色底，主按钮是桌面 primary（浅 `#9d3f29` 白字 / 深 `#f08a5d` 深色字），阴影是中性黑；不再用暖色稿。
 - 第五版（三栏架构与视觉 / Markdown / 启动动效升级）：底栏精简为三栏「会话 / 工作台 / 设置」，移除冗余的 `Agents` 独立栏与假占位指标，统一改用基于 Tabler Icons（MIT）的 1.75px 线性图标 `icons.dart` 与收敛的字重/切面边框令牌。`home_screen.dart`（三栏外壳与跨端工作台：待审批速达、主机状态与会话跳转指标、文件传输、任务同步、设备与推送入口）、`sessions_screen.dart`（会话列表与四态筛选）、`settings_screen.dart`（一行三列外观切换、连接的电脑、任务提醒、后台推送、诺米形象）、`devices_screen.dart`（选择设备抽屉、我的设备、设备详情）、`features_screen.dart`（`files.*` 双向文件传输与 `WorkspaceSync` 离线快照同步）。
+- 第六版（桌面端齐平与手机灵动岛 / Live Updates 适配）：
+  - **工作区改动审查**：接通 `sessions.changes`（`diff_sheet.dart`）实时获取当前 Git 分支与文件 Diff，在会话顶栏展示改动计数徽标并支持展开逐行红绿对比；
+  - **细粒度审批**：支持手机端直接批准执行计划（逐步确认 / 自动允许改文件）、`allow_session` 会话级允许，以及附带修改意见拒绝（`Feedback`）；
+  - **多模态图片与历史分页**：支持在输入框选图分片上传（`sessions.image.start/chunk/finish`）发送，对话与 Markdown 渲染通过 `sessions.image.get` 拉取 `chat-asset://` 图片并支持全屏缩放预览；长对话支持上滑到底端（记录最早端）向上分页加载更早消息；
+  - **结构化 Trace 与快捷输入**：直出后端结构化 `thinking` / `tool` / `agent` / `plan` 轨迹及耗时统计；会话列表支持关键词搜索与项目胶囊筛选；输入栏支持 `/` 快捷斜杠指令面板、`nomi/speech` 原生语音听写与克制触觉反馈；`ArtImage` 统一改用 `assets/brand/nomi-halfbody.webp` 透明立绘 + 柔和径向光晕；
+  - **灵动岛与系统实时状态**：`lib/platform/live_activity.dart` + `lib/ui/live_island.dart` + iOS Widget Extension（`ios/NomiLiveActivity/`，ActivityKit 灵动岛与锁屏实时活动）+ Android API 36 Live Updates（`MainActivity.kt` 的 `ProgressStyle` 胶囊通知及快捷批准/拒绝广播），支持顶部灵动岛切换会话与一键批准（设置页 `prefs.liveIsland` 控制）。
 - `lib/ui/md/math.dart` + `markdown.dart`：新增 GFM Alerts（`[!NOTE]` 等）、`diff` 围栏逐行高亮、超长代码块折叠与自动换行、原位复制反馈、桌面级纯横线表格、轻量 LaTeX 数学公式与会话内 `💭` / `🔧` 轨迹折叠块，并修复了单段定稿消息未命中 AST 缓存的问题。
 - `assets/placeholder/`：**占位素材**，从设计稿裁出（欢迎页插画、三个小人物、头像），自带桃色底，不是透明图；
   正式发布前必须换成正式稿。人物插画默认只在欢迎页显示，其余页面由「通用设置 → 显示诺米形象」开关控制（默认关闭，存在 `prefs.json`）。Logo 已换成正式品牌标，不再用占位图。

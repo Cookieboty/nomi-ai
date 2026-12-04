@@ -51,14 +51,35 @@ class ArtImage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    Widget img = Image.asset(
-      asset,
+    final c = context.colors;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final isAvatar = circle || asset == Art.avatar;
+    final effectiveFit = isAvatar ? BoxFit.cover : BoxFit.contain;
+    final effectiveAlign = isAvatar ? const Alignment(0, -0.58) : Alignment.center;
+
+    Widget img = Container(
       width: width,
       height: height,
-      fit: fit,
-      alignment: alignment,
-      filterQuality: FilterQuality.medium,
-      excludeFromSemantics: true,
+      decoration: BoxDecoration(
+        shape: circle ? BoxShape.circle : BoxShape.rectangle,
+        gradient: RadialGradient(
+          center: const Alignment(0, -0.15),
+          radius: 0.85,
+          colors: dark
+              ? [c.accent.withValues(alpha: 0.22), c.surfaceMuted.withValues(alpha: 0.45), Colors.transparent]
+              : [BrandColors.cream, c.accentSoft.withValues(alpha: 0.85), Colors.transparent],
+          stops: const [0.0, 0.58, 1.0],
+        ),
+      ),
+      child: Image.asset(
+        'assets/brand/nomi-halfbody.webp',
+        width: width,
+        height: height,
+        fit: effectiveFit,
+        alignment: effectiveAlign,
+        filterQuality: FilterQuality.high,
+        excludeFromSemantics: true,
+      ),
     );
     if (feather > 0) {
       Shader edge(Rect r, Alignment a, Alignment b) => LinearGradient(

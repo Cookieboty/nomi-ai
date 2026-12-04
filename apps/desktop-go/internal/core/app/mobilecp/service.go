@@ -77,6 +77,8 @@ type Service struct {
 	push *pusher
 	// files：手机 <-> 电脑的文件传输（只走已鉴权的连接，见 files.go）
 	files *fileStore
+	// imgUploads：会话多模态截图分块暂存（仅在 conn 生命周期内存在，见 sessions_ext.go）
+	imgUploads *imageUploadStore
 
 	opMu    sync.Mutex // 串行化启停 / 换绑监听 / 对外地址配置变更
 	mu      sync.Mutex
@@ -84,11 +86,12 @@ type Service struct {
 	// advertised：用户自己填的「配对链接对外公布的地址」（settings.json 的 mobileCp.advertisedHost）；
 	// 空 = 用本机第一个局域网 IPv4。见 host.go 与 docs/features/mobile-control-reachability.md。
 	advertised string
-	stopped    bool // Stop 过：不再绑定新的监听（Stop 可重复调用）
-	ln         net.Listener
-	srv        *http.Server
-	port       int // 正在监听（或上次监听的）端口
-	conns      map[*conn]struct{}
+	stopped       bool // Stop 过：不再绑定新的监听（Stop 可重复调用）
+	ln            net.Listener
+	srv           *http.Server
+	port          int // 正在监听（或上次监听的）端口
+	persistedPort int // 已写入 settings.json mobileCp.port 的端口
+	conns         map[*conn]struct{}
 	// onChanged：开关变化后回调（宿主据此重建手机页面 / 托盘等；可为空）
 	onChanged []func()
 }
@@ -117,14 +120,19 @@ func New(o Options) *Service {
 		certs:     newCertStore(filepath.Join(dir, TLSDir), Hostname(), now),
 		conns:     map[*conn]struct{}{},
 		port:      o.Port,
-		sessions:  &sessionFacade{src: o.Sessions, hub: newLiveHub()},
-		files:     newFileStore(o.FileRoot, nil),
+		sessions:   &sessionFacade{src: o.Sessions, hub: newLiveHub()},
+		files:      newFileStore(o.FileRoot, nil),
+		imgUploads: newImageUploadStore(),
 	}
 	settings := s.settings.Load()
 	s.enabled = settings.AllowPhone
 	s.advertised = settings.AdvertisedHost
 	s.relay = settings.Relay
 	s.push = newPusher(settings.Push)
+	s.persistedPort = settings.Port
+	if o.Port == 0 && settings.Port > 0 {
+		s.port = settings.Port
+	}
 	d.intent = settings.Discoverable
 	d.refreshFn = s.refreshDiscovery
 	return s
@@ -382,11 +390,23 @@ func (s *Service) bind(allow bool) error {
 		s.mu.Unlock()
 		return errors.New("mobile control service is stopped")
 	}
-	if fresh, ok := raw.Addr().(*net.TCPAddr); ok && (port == 0 || fresh.Port == port) {
+	var boundPort int
+	if fresh, ok := raw.Addr().(*net.TCPAddr); ok {
 		s.port = fresh.Port
+		boundPort = fresh.Port
+	}
+	shouldPersistPort := s.want == 0 && boundPort > 0 && boundPort != s.persistedPort &&
+		(allow || s.persistedPort > 0 || len(s.devices.list()) > 0)
+	if shouldPersistPort {
+		s.persistedPort = boundPort
 	}
 	s.ln, s.srv = ln, srv
 	s.mu.Unlock()
+	if shouldPersistPort {
+		if err := s.settings.SavePort(boundPort); err != nil {
+			log.Printf("[mobilecp] save port: %v", err)
+		}
+	}
 	go func() { _ = srv.Serve(ln) }()
 	// mDNS 广告跟着监听走（端口可能变了）：放在最后，这时 s.ln / s.port 都已经是新的
 	s.refreshDiscovery()
@@ -850,8 +870,18 @@ func (s *Service) hello(dev Device, reachability string) Hello {
 		Hostname:     Hostname(),
 		Reachability: reachability,
 		// TLS：这一版只走局域网 + 固定公钥；手机 App 在第一次握手后也核对 hello.tlsPin 与配对链接里的一致
-		TLS:          TLSInfo{SPKISHA256: s.TLSPin()},
-		Methods:      methodPlan(),
-		Capabilities: []string{"devices.list", "devices.revoke"},
+		TLS:     TLSInfo{SPKISHA256: s.TLSPin()},
+		Methods: methodPlan(),
+		Capabilities: []string{
+			"devices.list",
+			"devices.revoke",
+			"sessions.pagination",
+			"sessions.images",
+			"sessions.structuredTrace",
+			"sessions.approvalOptions",
+			"sessions.changes",
+			"sessions.models",
+			"quota",
+		},
 	}
 }

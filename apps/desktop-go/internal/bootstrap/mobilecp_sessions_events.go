@@ -61,8 +61,18 @@ func (m *mobilecpSessionSource) emitConvSnapshot(sid string) {
 	if backend == "" {
 		backend = meta.Backend
 	}
+	pid, pname := m.resolveProjectName(meta.ProjectID, meta.Cwd)
+	cModel, cModelLabel, cEffort := m.summarizeConvModel(meta, &st)
+	sumStatus := runtimeStatus(st)
+	pendingCnt := convPendingApprovalCount(st)
+	if qCount := len(m.pendingQuestionsForSession(sid)); qCount > 0 {
+		pendingCnt += qCount
+		sumStatus = mobilecp.StatusWaitingApproval
+	}
 	m.emitSummary(sid, mobilecp.SessionSummary{Kind: mobilecp.KindConversation, Title: conversationTitle(meta, preview),
-		Status: runtimeStatus(st), Backend: backend, PendingApprovals: convPendingApprovalCount(st), UpdatedAt: meta.UpdatedAt})
+		Status: sumStatus, Backend: backend, Model: cModel, ModelLabel: cModelLabel, Effort: cEffort,
+		ProjectID: pid, ProjectName: pname,
+		PendingApprovals: pendingCnt, UpdatedAt: meta.UpdatedAt})
 	// 新消息：只比 id，不重新读整份文件（运行时每 50ms 才来一次）
 	if m.store != nil {
 		if raw, err := m.store.Messages(cid, mobilecpHistoryLimit); err == nil {
@@ -98,23 +108,23 @@ func (m *mobilecpSessionSource) emitConvSnapshot(sid string) {
 			}
 		}
 	}
-	emitPartial := false
+	var emitPartialMsg *mobilecp.HistoryMessage
 	m.mu.Lock()
 	if m.lastPartial == nil {
 		m.lastPartial = map[string]string{}
 	}
-	if isStreamingPhase(st.Phase) && st.Partial != "" {
-		if m.lastPartial[sid] != st.Partial {
-			m.lastPartial[sid] = st.Partial
-			emitPartial = true
+	if pmsg, ok := convPartialMessage(cid, st); ok {
+		fp := st.Partial + "\x1f" + traceFingerprint(pmsg.Trace)
+		if m.lastPartial[sid] != fp {
+			m.lastPartial[sid] = fp
+			emitPartialMsg = &pmsg
 		}
 	} else {
 		delete(m.lastPartial, sid)
 	}
 	m.mu.Unlock()
-	if emitPartial {
-		m.emit(sid, mobilecp.SourceEvent{Type: mobilecp.EventMessage,
-			Message: mobilecp.HistoryMessage{ID: partialMessageID(cid), Role: "assistant", Text: clipRunes(st.Partial, mobilecpTextLimit), Timestamp: time.Now().UnixMilli(), Partial: true}})
+	if emitPartialMsg != nil {
+		m.emit(sid, mobilecp.SourceEvent{Type: mobilecp.EventMessage, Message: *emitPartialMsg})
 	}
 	details := map[string]cr.ApprovalInfo{}
 	for _, a := range st.ApprovalDetails {
@@ -177,6 +187,7 @@ func (m *mobilecpSessionSource) harnessEvent(name string, v any) {
 			delta := util.Str(inner.Get("text"))
 			var cur string
 			var changed bool
+			var traces []mobilecp.TraceItem
 			m.mu.Lock()
 			if m.tabPartial == nil {
 				m.tabPartial = map[string]string{}
@@ -194,6 +205,7 @@ func (m *mobilecpSessionSource) harnessEvent(name string, v any) {
 				m.tabPartial[sid] = cur
 				changed = true
 			}
+			traces = append([]mobilecp.TraceItem(nil), m.tabLiveTraces[sid]...)
 			m.mu.Unlock()
 			if changed {
 				m.emit(sid, mobilecp.SourceEvent{
@@ -202,20 +214,120 @@ func (m *mobilecpSessionSource) harnessEvent(name string, v any) {
 						ID:        tabPartialMessageID(tabID),
 						Role:      "assistant",
 						Text:      clipRunes(cur, mobilecpTextLimit),
+						Trace:     traces,
 						Timestamp: time.Now().UnixMilli(),
 						Partial:   true,
 					},
 				})
 			}
-		case "permission":
-			kind := util.Str(inner.Get("kind"))
-			if kind == "" {
-				kind = "tool"
+		case "tool", "thinking", "agent":
+			var item mobilecp.TraceItem
+			switch typ {
+			case "tool":
+				stStr := normalizeTraceStatus(util.Str(inner.Get("status")))
+				name := util.Str(inner.Get("name"))
+				title := util.Str(inner.Get("title"))
+				detail := util.Str(inner.Get("detail"))
+				if title == "" {
+					title = detail
+				}
+				tid := util.Str(inner.Get("id"))
+				if tid == "" {
+					tid = name + ":" + detail
+				}
+				item = mobilecp.TraceItem{
+					ID:     tid,
+					Kind:   "tool",
+					Name:   name,
+					Title:  clipRunes(title, 200),
+					Detail: clipRunes(detail, 800),
+					Input:  clipRunes(anyToString(inner.Get("input")), 2000),
+					Output: clipRunes(anyToString(inner.Get("output")), 3200),
+					Status: stStr,
+					At:     time.Now().UnixMilli(),
+				}
+			case "thinking":
+				txt := strings.TrimSpace(util.Str(inner.Get("text")))
+				if txt == "" {
+					return
+				}
+				item = mobilecp.TraceItem{
+					ID:     "live-thinking",
+					Kind:   "thinking",
+					Detail: clipRunes(txt, 2400),
+					Status: "running",
+					At:     time.Now().UnixMilli(),
+				}
+			case "agent":
+				op := util.Str(inner.Get("op"))
+				stStr := "running"
+				if op == "stop" {
+					stStr = "done"
+				}
+				item = mobilecp.TraceItem{
+					ID:     util.Str(inner.Get("id")),
+					Kind:   "agent",
+					Name:   util.Str(inner.Get("label")),
+					Title:  op,
+					Status: stStr,
+					At:     time.Now().UnixMilli(),
+				}
 			}
-			p := mobilecp.PendingApproval{ID: util.Str(inner.Get("id")), Kind: kind,
-				Summary: util.Str(inner.Get("summary")), Tool: util.Str(inner.Get("toolName"))}
-			if p.ID == "" {
+			m.upsertTabLiveTrace(sid, item)
+			m.mu.Lock()
+			cur := m.tabPartial[sid]
+			traces := append([]mobilecp.TraceItem(nil), m.tabLiveTraces[sid]...)
+			m.mu.Unlock()
+			m.emit(sid, mobilecp.SourceEvent{
+				Type: mobilecp.EventMessage,
+				Message: mobilecp.HistoryMessage{
+					ID:        tabPartialMessageID(tabID),
+					Role:      "assistant",
+					Text:      clipRunes(cur, mobilecpTextLimit),
+					Trace:     traces,
+					Timestamp: time.Now().UnixMilli(),
+					Partial:   true,
+				},
+			})
+		case "permission":
+			rawKind := util.Str(inner.Get("kind"))
+			if rawKind == "" {
+				rawKind = "tool"
+			}
+			kind := rawKind
+			if kind == "approve-plan" {
+				kind = "plan"
+			}
+			aid := util.Str(inner.Get("id"))
+			toolName := util.Str(inner.Get("toolName"))
+			if aid == "" {
 				return
+			}
+			// 若用户在手机端已选择过「本会话允许同类普通工具」，直接自动放行
+			if kind == "tool" && toolName != "" && m.isSessionToolGranted(sid, toolName) {
+				if orch := m.orchestrator(); orch != nil {
+					_ = callOrchSafe(func() { orch.ReplyPermission(tabID, aid, true, "", "") })
+					return
+				}
+			}
+			p := mobilecp.PendingApproval{
+				ID:              aid,
+				Kind:            kind,
+				Summary:         util.Str(inner.Get("summary")),
+				Tool:            toolName,
+				CanApprovePlan:  rawKind == "approve-plan",
+				CanAllowSession: rawKind != "approve-plan",
+			}
+			if rawKind == "approve-plan" {
+				p.Options = []mobilecp.ApprovalOption{
+					{ID: "manual", Kind: "manual", Name: "逐项确认"},
+					{ID: "acceptEdits", Kind: "acceptEdits", Name: "自动编辑"},
+				}
+			} else {
+				p.Options = []mobilecp.ApprovalOption{
+					{ID: "allow_once", Kind: "allow_once", Name: "仅本次"},
+					{ID: "allow_session", Kind: "allow_always", Name: "本会话允许"},
+				}
 			}
 			m.mu.Lock()
 			if m.approvals == nil {
@@ -282,12 +394,20 @@ func (m *mobilecpSessionSource) harnessEvent(name string, v any) {
 				}
 			}
 			// PendingPermissions 在编排器自己的锁里读
+			tabSID := mobilecpTabPrefix + tid
 			pending := m.pendingPermissions(tid)
-			if pending > 0 {
+			if qCount := len(m.pendingQuestionsForSession(tabSID)); qCount > 0 {
+				pending += qCount
+				status = mobilecp.StatusWaitingApproval
+			} else if pending > 0 {
 				status = mobilecp.StatusWaitingApproval
 			}
-			m.emitSummary(mobilecpTabPrefix+tid, mobilecp.SessionSummary{Kind: mobilecp.KindAgentTab, Title: util.Str(tab.Get("title")),
-				Status: status, Backend: backend, PendingApprovals: pending, UpdatedAt: int64(updatedAt)})
+			pid, pname := m.resolveProjectName(util.Str(tab.Get("projectId")), util.Str(tab.Get("cwd")))
+			tModel, tModelLabel, tEffort := m.summarizeTabModel(tab)
+			m.emitSummary(tabSID, mobilecp.SessionSummary{Kind: mobilecp.KindAgentTab, Title: util.Str(tab.Get("title")),
+				Status: status, Backend: backend, Model: tModel, ModelLabel: tModelLabel, Effort: tEffort,
+				ProjectID: pid, ProjectName: pname,
+				PendingApprovals: pending, UpdatedAt: int64(updatedAt)})
 		}
 	case "tab-finished":
 		fin, ok := v.(harness.TabFinished)
@@ -297,6 +417,7 @@ func (m *mobilecpSessionSource) harnessEvent(name string, v any) {
 		sid := mobilecpTabPrefix + fin.TabID
 		m.mu.Lock()
 		delete(m.tabPartial, sid)
+		delete(m.tabLiveTraces, sid)
 		m.mu.Unlock()
 		// 一轮结束：按 transcript（没变化的话）补最后一条完整消息；只推没推过的 id
 		orch := m.orchestrator()
@@ -339,7 +460,7 @@ func (m *mobilecpSessionSource) pendingPermissions(tid string) int {
 // emitSummary：状态 / 标题 / 待批数变了才推（同一状态不重复占水位）。
 func (m *mobilecpSessionSource) emitSummary(sid string, sum mobilecp.SessionSummary) {
 	sum.ID = sid
-	key := sum.Status + "\x1f" + sum.Title + "\x1f" + sum.Backend + "\x1f" + strconv.Itoa(sum.PendingApprovals)
+	key := sum.Status + "\x1f" + sum.Title + "\x1f" + sum.Backend + "\x1f" + sum.Model + "\x1f" + sum.Effort + "\x1f" + sum.ProjectID + "\x1f" + strconv.Itoa(sum.PendingApprovals)
 	m.mu.Lock()
 	if m.states == nil {
 		m.states = map[string]string{}
@@ -477,11 +598,22 @@ func convStoredMessage(cid string, idx int, raw json.RawMessage) mobilecp.Histor
 	}
 	_ = json.Unmarshal(raw, &m)
 	text := contentText(m.Content)
+	imgItems := extractMessageImagesFromRaw(m.Images)
+	trace, durMs, stopped := extractTraceFromManagedJSON(raw)
 	if text == "" && len(m.Images) > 0 {
 		text = "[" + stritoa(len(m.Images)) + " image]"
 	}
-	return mobilecp.HistoryMessage{ID: convMessageID(cid, raw, idx), Role: m.Role, Text: clipRunes(text, mobilecpTextLimit),
-		Timestamp: int64(m.Timestamp), Images: len(m.Images)}
+	return mobilecp.HistoryMessage{
+		ID:         convMessageID(cid, raw, idx),
+		Role:       m.Role,
+		Text:       clipRunes(text, mobilecpTextLimit),
+		Timestamp:  int64(m.Timestamp),
+		Images:     len(m.Images),
+		ImageItems: imgItems,
+		Trace:      trace,
+		DurationMs: durMs,
+		Stopped:    stopped,
+	}
 }
 
 // contentText：content 可能是字符串或内容块数组（[{type:"text",text}]）。
@@ -507,7 +639,12 @@ func contentText(raw json.RawMessage) string {
 }
 
 func convApproval(id string, info cr.ApprovalInfo) mobilecp.PendingApproval {
-	p := mobilecp.PendingApproval{ID: id, Kind: "tool", Tool: info.Tool}
+	p := mobilecp.PendingApproval{
+		ID:              id,
+		Kind:            "tool",
+		Tool:            info.Tool,
+		CanAllowSession: true,
+	}
 	switch {
 	case info.Summary != "":
 		p.Summary = info.Summary
@@ -516,74 +653,179 @@ func convApproval(id string, info cr.ApprovalInfo) mobilecp.PendingApproval {
 	case info.Tool != "":
 		p.Summary = info.Tool
 	}
+	if len(info.Options) > 0 {
+		opts := make([]mobilecp.ApprovalOption, 0, len(info.Options))
+		for _, o := range info.Options {
+			if o.ID == "" {
+				continue
+			}
+			opts = append(opts, mobilecp.ApprovalOption{ID: o.ID, Kind: o.Kind, Name: o.Name})
+		}
+		p.Options = opts
+	} else {
+		p.Options = []mobilecp.ApprovalOption{
+			{ID: "allow_once", Kind: "allow_once", Name: "仅本次"},
+			{ID: "allow_session", Kind: "allow_always", Name: "本会话允许"},
+		}
+	}
 	return p
 }
 
 func partialMessageID(cid string) string    { return "partial-" + cid }
 func tabPartialMessageID(tid string) string { return "partial-tab-" + tid }
 
-// tabMessage：标签转录里的一条（HarnessTabMessage）→ 手机上的纯文本：正文 + 工具调用 / 思考压成几行。
-// 图片只计数，缩略图（data URL）不经过手机协议。
+// tabMessage：标签转录里的一条（HarnessTabMessage）→ 结构化文本 + 轨迹 + 图片元信息。
 func tabMessage(m *util.Obj) mobilecp.HistoryMessage {
 	if m == nil {
 		return mobilecp.HistoryMessage{}
 	}
 	id := util.Str(m.Get("id"))
-	var b strings.Builder
-	b.WriteString(util.Str(m.Get("content")))
+	text := util.Str(m.Get("content"))
+	var traces []mobilecp.TraceItem
 	if tr, ok := m.Get("trace").([]any); ok && len(tr) > 0 {
-		b.WriteString("\n")
 		for _, x := range tr {
 			ev, _ := x.(*util.Obj)
 			if ev == nil {
 				continue
 			}
-			switch util.Str(ev.Get("type")) {
+			typ := util.Str(ev.Get("type"))
+			switch typ {
 			case "tool":
 				name := util.Str(ev.Get("name"))
+				title := util.Str(ev.Get("title"))
 				detail := util.Str(ev.Get("detail"))
-				status := util.Str(ev.Get("status"))
-				line := "🔧 " + name
-				if detail != "" && detail != name {
-					line += " " + detail
+				if title == "" {
+					title = detail
 				}
-				switch status {
-				case "start", "running":
-					line += " …"
-				case "error":
-					line += " ✗"
-				default:
-					line += " ✓"
+				tid := util.Str(ev.Get("id"))
+				if tid == "" {
+					tid = name + ":" + detail
 				}
-				b.WriteString("\n" + clipRunes(line, 400))
-				if out := util.Str(ev.Get("output")); out != "" {
-					b.WriteString("\n" + clipRunes(out, 400))
+				at, _ := util.Num(ev.Get("at"))
+				endAt, _ := util.Num(ev.Get("endedAt"))
+				dur := int64(0)
+				if endAt > at && at > 0 {
+					dur = int64(endAt - at)
 				}
+				traces = append(traces, mobilecp.TraceItem{
+					ID:         tid,
+					Kind:       "tool",
+					Name:       name,
+					Title:      clipRunes(title, 200),
+					Detail:     clipRunes(detail, 800),
+					Input:      clipRunes(anyToString(ev.Get("input")), 2000),
+					Output:     clipRunes(anyToString(ev.Get("output")), 3200),
+					Status:     normalizeTraceStatus(util.Str(ev.Get("status"))),
+					At:         int64(at),
+					EndedAt:    int64(endAt),
+					DurationMs: dur,
+				})
 			case "thinking":
 				if txt := strings.TrimSpace(util.Str(ev.Get("text"))); txt != "" {
-					b.WriteString("\n💭 " + clipRunes(txt, 400))
+					at, _ := util.Num(ev.Get("at"))
+					endAt, _ := util.Num(ev.Get("endedAt"))
+					dur := int64(0)
+					if endAt > at && at > 0 {
+						dur = int64(endAt - at)
+					}
+					traces = append(traces, mobilecp.TraceItem{
+						Kind:       "thinking",
+						Detail:     clipRunes(txt, 2400),
+						Status:     "done",
+						At:         int64(at),
+						EndedAt:    int64(endAt),
+						DurationMs: dur,
+					})
+				}
+			case "plan":
+				md := strings.TrimSpace(util.Str(ev.Get("markdown")))
+				if md != "" {
+					at, _ := util.Num(ev.Get("at"))
+					traces = append(traces, mobilecp.TraceItem{
+						ID:     util.Str(ev.Get("planId")),
+						Kind:   "plan",
+						Title:  "Plan",
+						Detail: clipRunes(md, 2400),
+						At:     int64(at),
+					})
+				}
+			case "agent-text", "agent-input":
+				if txt := strings.TrimSpace(util.Str(ev.Get("text"))); txt != "" {
+					at, _ := util.Num(ev.Get("at"))
+					traces = append(traces, mobilecp.TraceItem{
+						ID:     util.Str(ev.Get("parentId")),
+						Kind:   "agent",
+						Name:   util.Str(ev.Get("agent")),
+						Title:  typ,
+						Detail: clipRunes(txt, 1600),
+						At:     int64(at),
+					})
 				}
 			}
 		}
 	}
 	imgs := 0
+	var imgItems []mobilecp.MessageImage
 	if arr, ok := m.Get("images").([]any); ok {
 		imgs = len(arr)
+		imgItems = extractMessageImagesFromTab(arr)
+	}
+	if text == "" && imgs > 0 {
+		text = "[" + stritoa(imgs) + " image]"
 	}
 	ts, _ := util.Num(m.Get("timestamp"))
-	return mobilecp.HistoryMessage{ID: id, Role: util.Str(m.Get("role")), Text: clipRunes(b.String(), mobilecpTextLimit),
-		Timestamp: int64(ts), Images: imgs}
+	durMs, _ := util.Num(m.Get("durationMs"))
+	return mobilecp.HistoryMessage{
+		ID:         id,
+		Role:       util.Str(m.Get("role")),
+		Text:       clipRunes(text, mobilecpTextLimit),
+		Timestamp:  int64(ts),
+		Images:     imgs,
+		ImageItems: imgItems,
+		Trace:      traces,
+		DurationMs: int64(durMs),
+		Stopped:    util.Truthy(m.Get("stopped")),
+	}
 }
 
 func tabApproval(p harness.PendingPerm) mobilecp.PendingApproval {
-	kind := p.Kind
-	if kind == "" {
-		kind = "tool"
+	rawKind := p.Kind
+	if rawKind == "" {
+		rawKind = "tool"
 	}
+	kind := rawKind
 	if kind == "approve-plan" {
 		kind = "plan"
 	}
-	return mobilecp.PendingApproval{ID: p.ID, Kind: kind, Summary: p.Summary, Tool: p.ToolName}
+	app := mobilecp.PendingApproval{
+		ID:              p.ID,
+		Kind:            kind,
+		Summary:         p.Summary,
+		Tool:            p.ToolName,
+		CanApprovePlan:  rawKind == "approve-plan",
+		CanAllowSession: rawKind != "approve-plan",
+	}
+	if rawKind == "approve-plan" {
+		app.Options = []mobilecp.ApprovalOption{
+			{ID: "manual", Kind: "manual", Name: "逐项确认"},
+			{ID: "acceptEdits", Kind: "acceptEdits", Name: "自动编辑"},
+		}
+	} else if len(p.Options) > 0 {
+		opts := make([]mobilecp.ApprovalOption, 0, len(p.Options))
+		for _, o := range p.Options {
+			if o.ID == "" {
+				continue
+			}
+			opts = append(opts, mobilecp.ApprovalOption{ID: o.ID, Kind: o.Kind, Name: o.Name})
+		}
+		app.Options = opts
+	} else {
+		app.Options = []mobilecp.ApprovalOption{
+			{ID: "allow_once", Kind: "allow_once", Name: "仅本次"},
+			{ID: "allow_session", Kind: "allow_always", Name: "本会话允许"},
+		}
+	}
+	return app
 }
 
 func hasString(list []string, want string) bool {
@@ -622,16 +864,18 @@ const capSep = "\x1f"
 // mobilecpTabView：一次取回的标签快照。
 type mobilecpTabView struct {
 	id, title, backend, status string
+	projectID, cwd             string
 	updatedAt                  int64
 	messages                   []*util.Obj
 	perms                      []harness.PendingPerm
 }
 
-// 编译期检查：适配器是门面的真相源，也实现了三个窄端口。
+// 编译期检查：适配器是门面的真相源，也实现了扩展窄端口。
 var (
 	_ mobilecp.SessionSource     = (*mobilecpSessionSource)(nil)
 	_ mobilecpCancelExtensions   = (*mobilecpSessionSource)(nil)
 	_ mobilecpApprovalExtensions = (*mobilecpSessionSource)(nil)
 	_ mobilecpRuntimeExtensions  = (*mobilecpSessionSource)(nil)
 	_ mainchatRegistryView       = (*mainchat.Registry)(nil)
+	_ mainchatApproveDetailView  = (*mainchat.Registry)(nil)
 )

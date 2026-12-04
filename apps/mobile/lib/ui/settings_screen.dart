@@ -117,6 +117,29 @@ class SettingsTab extends StatelessWidget {
                       ),
                     ),
                   ),
+                  SignalBuilder(
+                    signal: scope.prefs.changed,
+                    builder: (context) => GroupedRow(
+                      key: const Key('live-island-row'),
+                      icon: NomiIconData.sparkles,
+                      title: s.liveIsland,
+                      subtitle: s.liveIslandSub,
+                      onTap: () {
+                        final next = !scope.prefs.liveIsland;
+                        scope.prefs.setLiveIsland(next);
+                        if (next) scope.liveActivity?.requestPermission();
+                      },
+                      trailing: Switch.adaptive(
+                        key: const Key('live-island-switch'),
+                        value: scope.prefs.liveIsland,
+                        activeTrackColor: c.accent,
+                        onChanged: (v) {
+                          scope.prefs.setLiveIsland(v);
+                          if (v) scope.liveActivity?.requestPermission();
+                        },
+                      ),
+                    ),
+                  ),
                   GroupedRow(
                     key: const Key('open-push-settings'),
                     icon: NomiIconData.cloud,

@@ -195,6 +195,11 @@ class SessionSummary {
     this.title = '',
     this.status = SessionStatus.idle,
     this.backend = '',
+    this.model = '',
+    this.modelLabel = '',
+    this.effort = '',
+    this.projectId = '',
+    this.projectName = '',
     this.updatedAt = 0,
     this.pendingApprovals = 0,
   });
@@ -203,10 +208,44 @@ class SessionSummary {
   final String title;
   final String status;
   final String backend;
+  final String model;
+  final String modelLabel;
+  final String effort;
+  final String projectId;
+  final String projectName;
   final int updatedAt;
   final int pendingApprovals;
 
   bool get needsYou => status == SessionStatus.waitingApproval || pendingApprovals > 0;
+
+  SessionSummary copyWith({
+    String? id,
+    String? kind,
+    String? title,
+    String? status,
+    String? backend,
+    String? model,
+    String? modelLabel,
+    String? effort,
+    String? projectId,
+    String? projectName,
+    int? updatedAt,
+    int? pendingApprovals,
+  }) =>
+      SessionSummary(
+        id: id ?? this.id,
+        kind: kind ?? this.kind,
+        title: title ?? this.title,
+        status: status ?? this.status,
+        backend: backend ?? this.backend,
+        model: model ?? this.model,
+        modelLabel: modelLabel ?? this.modelLabel,
+        effort: effort ?? this.effort,
+        projectId: projectId ?? this.projectId,
+        projectName: projectName ?? this.projectName,
+        updatedAt: updatedAt ?? this.updatedAt,
+        pendingApprovals: pendingApprovals ?? this.pendingApprovals,
+      );
 
   static SessionSummary? fromJson(Object? j) {
     if (j is! Map || j['id'] is! String) return null;
@@ -216,6 +255,11 @@ class SessionSummary {
       title: '${j['title'] ?? ''}',
       status: '${j['status'] ?? SessionStatus.idle}',
       backend: '${j['backend'] ?? ''}',
+      model: '${j['model'] ?? ''}',
+      modelLabel: '${j['modelLabel'] ?? ''}',
+      effort: '${j['effort'] ?? ''}',
+      projectId: '${j['projectId'] ?? ''}',
+      projectName: '${j['projectName'] ?? ''}',
       updatedAt: _int(j['updatedAt']),
       pendingApprovals: _int(j['pendingApprovals']),
     );
@@ -227,25 +271,140 @@ class SessionSummary {
         'title': title,
         'status': status,
         'backend': backend,
+        if (model.isNotEmpty) 'model': model,
+        if (modelLabel.isNotEmpty) 'modelLabel': modelLabel,
+        if (effort.isNotEmpty) 'effort': effort,
+        if (projectId.isNotEmpty) 'projectId': projectId,
+        if (projectName.isNotEmpty) 'projectName': projectName,
         'updatedAt': updatedAt,
         'pendingApprovals': pendingApprovals,
       };
 }
 
-class HistoryMessage {
-  const HistoryMessage(
-      {this.id = '',
-      this.role = '',
-      this.text = '',
-      this.timestamp = 0,
-      this.images = 0,
-      this.partial = false,
-      this.pending = false});
+class TraceItem {
+  const TraceItem({
+    this.id = '',
+    required this.kind,
+    this.name = '',
+    this.title = '',
+    this.detail = '',
+    this.input = '',
+    this.output = '',
+    this.status = 'done',
+    this.at = 0,
+    this.endedAt = 0,
+    this.durationMs = 0,
+  });
   final String id;
+  final String kind; // thinking | tool | agent | plan
+  final String name;
+  final String title;
+  final String detail;
+  final String input;
+  final String output;
+  final String status; // running | done | error
+  final int at;
+  final int endedAt;
+  final int durationMs;
+
+  static TraceItem? fromJson(Object? j) {
+    if (j is! Map) return null;
+    final k = '${j['kind'] ?? ''}'.trim();
+    if (k.isEmpty) return null;
+    return TraceItem(
+      id: '${j['id'] ?? ''}',
+      kind: k,
+      name: '${j['name'] ?? ''}',
+      title: '${j['title'] ?? ''}',
+      detail: '${j['detail'] ?? ''}',
+      input: '${j['input'] ?? ''}',
+      output: '${j['output'] ?? ''}',
+      status: '${j['status'] ?? 'done'}',
+      at: _int(j['at']),
+      endedAt: _int(j['endedAt']),
+      durationMs: _int(j['durationMs']),
+    );
+  }
+
+  Map<String, Object?> toJson() => {
+        if (id.isNotEmpty) 'id': id,
+        'kind': kind,
+        if (name.isNotEmpty) 'name': name,
+        if (title.isNotEmpty) 'title': title,
+        if (detail.isNotEmpty) 'detail': detail,
+        if (input.isNotEmpty) 'input': input,
+        if (output.isNotEmpty) 'output': output,
+        if (status.isNotEmpty) 'status': status,
+        if (at != 0) 'at': at,
+        if (endedAt != 0) 'endedAt': endedAt,
+        if (durationMs != 0) 'durationMs': durationMs,
+      };
+}
+
+class MessageImage {
+  const MessageImage({
+    this.url = '',
+    this.mime = '',
+    this.width = 0,
+    this.height = 0,
+    this.thumb = '',
+    this.localBytes,
+  });
+  final String url;
+  final String mime;
+  final int width;
+  final int height;
+  final String thumb;
+  final List<int>? localBytes;
+
+  static MessageImage? fromJson(Object? j) {
+    if (j is! Map) return null;
+    final u = '${j['url'] ?? ''}';
+    final th = '${j['thumb'] ?? ''}';
+    if (u.isEmpty && th.isEmpty) return null;
+    return MessageImage(
+      url: u,
+      mime: '${j['mime'] ?? ''}',
+      width: _int(j['width']),
+      height: _int(j['height']),
+      thumb: th,
+    );
+  }
+
+  Map<String, Object?> toJson() => {
+        if (url.isNotEmpty) 'url': url,
+        if (mime.isNotEmpty) 'mime': mime,
+        if (width > 0) 'width': width,
+        if (height > 0) 'height': height,
+        if (thumb.isNotEmpty) 'thumb': thumb,
+      };
+}
+
+class HistoryMessage {
+  const HistoryMessage({
+    this.id = '',
+    this.seq = 0,
+    this.role = '',
+    this.text = '',
+    this.timestamp = 0,
+    this.images = 0,
+    this.imageItems = const [],
+    this.trace = const [],
+    this.durationMs = 0,
+    this.stopped = false,
+    this.partial = false,
+    this.pending = false,
+  });
+  final String id;
+  final int seq;
   final String role;
   final String text;
   final int timestamp;
   final int images;
+  final List<MessageImage> imageItems;
+  final List<TraceItem> trace;
+  final int durationMs;
+  final bool stopped;
   final bool partial;
 
   /// Local echo of a message this phone sent, until the desktop's copy arrives.
@@ -253,34 +412,71 @@ class HistoryMessage {
 
   static HistoryMessage? fromJson(Object? j) {
     if (j is! Map) return null;
+    final imgs = (j['imageItems'] as List? ?? const []).map(MessageImage.fromJson).whereType<MessageImage>().toList();
+    final tr = (j['trace'] as List? ?? const []).map(TraceItem.fromJson).whereType<TraceItem>().toList();
     return HistoryMessage(
       id: '${j['id'] ?? ''}',
+      seq: _int(j['seq']),
       role: '${j['role'] ?? ''}',
       text: '${j['text'] ?? ''}',
       timestamp: _int(j['timestamp']),
       images: _int(j['images']),
+      imageItems: imgs,
+      trace: tr,
+      durationMs: _int(j['durationMs']),
+      stopped: j['stopped'] == true,
       partial: j['partial'] == true,
     );
   }
 
   Map<String, Object?> toJson() => {
         'id': id,
+        if (seq > 0) 'seq': seq,
         'role': role,
         'text': text,
         'timestamp': timestamp,
         'images': images,
+        if (imageItems.isNotEmpty) 'imageItems': imageItems.map((e) => e.toJson()).toList(),
+        if (trace.isNotEmpty) 'trace': trace.map((e) => e.toJson()).toList(),
+        if (durationMs > 0) 'durationMs': durationMs,
+        if (stopped) 'stopped': stopped,
         'partial': partial,
       };
 }
 
+class ApprovalOption {
+  const ApprovalOption({required this.id, this.kind = '', this.name = ''});
+  final String id;
+  final String kind;
+  final String name;
+
+  static ApprovalOption? fromJson(Object? j) {
+    if (j is! Map || j['id'] is! String) return null;
+    final id = (j['id'] as String).trim();
+    if (id.isEmpty) return null;
+    return ApprovalOption(id: id, kind: '${j['kind'] ?? ''}', name: '${j['name'] ?? ''}');
+  }
+}
+
 class PendingApproval {
-  const PendingApproval({required this.id, this.kind = 'tool', this.summary = '', this.toolName = ''});
+  const PendingApproval({
+    required this.id,
+    this.kind = 'tool',
+    this.summary = '',
+    this.toolName = '',
+    this.canApprovePlan = false,
+    this.canAllowSession = false,
+    this.options = const [],
+  });
   final String id;
 
-  /// tool (approve / reject) | plan (only reject on the phone; approve on the computer)
+  /// tool (approve / reject) | plan (plan approval on phone when [canApprovePlan] is true)
   final String kind;
   final String summary;
   final String toolName;
+  final bool canApprovePlan;
+  final bool canAllowSession;
+  final List<ApprovalOption> options;
   bool get isPlan => kind == 'plan';
 
   static PendingApproval? fromJson(Object? j) {
@@ -290,6 +486,261 @@ class PendingApproval {
       kind: '${j['kind'] ?? 'tool'}',
       summary: '${j['summary'] ?? ''}',
       toolName: '${j['toolName'] ?? ''}',
+      canApprovePlan: j['canApprovePlan'] == true,
+      canAllowSession: j['canAllowSession'] == true,
+      options: (j['options'] as List? ?? const []).map(ApprovalOption.fromJson).whereType<ApprovalOption>().toList(),
+    );
+  }
+}
+
+class QuestionOption {
+  const QuestionOption({required this.id, required this.label, this.description = ''});
+  final String id;
+  final String label;
+  final String description;
+
+  static QuestionOption? fromJson(Object? j) {
+    if (j is! Map) return null;
+    final id = '${j['id'] ?? ''}'.trim();
+    final label = '${j['label'] ?? ''}'.trim();
+    if (id.isEmpty && label.isEmpty) return null;
+    return QuestionOption(
+      id: id.isNotEmpty ? id : label,
+      label: label.isNotEmpty ? label : id,
+      description: '${j['description'] ?? ''}',
+    );
+  }
+}
+
+class QuestionItem {
+  const QuestionItem({
+    required this.id,
+    required this.prompt,
+    this.header = '',
+    this.multi = false,
+    this.options = const [],
+  });
+  final String id;
+  final String prompt;
+  final String header;
+  final bool multi;
+  final List<QuestionOption> options;
+
+  static QuestionItem? fromJson(Object? j) {
+    if (j is! Map) return null;
+    final id = '${j['id'] ?? ''}'.trim();
+    final prompt = '${j['prompt'] ?? ''}'.trim();
+    if (id.isEmpty && prompt.isEmpty) return null;
+    return QuestionItem(
+      id: id.isNotEmpty ? id : prompt,
+      prompt: prompt,
+      header: '${j['header'] ?? ''}',
+      multi: j['multi'] == true,
+      options: (j['options'] as List? ?? const []).map(QuestionOption.fromJson).whereType<QuestionOption>().toList(),
+    );
+  }
+}
+
+class PendingQuestion {
+  const PendingQuestion({
+    required this.id,
+    this.source = '',
+    this.questions = const [],
+    this.expiresAt = 0,
+  });
+  final String id;
+  final String source;
+  final List<QuestionItem> questions;
+  final int expiresAt;
+
+  static PendingQuestion? fromJson(Object? j) {
+    if (j is! Map || j['id'] is! String) return null;
+    final id = (j['id'] as String).trim();
+    if (id.isEmpty) return null;
+    final qs = (j['questions'] as List? ?? const []).map(QuestionItem.fromJson).whereType<QuestionItem>().toList();
+    if (qs.isEmpty) return null;
+    return PendingQuestion(
+      id: id,
+      source: '${j['source'] ?? ''}',
+      questions: qs,
+      expiresAt: _int(j['expiresAt']),
+    );
+  }
+}
+
+class QuestionAnswerPick {
+  const QuestionAnswerPick({
+    required this.questionId,
+    this.selected = const [],
+    this.custom = '',
+  });
+  final String questionId;
+  final List<String> selected;
+  final String custom;
+
+  Map<String, Object?> toJson() => {
+        'questionId': questionId,
+        'selected': selected,
+        if (custom.trim().isNotEmpty) 'custom': custom.trim(),
+      };
+}
+
+class WorkspaceShortcut {
+  const WorkspaceShortcut({required this.name, required this.path, this.kind = ''});
+  final String name;
+  final String path;
+  final String kind;
+
+  static WorkspaceShortcut? fromJson(Object? j) {
+    if (j is! Map) return null;
+    final path = '${j['path'] ?? ''}'.trim();
+    final name = '${j['name'] ?? ''}'.trim();
+    if (path.isEmpty || name.isEmpty) return null;
+    return WorkspaceShortcut(name: name, path: path, kind: '${j['kind'] ?? ''}');
+  }
+}
+
+class WorkspaceDirEntry {
+  const WorkspaceDirEntry({
+    required this.name,
+    required this.path,
+    this.isGit = false,
+    this.projectId = '',
+  });
+  final String name;
+  final String path;
+  final bool isGit;
+  final String projectId;
+
+  bool get isSavedProject => projectId.isNotEmpty;
+
+  static WorkspaceDirEntry? fromJson(Object? j) {
+    if (j is! Map) return null;
+    final path = '${j['path'] ?? ''}'.trim();
+    final name = '${j['name'] ?? ''}'.trim();
+    if (path.isEmpty || name.isEmpty) return null;
+    return WorkspaceDirEntry(
+      name: name,
+      path: path,
+      isGit: j['isGit'] == true,
+      projectId: '${j['projectId'] ?? ''}',
+    );
+  }
+}
+
+class WorkspaceDirsResult {
+  const WorkspaceDirsResult({
+    this.currentPath = '',
+    this.displayPath = '',
+    this.parentPath = '',
+    this.canSelect = false,
+    this.selectReason = '',
+    this.shortcuts = const [],
+    this.entries = const [],
+    this.projects = const [],
+  });
+  final String currentPath;
+  final String displayPath;
+  final String parentPath;
+  final bool canSelect;
+  final String selectReason;
+  final List<WorkspaceShortcut> shortcuts;
+  final List<WorkspaceDirEntry> entries;
+  final List<ProjectOption> projects;
+
+  String get currentFolderName {
+    if (currentPath.isEmpty) return '';
+    final normalized = currentPath.replaceAll('\\', '/');
+    final parts = normalized.split('/').where((e) => e.isNotEmpty).toList();
+    return parts.isEmpty ? currentPath : parts.last;
+  }
+
+  factory WorkspaceDirsResult.fromJson(Object? j) {
+    if (j is! Map) return const WorkspaceDirsResult();
+    return WorkspaceDirsResult(
+      currentPath: '${j['currentPath'] ?? ''}',
+      displayPath: '${j['displayPath'] ?? ''}',
+      parentPath: '${j['parentPath'] ?? ''}',
+      canSelect: j['canSelect'] == true,
+      selectReason: '${j['selectReason'] ?? ''}',
+      shortcuts: (j['shortcuts'] as List? ?? const []).map(WorkspaceShortcut.fromJson).whereType<WorkspaceShortcut>().toList(),
+      entries: (j['entries'] as List? ?? const []).map(WorkspaceDirEntry.fromJson).whereType<WorkspaceDirEntry>().toList(),
+      projects: (j['projects'] as List? ?? const []).map(ProjectOption.fromJson).whereType<ProjectOption>().toList(),
+    );
+  }
+}
+
+class PendingImageAttachment {
+  const PendingImageAttachment({
+    required this.name,
+    required this.mime,
+    required this.bytes,
+  });
+  final String name;
+  final String mime;
+  final List<int> bytes;
+}
+
+class ChangedFile {
+  const ChangedFile({
+    required this.path,
+    this.status = 'M',
+    this.additions = 0,
+    this.deletions = 0,
+    this.patch = '',
+    this.truncated = false,
+  });
+  final String path;
+  final String status;
+  final int additions;
+  final int deletions;
+  final String patch;
+  final bool truncated;
+
+  static ChangedFile? fromJson(Object? j) {
+    if (j is! Map || j['path'] is! String) return null;
+    return ChangedFile(
+      path: j['path'] as String,
+      status: '${j['status'] ?? 'M'}',
+      additions: _int(j['additions']),
+      deletions: _int(j['deletions']),
+      patch: '${j['patch'] ?? ''}',
+      truncated: j['truncated'] == true,
+    );
+  }
+}
+
+class SessionChanges {
+  const SessionChanges({
+    this.available = false,
+    this.branch = '',
+    this.project = '',
+    this.additions = 0,
+    this.deletions = 0,
+    this.files = const [],
+    this.truncated = false,
+    this.reason = '',
+  });
+  final bool available;
+  final String branch;
+  final String project;
+  final int additions;
+  final int deletions;
+  final List<ChangedFile> files;
+  final bool truncated;
+  final String reason;
+
+  factory SessionChanges.fromJson(Object? j) {
+    if (j is! Map) return const SessionChanges();
+    return SessionChanges(
+      available: j['available'] == true,
+      branch: '${j['branch'] ?? ''}',
+      project: '${j['project'] ?? ''}',
+      additions: _int(j['additions']),
+      deletions: _int(j['deletions']),
+      files: (j['files'] as List? ?? const []).map(ChangedFile.fromJson).whereType<ChangedFile>().toList(),
+      truncated: j['truncated'] == true,
+      reason: '${j['reason'] ?? ''}',
     );
   }
 }
@@ -429,6 +880,387 @@ class SessionRuntimes {
       lockReason: '${j['lockReason'] ?? ''}',
       runtimes: (j['runtimes'] as List? ?? const []).map(RuntimeOption.fromJson).whereType<RuntimeOption>().toList(),
       projects: (j['projects'] as List? ?? const []).map(ProjectOption.fromJson).whereType<ProjectOption>().toList(),
+    );
+  }
+}
+
+class ModelOption {
+  const ModelOption({
+    required this.id,
+    this.label = '',
+    this.providerId = '',
+    this.providerName = '',
+    this.description = '',
+    this.reasoning = false,
+    this.efforts = const [],
+    this.defaultEffort = '',
+    this.vision = false,
+    this.lockedAuto = false,
+  });
+
+  final String id;
+  final String label;
+  final String providerId;
+  final String providerName;
+  final String description;
+  final bool reasoning;
+  final List<String> efforts;
+  final String defaultEffort;
+  final bool vision;
+  final bool lockedAuto;
+
+  String get displayLabel => label.isNotEmpty ? label : id;
+
+  String get effectiveProviderId {
+    if (providerId.isNotEmpty) return providerId;
+    final slash = id.indexOf('/');
+    if (slash > 0) return id.substring(0, slash);
+    return '_default';
+  }
+
+  String get effectiveProviderName {
+    if (providerName.isNotEmpty) return providerName;
+    final pid = effectiveProviderId;
+    return pid == '_default' ? '' : pid;
+  }
+
+  static ModelOption? fromJson(Object? j) {
+    if (j is! Map || j['id'] is! String) return null;
+    final id = (j['id'] as String).trim();
+    if (id.isEmpty) return null;
+    final efforts = (j['efforts'] as List? ?? const [])
+        .map((e) => '$e'.trim())
+        .where((e) => e.isNotEmpty && e.toLowerCase() != 'off' && e.toLowerCase() != 'none')
+        .toList();
+    return ModelOption(
+      id: id,
+      label: '${j['label'] ?? ''}',
+      providerId: '${j['providerId'] ?? ''}',
+      providerName: '${j['providerName'] ?? ''}',
+      description: '${j['description'] ?? ''}',
+      reasoning: j['reasoning'] == true || efforts.isNotEmpty,
+      efforts: efforts,
+      defaultEffort: '${j['defaultEffort'] ?? ''}',
+      vision: j['vision'] == true,
+      lockedAuto: j['lockedAuto'] == true,
+    );
+  }
+}
+
+class AccountOption {
+  const AccountOption({
+    required this.id,
+    this.label = '',
+    this.email = '',
+    this.plan = '',
+    this.active = false,
+    this.loggedIn = false,
+  });
+
+  final String id;
+  final String label;
+  final String email;
+  final String plan;
+  final bool active;
+  final bool loggedIn;
+
+  String get displayLabel => label.isNotEmpty ? label : (email.isNotEmpty ? email : id);
+
+  static AccountOption? fromJson(Object? j) {
+    if (j is! Map || j['id'] is! String) return null;
+    final id = (j['id'] as String).trim();
+    if (id.isEmpty) return null;
+    return AccountOption(
+      id: id,
+      label: '${j['label'] ?? ''}',
+      email: '${j['email'] ?? ''}',
+      plan: '${j['plan'] ?? ''}',
+      active: j['active'] == true,
+      loggedIn: j['loggedIn'] == true,
+    );
+  }
+}
+
+class SessionModelState {
+  const SessionModelState({
+    this.sessionId = '',
+    this.backend = '',
+    this.source = '',
+    this.availableSources = const [],
+    this.model = '',
+    this.modelLabel = '',
+    this.effort = '',
+    this.supportedEfforts = const [],
+    this.accountId = '',
+    this.canSwitchModel = false,
+    this.lockReason = '',
+  });
+
+  final String sessionId;
+  final String backend;
+  final String source;
+  final List<String> availableSources;
+  final String model;
+  final String modelLabel;
+  final String effort;
+  final List<String> supportedEfforts;
+  final String accountId;
+  final bool canSwitchModel;
+  final String lockReason;
+
+  bool get hasEfforts => supportedEfforts.length >= 2;
+
+  String get displayModel {
+    if (modelLabel.isNotEmpty) return modelLabel;
+    if (model.isNotEmpty) {
+      final slash = model.indexOf('/');
+      return slash >= 0 && slash + 1 < model.length ? model.substring(slash + 1) : model;
+    }
+    return '';
+  }
+
+  factory SessionModelState.fromJson(Object? j) {
+    if (j is! Map) return const SessionModelState();
+    return SessionModelState(
+      sessionId: '${j['sessionId'] ?? ''}',
+      backend: '${j['backend'] ?? ''}',
+      source: '${j['source'] ?? ''}',
+      availableSources: (j['availableSources'] as List? ?? const []).map((e) => '$e').where((s) => s.isNotEmpty).toList(),
+      model: '${j['model'] ?? ''}',
+      modelLabel: '${j['modelLabel'] ?? ''}',
+      effort: '${j['effort'] ?? ''}',
+      supportedEfforts: (j['supportedEfforts'] as List? ?? const [])
+          .map((e) => '$e'.trim())
+          .where((e) => e.isNotEmpty && e.toLowerCase() != 'off' && e.toLowerCase() != 'none')
+          .toList(),
+      accountId: '${j['accountId'] ?? ''}',
+      canSwitchModel: j['canSwitchModel'] == true,
+      lockReason: '${j['lockReason'] ?? ''}',
+    );
+  }
+}
+
+class SessionModelCatalog {
+  const SessionModelCatalog({
+    this.state = const SessionModelState(),
+    this.models = const [],
+    this.defaultModelId = '',
+    this.accounts = const [],
+    this.localAuthLoggedIn,
+    this.error = '',
+  });
+
+  final SessionModelState state;
+  final List<ModelOption> models;
+  final String defaultModelId;
+  final List<AccountOption> accounts;
+  final bool? localAuthLoggedIn;
+  final String error;
+
+  factory SessionModelCatalog.fromJson(Object? j) {
+    if (j is! Map) return const SessionModelCatalog();
+    return SessionModelCatalog(
+      state: SessionModelState.fromJson(j['state']),
+      models: (j['models'] as List? ?? const []).map(ModelOption.fromJson).whereType<ModelOption>().toList(),
+      defaultModelId: '${j['defaultModelId'] ?? ''}',
+      accounts: (j['accounts'] as List? ?? const []).map(AccountOption.fromJson).whereType<AccountOption>().toList(),
+      localAuthLoggedIn: j['localAuthLoggedIn'] is bool ? j['localAuthLoggedIn'] as bool : null,
+      error: '${j['error'] ?? ''}',
+    );
+  }
+}
+
+class QuotaWindow {
+  const QuotaWindow({
+    required this.id,
+    required this.usedPercent,
+    this.windowMinutes,
+    this.resetAtMs,
+    this.expired = false,
+  });
+
+  final String id;
+  final double usedPercent;
+  final int? windowMinutes;
+  final double? resetAtMs;
+  final bool expired;
+
+  int get remainingPercent => (100 - usedPercent.round()).clamp(0, 100);
+  bool get isExhausted => !expired && usedPercent >= 100;
+  bool get isDanger => !expired && usedPercent >= 90;
+  bool get isWarning => !expired && usedPercent >= 70 && usedPercent < 90;
+
+  String displayTitle({required bool zh}) {
+    String period() {
+      if (windowMinutes != null) {
+        if (windowMinutes! <= 360) return zh ? '5小时' : '5h';
+        if (windowMinutes! >= 7 * 24 * 60 - 120) return zh ? '每周' : 'Weekly';
+      }
+      if (id.endsWith('5h') || id == 'five_hour' || id.endsWith(':primary') || id == 'primary') {
+        return zh ? '5小时' : '5h';
+      }
+      if (id.endsWith('weekly') || id == 'seven_day' || id.endsWith(':secondary') || id == 'secondary') {
+        return zh ? '每周' : 'Weekly';
+      }
+      return id;
+    }
+
+    if (id.startsWith('gemini-')) return 'Gemini · ${period()}';
+    if (id.startsWith('3p-')) return 'Claude / GPT · ${period()}';
+    if (id == 'seven_day_sonnet') return zh ? 'Sonnet · 每周' : 'Sonnet · Weekly';
+    if (id == 'seven_day_opus') return zh ? 'Opus · 每周' : 'Opus · Weekly';
+    if (id.startsWith('seven_day_')) {
+      final pool = id.substring('seven_day_'.length);
+      final title = pool.isEmpty ? 'Claude' : '${pool[0].toUpperCase()}${pool.substring(1)}';
+      return '$title · ${zh ? '每周' : 'Weekly'}';
+    }
+    final colon = id.indexOf(':');
+    if (colon > 0) {
+      final prefix = id.substring(0, colon);
+      return '$prefix · ${period()}';
+    }
+    return period();
+  }
+
+  String formatReset({required bool zh, DateTime? now}) {
+    if (expired) return zh ? '已重置' : 'Reset';
+    if (resetAtMs == null || resetAtMs! <= 0) return '';
+    final cur = now ?? DateTime.now();
+    final diffMs = resetAtMs! - cur.millisecondsSinceEpoch;
+    if (diffMs <= 0) return zh ? '即将重置' : 'Soon';
+    final mins = (diffMs / 60000).ceil();
+    if (mins < 60) return zh ? '${mins}m 后重置' : 'Resets in ${mins}m';
+    final hours = mins ~/ 60;
+    final remMins = mins % 60;
+    if (hours < 24) {
+      return remMins > 0
+          ? (zh ? '${hours}h ${remMins}m 后重置' : 'Resets in ${hours}h ${remMins}m')
+          : (zh ? '${hours}h 后重置' : 'Resets in ${hours}h');
+    }
+    final days = hours ~/ 24;
+    final remHours = hours % 24;
+    return remHours > 0
+        ? (zh ? '${days}d ${remHours}h 后重置' : 'Resets in ${days}d ${remHours}h')
+        : (zh ? '${days}d 后重置' : 'Resets in ${days}d');
+  }
+
+  static QuotaWindow? fromJson(Object? j) {
+    if (j is! Map || j['id'] is! String) return null;
+    final id = (j['id'] as String).trim();
+    if (id.isEmpty) return null;
+    return QuotaWindow(
+      id: id,
+      usedPercent: (j['usedPercent'] as num?)?.toDouble() ?? 0,
+      windowMinutes: (j['windowMinutes'] as num?)?.toInt(),
+      resetAtMs: (j['resetAt'] as num?)?.toDouble(),
+      expired: j['expired'] == true,
+    );
+  }
+}
+
+class QuotaEntry {
+  const QuotaEntry({
+    required this.id,
+    this.label = '',
+    this.status = '',
+    this.plan = '',
+    this.auth = '',
+    this.updatedAtMs,
+    this.stale = false,
+    this.windows = const [],
+  });
+
+  final String id;
+  final String label;
+  final String status;
+  final String plan;
+  final String auth;
+  final double? updatedAtMs;
+  final bool stale;
+  final List<QuotaEntryWindow> windows; // typed below? No: use QuotaWindow!
+  static const empty = QuotaEntry(id: '');
+}
+
+typedef QuotaEntryWindow = QuotaWindow;
+
+extension QuotaEntryX on QuotaEntry {
+  bool get isSubscription => status != 'api' && auth != 'api';
+  bool get anyExhausted => windows.any((w) => w.isExhausted);
+  int? get minRemainingPercent {
+    final active = windows.where((w) => !w.expired).toList();
+    final list = active.isNotEmpty ? active : windows;
+    if (list.isEmpty) return null;
+    var best = 100;
+    for (final w in list) {
+      if (w.remainingPercent < best) best = w.remainingPercent;
+    }
+    return best;
+  }
+
+  QuotaWindow? get tightestWindow {
+    final active = windows.where((w) => !w.expired).toList();
+    final list = active.isNotEmpty ? active : windows;
+    if (list.isEmpty) return null;
+    list.sort((a, b) => b.usedPercent.compareTo(a.usedPercent));
+    return list.first;
+  }
+}
+
+QuotaEntry? _parseQuotaEntry(Object? j) {
+  if (j is! Map || j['id'] is! String) return null;
+  final id = (j['id'] as String).trim();
+  if (id.isEmpty) return null;
+  return QuotaEntry(
+    id: id,
+    label: '${j['label'] ?? ''}',
+    status: '${j['status'] ?? ''}',
+    plan: '${j['plan'] ?? ''}',
+    auth: '${j['auth'] ?? ''}',
+    updatedAtMs: (j['updatedAt'] as num?)?.toDouble(),
+    stale: j['stale'] == true,
+    windows: (j['windows'] as List? ?? const []).map(QuotaWindow.fromJson).whereType<QuotaWindow>().toList(),
+  );
+}
+
+List<QuotaEntry> parseQuotaEntries(Object? raw) =>
+    (raw is List ? raw : const []).map(_parseQuotaEntry).whereType<QuotaEntry>().toList();
+
+class QuotaToolRefresh {
+  const QuotaToolRefresh({this.state = '', this.reason = '', this.retryInSec = 0, this.stale = false});
+  final String state;
+  final String reason;
+  final int retryInSec;
+  final bool stale;
+
+  static QuotaToolRefresh? fromJson(Object? j) {
+    if (j is! Map) return null;
+    return QuotaToolRefresh(
+      state: '${j['state'] ?? ''}',
+      reason: '${j['reason'] ?? ''}',
+      retryInSec: (j['retryInSec'] as num?)?.round() ?? 0,
+      stale: j['stale'] == true,
+    );
+  }
+}
+
+class QuotaRefreshResult {
+  const QuotaRefreshResult({this.entries = const [], this.tools = const {}});
+  final List<QuotaEntry> entries;
+  final Map<String, QuotaToolRefresh> tools;
+
+  factory QuotaRefreshResult.fromJson(Object? j) {
+    if (j is! Map) return const QuotaRefreshResult();
+    final rawTools = j['tools'];
+    final tools = <String, QuotaToolRefresh>{};
+    if (rawTools is Map) {
+      for (final e in rawTools.entries) {
+        final parsed = QuotaToolRefresh.fromJson(e.value);
+        if (parsed != null) tools['${e.key}'] = parsed;
+      }
+    }
+    return QuotaRefreshResult(
+      entries: parseQuotaEntries(j['entries']),
+      tools: tools,
     );
   }
 }

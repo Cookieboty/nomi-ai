@@ -1,6 +1,8 @@
 package bootstrap
 
 import (
+	"sync/atomic"
+
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/ai/runtime/igtools"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/askuser"
@@ -10,6 +12,7 @@ import (
 
 // askBroker：问题卡（Nomi 的 ask_user、Claude Code、Codex 与 ACP 的结构化提问）
 var askBroker *askuser.Broker
+var mobilecpAskListener atomic.Pointer[func()]
 
 func wireAskUser(router *contract.Router) {
 	askBroker = askuser.New(askuser.Options{
@@ -107,5 +110,8 @@ func notifyAskUserChanged() {
 	}
 	if h := islandHub.Load(); h != nil {
 		h.schedule()
+	}
+	if p := mobilecpAskListener.Load(); p != nil && *p != nil {
+		(*p)()
 	}
 }

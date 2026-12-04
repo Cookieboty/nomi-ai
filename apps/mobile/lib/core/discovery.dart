@@ -9,6 +9,11 @@ import 'package:multicast_dns/multicast_dns.dart';
 
 import 'models.dart';
 
+/// Optional platform hooks set by the Flutter app layer (e.g. Android WifiManager.MulticastLock)
+/// so that this package stays pure Dart for standalone VM tests.
+Future<bool> Function()? multicastLockAcquire;
+Future<void> Function()? multicastLockRelease;
+
 class DiscoveryCandidate {
   const DiscoveryCandidate({required this.host, required this.port, required this.pin, this.instance = '', this.hostname = ''});
   final String host;
@@ -43,6 +48,14 @@ Future<List<DiscoveryCandidate>> mdnsDiscover({Duration window = const Duration(
           {bool reuseAddress = true, bool reusePort = false, int ttl = 255}) =>
       RawDatagramSocket.bind(host, port, reuseAddress: true, reusePort: false, ttl: ttl));
   final out = <DiscoveryCandidate>[];
+  var lockAcquired = false;
+  if (multicastLockAcquire != null) {
+    try {
+      lockAcquired = await multicastLockAcquire!();
+    } on Object {
+      // Widget / headless unit tests do not register platform channels.
+    }
+  }
   try {
     await client.start();
     final ptrs = <PtrResourceRecord>[];
@@ -104,6 +117,13 @@ Future<List<DiscoveryCandidate>> mdnsDiscover({Duration window = const Duration(
     // multicast blocked / no network: nothing found
   } finally {
     client.stop();
+    if (lockAcquired && multicastLockRelease != null) {
+      try {
+        await multicastLockRelease!();
+      } on Object {
+        // Ignore platform channel teardown errors.
+      }
+    }
   }
   return out;
 }

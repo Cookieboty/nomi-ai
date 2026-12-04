@@ -127,9 +127,22 @@ var methods = []struct {
 	{"sessions.cancel", StatusReady, "conversations.runtimeCancel / harness.tabCancel"},
 	{"sessions.approve", StatusReady, "conversations.runtimeApprove / harness.replyPermission"},
 	{"sessions.reject", StatusReady, "conversations.runtimeApprove / harness.replyPermission"},
+	{"sessions.answerQuestion", StatusReady, "askuser.AnswerDispatched（结构化提问卡片作答/跳过）"},
 	{"sessions.runtimes", StatusReady, "当前会话或新建会话可用的底座与已授权项目"},
 	{"sessions.switchRuntime", StatusReady, "切换会话底座"},
+	{"sessions.setProject", StatusReady, "绑定或切换会话工作目录（projects.Store）"},
 	{"sessions.create", StatusReady, "新建会话"},
+	{"sessions.changes", StatusReady, "会话工作区变更文件树与 Diff 预览"},
+	{"sessions.modelCatalog", StatusReady, "读取会话可用模型、思考深度档位、来源与账号列表"},
+	{"sessions.setModel", StatusReady, "切换会话或全局模型、思考深度、来源或账号"},
+	{"workspace.dirs", StatusReady, "安全浏览电脑端工作区目录（经 CheckProtectedDir 守卫）"},
+	{"workspace.pickDir", StatusReady, "选中电脑端文件夹并注册为已授权项目"},
+	{"sessions.image.start", StatusReady, "会话多模态发图：开始上传图片"},
+	{"sessions.image.chunk", StatusReady, "会话多模态发图：上传图片分块"},
+	{"sessions.image.finish", StatusReady, "会话多模态发图：校验并导入聊天素材库"},
+	{"sessions.image.get", StatusReady, "分块读取会话内的 chat-asset 图片"},
+	{"quota.list", StatusReady, "读取 Antigravity / Claude / Codex / Grok 订阅额度缓存"},
+	{"quota.refresh", StatusReady, "按需刷新单个或全部订阅底座的实时额度"},
 	{"relay.info", StatusReady, "可选自托管中继的地址（手机在局域网 / 自建通道上连着时记下，离开后经中继连回来）"},
 	{"push.get", StatusReady, "读取后台 ntfy 推送设置与状态（不含令牌）"},
 	{"push.set", StatusReady, "手机端配置后台 ntfy 推送（令牌存电脑系统钥匙串）"},
@@ -271,12 +284,38 @@ func (s *Service) dispatch(ctx context.Context, c *conn, method string, params j
 		return s.doApproval(ctx, params, true)
 	case "sessions.reject":
 		return s.doApproval(ctx, params, false)
+	case "sessions.answerQuestion":
+		return s.doAnswerQuestion(ctx, params)
 	case "sessions.runtimes":
 		return s.doRuntimes(ctx, params)
 	case "sessions.switchRuntime":
 		return s.doSwitchRuntime(ctx, params)
+	case "sessions.setProject":
+		return s.doSetSessionProject(ctx, params)
 	case "sessions.create":
 		return s.doCreateSession(ctx, params)
+	case "sessions.changes":
+		return s.doChanges(ctx, params)
+	case "sessions.modelCatalog":
+		return s.doModelCatalog(ctx, params)
+	case "sessions.setModel":
+		return s.doSetModel(ctx, params)
+	case "workspace.dirs":
+		return s.doWorkspaceDirs(ctx, params)
+	case "workspace.pickDir":
+		return s.doWorkspacePickDir(ctx, params)
+	case "sessions.image.start":
+		return s.doImageStart(ctx, c, params)
+	case "sessions.image.chunk":
+		return s.doImageChunk(c, params)
+	case "sessions.image.finish":
+		return s.doImageFinish(ctx, c, params)
+	case "sessions.image.get":
+		return s.doImageGet(ctx, params)
+	case "quota.list":
+		return s.doQuotaList(ctx)
+	case "quota.refresh":
+		return s.doQuotaRefresh(ctx, params)
 	case "relay.info":
 		return s.relayInfo(*dev), nil
 	case "push.get":

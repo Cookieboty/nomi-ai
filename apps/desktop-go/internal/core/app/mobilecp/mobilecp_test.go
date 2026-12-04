@@ -1536,3 +1536,50 @@ func TestAdvertisedHostPersistsAcrossRestart(t *testing.T) {
 		t.Fatal("advertised host not stored")
 	}
 }
+
+func TestMobilecpRestartPreservesPortForPairedPhone(t *testing.T) {
+	keyring.MockInit()
+	dir := t.TempDir()
+	settingsFile := filepath.Join(dir, "settings.json")
+	if err := os.WriteFile(settingsFile, []byte(`{"mobileCp":{"allowPhone":true}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	clk := &fakeClock{t: time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)}
+	newSvc := func() *Service {
+		return New(Options{
+			UserData:     dir,
+			SettingsFile: settingsFile,
+			Now:          clk.Now,
+			LANAddresses: func() []string { return []string{"198.51.100.23"} },
+			FileRoot:     filepath.Join(dir, "Nomi Mobile"),
+		})
+	}
+
+	s1 := newSvc()
+	startService(t, s1)
+	port1 := s1.Port()
+	if port1 <= 0 {
+		t.Fatalf("unexpected initial port %d", port1)
+	}
+	out := pair(t, s1, decodeSecret(t, s1))
+	pin1 := s1.TLSPin()
+	s1.Stop()
+
+	// 模拟桌面端重启（如 pnpm dev 重新编译重启）：Port 传 0，但从 settings.json 复用上次端口。
+	s2 := newSvc()
+	t.Cleanup(s2.Stop)
+	startService(t, s2)
+	if s2.Port() != port1 {
+		t.Fatalf("restart changed port from %d to %d", port1, s2.Port())
+	}
+	if s2.TLSPin() != pin1 {
+		t.Fatalf("restart changed TLS pin from %s to %s", pin1, s2.TLSPin())
+	}
+	c2, status := dial(t, s2, out.Token, "")
+	if status != http.StatusSwitchingProtocols {
+		t.Fatalf("reconnect dial status %d", status)
+	}
+	if _, code := call(t, c2, "h1", "hello", nil); code != "" {
+		t.Fatalf("reconnect hello error=%q", code)
+	}
+}

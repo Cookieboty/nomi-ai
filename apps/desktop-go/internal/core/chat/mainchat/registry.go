@@ -4,6 +4,7 @@ package mainchat
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
@@ -374,6 +375,62 @@ func (r *Registry) BindProjectIfUnset(id, projectID string) error {
 		return err
 	}
 	r.changed(id)
+	return nil
+}
+
+// SetProject 设置或解除托管会话的项目绑定，并在需要时刷新活跃运行时的工作目录。
+func (r *Registry) SetProject(ctx context.Context, id, projectID string) error {
+	projectID = strings.TrimSpace(projectID)
+	a, err := r.get(id)
+	if err != nil {
+		return err
+	}
+	if a.lease == nil {
+		return convstore.ErrNotFound
+	}
+	st := a.session.State()
+	if st.Phase == cr.PhaseRunning || st.Phase == cr.PhasePreparing || st.Phase == cr.PhaseCanceling || st.Work.Running || len(st.Approvals) > 0 {
+		return cr.ErrBusy
+	}
+	backend := strings.TrimSpace(a.session.Checkpoint().Selected.Identity.DriverID)
+	if backend == "" {
+		backend = "api"
+	}
+	curProj := ""
+	if r.store != nil {
+		if raw, ok, merr := r.store.ConversationMeta(id); merr == nil && ok {
+			var meta struct {
+				ProjectID string `json:"projectId"`
+			}
+			if json.Unmarshal(raw, &meta) == nil {
+				curProj = strings.TrimSpace(meta.ProjectID)
+			}
+		}
+	}
+	if backend != "api" {
+		if projectID == "" {
+			return fmt.Errorf("%w: CLI runtime requires a project folder", ErrSwitchForbidden)
+		}
+		if curProj != "" && curProj != projectID && r.hasPriorMessages(id) {
+			return fmt.Errorf("%w: 已有对话记录的 CLI 会话不能中途更换工作目录，请用新目录新建会话", ErrSwitchForbidden)
+		}
+	}
+	if err := a.lease.SetProjectID(projectID); err != nil {
+		return err
+	}
+	if curProj != projectID {
+		gen := st.Generation
+		if _, swErr := r.Switch(ctx, id, SwitchOptions{
+			Backend:            backend,
+			Confirm:            true,
+			ConfirmUnsafe:      true,
+			ExpectedGeneration: &gen,
+		}); swErr != nil {
+			r.changed(id)
+		}
+	} else {
+		r.changed(id)
+	}
 	return nil
 }
 
@@ -752,11 +809,15 @@ func (r *Registry) Approve(ctx context.Context, id string, token cr.AttemptToken
 }
 
 func (r *Registry) ApproveOption(ctx context.Context, id string, token cr.AttemptToken, approval string, allow bool, optionID string) error {
+	return r.ApproveDetail(ctx, id, token, approval, allow, optionID, "")
+}
+
+func (r *Registry) ApproveDetail(ctx context.Context, id string, token cr.AttemptToken, approval string, allow bool, optionID, feedback string) error {
 	a, err := r.get(id)
 	if err != nil {
 		return err
 	}
-	err = a.session.ApproveOption(ctx, token, approval, allow, optionID)
+	err = a.session.ApproveDetail(ctx, token, approval, allow, optionID, feedback)
 	r.changed(id)
 	return err
 }

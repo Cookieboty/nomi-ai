@@ -68,6 +68,9 @@ class Prefs {
   /// Optional task reminders (approval + run finished, via the user's ntfy if they opt in). Off by default.
   bool taskReminders = false;
 
+  /// Dynamic Island / live capsule status tracker while tasks run or wait on approval. On by default.
+  bool liveIsland = true;
+
   Locale? get locale => language.isEmpty ? null : Locale(language);
 
   ThemeMode get materialThemeMode => switch (themeMode) {
@@ -88,6 +91,7 @@ class Prefs {
       final th = j['theme'];
       if (th == 'light' || th == 'dark') themeMode = th as String;
       if (j['reminders'] == true) taskReminders = true;
+      if (j['liveIsland'] is bool) liveIsland = j['liveIsland'] as bool;
     } on Object {
       // A broken prefs file only resets to the defaults.
     }
@@ -117,7 +121,19 @@ class Prefs {
     await _save();
   }
 
+  Future<void> setLiveIsland(bool on) async {
+    liveIsland = on;
+    changed.notify();
+    await _save();
+  }
+
   Future<void> _save() => store.write(
-    jsonEncode({'language': language, 'mascot': showMascot, 'theme': themeMode, 'reminders': taskReminders}),
+    jsonEncode({
+      'language': language,
+      'mascot': showMascot,
+      'theme': themeMode,
+      'reminders': taskReminders,
+      'liveIsland': liveIsland,
+    }),
   );
 }

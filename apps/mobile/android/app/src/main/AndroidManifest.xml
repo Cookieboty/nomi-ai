@@ -7,6 +7,10 @@
     <!-- scanning the pairing QR code shown by the desktop -->
     <uses-permission android:name="android.permission.CAMERA"/>
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
+    <!-- Live updates capsule notification & voice dictation -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS"/>
+    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <application
         android:label="Nomi"
         android:name="${applicationName}"
@@ -44,6 +48,9 @@
                 <data android:scheme="nomi-phone" android:host="pair"/>
                 <data android:scheme="nomi-phone" android:host="needs-you"/>
                 <data android:scheme="nomi-phone" android:host="open"/>
+                <data android:scheme="nomi-phone" android:host="session"/>
+                <data android:scheme="nomi-phone" android:host="quick-approve"/>
+                <data android:scheme="nomi-phone" android:host="quick-reject"/>
             </intent-filter>
         </activity>
         <!-- Don't delete the meta-data below.
@@ -63,6 +70,9 @@
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>
+        </intent>
+        <intent>
+            <action android:name="android.speech.RecognitionService"/>
         </intent>
     </queries>
 </manifest>

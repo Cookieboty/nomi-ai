@@ -4,12 +4,16 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/client.dart';
 import '../core/models.dart';
+import '../platform/live_activity.dart';
+import '../platform/speech.dart';
 import 'format.dart';
+import 'haptics.dart';
+import 'home_screen.dart';
+import 'live_island.dart';
 import 'pair_screen.dart';
 import 'prefs.dart';
 import 'scan_screen.dart';
 import 'scope.dart';
-import 'home_screen.dart';
 import 'session_screen.dart';
 import 'splash.dart';
 import 'strings.dart';
@@ -24,6 +28,8 @@ class NomiApp extends StatefulWidget {
     required this.prefs,
     this.links,
     this.scanner,
+    this.liveActivity,
+    this.speech,
     this.splash = true,
     this.initialLink,
   });
@@ -31,6 +37,8 @@ class NomiApp extends StatefulWidget {
   final Prefs prefs;
   final Stream<Uri>? links;
   final WidgetBuilder? scanner;
+  final LiveActivityController? liveActivity;
+  final SpeechInputController? speech;
 
   /// Cold-start official splash. Tests pass false so existing flows stay instant.
   final bool splash;
@@ -45,17 +53,41 @@ class _NomiAppState extends State<NomiApp> {
   final _nav = GlobalKey<NavigatorState>();
   final _messenger = GlobalKey<ScaffoldMessengerState>();
   final _pair = GlobalKey<PairScreenState>();
+  late final LiveActivityController _liveActivity;
+  late final bool _ownsLiveActivity;
+  late final SpeechInputController _speech;
+  late final bool _ownsSpeech;
   StreamSubscription<Uri>? _links;
   StreamSubscription<ReminderNotice>? _reminders;
   AppLifecycleListener? _life;
   String? _pendingLink;
   String? _pendingAction;
+  Uri? _pendingSessionLink;
   late bool _showSplash;
   String? _handledInitial;
 
   @override
   void initState() {
     super.initState();
+    if (widget.liveActivity != null) {
+      _liveActivity = widget.liveActivity!;
+      _ownsLiveActivity = false;
+    } else {
+      _liveActivity = LiveActivityController(
+        client: widget.client,
+        prefs: widget.prefs,
+        onQuickAction: (action, sid) => _handleNotificationQuickAction(action, sid),
+      );
+      _ownsLiveActivity = true;
+    }
+    if (widget.speech != null) {
+      _speech = widget.speech!;
+      _ownsSpeech = false;
+    } else {
+      _speech = SpeechInputController();
+      _ownsSpeech = true;
+    }
+
     widget.prefs.changed.listen(_rebuild);
     widget.client.changed.listen(_onClient);
     _reminders = widget.client.reminders.stream.listen(_onLiveReminder);
@@ -72,9 +104,10 @@ class _NomiAppState extends State<NomiApp> {
         (_) => _onLink(_handledInitial!),
       );
     }
-    // Background drops the link; coming back reconnects right away (direct first, then relay).
+    // Background syncs Live Activity snapshot before pausing the socket; resume reconnects directly.
     _life = AppLifecycleListener(
       onPause: () {
+        _liveActivity.syncNow();
         widget.client.pause();
       },
       onResume: widget.client.resume,
@@ -85,6 +118,8 @@ class _NomiAppState extends State<NomiApp> {
   void dispose() {
     widget.prefs.changed.unlisten(_rebuild);
     widget.client.changed.unlisten(_onClient);
+    if (_ownsLiveActivity) _liveActivity.dispose();
+    if (_ownsSpeech) _speech.dispose();
     _reminders?.cancel();
     _links?.cancel();
     _life?.dispose();
@@ -93,7 +128,14 @@ class _NomiAppState extends State<NomiApp> {
 
   static bool _isLaunchLink(Uri? u) {
     if (u == null || u.scheme != 'nomi-phone') return false;
-    if (u.host == 'needs-you' || u.host == 'open' || u.host == 'pair') return true;
+    if (u.host == 'needs-you' ||
+        u.host == 'open' ||
+        u.host == 'pair' ||
+        u.host == 'session' ||
+        u.host == 'quick-approve' ||
+        u.host == 'quick-reject') {
+      return true;
+    }
     return tryPairLink(u.toString()) != null;
   }
 
@@ -134,6 +176,11 @@ class _NomiAppState extends State<NomiApp> {
       final a = _pendingAction!;
       _pendingAction = null;
       WidgetsBinding.instance.addPostFrameCallback((_) => _runAction(a));
+    }
+    if (widget.client.phase == Phase.online && _pendingSessionLink != null) {
+      final u = _pendingSessionLink!;
+      _pendingSessionLink = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_runSessionUri(u)));
     }
   }
 
@@ -197,6 +244,61 @@ class _NomiAppState extends State<NomiApp> {
     );
   }
 
+  Future<void> _handleNotificationQuickAction(String action, String sessionId, {String? feedback}) async {
+    if (sessionId.isEmpty) return;
+    if (widget.client.phase != Phase.online) {
+      widget.client.resume();
+      _pendingSessionLink = Uri(
+        scheme: 'nomi-phone',
+        host: action == 'approve' ? 'quick-approve' : 'quick-reject',
+        queryParameters: {
+          'sessionId': sessionId,
+          if (feedback != null && feedback.isNotEmpty) 'feedback': feedback,
+        },
+      );
+      return;
+    }
+    unawaited(NomiHaptics.medium());
+    final ctx = _nav.currentContext;
+    final messenger = _messenger.currentState;
+    final s = ctx != null ? S.of(ctx) : null;
+    final approve = action == 'approve';
+    try {
+      final handled = await widget.client.quickAnswerSession(sessionId, approve: approve, feedback: feedback);
+      if (!mounted) return;
+      if (handled) {
+        if (s != null && messenger != null) {
+          messenger.hideCurrentSnackBar();
+          messenger.showSnackBar(SnackBar(content: Text(approve ? s.quickApproveDone : s.quickRejectDone)));
+        }
+      } else {
+        if (s != null && messenger != null) {
+          messenger.hideCurrentSnackBar();
+          messenger.showSnackBar(SnackBar(content: Text(s.quickActionSkipped)));
+        }
+        await _openSessionById(sessionId);
+      }
+    } on Object catch (e) {
+      if (s != null && messenger != null) {
+        messenger.hideCurrentSnackBar();
+        messenger.showSnackBar(SnackBar(content: Text(s.sendError(e))));
+      }
+    }
+  }
+
+  Future<void> _runSessionUri(Uri uri) async {
+    final sessionId = uri.queryParameters['sessionId'] ?? '';
+    if (sessionId.isEmpty) return;
+    switch (uri.host) {
+      case 'session':
+        await _openSessionById(sessionId);
+      case 'quick-approve':
+        await _handleNotificationQuickAction('approve', sessionId);
+      case 'quick-reject':
+        await _handleNotificationQuickAction('reject', sessionId, feedback: uri.queryParameters['feedback']);
+    }
+  }
+
   Future<void> _onReminder(String action) async {
     widget.client.resume();
     if (widget.client.phase == Phase.online) {
@@ -213,6 +315,17 @@ class _NomiAppState extends State<NomiApp> {
         uri.scheme == 'nomi-phone' &&
         (uri.host == 'needs-you' || uri.host == 'open')) {
       await _onReminder(uri.host);
+      return;
+    }
+    if (uri != null &&
+        uri.scheme == 'nomi-phone' &&
+        (uri.host == 'session' || uri.host == 'quick-approve' || uri.host == 'quick-reject')) {
+      widget.client.resume();
+      if (widget.client.phase == Phase.online) {
+        await _runSessionUri(uri);
+      } else {
+        _pendingSessionLink = uri;
+      }
       return;
     }
     if (tryPairLink(raw) == null) return;
@@ -271,6 +384,8 @@ class _NomiAppState extends State<NomiApp> {
       prefs: widget.prefs,
       scanner: widget.scanner ?? (_) => const ScanScreen(),
       onLink: _onLink,
+      liveActivity: _liveActivity,
+      speech: _speech,
       showMascot: widget.prefs.showMascot,
       child: MaterialApp(
         navigatorKey: _nav,
@@ -287,6 +402,36 @@ class _NomiAppState extends State<NomiApp> {
             l != null && l.languageCode == 'zh'
             ? const Locale('zh')
             : const Locale('en'),
+        builder: (context, child) {
+          if (_showSplash || c.phase == Phase.loading || c.phase == Phase.unpaired) {
+            return child ?? const SizedBox.shrink();
+          }
+          return SignalBuilder(
+            signal: _liveActivity.changed,
+            builder: (context) {
+              final st = _liveActivity.state;
+              final showIsland =
+                  st.active && st.sessionId.isNotEmpty && _liveActivity.activeSessionId != st.sessionId;
+              return Column(
+                children: [
+                  if (showIsland)
+                    LiveIslandBar(
+                      controller: _liveActivity,
+                      onOpenSession: (sid) => unawaited(_openSessionById(sid)),
+                      onQuickApprove: (sid) => unawaited(_handleNotificationQuickAction('approve', sid)),
+                    ),
+                  Expanded(
+                    child: MediaQuery.removePadding(
+                      context: context,
+                      removeTop: showIsland,
+                      child: child ?? const SizedBox.shrink(),
+                    ),
+                  ),
+                ],
+              );
+            },
+          );
+        },
         home: _showSplash
             ? Stack(
                 fit: StackFit.expand,

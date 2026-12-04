@@ -18,6 +18,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/chatassets"
 	mainchathost "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/mainchat/host"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/coding/cli"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/coding/cli/accounts"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/coding/cli/harness"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/coding/sideterminal"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/companion/character"
@@ -27,6 +28,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/media/voice"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/mediahandlers"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/provider/providerlink"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/provider/usage"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/shellhandlers"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/workspace/desktop"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/workspace/resourcepreview"
@@ -265,6 +267,9 @@ func (a *bootstrapApp) initHandlers() {
 	sessions.SetWorkspace(projs, func(ids []string) {
 		a.router.EmitTo("conversations.changed", map[string]any{"source": "mobilecp", "ids": ids, "index": true}, "chat")
 	})
+	sessions.SetChatAssets(a.chatAssetsLib, filepath.Join(a.userData, "chat", "images"))
+	sessions.SetModelsAndQuota(a.gatewaySvc, func() *usage.UsageService { return usageRef.Load() }, func() *accounts.AccountService { return accountsRef.Load() })
+	sessions.SetAskAndWorkspaceGuard(askBroker, a.desktopSvc.Broker.CheckProtectedDir, a.desktopSvc.Broker.CheckProjectFolder)
 	phoneCtl := mobilecp.New(mobilecp.Options{
 		UserData:     a.userData,
 		SettingsFile: filepath.Join(a.userData, "settings.json"),

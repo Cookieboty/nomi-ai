@@ -74,6 +74,13 @@ type SessionSummary struct {
 	Status string `json:"status"`
 	// Backend：对话是运行时后端（api / claude / codex …），标签是 CLI（claude / codex / dsh …）；可为空
 	Backend string `json:"backend,omitempty"`
+	// Model / ModelLabel / Effort：当前生效的模型 ID、展示名与思考深度（可为空）
+	Model      string `json:"model,omitempty"`
+	ModelLabel string `json:"modelLabel,omitempty"`
+	Effort     string `json:"effort,omitempty"`
+	// ProjectID / ProjectName：会话关联的已授权项目（绝不含绝对路径）
+	ProjectID   string `json:"projectId,omitempty"`
+	ProjectName string `json:"projectName,omitempty"`
 	// UpdatedAt：电脑上这一项最近变化的时间（毫秒时间戳；0 = 不知道）
 	UpdatedAt int64 `json:"updatedAt,omitempty"`
 	// PendingApprovals：还在等的批准卡数量
@@ -82,14 +89,21 @@ type SessionSummary struct {
 
 // HistoryMessage：history 里的一条消息。
 type HistoryMessage struct {
-	ID string `json:"id,omitempty"`
+	ID  string `json:"id,omitempty"`
+	Seq int    `json:"seq,omitempty"`
 	// Role：user | assistant | system | tool …
 	Role string `json:"role,omitempty"`
-	// Text：纯文本（标签的轨迹 / 工具调用压成一行文字，手机不解析结构）
+	// Text：正文（无结构化支持时兜底展示）
 	Text      string `json:"text"`
 	Timestamp int64  `json:"timestamp,omitempty"`
-	// Images：图片数量（图片本身不经过手机协议，见设计稿「已知缺口」）
+	// Images：图片数量（向后兼容旧客户端计数）
 	Images int `json:"images,omitempty"`
+	// ImageItems：结构化图片附件（URL / Mime / 尺寸 / 缩略图）
+	ImageItems []MessageImage `json:"imageItems,omitempty"`
+	// Trace：结构化思维链 / 工具调用 / 计划 / 子代理轨迹
+	Trace      []TraceItem `json:"trace,omitempty"`
+	DurationMs int64       `json:"durationMs,omitempty"`
+	Stopped    bool        `json:"stopped,omitempty"`
 	// Partial：正在生成的这一轮（未完成时的半截回答）
 	Partial bool `json:"partial,omitempty"`
 }
@@ -97,10 +111,13 @@ type HistoryMessage struct {
 // PendingApproval：等答案的一张批准卡。
 type PendingApproval struct {
 	ID string `json:"id"`
-	// Kind：tool（允许 / 拒绝）| plan（批准计划：approve = acceptEdits，reject = deny）
-	Kind    string `json:"kind"`
-	Summary string `json:"summary,omitempty"`
-	Tool    string `json:"toolName,omitempty"`
+	// Kind：tool（允许 / 拒绝）| plan（批准计划）
+	Kind            string           `json:"kind"`
+	Summary         string           `json:"summary,omitempty"`
+	Tool            string           `json:"toolName,omitempty"`
+	CanApprovePlan  bool             `json:"canApprovePlan,omitempty"`
+	CanAllowSession bool             `json:"canAllowSession,omitempty"`
+	Options         []ApprovalOption `json:"options,omitempty"`
 }
 
 // SessionHistory：sessions.history 的结果。Events 按时间先后；Watermark 是拉完之后的水位，
@@ -109,6 +126,7 @@ type SessionHistory struct {
 	Session   SessionSummary    `json:"session"`
 	Events    []HistoryMessage  `json:"events"`
 	Approvals []PendingApproval `json:"approvals"`
+	Questions []PendingQuestion `json:"questions"`
 	Watermark uint64            `json:"watermark"`
 	// More：电脑上的消息比这一帧多（只给了最新的 maxHistoryMessage 条）
 	More bool `json:"more,omitempty"`
@@ -123,6 +141,7 @@ type SubscribeResult struct {
 	Session   SessionSummary    `json:"session"`
 	Watermark uint64            `json:"watermark"`
 	Approvals []PendingApproval `json:"approvals"`
+	Questions []PendingQuestion `json:"questions"`
 	// Replay：带 after 订阅时，after 之后、还留在日志里的事件（按 seq 升序，为空时是 []）
 	Replay []map[string]any `json:"replay"`
 }
@@ -138,6 +157,7 @@ type SourceEvent struct {
 	SessionID string
 	Message   HistoryMessage
 	Approval  PendingApproval
+	Question  PendingQuestion
 	// Decision：EventApprovalDone 的结果：allow | reject | expired
 	Decision  string
 	Summary   SessionSummary
@@ -430,6 +450,8 @@ func withSession(id string, data any) map[string]any {
 		_ = json.Unmarshal(b, &out)
 	case PendingApproval:
 		out = map[string]any{"approval": v}
+	case PendingQuestion:
+		out = map[string]any{"question": v}
 	case string:
 		out = map[string]any{"message": v}
 	default:
@@ -479,14 +501,15 @@ func (f *sessionFacade) sourceEvent(toSession string, ev SourceEvent) {
 	var size int
 	switch ev.Type {
 	case EventMessage:
-		m := ev.Message
+		msg := sanitizeMessage(ev.Message)
 		kind = EventMessage
-		data = HistoryMessage{ID: m.ID, Role: clipText(m.Role, 32), Text: clipText(m.Text, maxEventBytes), Timestamp: m.Timestamp, Images: m.Images, Partial: m.Partial}
-		size = len(m.Text) + 128
+		data = msg
+		size = estimateMessageSize(msg)
 	case EventApproval:
+		ap := sanitizeApproval(ev.Approval)
 		kind = EventApproval
-		data = PendingApproval{ID: ev.Approval.ID, Kind: ev.Approval.Kind, Summary: clipText(ev.Approval.Summary, 2048), Tool: clipText(ev.Approval.Tool, 64)}
-		size = len(ev.Approval.Summary) + 128
+		data = ap
+		size = len(ap.Summary) + 160
 	case EventApprovalDone:
 		decision := ev.Decision
 		if decision != "reject" && decision != "expired" {
@@ -494,6 +517,15 @@ func (f *sessionFacade) sourceEvent(toSession string, ev SourceEvent) {
 		}
 		kind = EventApprovalDone
 		data = map[string]any{"approvalId": ev.Approval.ID, "decision": decision}
+		size = 96
+	case EventQuestion:
+		q := sanitizeQuestion(ev.Question)
+		kind = EventQuestion
+		data = q
+		size = 512
+	case EventQuestionDone:
+		kind = EventQuestionDone
+		data = map[string]any{"questionId": clipText(ev.Question.ID, 128)}
 		size = 96
 	case EventUpdate:
 		kind = EventUpdate
@@ -559,7 +591,10 @@ type sessionIDParams struct {
 type sessionHistoryParams struct {
 	SessionID string `json:"sessionId"`
 	// After：上一次拿到的水位（会话事件 seq）。0 / 不传 = 从头拉
-	After uint64 `json:"after"`
+	After     uint64 `json:"after"`
+	BeforeSeq *int   `json:"beforeSeq,omitempty"`
+	BeforeID  string `json:"beforeId,omitempty"`
+	Limit     int    `json:"limit,omitempty"`
 }
 
 type sessionSubscribeParams struct {
@@ -569,15 +604,17 @@ type sessionSubscribeParams struct {
 }
 
 type sessionSendParams struct {
-	SessionID string `json:"sessionId"`
-	Text      string `json:"text"`
-	// Images：这一版不收（见设计稿「已知缺口」）；带了就 BAD_INPUT，不静默丢掉
-	Images []json.RawMessage `json:"images"`
+	SessionID string            `json:"sessionId"`
+	Text      string            `json:"text"`
+	Images    []json.RawMessage `json:"images"`
 }
 
 type sessionApprovalParams struct {
 	SessionID  string `json:"sessionId"`
 	ApprovalID string `json:"approvalId"`
+	OptionID   string `json:"optionId,omitempty"`
+	Choice     string `json:"choice,omitempty"`
+	Feedback   string `json:"feedback,omitempty"`
 }
 
 type sessionRuntimesParams struct {
@@ -628,6 +665,11 @@ func sanitizeSummary(it SessionSummary) SessionSummary {
 	}
 	it.Title = clipText(it.Title, 200)
 	it.Backend = clipText(it.Backend, 40)
+	it.Model = clipText(it.Model, 160)
+	it.ModelLabel = clipText(it.ModelLabel, 160)
+	it.Effort = clipText(it.Effort, 32)
+	it.ProjectID = clipText(it.ProjectID, 128)
+	it.ProjectName = clipText(it.ProjectName, 120)
 	return it
 }
 
@@ -666,18 +708,41 @@ func (s *Service) doHistory(ctx context.Context, raw json.RawMessage) (any, erro
 	}
 	// 先读水位再拉历史：窗口期内的新事件由后续订阅按 seq > Watermark 补回，不漏事件
 	wm := s.sessions.hub.log(in.SessionID).mark()
-	h, err := src.History(ctx, in.SessionID)
+	var h SessionHistory
+	wantPage := in.BeforeSeq != nil || in.BeforeID != "" || in.Limit > 0
+	if wantPage {
+		if in.BeforeSeq != nil && *in.BeforeSeq < 0 {
+			return nil, errCode(CodeBadInput, "beforeSeq is invalid")
+		}
+		limit := in.Limit
+		if limit <= 0 || limit > maxHistoryMessage {
+			limit = maxHistoryMessage
+		}
+		if ext, ok := src.(historyPaginationExtensions); ok {
+			h, err = ext.HistoryPage(ctx, in.SessionID, in.BeforeSeq, strings.TrimSpace(in.BeforeID), limit)
+		} else {
+			h, err = src.History(ctx, in.SessionID)
+		}
+	} else {
+		h, err = src.History(ctx, in.SessionID)
+	}
 	if err != nil {
 		return nil, mapSourceErr(err)
 	}
-	out := SessionHistory{Session: sanitizeSummary(h.Session), Approvals: h.Approvals}
-	out.Session.ID = in.SessionID
-	if out.Approvals == nil {
-		out.Approvals = []PendingApproval{}
+	out := SessionHistory{
+		Session:   sanitizeSummary(h.Session),
+		Approvals: sanitizeApprovals(h.Approvals),
+		Questions: sanitizeQuestions(h.Questions),
+		More:      h.More,
 	}
-	if n := len(h.Events); n > maxHistoryMessage {
+	out.Session.ID = in.SessionID
+	limit := maxHistoryMessage
+	if in.Limit > 0 && in.Limit < limit {
+		limit = in.Limit
+	}
+	if n := len(h.Events); n > limit {
 		out.More = true
-		h.Events = h.Events[n-maxHistoryMessage:]
+		h.Events = h.Events[n-limit:]
 	}
 	out.Events = make([]HistoryMessage, 0, len(h.Events))
 	for _, m := range h.Events {
@@ -715,13 +780,11 @@ func (s *Service) doSubscribe(ctx context.Context, c *conn, raw json.RawMessage)
 	}
 	hub.keepOnly(c, in.SessionID)
 	c.subscribe(in.SessionID)
-	approvals := h.Approvals
-	if approvals == nil {
-		approvals = []PendingApproval{}
-	}
+	approvals := sanitizeApprovals(h.Approvals)
+	questions := sanitizeQuestions(h.Questions)
 	sum := sanitizeSummary(h.Session)
 	sum.ID = in.SessionID
-	out := SubscribeResult{Session: sum, Watermark: mark, Approvals: approvals, Replay: []map[string]any{}}
+	out := SubscribeResult{Session: sum, Watermark: mark, Approvals: approvals, Questions: questions, Replay: []map[string]any{}}
 	if in.After != nil {
 		for _, e := range hub.after(in.SessionID, *in.After) {
 			out.Replay = append(out.Replay, eventData(e, in.SessionID))
@@ -745,12 +808,13 @@ func (s *Service) doSend(ctx context.Context, raw json.RawMessage) (any, error) 
 	if err := requireSessionID(in.SessionID); err != nil {
 		return nil, err
 	}
-	if len(in.Images) > 0 {
-		return nil, errCode(CodeBadInput, "images are not supported yet")
+	imgs, perr := parseSendImages(in.Images)
+	if perr != nil {
+		return nil, perr
 	}
 	text := strings.TrimSpace(in.Text)
-	if text == "" {
-		return nil, errCode(CodeBadInput, "text is required")
+	if text == "" && len(imgs) == 0 {
+		return nil, errCode(CodeBadInput, "text or images is required")
 	}
 	if len(text) > maxSendText {
 		return nil, errCode(CodeBadInput, "text is too long")
@@ -758,6 +822,16 @@ func (s *Service) doSend(ctx context.Context, raw json.RawMessage) (any, error) 
 	src, err := s.source()
 	if err != nil {
 		return nil, err
+	}
+	if len(imgs) > 0 {
+		ext, ok := src.(imageSendExtensions)
+		if !ok {
+			return nil, errCode(CodeBadInput, "images are not supported by this session source")
+		}
+		if err := ext.SendWithImages(ctx, in.SessionID, text, imgs); err != nil {
+			return nil, mapSourceErr(err)
+		}
+		return map[string]any{"sessionId": in.SessionID, "accepted": true}, nil
 	}
 	if err := src.Send(ctx, in.SessionID, text); err != nil {
 		return nil, mapSourceErr(err)
@@ -798,8 +872,31 @@ func (s *Service) doApproval(ctx context.Context, raw json.RawMessage, allow boo
 	if err != nil {
 		return nil, err
 	}
-	if err := src.Approval(ctx, in.SessionID, in.ApprovalID, allow); err != nil {
-		return nil, mapSourceErr(err)
+	optID := strings.TrimSpace(in.OptionID)
+	choice := strings.TrimSpace(in.Choice)
+	feedback := clipText(strings.TrimSpace(in.Feedback), 2000)
+	if choice != "" && choice != "manual" && choice != "acceptEdits" && choice != "deny" {
+		return nil, errCode(CodeBadInput, "invalid approval choice")
+	}
+	if optID != "" || choice != "" || feedback != "" {
+		if ext, ok := src.(approvalOptionsExtensions); ok {
+			if err := ext.ApprovalWithOptions(ctx, in.SessionID, in.ApprovalID, ApprovalAnswer{
+				Allow:    allow,
+				OptionID: optID,
+				Choice:   choice,
+				Feedback: feedback,
+			}); err != nil {
+				return nil, mapSourceErr(err)
+			}
+		} else {
+			if err := src.Approval(ctx, in.SessionID, in.ApprovalID, allow); err != nil {
+				return nil, mapSourceErr(err)
+			}
+		}
+	} else {
+		if err := src.Approval(ctx, in.SessionID, in.ApprovalID, allow); err != nil {
+			return nil, mapSourceErr(err)
+		}
 	}
 	decision := "reject"
 	if allow {
@@ -928,8 +1025,19 @@ func sanitizeRuntimes(in SessionRuntimes) SessionRuntimes {
 }
 
 func sanitizeMessage(m HistoryMessage) HistoryMessage {
-	return HistoryMessage{ID: clipText(m.ID, 128), Role: clipText(m.Role, 32), Text: clipText(m.Text, maxEventBytes),
-		Timestamp: m.Timestamp, Images: m.Images, Partial: m.Partial}
+	return HistoryMessage{
+		ID:         clipText(m.ID, 128),
+		Seq:        m.Seq,
+		Role:       clipText(m.Role, 32),
+		Text:       clipText(m.Text, maxEventBytes),
+		Timestamp:  m.Timestamp,
+		Images:     m.Images,
+		ImageItems: sanitizeMessageImages(m.ImageItems),
+		Trace:      sanitizeTraceItems(m.Trace),
+		DurationMs: m.DurationMs,
+		Stopped:    m.Stopped,
+		Partial:    m.Partial,
+	}
 }
 
 // clipText：门面只往外给有界的文本（一帧 256KB，历史更要省）。按 rune 边界截。

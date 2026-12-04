@@ -1,8 +1,12 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../core/errors.dart';
 import '../core/models.dart';
 import '../core/session_stream.dart';
+import 'chrome.dart';
+import 'folder_browser_sheet.dart';
 import 'icons.dart';
 import 'scope.dart';
 import 'session_screen.dart';
@@ -97,6 +101,7 @@ class _RuntimePickerSheetState extends State<_RuntimePickerSheet> {
   SessionRuntimes? _info;
   String _selectedBackend = 'api';
   String _selectedProject = '';
+  final List<ProjectOption> _extraProjects = [];
 
   @override
   void initState() {
@@ -125,12 +130,15 @@ class _RuntimePickerSheetState extends State<_RuntimePickerSheet> {
           ? info.current
           : (widget.initialBackend.isNotEmpty ? widget.initialBackend : 'api');
       final firstAvailable = info.runtimes.where((r) => r.available).firstOrNull?.id;
+      final selectedBackend = info.runtimes.any((r) => r.id == cur) ? cur : (firstAvailable ?? cur);
+      final selectedOpt = info.runtimes.where((r) => r.id == selectedBackend).firstOrNull;
+      final mustPickProject = !widget.isCreate || (selectedOpt?.requiresProject == true);
       setState(() {
         _info = info;
-        _selectedBackend = info.runtimes.any((r) => r.id == cur) ? cur : (firstAvailable ?? cur);
+        _selectedBackend = selectedBackend;
         _selectedProject = info.projectId.isNotEmpty
             ? info.projectId
-            : (info.projects.isNotEmpty ? info.projects.first.id : '');
+            : (mustPickProject && info.projects.isNotEmpty ? info.projects.first.id : '');
         _loading = false;
       });
     } on RpcError catch (e) {
@@ -167,7 +175,9 @@ class _RuntimePickerSheetState extends State<_RuntimePickerSheet> {
     final client = AppScope.of(context).client;
     final s = S.of(context);
     final opt = _selectedOption;
-    final proj = (opt?.requiresProject == true && info.projectId.isEmpty) ? _selectedProject : '';
+    final proj = (opt?.requiresProject == true && info.projectId.isEmpty)
+        ? _selectedProject
+        : (info.projectId.isNotEmpty ? info.projectId : _selectedProject);
     setState(() {
       _submitting = true;
       _error = '';
@@ -177,7 +187,7 @@ class _RuntimePickerSheetState extends State<_RuntimePickerSheet> {
       if (widget.isCreate) {
         res = await client.createSession(
           backend: _selectedBackend,
-          projectId: proj.isEmpty ? (_selectedProject.isNotEmpty ? _selectedProject : null) : proj,
+          projectId: _selectedProject.isEmpty ? null : _selectedProject,
           title: _title.text.trim(),
         );
       } else {
@@ -205,8 +215,14 @@ class _RuntimePickerSheetState extends State<_RuntimePickerSheet> {
     final t = context.type;
     final info = _info;
     final opt = _selectedOption;
+    final projects = info == null
+        ? const <ProjectOption>[]
+        : <ProjectOption>[
+            ..._extraProjects.where((e) => !info.projects.any((p) => p.id == e.id)),
+            ...info.projects,
+          ];
     final needsProject = info != null && (opt?.requiresProject == true) && info.projectId.isEmpty;
-    final showProjects = info != null && (needsProject || (widget.isCreate && info.projects.isNotEmpty));
+    final showProjects = info != null && (needsProject || widget.isCreate);
     final hasValidProject = !needsProject || _selectedProject.isNotEmpty;
     final isChanged = widget.isCreate ||
         (info != null && (_selectedBackend != info.current || (needsProject && _selectedProject.isNotEmpty)));
@@ -319,18 +335,78 @@ class _RuntimePickerSheetState extends State<_RuntimePickerSheet> {
                     selected: _selectedBackend == r.id,
                     isCurrent: !widget.isCreate && r.id == info.current,
                     enabled: info.canSwitch && r.available && !_submitting,
-                    onTap: () => setState(() => _selectedBackend = r.id),
+                    onTap: () => setState(() {
+                      _selectedBackend = r.id;
+                      if (r.requiresProject && _selectedProject.isEmpty && info.projects.isNotEmpty) {
+                        _selectedProject = info.projects.first.id;
+                      }
+                    }),
                   ),
                   const SizedBox(height: Space.x2),
                 ],
                 if (showProjects) ...[
                   const SizedBox(height: Space.x2),
-                  Text(s.runtimeProjectTitle, style: t.caption.copyWith(fontWeight: FontWeight.w600, color: c.textSecondary)),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          s.runtimeProjectTitle,
+                          style: t.caption.copyWith(fontWeight: FontWeight.w600, color: c.textSecondary),
+                        ),
+                      ),
+                      Pressable(
+                        onTap: _submitting
+                            ? () {}
+                            : () async {
+                                final outcome = await showFolderBrowserSheet(
+                                  context,
+                                  client: AppScope.of(context).client,
+                                  currentProjectId: _selectedProject,
+                                );
+                                if (!mounted || outcome?.project == null) return;
+                                final p = outcome!.project!;
+                                setState(() {
+                                  _extraProjects.removeWhere((x) => x.id == p.id);
+                                  _extraProjects.insert(0, p);
+                                  _selectedProject = p.id;
+                                });
+                              },
+                        borderRadius: BorderRadius.circular(Radii.pill),
+                        child: Container(
+                          key: const Key('runtime-browse-folder-btn'),
+                          padding: const EdgeInsets.symmetric(horizontal: Space.x2_5, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: c.accentSoft,
+                            borderRadius: BorderRadius.circular(Radii.pill),
+                            border: Border.all(color: c.accent.withValues(alpha: 0.4), width: 0.75),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              NomiIcon(NomiIconData.folderOpen, size: 13, color: c.accentText),
+                              const SizedBox(width: 4),
+                              Text(
+                                s.folderBrowseComputer,
+                                style: t.caption.copyWith(color: c.accentText, fontWeight: FontWeight.w600),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                   const SizedBox(height: Space.x2),
-                  if (info.projects.isEmpty)
-                    Notice(key: const Key('runtime-no-project'), text: s.runtimeNeedsProject, danger: true)
+                  if (!needsProject && projects.isNotEmpty) ...[
+                    _NoProjectRow(
+                      selected: _selectedProject.isEmpty,
+                      onTap: _submitting ? null : () => setState(() => _selectedProject = ''),
+                    ),
+                    const SizedBox(height: Space.x2),
+                  ],
+                  if (projects.isEmpty)
+                    Notice(key: const Key('runtime-no-project'), text: s.bindFolderToUseCli)
                   else
-                    for (final p in info.projects) ...[
+                    for (final p in projects) ...[
                       _ProjectRow(
                         project: p,
                         selected: _selectedProject == p.id,
@@ -476,6 +552,52 @@ class _ProjectRow extends StatelessWidget {
                       const SizedBox(height: 1),
                       Text(project.folder, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.caption),
                     ],
+                  ],
+                ),
+              ),
+              if (selected) NomiIcon(NomiIconData.check, color: c.accent, size: IconSizes.md, strokeWidth: 2.0),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _NoProjectRow extends StatelessWidget {
+  const _NoProjectRow({required this.selected, required this.onTap});
+  final bool selected;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final t = context.type;
+    final s = S.of(context);
+    return Material(
+      color: selected ? c.accentSoft : c.surfaceMuted,
+      borderRadius: BorderRadius.circular(Radii.md),
+      child: InkWell(
+        key: const Key('project-option-none'),
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(Radii.md),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: Space.x3, vertical: Space.x2),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(Radii.md),
+            border: Border.all(color: selected ? c.accent : c.border),
+          ),
+          child: Row(
+            children: [
+              NomiIcon(NomiIconData.messageCircle, size: IconSizes.md, color: selected ? c.accentText : c.textSecondary),
+              const SizedBox(width: Space.x3),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(s.noProjectOption, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.bodyStrong),
+                    const SizedBox(height: 1),
+                    Text(s.noProjectOptionSub, maxLines: 1, overflow: TextOverflow.ellipsis, style: t.caption),
                   ],
                 ),
               ),

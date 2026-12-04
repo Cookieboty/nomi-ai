@@ -332,6 +332,7 @@ type ApprovalDecision struct {
 	NativeSessionID, ApprovalID string
 	Allow                       bool
 	OptionID                    string
+	Feedback                    string
 }
 
 type Phase string

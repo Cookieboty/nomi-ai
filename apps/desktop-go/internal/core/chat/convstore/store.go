@@ -496,6 +496,66 @@ func (s *Store) Messages(id string, limit int) ([]json.RawMessage, error) {
 	return msgs, nil
 }
 
+// MessagesWindow 按向上游标分页读取历史消息（beforeID 优先，其次 1-based beforeSeq），
+// 返回当前窗口消息、首条的 1-based 序号 startSeq、是否仍有更早历史 more，以及总条数 total。
+func (s *Store) MessagesWindow(id string, beforeSeq int, beforeID string, limit int) (msgs []json.RawMessage, startSeq int, more bool, total int, err error) {
+	if !ValidID(id) {
+		return nil, 0, false, 0, ErrBadID
+	}
+	done, lockErr := s.lockStore()
+	if lockErr != nil {
+		return nil, 0, false, 0, lockErr
+	}
+	defer done()
+	var all []json.RawMessage
+	if d, rerr := readManaged(s.managedPath(id)); rerr == nil {
+		if d.Deleted {
+			return nil, 0, false, 0, ErrNotFound
+		}
+		all, err = projectManaged(d, 0)
+		if err != nil {
+			return nil, 0, false, 0, err
+		}
+	} else if !os.IsNotExist(rerr) {
+		return nil, 0, false, 0, rerr
+	} else {
+		if lerr := s.load(); lerr != nil {
+			return nil, 0, false, 0, lerr
+		}
+		i, ok := s.pos[id]
+		if !ok {
+			return []json.RawMessage{}, 1, false, 0, nil
+		}
+		all, err = readLines(s.msgPath(id))
+		if err != nil {
+			return nil, 0, false, 0, err
+		}
+		s.doc.Conversations[i].Count = len(all)
+	}
+	total = len(all)
+	end := total
+	if beforeID != "" {
+		var hdr struct {
+			ID string `json:"id"`
+		}
+		for idx := total - 1; idx >= 0; idx-- {
+			hdr.ID = ""
+			if json.Unmarshal(all[idx], &hdr) == nil && hdr.ID == beforeID {
+				end = idx
+				break
+			}
+		}
+	} else if beforeSeq > 0 && beforeSeq-1 < end {
+		end = beforeSeq - 1
+	}
+	start := 0
+	if limit > 0 && end > limit {
+		start = end - limit
+	}
+	window := append([]json.RawMessage(nil), all[start:end]...)
+	return window, start + 1, start > 0, total, nil
+}
+
 func readLines(path string) ([]json.RawMessage, error) {
 	f, err := os.Open(path)
 	if err != nil {
