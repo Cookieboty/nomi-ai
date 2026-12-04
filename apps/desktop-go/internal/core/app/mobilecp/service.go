@@ -591,7 +591,9 @@ func (s *Service) forget(c *conn) {
 	if c.t != nil {
 		c.t.Close()
 	}
-	if !stopped && c.device() != nil {
+	if !stopped && c.device() != nil && s.devices.exists(c.device().ID) {
+		// 设备仍在名单里：断开要推一次，让设置页更新 lastSeen / 在线状态。
+		// 已经撤销的设备由 RevokeDevice 推过最终状态，这里再推会多一条重复的 mobileCp.changed。
 		s.changed()
 	}
 }

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"regexp"
 	"strings"
+
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/builtin"
 )
 
 // ModelOptionView：单个可选模型的轻量视图（绝不含供应商密钥或本机路径）。
@@ -240,9 +242,7 @@ func (s *Service) doQuotaRefresh(ctx context.Context, raw json.RawMessage) (any,
 		}
 	}
 	tool := strings.TrimSpace(in.Tool)
-	switch tool {
-	case "", "antigravity", "claude", "codex", "grok":
-	default:
+	if tool != "" && !builtin.WithQuota(tool) {
 		return nil, errCode(CodeBadInput, "unsupported quota tool")
 	}
 	src, err := s.source()
