@@ -278,6 +278,22 @@ func mobileCpEventsHaveDevice(events []map[string]any) bool {
 	return false
 }
 
+func mobileCpEventsHaveLastSeen(events []map[string]any) bool {
+	for _, ev := range events {
+		devs, _ := ev["devices"].([]any)
+		for _, d := range devs {
+			m, _ := d.(map[string]any)
+			if m == nil {
+				continue
+			}
+			if v, ok := m["lastSeenAt"].(float64); ok && v > 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // mobileCpStateJSON：线上 JSON（Router 与 WebSocket 都经 EncodeWire 把结构体编码再发）
 func mobileCpStateJSON(t *testing.T, svc *mobilecp.Service) any {
 	t.Helper()
@@ -672,26 +688,25 @@ func TestMobileCpRevokeDevice(t *testing.T) {
 	url := pairingURLOf(t, f.ok(f.chat(), "mobileCp.pairingLink", nil))
 	id, token := pairPhone(t, f.svc, url)
 	c := authConn(t, f.svc, token)
-	// 配对那一次推的事件（PairingOpen 仍是 true）先读掉；设备连上（握手 / lastSeenAt）也会推。
-	// 等到名单里出现这台设备后再读空，后面只看撤销那一次。
+	// 配对那一次推的事件（PairingOpen 仍是 true）先读掉；设备连上（握手 / lastSeenAt）也会再推一次。
+	// 必须等 lastSeenAt 到齐：配对本身就会把设备写入名单，只看「有设备」会把连上那一次漏到撤销之后。
 	paired := events(1)
 	if len(paired) == 0 || paired[0]["pairingOpen"] != true {
 		t.Fatalf("mobileCp.changed after pair = %#v, want pairingOpen:true first", paired)
 	}
-	hasDev := mobileCpEventsHaveDevice(paired)
+	hasSeen := mobileCpEventsHaveLastSeen(paired)
 	deadline := time.Now().Add(mobileCpChangedWait)
-	for !hasDev && time.Now().Before(deadline) {
+	for !hasSeen && time.Now().Before(deadline) {
 		more := events(0)
-		if mobileCpEventsHaveDevice(more) {
-			hasDev = true
+		if mobileCpEventsHaveLastSeen(more) {
+			hasSeen = true
 			break
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
-	if !hasDev {
-		t.Fatalf("mobileCp.changed after pair never listed the device")
+	if !hasSeen {
+		t.Fatalf("mobileCp.changed after pair never set lastSeenAt")
 	}
-	events(0)
 
 	if _, code := f.call(f.chat(), "mobileCp.revokeDevice", map[string]any{"id": "nope"}); code != "NOT_FOUND" {
 		t.Fatalf("revoke unknown: %q, want NOT_FOUND", code)
@@ -699,6 +714,8 @@ func TestMobileCpRevokeDevice(t *testing.T) {
 	if _, code := f.call(f.chat(), "mobileCp.revokeDevice", map[string]any{"id": ""}); code != "BAD_INPUT" {
 		t.Fatalf("revoke empty id: %q, want BAD_INPUT", code)
 	}
+	// 连上那一次可能在上面的失败调用期间才到达 pump；撤销前再读空，后面只看撤销那一次。
+	events(0)
 	st := f.ok(f.chat(), "mobileCp.revokeDevice", map[string]any{"id": id})
 	if devs, _ := st["devices"].([]any); len(devs) != 0 {
 		t.Fatalf("devices after revoke = %#v", devs)

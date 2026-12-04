@@ -14,6 +14,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -115,13 +116,17 @@ func TestCertStoreDifferentKeyDifferentPin(t *testing.T) {
 func TestCertStoreFilesArePrivate(t *testing.T) {
 	c := testCertStore(t)
 	mustLoad(t, c, nil)
-	for _, name := range []string{tlsKeyFile, tlsCertFile} {
-		fi, err := os.Stat(c.path(name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if perm := fi.Mode().Perm(); perm&0o077 != 0 {
-			t.Fatalf("%s has permissions %o, want 0600", name, perm)
+	// Windows 下 os.Stat 默认返回 0666（由系统 ACL 保护私有目录），不能按 POSIX 权限位断言；
+	// 与 readTLSFile 同一条规则。密钥格式与「证书里没有私钥」在所有平台都检查。
+	if runtime.GOOS != "windows" {
+		for _, name := range []string{tlsKeyFile, tlsCertFile} {
+			fi, err := os.Stat(c.path(name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if perm := fi.Mode().Perm(); perm&0o077 != 0 {
+				t.Fatalf("%s has permissions %o, want 0600", name, perm)
+			}
 		}
 	}
 	key, err := os.ReadFile(c.path(tlsKeyFile))
@@ -133,6 +138,9 @@ func TestCertStoreFilesArePrivate(t *testing.T) {
 	}
 	if strings.Contains(string(c.certBytes()), "PRIVATE KEY") {
 		t.Fatal("cert.pem contains the private key")
+	}
+	if runtime.GOOS == "windows" {
+		return
 	}
 	// 别人能改写的证书不读（能把别的公钥塞给手机）：按 0600 重读，必要时重签
 	if err := os.Chmod(c.path(tlsCertFile), 0o644); err != nil {

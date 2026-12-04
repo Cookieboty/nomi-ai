@@ -177,7 +177,8 @@ func TestForwardBothDirections(t *testing.T) {
 	ctx := context.Background()
 	// 中继 API 上没有密钥：它只拿到 mailboxId / relayAuth（Config 里没有 relayKey 之类的字段），
 	// relayKey 只用来在这里派生这两个值。
-	s, ts, _ := newTestServerWithIdle(t)
+	// 不用短空闲超时：testIdle 会把写超时压到 150ms，CI 上 Ping/转发会被误判为空闲断开。
+	s, ts, _ := newTestServer(t, Config{})
 	id, auth, _ := keyFor(t)
 	d, p := joinBoth(t, ctx, ts, id, auth)
 	if got := d.Subprotocol(); got != Protocol {
