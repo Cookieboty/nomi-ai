@@ -5,6 +5,7 @@ package tasks
 import (
 	"encoding/json"
 	"sort"
+	"sync/atomic"
 	"testing"
 )
 
@@ -162,6 +163,6 @@ func (f *fakeExec) Stop(id string, gen int, reason string) {
 	f.calls = append(f.calls, map[string]any{"op": "stop", "taskId": id, "gen": gen, "reason": reason})
 }
 
-type nopLog struct{ n int }
+type nopLog struct{ n atomic.Int64 }
 
-func (l *nopLog) Warn(string, ...any) { l.n++ }
+func (l *nopLog) Warn(string, ...any) { l.n.Add(1) }
