@@ -22,6 +22,7 @@ import (
 	gwmodels "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/models"
 	gwnet "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/net"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/upstream"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/hostports"
 	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
@@ -238,6 +239,7 @@ func probeBody(wire, model string) string {
 func authHeaders(wire, auth, key string) http.Header {
 	h := http.Header{}
 	h.Set("Content-Type", "application/json")
+	h.Set("User-Agent", hostports.NomiUserAgent())
 	if key != "" {
 		switch auth {
 		case "x-api-key":

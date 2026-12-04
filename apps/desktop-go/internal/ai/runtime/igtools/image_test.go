@@ -16,6 +16,7 @@ import (
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/ai/bundleigbase/tools"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/media"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/hostports"
 	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
@@ -288,5 +289,45 @@ func TestGenerateAssetPinnedModelNoFallback(t *testing.T) {
 	r, err = d.GenerateAsset(context.Background(), GenerateReq{Prompt: "a fox"})
 	if err != nil || r.Provider != "other" {
 		t.Fatalf("%+v %v", r, err)
+	}
+}
+
+func TestImageToolUserAgentDefaultAndOverride(t *testing.T) {
+	orig := hostports.AppVersion
+	t.Cleanup(func() { hostports.AppVersion = orig })
+	hostports.AppVersion = "2.5.12"
+
+	d, calls, _ := imageSetup(t, "amux/openai/gpt-image-2", nil, nil)
+	if _, err := d.Execute(context.Background(), u.NewObj("prompt", "a fox"), tools.ExecContext{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := (*calls)[0].headers.Get("User-Agent"); got != "nomi/2.5.12" {
+		t.Fatalf("default image User-Agent = %q, want nomi/2.5.12", got)
+	}
+
+	var customUA string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		customUA = r.Header.Get("User-Agent")
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": []any{map[string]any{"b64_json": base64.StdEncoding.EncodeToString(png)}}})
+	}))
+	t.Cleanup(srv.Close)
+
+	customDeps := ImageDeps{
+		ImageRef: func() string { return "amux/openai/gpt-image-2" },
+		ImageProvider: func(id string) *ImageAccess {
+			return &ImageAccess{
+				Info:    media.ProviderInfo{ID: id, URLs: map[string]string{"chat": srv.URL + "/v1/"}},
+				KeyFor:  func(string) string { return "k" },
+				Headers: map[string]string{"User-Agent": "custom-img/1.0"},
+			}
+		},
+		ImagesDir: filepath.Join(t.TempDir(), "images"),
+		Sleep:     func(time.Duration) {},
+	}
+	if _, err := customDeps.GenerateAsset(context.Background(), GenerateReq{Prompt: "a fox"}); err != nil {
+		t.Fatal(err)
+	}
+	if customUA != "custom-img/1.0" {
+		t.Fatalf("custom image User-Agent = %q, want custom-img/1.0", customUA)
 	}
 }

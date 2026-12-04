@@ -31,6 +31,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/i18n"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/foundation/security"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/media"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/hostports"
 	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
@@ -199,6 +200,9 @@ func (d ImageDeps) send(ctx context.Context, r media.HTTPRequest, headers map[st
 	}
 	for k, v := range r.Headers {
 		req.Header.Set(k, v)
+	}
+	if req.Header.Get("User-Agent") == "" {
+		req.Header.Set("User-Agent", hostports.NomiUserAgent())
 	}
 	res, err := d.client().Do(req)
 	if err != nil {

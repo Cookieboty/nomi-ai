@@ -51,6 +51,39 @@ func fullURLClient(proto protocol.Protocol, baseURL string, fullURL bool, base *
 	return &http.Client{Transport: &fullURLTransport{inner: inner, sdkEndpoint: ep, target: target}}
 }
 
+type userAgentTransport struct {
+	inner     http.RoundTripper
+	userAgent string
+}
+
+func (t *userAgentTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	r2 := r.Clone(r.Context())
+	r2.Header.Set("User-Agent", t.userAgent)
+	return t.inner.RoundTrip(r2)
+}
+
+func userAgentClient(base *http.Client, ua string) *http.Client {
+	c := &http.Client{}
+	if base != nil {
+		*c = *base
+	}
+	inner := http.DefaultTransport
+	if c.Transport != nil {
+		inner = c.Transport
+	}
+	c.Transport = &userAgentTransport{inner: inner, userAgent: ua}
+	return c
+}
+
+func hasHeaderCI(hs []llm.Header, name string) bool {
+	for _, h := range hs {
+		if !h.Undefined && strings.EqualFold(h.Name, name) {
+			return true
+		}
+	}
+	return false
+}
+
 // BuildModelFactory：buildModelFactory
 func BuildModelFactory(opts Options) ModelFactory {
 	proto := protocol.Protocol(or(opts.Protocol, "openai-chat"))
@@ -68,6 +101,9 @@ func BuildModelFactory(opts Options) ModelFactory {
 	full := opts.FullURL != nil && *opts.FullURL
 	baseURL := protocol.SdkBaseURL(proto, opts.BaseURL, full)
 	client := fullURLClient(proto, opts.BaseURL, full, opts.Client)
+	if exactUA := u.JSTrim(opts.ExactUserAgent); exactUA != "" && u.JSTrim(opts.UserAgent) == "" && !hasHeaderCI(hdrs, "User-Agent") {
+		client = userAgentClient(client, exactUA)
+	}
 	switch proto {
 	case "anthropic":
 		// createAnthropic({ apiKey: apiKey ?? '', baseURL, headers, fetch }).messages(modelId)
