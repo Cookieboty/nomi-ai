@@ -129,7 +129,8 @@ func pinnedClient(s *Service) *http.Client {
 // httpsURL：控制服务的地址（https://127.0.0.1:端口）
 func httpsURL(s *Service) string { return "https://" + url2(s) }
 
-// call：发一帧请求、读一帧响应；code 是错误码（成功时为空）
+// call：发一帧请求、读一帧响应；code 是错误码（成功时为空）。读的时候跳过服务端推的事件帧
+// （例如电脑改对外公布地址时的 hello.advertised），避免正好碰上推送把响应读错。
 func call(t *testing.T, c *websocket.Conn, id, method string, params any) (json.RawMessage, string) {
 	t.Helper()
 	frame := map[string]any{"id": id, "method": method}
@@ -142,28 +143,34 @@ func call(t *testing.T, c *websocket.Conn, id, method string, params any) (json.
 	if err := c.Write(ctx, websocket.MessageText, b); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	_, raw, err := c.Read(ctx)
-	if err != nil {
-		t.Fatalf("read: %v", err)
+	for {
+		_, raw, err := c.Read(ctx)
+		if err != nil {
+			t.Fatalf("read: %v", err)
+		}
+		var f struct {
+			ID     string          `json:"id"`
+			Event  string          `json:"event"`
+			Result json.RawMessage `json:"result"`
+			Error  *struct {
+				Code    string `json:"code"`
+				Message string `json:"message"`
+			} `json:"error"`
+		}
+		if err := json.Unmarshal(raw, &f); err != nil {
+			t.Fatalf("bad frame %s: %v", raw, err)
+		}
+		if f.Event != "" && f.ID == "" {
+			continue
+		}
+		if f.ID != id {
+			t.Fatalf("response id = %q, want %q (raw %s)", f.ID, id, raw)
+		}
+		if f.Error != nil {
+			return nil, f.Error.Code
+		}
+		return f.Result, ""
 	}
-	var f struct {
-		ID     string          `json:"id"`
-		Result json.RawMessage `json:"result"`
-		Error  *struct {
-			Code    string `json:"code"`
-			Message string `json:"message"`
-		} `json:"error"`
-	}
-	if err := json.Unmarshal(raw, &f); err != nil {
-		t.Fatalf("bad frame %s: %v", raw, err)
-	}
-	if f.ID != id {
-		t.Fatalf("response id = %q, want %q (raw %s)", f.ID, id, raw)
-	}
-	if f.Error != nil {
-		return nil, f.Error.Code
-	}
-	return f.Result, ""
 }
 
 // pair：用配对链接里的密钥换设备凭据
@@ -1610,5 +1617,153 @@ func TestDeviceConnectBroadcastsLastSeenUpdate(t *testing.T) {
 	devs := s.State().Devices
 	if len(devs) != 1 || devs[0].LastSeenAt <= 0 {
 		t.Fatalf("expected updated LastSeenAt in state after connect, got %+v", devs)
+	}
+}
+
+// readAdvertisedEvent：等一条 hello.advertised（电脑改对外公布地址时推给已认证连接）。
+func readAdvertisedEvent(t *testing.T, c *websocket.Conn) (host string, port int) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, raw, err := c.Read(ctx)
+	if err != nil {
+		t.Fatalf("read hello.advertised: %v", err)
+	}
+	var f struct {
+		Event string         `json:"event"`
+		Data  map[string]any `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &f); err != nil || f.Event != EventAdvertised {
+		t.Fatalf("not hello.advertised: %s", raw)
+	}
+	if ty, _ := f.Data["type"].(string); ty != EventAdvertised {
+		t.Fatalf("data.type = %v, want %s (raw %s)", f.Data["type"], EventAdvertised, raw)
+	}
+	host, _ = f.Data["advertisedHost"].(string)
+	if p, ok := f.Data["port"].(float64); ok {
+		port = int(p)
+	}
+	return host, port
+}
+
+// TestAdvertisedHostPushedToLiveConnection：已经在线的已配对手机（不必重连、不必再调 hello）
+// 在电脑 SetAdvertisedHost 之后立刻收到 hello.advertised；清空时事件里不再带地址。
+func TestAdvertisedHostPushedToLiveConnection(t *testing.T) {
+	s, _ := newTestService(t, true)
+	startService(t, s)
+	out := pair(t, s, decodeSecret(t, s))
+	c, status := dial(t, s, out.Token, "")
+	if status != http.StatusSwitchingProtocols {
+		t.Fatalf("device dial %d", status)
+	}
+	if _, code := call(t, c, "h", "hello", nil); code != "" {
+		t.Fatalf("hello: %s", code)
+	}
+	if err := s.SetAdvertisedHost("Nomi-Laptop.Tailnet-Name.ts.net"); err != nil {
+		t.Fatal(err)
+	}
+	host, port := readAdvertisedEvent(t, c)
+	if host != "nomi-laptop.tailnet-name.ts.net" || port != s.Port() || port <= 0 {
+		t.Fatalf("live advertised event = %q:%d, want cleaned host and listening port %d", host, port, s.Port())
+	}
+	if err := s.SetAdvertisedHost(""); err != nil {
+		t.Fatal(err)
+	}
+	host, port = readAdvertisedEvent(t, c)
+	if host != "" || port != 0 {
+		t.Fatalf("cleared advertised event = %q:%d, want empty", host, port)
+	}
+}
+
+// TestHelloAdvertisedHostAndPort：hello 在已认证的连接上带上「对外公布的地址」与当前控制端口——
+// 已配对的手机在局域网里配对之后，电脑才填了自建通道地址，手机靠这个在已鉴权连接上记下通道地址；
+// 清空地址后 hello 不再给（手机下次同步时丢掉）；端口永远是控制服务当前在监听的端口。
+// 未认证的连接调不到 hello（只有配对方法），拿不到这个地址。
+// 已经在线的手机会另外收到 hello.advertised（见 TestAdvertisedHostPushedToLiveConnection）；
+// 本测试里的 call 会跳过这些事件帧。
+func TestHelloAdvertisedHostAndPort(t *testing.T) {
+	s, _ := newTestService(t, true)
+	startService(t, s)
+	out := pair(t, s, decodeSecret(t, s))
+	c, status := dial(t, s, out.Token, "")
+	if status != http.StatusSwitchingProtocols {
+		t.Fatalf("device dial %d", status)
+	}
+	hello := func() (Hello, string) {
+		t.Helper()
+		raw, code := call(t, c, "h", "hello", nil)
+		if code != "" {
+			t.Fatalf("hello: %s", code)
+		}
+		var h Hello
+		if err := json.Unmarshal(raw, &h); err != nil {
+			t.Fatal(err)
+		}
+		return h, string(raw)
+	}
+	// 配对时没填地址：不给（手机据此丢掉之前记下的通道地址）
+	if h, _ := hello(); h.AdvertisedHost != "" || h.Port != 0 {
+		t.Fatalf("hello before an advertised host = %+v, want no advertised endpoint", h)
+	}
+	// 局域网配对之后才填自建通道地址：同一条已认证连接上下一次 hello 就带上它（大小写规范化）
+	if err := s.SetAdvertisedHost("Nomi-Laptop.Tailnet-Name.ts.net"); err != nil {
+		t.Fatal(err)
+	}
+	h, raw := hello()
+	if h.AdvertisedHost != "nomi-laptop.tailnet-name.ts.net" {
+		t.Fatalf("hello.advertisedHost = %q, want the cleaned advertised host", h.AdvertisedHost)
+	}
+	if h.Port != s.Port() || h.Port <= 0 {
+		t.Fatalf("hello.port = %d, want the listening control port %d", h.Port, s.Port())
+	}
+	// 地址本身不是凭据：hello 里没有 token、没有 relayKey
+	if strings.Contains(raw, out.Token) || strings.Contains(raw, out.Relay.Key) {
+		t.Fatalf("hello leaks a credential: %s", raw)
+	}
+	// IP 形态也照旧（IPv6 去方括号）
+	if err := s.SetAdvertisedHost("[fd7a:115c:a1e0::1]"); err != nil {
+		t.Fatal(err)
+	}
+	h, raw = hello()
+	if h.AdvertisedHost != "fd7a:115c:a1e0::1" {
+		t.Fatalf("hello.advertisedHost = %q, want the IPv6 literal", h.AdvertisedHost)
+	}
+	if !strings.Contains(raw, `"advertisedHost"`) || !strings.Contains(raw, `"port"`) {
+		t.Fatalf("hello JSON must carry advertisedHost and port: %s", raw)
+	}
+	// 清空：下次同步就没有了
+	if err := s.SetAdvertisedHost(""); err != nil {
+		t.Fatal(err)
+	}
+	h, clearRaw := hello()
+	if h.AdvertisedHost != "" || h.Port != 0 || strings.Contains(clearRaw, "advertisedHost") {
+		t.Fatalf("hello after clearing = %s, want the advertised endpoint gone", clearRaw)
+	}
+	// 控制服务没在监听：没有端口（手机不会拿它去连）
+	s.Stop()
+	if p := s.listenPort(); p != 0 {
+		t.Fatalf("listenPort after Stop = %d, want 0", p)
+	}
+}
+
+// TestHelloAdvertisedEndpointNeedsAuth：未认证的连接只能配对，hello（含对外公布地址）回 UNAUTHORIZED；
+// 地址也不进 mDNS 广告以外的任何广播（配对结果里没有它）。
+func TestHelloAdvertisedEndpointNeedsAuth(t *testing.T) {
+	s, _ := newTestService(t, true)
+	startService(t, s)
+	if err := s.SetAdvertisedHost("nomi.example.com"); err != nil {
+		t.Fatal(err)
+	}
+	anon, status := dial(t, s, "", "")
+	if status != http.StatusSwitchingProtocols {
+		t.Fatalf("anonymous dial %d", status)
+	}
+	if raw, code := call(t, anon, "1", "hello", nil); code != CodeUnauthorized || raw != nil {
+		t.Fatalf("anonymous hello = %s %q, want UNAUTHORIZED", raw, code)
+	}
+	// 配对结果里只有设备凭据与中继密钥：没有对外公布地址（它不是配对载荷）
+	out := pair(t, s, decodeSecret(t, s))
+	if b := mustJSON(out); strings.Contains(b, "nomi.example.com") {
+		t.Fatalf("pair.complete leaks the advertised host: %s", b)
 	}
 }

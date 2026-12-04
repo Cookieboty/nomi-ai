@@ -31,6 +31,8 @@ FakeServer _server() {
         ]
       };
   s.handlers['relay.info'] = (_) => {'enabled': true, 'url': 'wss://relay.example', 'mailbox': _mailbox};
+  // like a computer without a tunnel: hello carries no advertisedHost / port
+  s.handlers['hello'] = (_) => {'protocol': 1, 'reachability': 'lan', 'tls': {'spkiSha256': _pin}};
   s.handlers['pair.complete'] = (p) => {
         'token': 'tok',
         'device': {'id': 'dev1', 'name': 'Phone'},
@@ -40,6 +42,42 @@ FakeServer _server() {
 }
 
 Future<void> _settle() => Future<void>.delayed(const Duration(milliseconds: 5));
+
+/// Waits until the client is online over [route] ('' = its next attempt is over), for reconnect rounds
+/// that start with resume().
+Future<void> _online(NomiClient c, {String route = ''}) async {
+  final deadline = DateTime.now().add(const Duration(seconds: 3));
+  while (DateTime.now().isBefore(deadline)) {
+    if (c.phase == Phase.online && (route.isEmpty || c.route == route)) return;
+    await Future<void>.delayed(const Duration(milliseconds: 2));
+  }
+  fail('still ${c.phase} (route ${c.route}, error ${c.lastError}) after 3 s');
+}
+
+FakeServer _serverWithTunnel({String host = 'nomi-laptop.tailnet-name.ts.net', int port = 47800}) {
+  final s = _server();
+  s.handlers['hello'] = (_) => {
+        'protocol': 1,
+        'reachability': 'lan',
+        'tls': {'spkiSha256': _pin},
+        'advertisedHost': host,
+        'port': port,
+      };
+  return s;
+}
+
+/// The stored connection record (what the keychain holds), as decoded from the secret store.
+Future<ConnInfo?> _stored(NomiClient c) async => HostBook.decode(await c.secrets.read(storageKey)).current;
+
+Future<void> _untilStored(NomiClient c, bool Function(ConnInfo?) ok) async {
+  final deadline = DateTime.now().add(const Duration(seconds: 3));
+  while (DateTime.now().isBefore(deadline)) {
+    final info = await _stored(c);
+    if (ok(info)) return;
+    await Future<void>.delayed(const Duration(milliseconds: 2));
+  }
+  fail('stored record still ${await _stored(c)} after 3 s');
+}
 
 Future<NomiClient> _paired(FakeServer server, FakeDialer dialer,
     {MemorySecretStore? secrets, DiscoverFn? discover, String relayUrl = ''}) async {
@@ -557,5 +595,233 @@ void main() {
     expect(created.id, 'c:created');
     expect(c.sessions.any((s) => s.id == 'c:created' && s.backend == 'claude'), isTrue);
     await c.dispose();
+  });
+
+  test('a stored tunnel address is read back from the keychain record and survives copyWith', () {
+    final c = ConnInfo.fromJson({
+      'host': '10.0.0.2',
+      'port': 47800,
+      'token': 'tok',
+      'tlsPin': _pin,
+      'tunnelHost': 'nomi.example.com',
+      'tunnelPort': 47910,
+    });
+    expect(c!.tunnel?.host, 'nomi.example.com');
+    expect(c.tunnel?.port, 47910);
+    expect(c.copyWith(host: '10.0.0.3').tunnel?.host, 'nomi.example.com');
+    expect(c.copyWith(clearTunnel: true).tunnel, isNull);
+    final plain = ConnInfo.fromJson({'host': '10.0.0.2', 'port': 47800, 'token': 'tok', 'tlsPin': _pin});
+    expect(plain!.tunnel, isNull);
+    final broken = ConnInfo.fromJson({
+      'host': '10.0.0.2',
+      'port': 47800,
+      'token': 'tok',
+      'tlsPin': _pin,
+      'tunnelHost': 'nomi.example.com/pair',
+      'tunnelPort': 47910,
+    });
+    expect(broken!.tunnel, isNull, reason: 'a broken stored value is ignored, not fatal');
+    expect(ConnInfo.fromJson(c.toJson())!.tunnel?.host, 'nomi.example.com');
+  });
+
+  test('a tunnel address set after LAN pairing is recorded on the direct link, not in place of the LAN address', () async {
+    final server = _serverWithTunnel(host: 'Nomi-Laptop.Tailnet-Name.ts.net');
+    final dialer = FakeDialer(server)..directResults['10.0.0.2:47800'] = 'ok';
+    final c = await _paired(server, dialer);
+    expect(c.phase, Phase.online);
+    expect(server.calls, contains('hello'));
+    final saved = (await _stored(c))!;
+    expect(saved.tunnel?.host, 'nomi-laptop.tailnet-name.ts.net', reason: 'the advertised host is kept as sent (lowercased)');
+    expect(saved.tunnel?.port, 47800);
+    expect(saved.host, '10.0.0.2', reason: 'the pairing LAN address stays as it was');
+    expect(saved.port, 47800);
+    expect(saved.tunnel?.key, isNot(Endpoint(saved.host, saved.port).key));
+    await c.dispose();
+  });
+
+  test('off the LAN: saved address → mDNS → the recorded tunnel address (pin checked) → the relay', () async {
+    final server = _serverWithTunnel(host: '100.64.0.7');
+    final dialer = FakeDialer(server)..directResults['10.0.0.2:47800'] = 'ok';
+    final c = await _paired(server, dialer);
+    expect(dialer.dials, ['direct 10.0.0.2:47800']);
+    expect((await _stored(c))!.tunnel?.host, '100.64.0.7', reason: 'recorded on the LAN link');
+
+    // The phone leaves the network: the saved address, mDNS (none here), the tunnel and the relay all
+    // fail, only the order of the attempts matters. (The fake links of these tests share one server,
+    // so the saved LAN address keeps "answering" here; the link is paused first to force a reconnect.)
+    dialer.directResults['10.0.0.2:47800'] = 'UNREACHABLE';
+    await c.pause();
+    c.resume();
+    await _online(c);
+    expect(dialer.dials.skip(1), ['direct 10.0.0.2:47800', 'direct 100.64.0.7:47800', 'relay']);
+
+    // Next round: the tunnel answers → direct again.
+    dialer.directResults['100.64.0.7:47800'] = 'ok';
+    await c.pause();
+    c.resume();
+    await _online(c);
+    expect(c.route, 'direct');
+    expect(dialer.dials.last, 'direct 100.64.0.7:47800');
+    expect((await _stored(c))!.host, '10.0.0.2', reason: 'the tunnel is not folded into the LAN address');
+    await c.dispose();
+  });
+
+  test('mDNS is tried before the tunnel; a wrong tunnel pin is refused and nothing is saved', () async {
+    final server = _serverWithTunnel(host: 'nomi.example.com');
+    final dialer = FakeDialer(server)..directResults['10.0.0.2:47800'] = 'ok';
+    final c = await _paired(server, dialer, discover: () async => [
+          DiscoveryCandidate(host: '10.0.0.9', port: 47800, pin: _pin),
+        ]);
+    expect((await _stored(c))!.tunnel?.host, 'nomi.example.com');
+
+    // Same computer found under a new LAN address (same pin): mDNS wins, the tunnel is not dialed.
+    dialer.directResults['10.0.0.2:47800'] = 'UNREACHABLE';
+    dialer.directResults['10.0.0.9:47800'] = 'ok';
+    final before = dialer.dials.length;
+    await c.pause();
+    c.resume();
+    await _online(c);
+    expect(dialer.dials.skip(before), ['direct 10.0.0.2:47800', 'direct 10.0.0.9:47800']);
+    expect((await _stored(c))!.host, '10.0.0.9', reason: 'mDNS still re-points the saved LAN address');
+    expect((await _stored(c))!.tunnel?.host, 'nomi.example.com');
+
+    // Pin mismatch on the tunnel address: the attempt fails with PIN_MISMATCH, the saved address is
+    // never overwritten, and the phone falls back to the relay.
+    dialer.directResults['10.0.0.9:47800'] = 'UNREACHABLE';
+    dialer.directResults['nomi.example.com:47800'] = 'PIN_MISMATCH';
+    final afterMdns = dialer.dials.length;
+    await c.pause();
+    c.resume();
+    await _online(c, route: 'relay');
+    expect(dialer.dials.skip(afterMdns), ['direct 10.0.0.9:47800', 'direct nomi.example.com:47800', 'relay']);
+    expect(c.route, 'relay');
+    expect(c.phase, Phase.online, reason: 'a wrong pin on the tunnel is not a revocation');
+    expect((await _stored(c))!.host, '10.0.0.9');
+    expect((await _stored(c))!.tunnel?.host, 'nomi.example.com');
+    await c.dispose();
+  });
+
+  test('clearing the advertised address on the computer drops the recorded tunnel address', () async {
+    final server = _serverWithTunnel(host: 'nomi.example.com');
+    final dialer = FakeDialer(server)..directResults['10.0.0.2:47800'] = 'ok';
+    final c = await _paired(server, dialer);
+    expect((await _stored(c))!.tunnel?.host, 'nomi.example.com');
+
+    // The computer clears the address; the phone reaches it again over that same tunnel address (now
+    // only an ordinary address from its point of view). The authenticated hello there carries no
+    // address any more → the next sync forgets it.
+    server.handlers['hello'] = (_) => {'protocol': 1, 'reachability': 'tunnel', 'tls': {'spkiSha256': _pin}};
+    dialer.directResults['10.0.0.2:47800'] = 'UNREACHABLE';
+    dialer.directResults['nomi.example.com:47800'] = 'ok';
+    await c.pause();
+    c.resume();
+    await _online(c);
+    expect(dialer.dials.last, 'direct nomi.example.com:47800');
+    expect((await _stored(c))!.tunnel, isNull, reason: 'the next authenticated sync after clearing forgets it');
+    expect((await _stored(c))!.host, '10.0.0.2', reason: 'the tunnel is never folded into the saved LAN address');
+
+    // …and it is not dialed any more: straight to the relay next time
+    dialer.directResults['nomi.example.com:47800'] = 'UNREACHABLE';
+    final before = dialer.dials.length;
+    await c.pause();
+    c.resume();
+    await _online(c);
+    expect(dialer.dials.skip(before), ['direct 10.0.0.2:47800', 'relay']);
+    await c.dispose();
+  });
+
+  test('the tunnel is also learned on a relay link, and an obvious bad address is ignored', () async {
+    final server = _serverWithTunnel(host: 'https://nomi.example.com'); // not a bare hostname
+    final dialer = FakeDialer(server);
+    final c = await _paired(server, dialer, relayUrl: 'wss://relay.example');
+    expect(c.route, 'relay');
+    expect(dialer.dials, ['direct 10.0.0.2:47800', 'relay']);
+    expect((await _stored(c))!.tunnel, isNull, reason: 'a value with a scheme is refused');
+    expect(server.calls, contains('hello'));
+
+    // Wait for the end of the relay hello (it comes after the link is online) to make room for another one.
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+
+    final relayed = _serverWithTunnel(host: 'fd7a:115c:a1e0::1', port: 47800);
+    final dialer2 = FakeDialer(relayed);
+    final c2 = await _paired(relayed, dialer2, relayUrl: 'wss://relay.example');
+    expect(c2.route, 'relay');
+    await _settle();
+    expect((await _stored(c2))!.tunnel?.host, 'fd7a:115c:a1e0::1', reason: 'hello on an authenticated relay link');
+    expect(dialer2.dials, ['direct 10.0.0.2:47800', 'relay']);
+    await c.dispose();
+    await c2.dispose();
+  });
+
+  test('an already-open link records a later advertised address without reconnecting', () async {
+    final server = _server();
+    final dialer = FakeDialer(server)..directResults['10.0.0.2:47800'] = 'ok';
+    final c = await _paired(server, dialer);
+    expect(c.phase, Phase.online);
+    expect((await _stored(c))!.tunnel, isNull);
+    final dials = List<String>.from(dialer.dials);
+
+    server.push('hello.advertised', {'advertisedHost': 'Nomi-Laptop.Tailnet-Name.ts.net', 'port': 47800});
+    await _untilStored(c, (info) => info?.tunnel?.host == 'nomi-laptop.tailnet-name.ts.net');
+    expect((await _stored(c))!.host, '10.0.0.2', reason: 'the LAN pairing address is not replaced');
+    expect((await _stored(c))!.port, 47800);
+    expect((await _stored(c))!.tunnel?.port, 47800);
+    expect(dialer.dials, dials, reason: 'the live link must not reconnect to learn the address');
+
+    server.push('hello.advertised', <String, Object?>{});
+    await _untilStored(c, (info) => info?.tunnel == null);
+    expect((await _stored(c))!.host, '10.0.0.2');
+    expect(dialer.dials, dials);
+    await c.dispose();
+  });
+
+  test('a live relay link also learns and then drops the advertised address', () async {
+    final server = _server();
+    final dialer = FakeDialer(server);
+    final c = await _paired(server, dialer, relayUrl: 'wss://relay.example');
+    expect(c.route, 'relay');
+    expect((await _stored(c))!.tunnel, isNull);
+
+    server.push('hello.advertised', {'advertisedHost': '100.64.0.7', 'port': 47800});
+    await _untilStored(c, (info) => info?.tunnel?.host == '100.64.0.7');
+    expect((await _stored(c))!.host, '10.0.0.2');
+
+    server.push('hello.advertised', <String, Object?>{});
+    await _untilStored(c, (info) => info?.tunnel == null);
+    expect((await _stored(c))!.host, '10.0.0.2');
+    await c.dispose();
+  });
+
+  test('Endpoint.normalize follows the desktop rule for the advertised host', () {
+    const url = 47800;
+    expect(Endpoint.normalize('100.64.0.7', url)?.host, '100.64.0.7');
+    expect(Endpoint.normalize('127.0.0.2', url)?.host, '127.0.0.2');
+    expect(Endpoint.normalize(' [fd7a:115c:a1e0::1] ', url)?.host, 'fd7a:115c:a1e0::1');
+    expect(Endpoint.normalize('fd7a:115c:a1e0::1', url)?.host, 'fd7a:115c:a1e0::1');
+    expect(Endpoint.normalize('Studio.Tail1ABC.ts.net', url)?.host, 'studio.tail1abc.ts.net');
+    expect(Endpoint.normalize('studio', url)?.host, 'studio');
+    for (final bad in [
+      '',
+      'https://nomi.example.com',
+      'nomi.example.com:8443',
+      'nomi.example.com/pair',
+      'nomi.example.com?x=1',
+      'user@nomi.example.com',
+      '*.nomi.example.com',
+      'my-box.tail-scale.ts.net.',
+      '0.0.0.0',
+      '::',
+      '127.0.0.1',
+      '999.1.1.1',
+      'bad_name.example.com',
+      '-lead.example.com',
+      'trail-.example.com',
+      'a..b',
+      '${'a' * 64}.example.com',
+    ]) {
+      expect(Endpoint.normalize(bad, url), isNull, reason: bad);
+    }
+    expect(Endpoint.normalize('nomi.example.com', 0), isNull);
+    expect(Endpoint.normalize('nomi.example.com', 65536), isNull);
   });
 }

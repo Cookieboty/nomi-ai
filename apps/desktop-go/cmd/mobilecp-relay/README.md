@@ -206,10 +206,13 @@ mobilecp-relay -listen 127.0.0.1:47910 -access-secret-file /etc/mobilecp-relay/a
 - **慢对端**：对端读得太慢时它的待发队列会满，中继断开它，不无限缓冲。
 - 中继**不提供**在线状态、消息补发、多设备（一个邮箱只连一台手机）；它也不做版本协商之外的任何应用层逻辑。
 
-## 现在还不用接
+## 怎么接到桌面和手机
 
-桌面与手机还**没有**选择中继的入口；「设置 → 手机 → 中继」会在这个版本之后的版本出现。
-在此之前这个程序可以搭起来、跑起来、过健康检查，但两端暂时不会连它，也不需要现在就去配置。
+桌面已经有入口：设置 → 实验性功能 → 手机连接 →「自托管中继」（也可在「隐私与权限 → 手机」里看到）。默认关闭。打开后填你自己的 `wss://` 地址和可选访问口令，电脑会为每台在配对时拿到中继密钥的手机连一条出站连接。
+
+手机没有手填中继地址的设置。配对（局域网或你自己的通道，不能经中继）时会拿到 `relayKey` 和邮箱名，存在系统钥匙串里；之后在已鉴权的直连上通过 `relay.info` 记下中继地址和访问口令。离开局域网后，连接顺序是：保存地址 → 同指纹的 mDNS → 已记下的自建通道地址 → 用户自己的中继。
+
+本程序仍然要你自己构建、部署（见上文）。没有打进桌面发布包的 CI。
 
 ## In English
 
@@ -232,7 +235,9 @@ cd apps/desktop-go && go build -o mobilecp-relay ./cmd/mobilecp-relay
     [-idle 10m] [-max-mailboxes 10000] [-tls-cert <crt> -tls-key <key>]
 ```
 
-Desktop and phone wiring for choosing a relay ("Settings → Phone → Relay") arrives in a later version.
+The desktop already has a settings entry for a self-hosted relay (off by default). The phone records
+the relay key at pairing time and the relay URL from `relay.info` on an authenticated direct link;
+it does not have a manual relay-address form. Pairing cannot go through the relay.
 
 ## 延伸
 
