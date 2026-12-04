@@ -1,9 +1,14 @@
 # 手机端 App（apps/mobile，Flutter）：分析 / 测试 + Android APK 构建 + iOS 无签名 IPA 构建。
 # - push main / release/** 或 PR → main / release/**（改动 apps/mobile / 图标脚本 / 本文件时触发）；
-# - push tag mobile-v* 或 workflow_dispatch 手动触发全量测试与双平台构建。
+# - push tag mobile-v* 或 workflow_dispatch 手动触发全量测试与双平台构建；
+# - GitHub Release（v*）正式发布后：再跑一遍测试与双平台构建，并把 APK / 无签名 IPA
+#   附加到同一个 Release（桌面安装包仍由 desktop-go-package 负责）。
+# Android 没有仓库内正式密钥时使用 debug 签名；iOS 使用 --no-codesign。详见 docs/RELEASE.md。
 name: mobile
 on:
   workflow_dispatch: {}
+  release:
+    types: [published]
   push:
     branches: [main, 'release/**']
     tags: ['mobile-v*']
@@ -139,3 +144,49 @@ jobs:
             apps/mobile/build/symbols-ios/
           if-no-files-found: error
           overwrite: true
+
+  attach-release:
+    if: ${{ github.event_name == 'release' && startsWith(github.event.release.tag_name, 'v') }}
+    needs: [build-android, build-ios]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions: { contents: write }
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: nomi-mobile-android-arm64
+          path: artifacts/android
+      - uses: actions/download-artifact@v4
+        with:
+          name: nomi-mobile-ios-unsigned
+          path: artifacts/ios
+      - name: upload mobile assets to the GitHub Release
+        run: |
+          set -euo pipefail
+          V="${TAG#v}"
+          apk=$(find artifacts/android -name 'app-release.apk' -type f | head -n 1)
+          ipa=$(find artifacts/ios -name 'Nomi-mobile-ios-unsigned.ipa' -type f | head -n 1)
+          test -n "$apk" && test -f "$apk"
+          test -n "$ipa" && test -f "$ipa"
+          mkdir -p dist
+          cp "$apk" "dist/Nomi-$V-android-arm64.apk"
+          cp "$ipa" "dist/Nomi-$V-ios-unsigned.ipa"
+          gh release view "$TAG" >/dev/null
+          gh release upload "$TAG" \
+            "dist/Nomi-$V-android-arm64.apk" \
+            "dist/Nomi-$V-ios-unsigned.ipa" \
+            --clobber
+          {
+            echo "### Attached to $TAG"
+            echo '```'
+            ls -lh "dist/Nomi-$V-android-arm64.apk" "dist/Nomi-$V-ios-unsigned.ipa"
+            echo '```'
+            echo 'Android 在没有正式密钥时是 debug 签名；iOS 是无签名 IPA。不要把它们称为已签名。'
+          } >> "$GITHUB_STEP_SUMMARY"
+
