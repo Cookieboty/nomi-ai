@@ -1,0 +1,192 @@
+# 手机端 App（apps/mobile，Flutter）：分析 / 测试 + Android APK 构建 + iOS 无签名 IPA 构建。
+# - push main / release/** 或 PR → main / release/**（改动 apps/mobile / 图标脚本 / 本文件时触发）；
+# - push tag mobile-v* 或 workflow_dispatch 手动触发全量测试与双平台构建；
+# - GitHub Release（v*）正式发布后：再跑一遍测试与双平台构建，并把 APK / 无签名 IPA
+#   附加到同一个 Release（桌面安装包仍由 desktop-go-package 负责）。
+# Android 没有仓库内正式密钥时使用 debug 签名；iOS 使用 --no-codesign。详见 docs/RELEASE.md。
+name: mobile
+on:
+  workflow_dispatch: {}
+  release:
+    types: [published]
+  push:
+    branches: [main, 'release/**']
+    tags: ['mobile-v*']
+    paths:
+      - 'apps/mobile/**'
+      - 'scripts/brand/build-mobile-*.py'
+      - '.github/workflows/mobile.yml'
+  pull_request:
+    branches: [main, 'release/**']
+    paths:
+      - 'apps/mobile/**'
+      - 'scripts/brand/build-mobile-*.py'
+      - '.github/workflows/mobile.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-${{ github.event_name }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  FLUTTER_VERSION: '3.50.1'
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: apps/desktop-go/go.mod
+          cache-dependency-path: apps/desktop-go/go.sum
+      - name: linux deps (go test)
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
+      - name: flutter analyze & test
+        working-directory: apps/mobile
+        run: |
+          flutter pub get
+          flutter analyze
+          flutter test
+      - name: go + dart client e2e
+        working-directory: apps/desktop-go
+        run: |
+          mkdir -p frontend/dist && touch frontend/dist/.keep
+          go test -v -race -count=1 -tags gtk3 ./internal/core/app/mobilecp -run TestDartClientEndToEnd
+
+  build-android:
+    needs: [test]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: build android arm64 release apk
+        working-directory: apps/mobile
+        run: |
+          flutter pub get
+          flutter build apk --release --target-platform android-arm64 \
+            --split-debug-info=build/symbols-release-arm64
+          test -f build/app/outputs/flutter-apk/app-release.apk
+          {
+            echo '### Android ARM64 APK'
+            echo '```'
+            ls -lh build/app/outputs/flutter-apk/app-release.apk
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nomi-mobile-android-arm64
+          path: |
+            apps/mobile/build/app/outputs/flutter-apk/app-release.apk
+            apps/mobile/build/symbols-release-arm64/
+          if-no-files-found: error
+          overwrite: true
+
+  build-ios:
+    needs: [test]
+    runs-on: macos-15
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: build ios unsigned release
+        working-directory: apps/mobile
+        run: |
+          flutter pub get
+          flutter build ios --release --no-codesign --split-debug-info=build/symbols-ios
+          test -d build/ios/iphoneos/Runner.app
+          rm -rf build/ios/Payload build/ios/Nomi-mobile-ios-unsigned.ipa
+          mkdir -p build/ios/Payload
+          cp -R build/ios/iphoneos/Runner.app build/ios/Payload/
+          (cd build/ios && zip -qry Nomi-mobile-ios-unsigned.ipa Payload)
+          rm -rf build/ios/Payload
+          {
+            echo '### iOS Release (Unsigned)'
+            echo '```'
+            ls -lh build/ios/Nomi-mobile-ios-unsigned.ipa
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nomi-mobile-ios-unsigned
+          path: |
+            apps/mobile/build/ios/Nomi-mobile-ios-unsigned.ipa
+            apps/mobile/build/symbols-ios/
+          if-no-files-found: error
+          overwrite: true
+
+  attach-release:
+    if: ${{ github.event_name == 'release' && startsWith(github.event.release.tag_name, 'v') }}
+    needs: [build-android, build-ios]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions: { contents: write }
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: nomi-mobile-android-arm64
+          path: artifacts/android
+      - uses: actions/download-artifact@v4
+        with:
+          name: nomi-mobile-ios-unsigned
+          path: artifacts/ios
+      - name: upload mobile assets to the GitHub Release
+        run: |
+          set -euo pipefail
+          V="${TAG#v}"
+          apk=$(find artifacts/android -name 'app-release.apk' -type f | head -n 1)
+          ipa=$(find artifacts/ios -name 'Nomi-mobile-ios-unsigned.ipa' -type f | head -n 1)
+          test -n "$apk" && test -f "$apk"
+          test -n "$ipa" && test -f "$ipa"
+          mkdir -p dist
+          cp "$apk" "dist/Nomi-$V-android-arm64.apk"
+          cp "$ipa" "dist/Nomi-$V-ios-unsigned.ipa"
+          gh release view "$TAG" >/dev/null
+          gh release upload "$TAG" \
+            "dist/Nomi-$V-android-arm64.apk" \
+            "dist/Nomi-$V-ios-unsigned.ipa" \
+            --clobber
+          {
+            echo "### Attached to $TAG"
+            echo '```'
+            ls -lh "dist/Nomi-$V-android-arm64.apk" "dist/Nomi-$V-ios-unsigned.ipa"
+            echo '```'
+            echo 'Android 在没有正式密钥时是 debug 签名；iOS 是无签名 IPA。不要把它们称为已签名。'
+          } >> "$GITHUB_STEP_SUMMARY"
+

@@ -508,7 +508,7 @@ describe('Nomi model chip', () => {
     await waitFor(() => expect(r.chip().textContent).toBe('gpt-5 · 极高'));
     expect(getManagedDefaultRuntime()).toEqual({
       backend: 'api',
-      perBackend: { api: { model: 'amux/gpt-5', effort: 'xhigh' } },
+      perBackend: { api: { effort: 'xhigh' } },
     });
 
     // 切换到 3 档（low/medium/high）模型 deep/ds-v4：xhigh 就近钳制到 high
@@ -519,7 +519,7 @@ describe('Nomi model chip', () => {
     expect(session.updateMeta).toHaveBeenCalledWith('c1', { reasoningEffort: 'high' });
     expect(getManagedDefaultRuntime()).toEqual({
       backend: 'api',
-      perBackend: { api: { model: 'deep/ds-v4', effort: 'high' } },
+      perBackend: { api: { effort: 'high' } },
     });
 
     // 选成「中」（medium）再切回 4 档模型：思考深度保持「中」不变
@@ -531,7 +531,7 @@ describe('Nomi model chip', () => {
     await waitFor(() => expect(r.chip().textContent).toBe('gpt-5 · 中'));
     expect(getManagedDefaultRuntime()).toEqual({
       backend: 'api',
-      perBackend: { api: { model: 'amux/gpt-5', effort: 'medium' } },
+      perBackend: { api: { effort: 'medium' } },
     });
   });
 

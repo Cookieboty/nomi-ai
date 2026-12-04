@@ -248,6 +248,7 @@ export interface ActiveStream extends SteerableStream {
   convoId: string | undefined;
   projectId?: string;
   userGoal?: string;
+  external?: boolean;
   getHandoffSnapshot?: () => HandoffSnapshot;
   handoffPromise?: Promise<string | null>;
 }

@@ -25,7 +25,7 @@ describe('cli-catalog', () => {
   });
 
   // 应用内本机官方登录管理（视图的 cliCapability / 内核的 builtin.Capability 读同一份清单）：
-  // 目前只有 Antigravity 实现了（`agy acp --login` + ACP logout），别人不能打开
+  // 目前只有 Antigravity 实现了（`agy acp` authenticate + ACP logout），别人不能打开
   it('localAuth 能力位只在 antigravity 上打开', () => {
     expect(cliCapability('antigravity', 'localAuth')).toBe(true);
     for (const id of BUILTIN_CLI_IDS)

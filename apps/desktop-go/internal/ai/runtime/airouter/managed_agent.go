@@ -82,10 +82,15 @@ func (h *Handlers) ManagedAgentTarget(id string) (cr.Target, error) {
 	}, nil
 }
 
+type managedApprovalReply struct {
+	allow        bool
+	allowSession bool
+}
+
 type agentRun struct {
 	cancel  context.CancelFunc
 	done    chan struct{}
-	pending map[string]chan bool
+	pending map[string]chan managedApprovalReply
 }
 
 type managedAgent struct {
@@ -137,7 +142,7 @@ func mapManagedPermissionMode(productMode string) desktop.PermMode {
 
 func (m *managedAgent) Start(ctx context.Context, r cr.RuntimeRequest, accept func(cr.Event) error) cr.SubmitResult {
 	operation, cancel := context.WithCancel(ctx)
-	run := &agentRun{cancel: cancel, done: make(chan struct{}), pending: map[string]chan bool{}}
+	run := &agentRun{cancel: cancel, done: make(chan struct{}), pending: map[string]chan managedApprovalReply{}}
 	m.mu.Lock()
 	m.runs = map[cr.AttemptToken]*agentRun{r.Token: run}
 	m.mu.Unlock()
@@ -227,7 +232,7 @@ func (m *managedAgent) Start(ctx context.Context, r cr.RuntimeRequest, accept fu
 				if !ack() {
 					return "denied", false, false, req
 				}
-				ch := make(chan bool, 1)
+				ch := make(chan managedApprovalReply, 1)
 				m.mu.Lock()
 				run.pending[req.ID] = ch
 				m.mu.Unlock()
@@ -255,9 +260,9 @@ func (m *managedAgent) Start(ctx context.Context, r cr.RuntimeRequest, accept fu
 					return "denied", false, false, req
 				}
 				select {
-				case allow := <-ch:
-					if allow {
-						return "allowed", false, false, req
+				case reply := <-ch:
+					if reply.allow {
+						return "allowed", reply.allowSession, reply.allowSession, req
 					}
 					return "denied", false, false, req
 				case <-sigCtx.Done():
@@ -540,7 +545,7 @@ func (m *managedAgent) Cancel(ctx context.Context, t cr.AttemptToken) cr.CancelR
 func (m *managedAgent) Approve(_ context.Context, d cr.ApprovalDecision) error {
 	m.mu.Lock()
 	r := m.runs[d.Token]
-	var ch chan bool
+	var ch chan managedApprovalReply
 	if r != nil {
 		ch = r.pending[d.ApprovalID]
 		delete(r.pending, d.ApprovalID)
@@ -549,8 +554,9 @@ func (m *managedAgent) Approve(_ context.Context, d cr.ApprovalDecision) error {
 	if r == nil || ch == nil {
 		return cr.ErrStaleEvent
 	}
+	allowSession := d.Allow && (d.OptionID == "allow_session" || d.OptionID == "allow_always")
 	select {
-	case ch <- d.Allow:
+	case ch <- managedApprovalReply{allow: d.Allow, allowSession: allowSession}:
 	default:
 	}
 	return nil

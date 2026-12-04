@@ -3,7 +3,7 @@
  *
  * 本文件只属于 D2：过程、事件、业务错误码都在这里声明，`app/index.ts` 负责汇总。
  * 命名空间：theme、locale、startup、onboarding、providers、gateway、providerLink、usage、quality、updates、diagnostics、appIcon、
- * migration、conversations、chatWindow、browserWindow、sideTerminal（过程 / 事件名 `<命名空间>.<方法>`，驼峰，不用连字符）。
+ * migration、conversations、chatWindow、browserWindow、sideTerminal、mobileCp（过程 / 事件名 `<命名空间>.<方法>`，驼峰，不用连字符）。
  *
  * 旧面（迁入后由收尾批次删除）：
  * - `ai:theme:*`、`ai:locale:*`（packages/ui 的 theme.ts / i18n.ts）、`ai:startup:*`、`ai:onboarding:*`
@@ -34,6 +34,8 @@ const v = z.void();
 
 /** 原来只在对话窗口 preload（electronAPI.diagnostics / appIcon）里暴露 */
 const CHAT = ['chat'] as const;
+/** 设置页在对话窗口里；与 `computer.*` 一样带上 settings */
+const CHAT_AND_SETTINGS = ['chat', 'settings'] as const;
 
 export const shellProcedures = {
   ...managedConversationProcedures,
@@ -602,6 +604,132 @@ export const shellProcedures = {
     output: ST.SideTerminalSyncResult,
     surfaces: CHAT,
   },
+  // ---- mobileCp（手机控制面，docs/design/mobile-control-plane.md；设置 → 隐私与权限 → 手机）----
+  /** 开关、监听地址、进行中的配对还剩几秒、已配对的手机（不含任何口令） */
+  'mobileCp.state': {
+    kind: 'query',
+    input: v,
+    output: S.MobileCpState,
+    surfaces: CHAT_AND_SETTINGS,
+  },
+  /** 「允许手机连接」：打开 = 绑到局域网（每个连接都必须认证），关闭 = 只听回环并断开所有手机 */
+  'mobileCp.setAllowPhone': {
+    kind: 'mutation',
+    input: S.MobileCpSetAllowPhoneInput,
+    output: S.MobileCpState,
+    surfaces: CHAT_AND_SETTINGS,
+  },
+  /**
+   * 配对链接对外公布的地址（用户自己搭的 Tailscale / Headscale / WireGuard / Cloudflare Tunnel / frp，
+   * 见 docs/features/mobile-control-reachability.md）：一个主机名或 IP，空 = 自动用本机局域网 IPv4。
+   * 之后生成的配对链接改用它；它同时进 Host 白名单（只认这一个名字）与证书 SAN
+   * （同一把密钥重签，公钥固定值不变）。认证、协议与 TLS 固定都不变。
+   */
+  'mobileCp.setAdvertisedHost': {
+    kind: 'mutation',
+    input: S.MobileCpSetAdvertisedHostInput,
+    output: S.MobileCpState,
+    surfaces: CHAT_AND_SETTINGS,
+  },
+  /**
+   * 「在局域网里被发现」（mDNS，docs/design/mobile-control-plane.md）：只决定「允许手机连接」开着时
+   * 要不要组播 `_nomimobilecp._tcp`（给已配对的手机刷新电脑的 host:port），关掉立刻撤回。
+   * 广告里没有配对密钥、设备 token、私钥：它不是凭据，新手机仍然要配对链接，或输入短码并在电脑上确认；认证与 TLS 固定都不变。
+   */
+  'mobileCp.setDiscoverable': {
+    kind: 'mutation',
+    input: S.MobileCpSetDiscoverableInput,
+    output: S.MobileCpState,
+    surfaces: CHAT_AND_SETTINGS,
+  },
+  /**
+   * 可选的自托管中继（docs/features/mobile-control-reachability.md）：默认关；打开必须给合法的 wss:// 地址。
+   * 电脑对每台配对时拿到中继密钥的手机连一条出站连接；中继只转发端到端加密的密文、不存任何东西，
+   * 不是真相源。运营方访问口令只进系统钥匙串。配对仍然只能在局域网 / 用户自己的通道上做。
+   */
+  'mobileCp.setRelay': {
+    kind: 'mutation',
+    input: S.MobileCpSetRelayInput,
+    output: S.MobileCpState,
+    surfaces: CHAT_AND_SETTINGS,
+  },
+  /**
+   * 可选的推送提醒（docs/features/mobile-control-reachability.md）：默认关；只发到用户自己的 ntfy 主题
+   * （https://主机/主题），正文只有固定的提示，不带会话标题、消息、工具参数或会话 id。访问令牌只进钥匙串。
+   * APNs / FCM 只能经用户自己的中继转发（这一版没有实现），不经过任何 Nomi 服务器。
+   */
+  'mobileCp.setPush': {
+    kind: 'mutation',
+    input: S.MobileCpSetPushInput,
+    output: S.MobileCpState,
+    surfaces: CHAT_AND_SETTINGS,
+  },
+  /** 发一条测试推送（固定正文「推送测试」）；失败返回错误类别，推送关着返回 BAD_INPUT */
+  'mobileCp.testPush': {
+    kind: 'mutation',
+    input: v,
+    output: S.MobileCpState,
+    surfaces: CHAT_AND_SETTINGS,
+  },
+  /**
+   * 生成配对链接（一次性、5 分钟有效，重新生成会作废上一条）：链接按口令对待，只在结果里返回一次
+   * （连同二维码），视图用完即弃；开关关着或没在监听时返回明确错误
+   */
+  'mobileCp.pairingLink': {
+    kind: 'mutation',
+    input: v,
+    output: S.MobileCpPairingLink,
+    surfaces: CHAT_AND_SETTINGS,
+  },
+  /** 作废进行中的配对链接 */
+  'mobileCp.cancelPairing': {
+    kind: 'mutation',
+    input: v,
+    output: S.MobileCpState,
+    surfaces: CHAT_AND_SETTINGS,
+  },
+  /**
+   * 生成短码（几分钟有效，输错几次即作废；重新生成会作废上一组）。
+   * 短码按口令对待，只在这一次结果里返回；状态与事件里只有 shortCodeOpen / shortCodeSecs。
+   * 短码本身不能授权：手机提交 pair.offer 之后，必须由电脑用户调用 confirmPair 才会签发令牌。
+   */
+  'mobileCp.shortCode': {
+    kind: 'mutation',
+    input: v,
+    output: S.MobileCpShortCode,
+    surfaces: CHAT_AND_SETTINGS,
+  },
+  /** 作废进行中的短码与待确认请求 */
+  'mobileCp.cancelShortCode': {
+    kind: 'mutation',
+    input: v,
+    output: S.MobileCpState,
+    surfaces: CHAT_AND_SETTINGS,
+  },
+  /**
+   * 确认正在等待的这台手机：此时才签发设备令牌，并只写回那条 pair.offer 连接。
+   * id 是状态里 pendingPair.id；没有这个请求时 NOT_FOUND。
+   */
+  'mobileCp.confirmPair': {
+    kind: 'mutation',
+    input: S.MobileCpDeviceIdInput,
+    output: S.MobileCpState,
+    surfaces: CHAT_AND_SETTINGS,
+  },
+  /** 拒绝正在等待的这台手机：不签发令牌，短码作废 */
+  'mobileCp.rejectPair': {
+    kind: 'mutation',
+    input: S.MobileCpDeviceIdInput,
+    output: S.MobileCpState,
+    surfaces: CHAT_AND_SETTINGS,
+  },
+  /** 撤销一台手机：删元信息与钥匙串里的 token、断开它的连接；不存在的设备 NOT_FOUND */
+  'mobileCp.revokeDevice': {
+    kind: 'mutation',
+    input: S.MobileCpDeviceIdInput,
+    output: S.MobileCpState,
+    surfaces: CHAT_AND_SETTINGS,
+  },
 } as const satisfies ProcedureMap;
 
 export const shellEvents = {
@@ -640,6 +768,8 @@ export const shellEvents = {
   'sideTerminal.data': ST.SideTerminalData,
   /** 内置终端进程退出 */
   'sideTerminal.exit': ST.SideTerminalExit,
+  /** 手机控制面的状态变了（开关 / 监听 / 配对 / 设备）：整份状态，没有口令 */
+  'mobileCp.changed': S.MobileCpState,
 } as const satisfies EventMap;
 
 /** 只推给对话窗口的事件 */
@@ -653,6 +783,7 @@ export const shellEventSurfaces = {
   'browserWindow.closed': ['chat'],
   'sideTerminal.data': ['chat'],
   'sideTerminal.exit': ['chat'],
+  'mobileCp.changed': ['chat', 'settings'],
 } as const;
 
 /** 业务错误码（UPPER_SNAKE_CASE，不得与其他域重名）；处理函数用 `ctx.fail(code, message)` 抛出 */

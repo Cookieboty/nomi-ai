@@ -1857,7 +1857,7 @@ func (g *GatewayServer) attempt(cfg *config.GatewayConfig, client string, req *h
 			sess = fallbackSessionID()
 		}
 	}
-	headers := upstream.Headers(c, upstream.HeaderOpts{Stream: wantsStream, ClientHeaders: nodeHeaders(req.Header), SameWire: ingress.Wire == c.Wire, Session: sess})
+	headers := upstream.Headers(c, upstream.HeaderOpts{Client: client, Stream: wantsStream, ClientHeaders: nodeHeaders(req.Header), SameWire: ingress.Wire == c.Wire, Session: sess})
 	if trace != nil {
 		kn := keyName(c)
 		trace.Attempt(u.NewObj("provider", c.Provider.Name, "key", kn, "wire", c.Wire, "url", target, "headers", headers, "body", sent))
@@ -2275,7 +2275,7 @@ func (g *GatewayServer) countTokens(res *gwRes, cfg *config.GatewayConfig, ingre
 			if sess == "" {
 				sess = fallbackSessionID()
 			}
-			h := upstream.Headers(c, upstream.HeaderOpts{Stream: false, ClientHeaders: map[string]any{}, SameWire: true, Session: sess})
+			h := upstream.Headers(c, upstream.HeaderOpts{Client: client, Stream: false, ClientHeaders: map[string]any{}, SameWire: true, Session: sess})
 			for _, k := range h.Keys() {
 				if s, ok := h.Get(k).(string); ok {
 					hreq.Header[k] = []string{s}

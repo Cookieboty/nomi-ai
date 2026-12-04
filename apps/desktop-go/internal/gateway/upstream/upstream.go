@@ -15,6 +15,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/providers"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/request"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/route"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/hostports"
 	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
@@ -56,6 +57,7 @@ var defaultAuth = map[string]string{"messages": "x-api-key", "responses": "beare
 
 // HeaderOpts is upstreamHeaders' opts. ClientHeaders values are string or []string.
 type HeaderOpts struct {
+	Client        string
 	Stream        bool
 	ClientHeaders map[string]any
 	SameWire      bool
@@ -202,6 +204,14 @@ func Headers(c *cand.Candidate, opts HeaderOpts) *u.Obj {
 	var ua string
 	if c.Provider.UserAgent != nil {
 		ua = *c.Provider.UserAgent
+	} else if opts.Client == "nomi" {
+		if !hasHeaderFold(c.Provider.Headers, "User-Agent") {
+			if q := providers.QuirksOf(c.Provider, c.Wire); q != nil && q.UserAgent != "" {
+				ua = q.UserAgent
+			} else {
+				ua = hostports.NomiUserAgent()
+			}
+		}
 	} else if opts.SameWire {
 		ua = header("user-agent")
 	} else if q := providers.QuirksOf(c.Provider, c.Wire); q != nil {

@@ -186,6 +186,34 @@ function buildDraftTrace(state: ManagedRuntimeState): HarnessTraceEvent[] | unde
   return out.length ? out : undefined;
 }
 
+export function isActiveManagedPhase(phase: string | undefined): boolean {
+  return phase === 'preparing' || phase === 'running' || phase === 'canceling';
+}
+
+export function projectManagedDraftMessage(
+  state: ManagedRuntimeState,
+  startedAt: number,
+): ChatMessage | null {
+  const isStreamingPhase = state.phase === 'running' || state.phase === 'canceling';
+  const draftTrace = buildDraftTrace(state);
+  const hasDraft =
+    isStreamingPhase &&
+    Boolean(state.partial || state.thinking || state.thinkingActive || draftTrace?.length);
+  if (!hasDraft) return null;
+  return {
+    id: `draft_${state.token?.attemptId || 'external'}`,
+    role: 'assistant',
+    content: state.partial || '',
+    timestamp: startedAt,
+    ...(state.backend ? { runtimeBackend: state.backend } : {}),
+    ...(state.model && state.model !== 'cli-default' && state.model !== 'chat-route'
+      ? { modelId: state.model }
+      : {}),
+    ...(draftTrace?.length ? { trace: draftTrace } : {}),
+    thinking: Boolean(state.thinkingActive),
+  };
+}
+
 const ADMISSION_TIMEOUT_MS = 120_000;
 const OBSERVATION_PROBE_INTERVAL_MS = 120_000;
 const PROBE_TIMEOUT_MS = 15_000;
@@ -316,32 +344,11 @@ export async function sendManagedConversation(
       if (own !== revision || settled) return;
       messages = result.messages as unknown as ChatMessage[];
     }
-    const draftTrace = buildDraftTrace(state);
-    const hasDraft =
-      isStreamingPhase &&
-      Boolean(state.partial || state.thinking || state.thinkingActive || draftTrace?.length);
-    if (hasDraft && !draftStartedAt) {
-      draftStartedAt = Date.now();
+    const draft = projectManagedDraftMessage(state, draftStartedAt || Date.now());
+    if (draft && !draftStartedAt) {
+      draftStartedAt = draft.timestamp;
     }
-    onUpdate(
-      hasDraft
-        ? [
-            ...messages,
-            {
-              id: `draft_${token.attemptId}`,
-              role: 'assistant',
-              content: state.partial || '',
-              timestamp: draftStartedAt,
-              ...(state.backend ? { runtimeBackend: state.backend } : {}),
-              ...(state.model && state.model !== 'cli-default' && state.model !== 'chat-route'
-                ? { modelId: state.model }
-                : {}),
-              ...(draftTrace?.length ? { trace: draftTrace } : {}),
-              thinking: Boolean(state.thinkingActive),
-            },
-          ]
-        : messages,
-    );
+    onUpdate(draft ? [...messages, draft] : messages);
     if (state.phase === 'completed' || state.phase === 'canceled') {
       settled = true;
       resolve();

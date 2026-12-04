@@ -5,6 +5,7 @@ package harness
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -244,7 +245,11 @@ func (o *Orchestrator) ReplyPermissionOption(tabID, requestID string, allow bool
 	if allow {
 		resp = util.NewObj("behavior", "allow")
 	} else {
-		resp = util.NewObj("behavior", "deny", "message", i18n.T("electron.common.the-user-didn-t-allow-this-call"))
+		msg := strings.TrimSpace(reason)
+		if msg == "" || msg == "denied" || msg == "timeout" {
+			msg = i18n.T("electron.common.the-user-didn-t-allow-this-call")
+		}
+		resp = util.NewObj("behavior", "deny", "message", msg)
 	}
 	payload := util.NewObj("type", "control_response", "response",
 		util.NewObj("subtype", "success", "request_id", requestID, "response", resp))

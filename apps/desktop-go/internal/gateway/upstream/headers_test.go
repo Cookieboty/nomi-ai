@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/gateway/config"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/hostports"
 	u "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
 )
 
@@ -54,5 +55,89 @@ func TestSessionHeaderQuirk(t *testing.T) {
 	}
 	if got := h6.Get("X-Opencode-Session"); got != "custom-session" {
 		t.Fatalf("custom X-Opencode-Session = %v", got)
+	}
+}
+
+func TestNomiUserAgentDefaultAndIsolation(t *testing.T) {
+	orig := hostports.AppVersion
+	t.Cleanup(func() { hostports.AppVersion = orig })
+	hostports.AppVersion = "2.5.12"
+
+	base := relay(config.RuntimeModel{ID: "m1", Enabled: true})
+
+	// 1. Nomi 底座：同协议与跨协议默认发送 nomi/<version>，覆盖入站旧 SDK UA
+	for _, sameWire := range []bool{true, false} {
+		h := Headers(candOf(base, "m1", "chat"), HeaderOpts{
+			Client:        "nomi",
+			Stream:        true,
+			SameWire:      sameWire,
+			ClientHeaders: map[string]any{"user-agent": "ai-sdk-openai-compatible/3.0.67 node.js/24"},
+		})
+		if got := h.Get("User-Agent"); got != "nomi/2.5.12" {
+			t.Fatalf("nomi sameWire=%v User-Agent = %v, want nomi/2.5.12", sameWire, got)
+		}
+	}
+
+	// 2. Nomi 底座：Provider.UserAgent > Provider.Headers["user-agent"] > Quirks.UserAgent > 默认值
+	withUA := relay(config.RuntimeModel{ID: "m1", Enabled: true})
+	withUA.UserAgent = sp("custom-provider-ua/1.0")
+	withUA.Headers = u.NewObj("user-agent", "header-ua/1.0")
+	withUA.Quirks = config.QuirksFromObj(u.NewObj("userAgent", "quirk-ua/1.0"))
+	if got := Headers(candOf(withUA, "m1", "chat"), HeaderOpts{Client: "nomi", SameWire: true, ClientHeaders: map[string]any{}}).Get("User-Agent"); got != "custom-provider-ua/1.0" {
+		t.Fatalf("Provider.UserAgent = %v", got)
+	}
+
+	withHdr := relay(config.RuntimeModel{ID: "m1", Enabled: true})
+	withHdr.Headers = u.NewObj("user-agent", "header-ua/1.0")
+	withHdr.Quirks = config.QuirksFromObj(u.NewObj("userAgent", "quirk-ua/1.0"))
+	hHdr := Headers(candOf(withHdr, "m1", "chat"), HeaderOpts{Client: "nomi", SameWire: true, ClientHeaders: map[string]any{}})
+	if hHdr.Has("User-Agent") {
+		t.Fatalf("must not write duplicate User-Agent when lowercase user-agent is in Provider.Headers: %s", u.Stringify(hHdr))
+	}
+	if got := hHdr.Get("user-agent"); got != "header-ua/1.0" {
+		t.Fatalf("Provider.Headers user-agent = %v", got)
+	}
+
+	withQuirk := relay(config.RuntimeModel{ID: "m1", Enabled: true})
+	withQuirk.Quirks = config.QuirksFromObj(u.NewObj("userAgent", "quirk-ua/1.0"))
+	if got := Headers(candOf(withQuirk, "m1", "chat"), HeaderOpts{Client: "nomi", SameWire: true, ClientHeaders: map[string]any{}}).Get("User-Agent"); got != "quirk-ua/1.0" {
+		t.Fatalf("Quirks.UserAgent = %v", got)
+	}
+
+	// 3. 非 Nomi 底座（Claude / Codex）：完全保持原有逻辑，不注入 nomi-ai
+	claudeUA := "claude-cli/2.1.89 (external, cli)"
+	hClaudeSame := Headers(candOf(base, "m1", "messages"), HeaderOpts{
+		Client:        "claude",
+		SameWire:      true,
+		ClientHeaders: map[string]any{"user-agent": claudeUA},
+	})
+	if got := hClaudeSame.Get("User-Agent"); got != claudeUA {
+		t.Fatalf("claude sameWire User-Agent = %v, want %q", got, claudeUA)
+	}
+	hClaudeCross := Headers(candOf(base, "m1", "chat"), HeaderOpts{
+		Client:        "claude",
+		SameWire:      false,
+		ClientHeaders: map[string]any{"user-agent": claudeUA},
+	})
+	if hClaudeCross.Has("User-Agent") {
+		t.Fatalf("claude cross-wire must not inject User-Agent: %v", hClaudeCross.Get("User-Agent"))
+	}
+
+	codexUA := "codex_cli_rs/0.87.0 (Mac OS 26.2.0; arm64)"
+	hCodexSame := Headers(candOf(base, "m1", "responses"), HeaderOpts{
+		Client:        "codex",
+		SameWire:      true,
+		ClientHeaders: map[string]any{"user-agent": codexUA},
+	})
+	if got := hCodexSame.Get("User-Agent"); got != codexUA {
+		t.Fatalf("codex sameWire User-Agent = %v, want %q", got, codexUA)
+	}
+	hCodexCross := Headers(candOf(base, "m1", "chat"), HeaderOpts{
+		Client:        "codex",
+		SameWire:      false,
+		ClientHeaders: map[string]any{"user-agent": codexUA},
+	})
+	if hCodexCross.Has("User-Agent") {
+		t.Fatalf("codex cross-wire must not inject User-Agent: %v", hCodexCross.Get("User-Agent"))
 	}
 }

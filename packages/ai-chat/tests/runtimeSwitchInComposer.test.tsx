@@ -16,6 +16,7 @@ import {
   setChatMode,
 } from '../src/services/chatPrefs';
 import { CONVERSATIONS_CHANGED_EVENT } from '../src/services/conversationStore';
+import { clearModelCatalogCache } from '../src/services/harnessClient';
 import type { ChatMessage } from '../src/types/chat';
 
 import { installFakeApi, resetFakeApi } from './helpers/fakeApi';
@@ -2013,5 +2014,111 @@ describe('Composer runtime switching (scheme 1)', () => {
       expect(screen.getByTestId('model-gemini-4-pro')).toBeTruthy();
       expect(screen.queryByTestId('model-loading')).toBeNull();
     });
+  });
+
+  it('retains cached models and selection with refreshError notice on transient refresh error, isolates sources and clears on auth error', async () => {
+    clearModelCatalogCache();
+    let mode: 'ok' | 'transient' | 'auth' | 'recovered' = 'ok';
+    const localModels = [
+      {
+        id: 'claude-opus-4-6',
+        label: 'Claude Opus 4.6',
+        reasoning: true,
+        efforts: ['low', 'medium', 'high'],
+        defaultEffort: 'medium',
+      },
+      {
+        id: 'claude-sonnet-4-6',
+        label: 'Claude Sonnet 4.6',
+        reasoning: true,
+        efforts: ['low', 'medium', 'high'],
+      },
+    ];
+    setupBackendApi({
+      initialManaged: true,
+      initialBackend: 'claude',
+      initialSource: 'local',
+      initialModel: 'claude-opus-4-6',
+      initialEffort: 'high',
+      cliAccounts: [{ id: 'acc1', kind: 'claude', label: 'Work', loggedIn: true, active: true }],
+      catalogResolver: (input) => {
+        if (input?.source !== 'local') {
+          return { backend: 'claude', models: [], defaultModel: null, error: 'official fail' };
+        }
+        if (mode === 'ok') {
+          return { backend: 'claude', models: localModels, defaultModel: localModels[0] };
+        }
+        if (mode === 'transient') {
+          return {
+            backend: 'claude',
+            models: localModels,
+            defaultModel: localModels[0],
+            refreshError: 'upstream 503',
+          };
+        }
+        if (mode === 'recovered') {
+          return {
+            backend: 'claude',
+            models: [
+              ...localModels,
+              {
+                id: 'claude-haiku-4-6',
+                label: 'Claude Haiku 4.6',
+                reasoning: false,
+                efforts: [],
+              },
+            ],
+            defaultModel: localModels[0],
+          };
+        }
+        return { backend: 'claude', models: [], defaultModel: null, error: 'not authenticated' };
+      },
+    });
+    mountComposer();
+
+    await waitFor(() => {
+      expect(screen.getByTestId('nomi-model-chip').textContent).toContain('Claude Opus 4.6');
+    });
+
+    fireEvent.click(screen.getByTestId('nomi-model-chip'));
+    fireEvent.click(await waitFor(() => screen.getByTestId('nomi-model-open')));
+    expect(screen.getByTestId('model-claude-opus-4-6').getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByTestId('model-claude-sonnet-4-6')).toBeTruthy();
+
+    // 1. 临时刷新错误：保留原有模型与选中项，显示警告
+    mode = 'transient';
+    fireEvent.click(screen.getByTestId('model-refresh'));
+    await waitFor(() => {
+      expect(screen.getByTestId('model-error').textContent).toContain('upstream 503');
+    });
+    expect(screen.getByTestId('model-claude-opus-4-6').getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByTestId('model-claude-sonnet-4-6')).toBeTruthy();
+    expect(screen.getByTestId('nomi-model-chip').textContent).toContain('Claude Opus 4.6');
+
+    // 2. 下一次成功刷新：警告消失且展示最新列表
+    mode = 'recovered';
+    fireEvent.click(screen.getByTestId('model-refresh'));
+    await waitFor(() => {
+      expect(screen.queryByTestId('model-error')).toBeNull();
+    });
+    expect(screen.getByTestId('model-claude-haiku-4-6')).toBeTruthy();
+
+    // 3. 登录失效：清空列表与选中项展示，不复用缓存
+    mode = 'auth';
+    fireEvent.click(screen.getByTestId('model-refresh'));
+    await waitFor(() => {
+      expect(screen.getByTestId('model-error').textContent).toContain('not authenticated');
+    });
+    expect(screen.queryByTestId('model-claude-sonnet-4-6')).toBeNull();
+
+    // 4. 切换到 official 来源时不复用 local 缓存
+    fireEvent.click(screen.getByTestId('nomi-model-back'));
+    fireEvent.click(await waitFor(() => screen.getByTestId('managed-source-official')));
+    fireEvent.click(await waitFor(() => screen.getByTestId('nomi-model-open')));
+    await waitFor(() => {
+      expect(screen.getByTestId('model-error').textContent).toContain('official fail');
+    });
+    expect(screen.queryByTestId('model-claude-sonnet-4-6')).toBeNull();
+    clearModelCatalogCache();
   });
 });

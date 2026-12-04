@@ -1,0 +1,582 @@
+package mobilecp
+
+// sessions.go：会话门面（切片 2）。手机上的 list / history / subscribe / send / cancel / approve / reject
+// 都落到宿主交进来的 SessionSource 上；电脑上的真相源（对话存储 convstore、运行时、CLI 标签转录）只有一个，
+// 门面不存会话、不写文件、不转发契约过程。
+//
+// 门面自己的职责：
+//   - 会话 id 的形状与命名空间：对话「c:<convstore id>」，CLI 标签「t:<harness tabId>」。
+//     前缀同时挡住同名的对话与标签，也挡住 main 标签（它属于对话那一侧）。
+//   - 水位（watermark）：每个会话一条单调递增的事件日志，手机用 after 拿到 it 之后再发生的事件。
+//     水位与日志只在内存里（电脑是真相源；手机重连后重新拉 history 即可）。
+//   - 审批卡：approve / reject 只把手机上那张卡片的结果转回电脑（allow true/false），
+//     是不是该问、问完怎么执行都由电脑决定，这里没有第二套策略。
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
+)
+
+// 会话类型：sessions.list 的 kind。
+const (
+	KindConversation = "conversation" // Nomi 对话（convstore / 运行时）
+	KindAgentTab     = "agentTab"     // CLI 标签（harness 编排器）
+)
+
+// 粗粒度状态：手机只要知道「在跑 / 在等批准 / 出错了 / 闲着」。
+const (
+	StatusIdle            = "idle"
+	StatusRunning         = "running"
+	StatusWaitingApproval = "waitingApproval"
+	StatusError           = "error"
+)
+
+// EventKind：事件帧的 event 名（serverFrame.Event；data 里的 type 字段是同一个值）。
+const (
+	// EventMessage：新消息 / 半截回答（data.message 是 HistoryMessage）。
+	EventMessage = "session.message"
+	// EventApproval：新出现一张批准卡（data.approval 是 PendingApproval）。
+	EventApproval = "session.approval"
+	// EventApprovalDone：某张批准卡已经有结果（data.approvalId，data.decision = allow / reject / expired）。
+	EventApprovalDone = "session.approvalResolved"
+	// EventUpdate：状态 / 标题变了（data 是 SessionSummary）。
+	EventUpdate = "session.update"
+	// EventReminder：电脑侧主动向在线手机下发的任务提醒（data = {sessionId, kind: "approval" | "turnDone"}）。
+	EventReminder = "session.reminder"
+	// EventError：这一轮出错（data.message）。
+	EventError = "session.error"
+)
+
+// 水位日志与单帧的上限（一帧 256KB；更早的事件用 history 重新拉）。
+const (
+	maxLogEvents      = 500
+	maxLogBytes       = 1 << 20
+	maxEventBytes     = 32 << 10
+	maxSendText       = 32 << 10
+	maxHistoryMessage = 200
+)
+
+// SessionSummary：一个会话在列表里的样子（sessions.list 的一项，也是订阅推 update 的 data）。
+type SessionSummary struct {
+	ID string `json:"id"`
+	// Kind：conversation（Nomi 对话）| agentTab（CLI 标签）
+	Kind string `json:"kind"`
+	// Title：会话标题 / 标签标题（电脑上的那一份，手机只显示）
+	Title string `json:"title"`
+	// Status：idle | running | waitingApproval | error
+	Status string `json:"status"`
+	// Backend：对话是运行时后端（api / claude / codex …），标签是 CLI（claude / codex / dsh …）；可为空
+	Backend string `json:"backend,omitempty"`
+	// Model / ModelLabel / Effort：当前生效的模型 ID、展示名与思考深度（可为空）
+	Model      string `json:"model,omitempty"`
+	ModelLabel string `json:"modelLabel,omitempty"`
+	Effort     string `json:"effort,omitempty"`
+	// ProjectID / ProjectName：会话关联的已授权项目（绝不含绝对路径）
+	ProjectID   string `json:"projectId,omitempty"`
+	ProjectName string `json:"projectName,omitempty"`
+	// UpdatedAt：电脑上这一项最近变化的时间（毫秒时间戳；0 = 不知道）
+	UpdatedAt int64 `json:"updatedAt,omitempty"`
+	// PendingApprovals：还在等的批准卡数量
+	PendingApprovals int `json:"pendingApprovals,omitempty"`
+}
+
+// HistoryMessage：history 里的一条消息。
+type HistoryMessage struct {
+	ID  string `json:"id,omitempty"`
+	Seq int    `json:"seq,omitempty"`
+	// Role：user | assistant | system | tool …
+	Role string `json:"role,omitempty"`
+	// Text：正文（无结构化支持时兜底展示）
+	Text      string `json:"text"`
+	Timestamp int64  `json:"timestamp,omitempty"`
+	// Images：图片数量（向后兼容旧客户端计数）
+	Images int `json:"images,omitempty"`
+	// ImageItems：结构化图片附件（URL / Mime / 尺寸 / 缩略图）
+	ImageItems []MessageImage `json:"imageItems,omitempty"`
+	// Trace：结构化思维链 / 工具调用 / 计划 / 子代理轨迹
+	Trace      []TraceItem `json:"trace,omitempty"`
+	DurationMs int64       `json:"durationMs,omitempty"`
+	Stopped    bool        `json:"stopped,omitempty"`
+	// Partial：正在生成的这一轮（未完成时的半截回答）
+	Partial bool `json:"partial,omitempty"`
+}
+
+// PendingApproval：等答案的一张批准卡。
+type PendingApproval struct {
+	ID string `json:"id"`
+	// Kind：tool（允许 / 拒绝）| plan（批准计划）
+	Kind            string           `json:"kind"`
+	Summary         string           `json:"summary,omitempty"`
+	Tool            string           `json:"toolName,omitempty"`
+	CanApprovePlan  bool             `json:"canApprovePlan,omitempty"`
+	CanAllowSession bool             `json:"canAllowSession,omitempty"`
+	Options         []ApprovalOption `json:"options,omitempty"`
+}
+
+// SessionHistory：sessions.history 的结果。Events 按时间先后；Watermark 是拉完之后的水位，
+// 下一次带 after=它 就只剩之后发生的事（见 sessions.subscribe 的 replay）。
+type SessionHistory struct {
+	Session   SessionSummary    `json:"session"`
+	Events    []HistoryMessage  `json:"events"`
+	Approvals []PendingApproval `json:"approvals"`
+	Questions []PendingQuestion `json:"questions"`
+	Watermark uint64            `json:"watermark"`
+	// More：电脑上的消息比这一帧多（只给了最新的 maxHistoryMessage 条）
+	More bool `json:"more,omitempty"`
+}
+
+// SubscribeResult：sessions.subscribe 的返回。
+//
+// 返回之后这条连接收到 event 帧：{event: "session.message" | …, data: {sessionId, seq, …}}。
+// seq 单调递增：data.seq > 返回的 watermark（或 replay 里最大的 seq）的就是之后新发生的事；
+// 小的已经包含在 replay 里，按 seq 去重。
+type SubscribeResult struct {
+	Session   SessionSummary    `json:"session"`
+	Watermark uint64            `json:"watermark"`
+	Approvals []PendingApproval `json:"approvals"`
+	Questions []PendingQuestion `json:"questions"`
+	// Replay：带 after 订阅时，after 之后、还留在日志里的事件（按 seq 升序，为空时是 []）
+	Replay []map[string]any `json:"replay"`
+}
+
+// SourceEvent：真相源推上来的一件事。Type 是上面 Event* 之一。
+//
+// 约定（适配器负责压成这几种）：
+//   - 消息要带稳定的 ID：同一轮里流式更新用同一个 ID，它在日志里占同一个位置，不重复占水位。
+//   - Message.SessionID 可以空（门面按订阅的会话补上，适配器也从它自己那边筛）。
+type SourceEvent struct {
+	Type string
+	// SessionID：适配器在推送时带上，门面用它筛到对应的会话
+	SessionID string
+	Message   HistoryMessage
+	Approval  PendingApproval
+	Question  PendingQuestion
+	// Decision：EventApprovalDone 的结果：allow | reject | expired
+	Decision  string
+	Summary   SessionSummary
+	ErrorText string
+}
+
+// SessionSource：电脑侧会话的窄接口（由宿主的适配器实现，见 apps/desktop-go/mobilecp_sessions.go）。
+//
+// 所有方法都可能并发调用；id 已由门面校验过（「c:」/「t:」前缀 + 字符集）。
+// history / cancel / approval 返回 ErrSessionNotFound 表示电脑上已经没有这个会话（手机拿到 NOT_FOUND）。
+type SessionSource interface {
+	List(ctx context.Context) ([]SessionSummary, error)
+	History(ctx context.Context, id string) (SessionHistory, error)
+	// Send：手机发一句话。运行时需要的 expectedGeneration / messageId / turnId 由适配器当场填。
+	Send(ctx context.Context, id, text string) error
+	Cancel(ctx context.Context, id string) error
+	// Approval：allow = true 是 approve，false 是 reject。只能回答已经列出来的那张卡。
+	Approval(ctx context.Context, id, approvalID string, allow bool) error
+}
+
+// approvalExtensions：真相源可选的窄扩展：批准卡是哪种（tool 普通工具 / plan 批准计划）。
+//
+// 没实现的真相源不受影响：所有卡都按 tool。plan 卡在手机上只能拒绝（见 SessionSource.Approval
+// 与 docs/design/mobile-control-plane.md）；这里只让宿主知道该画成什么、怎么提示。
+type approvalExtensions interface {
+	ApprovalKind(sessionID, approvalID string) string
+}
+
+// RuntimeOption：电脑端当前可用的底座选项。
+type RuntimeOption struct {
+	ID              string `json:"id"`
+	Available       bool   `json:"available"`
+	RequiresProject bool   `json:"requiresProject,omitempty"`
+	InteractiveOnly bool   `json:"interactiveOnly,omitempty"`
+	Status          string `json:"status,omitempty"`
+	Detail          string `json:"detail,omitempty"`
+	LockedReason    string `json:"lockedReason,omitempty"`
+}
+
+// ProjectOption：电脑端已授权的项目选项（不含绝对路径，仅显示名称与末级文件夹名）。
+type ProjectOption struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Folder string `json:"folder,omitempty"`
+}
+
+// SessionRuntimes：当前会话（或新建会话）可用的底座与已授权项目列表。
+type SessionRuntimes struct {
+	SessionID  string          `json:"sessionId,omitempty"`
+	Current    string          `json:"current,omitempty"`
+	ProjectID  string          `json:"projectId,omitempty"`
+	CanSwitch  bool            `json:"canSwitch"`
+	LockReason string          `json:"lockReason,omitempty"`
+	Runtimes   []RuntimeOption `json:"runtimes"`
+	Projects   []ProjectOption `json:"projects"`
+}
+
+// runtimeExtensions：真相源可选的窄扩展：查询底座、切换底座与新建会话。
+type runtimeExtensions interface {
+	Runtimes(ctx context.Context, sessionID string) (SessionRuntimes, error)
+	SwitchRuntime(ctx context.Context, sessionID, backend, projectID string) (SessionSummary, error)
+	CreateSession(ctx context.Context, backend, projectID, title string) (SessionSummary, error)
+}
+
+// ErrSessionNotFound：会话（或那张批准卡）在电脑上已经不存在。
+var ErrSessionNotFound = errors.New("session not found")
+
+func nowMs() int64 { return time.Now().UnixMilli() }
+
+// ---- 会话 id ----
+
+const (
+	convPrefix = "c:"
+	tabPrefix  = "t:"
+)
+
+func convID(id string) string { return convPrefix + id }
+func tabID(id string) string  { return tabPrefix + id }
+
+// validSessionID：只认门面发出去的形状（「c:<id>」/「t:<id>」，id 是字母数字下划线横线）。
+func validSessionID(id string) bool {
+	var rest string
+	switch {
+	case strings.HasPrefix(id, convPrefix):
+		rest = id[len(convPrefix):]
+	case strings.HasPrefix(id, tabPrefix):
+		rest = id[len(tabPrefix):]
+	default:
+		return false
+	}
+	if rest == "" || len(rest) > 128 {
+		return false
+	}
+	for i := 0; i < len(rest); i++ {
+		c := rest[i]
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+// ---- 事件日志（水位） ----
+
+type logEntry struct {
+	seq  uint64
+	kind string
+	size int
+	data any
+}
+
+// liveLog：一个会话的事件日志。seq 来自门面的计数器（全局单调），按会话回放「seq > after」。
+type liveLog struct {
+	mu      sync.Mutex
+	entries []logEntry
+	bytes   int
+	subs    map[*conn]struct{}
+	maxSeq  uint64
+}
+
+const maxLiveLogs = 256
+
+// liveHub：门面的订阅表与 seq 计数器。conn 断开时由 conn.loop 收掉（unsubscribe）。
+type liveHub struct {
+	mu   sync.Mutex
+	seq  uint64
+	logs map[string]*liveLog
+}
+
+func newLiveHub() *liveHub { return &liveHub{logs: map[string]*liveLog{}} }
+
+func (h *liveHub) log(id string) *liveLog {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	l := h.logs[id]
+	if l == nil {
+		if len(h.logs) >= maxLiveLogs {
+			h.pruneIdleLocked()
+		}
+		l = &liveLog{subs: map[*conn]struct{}{}}
+		h.logs[id] = l
+	}
+	return l
+}
+
+func (h *liveHub) pruneIdleLocked() {
+	var victim string
+	var minSeq uint64
+	for id, l := range h.logs {
+		l.mu.Lock()
+		empty := len(l.subs) == 0
+		m := l.maxSeq
+		l.mu.Unlock()
+		if empty && (victim == "" || m < minSeq) {
+			victim = id
+			minSeq = m
+		}
+	}
+	if victim != "" {
+		delete(h.logs, victim)
+	}
+}
+
+// append：分配下一个 seq、记进日志，再推给订阅者（锁外推，慢连接不能卡住真相源）。
+func (h *liveHub) append(id, kind string, data any, size int) uint64 {
+	l := h.log(id)
+	h.mu.Lock()
+	h.seq++
+	seq := h.seq
+	h.mu.Unlock()
+	partialID := ""
+	if kind == EventMessage {
+		if hm, ok := data.(HistoryMessage); ok && hm.Partial && hm.ID != "" {
+			partialID = hm.ID
+		}
+	}
+	l.mu.Lock()
+	l.maxSeq = seq
+	if partialID != "" {
+		// 同一条半截流式消息只占一个槽位：移除旧的再补新水位，避免高频推流冲爆 maxLogEvents
+		for i := len(l.entries) - 1; i >= 0; i-- {
+			e := l.entries[i]
+			if e.kind == EventMessage {
+				if old, ok := e.data.(HistoryMessage); ok && old.Partial && old.ID == partialID {
+					l.bytes -= e.size
+					l.entries = append(l.entries[:i], l.entries[i+1:]...)
+					break
+				}
+			}
+		}
+	}
+	l.entries = append(l.entries, logEntry{seq: seq, kind: kind, size: size, data: data})
+	l.bytes += size
+	for len(l.entries) > maxLogEvents || l.bytes > maxLogBytes {
+		l.bytes -= l.entries[0].size
+		l.entries = l.entries[1:]
+	}
+	subs := make([]*conn, 0, len(l.subs))
+	for c := range l.subs {
+		subs = append(subs, c)
+	}
+	l.mu.Unlock()
+	for _, c := range subs {
+		// 帧名 = data.type = 事件类型；data.seq 是水位（心跳式去重与补拉都靠它）
+		d := withSession(id, data)
+		d["type"] = kind
+		d["seq"] = seq
+		c.push(serverFrame{Event: kind, Data: d})
+	}
+	return seq
+}
+
+// after：回放 seq > mark 的事件（已经被容量丢掉的就不回放了——手机重新 history）。
+func (h *liveHub) after(id string, mark uint64) []logEntry {
+	l := h.log(id)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := make([]logEntry, 0, len(l.entries))
+	for _, e := range l.entries {
+		if e.seq > mark {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+func (l *liveLog) mark() uint64 {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.maxSeq
+}
+
+func (l *liveLog) addSub(c *conn) {
+	l.mu.Lock()
+	l.subs[c] = struct{}{}
+	l.mu.Unlock()
+}
+
+func (l *liveLog) removeSub(c *conn) {
+	l.mu.Lock()
+	delete(l.subs, c)
+	l.mu.Unlock()
+}
+
+// unsubscribe：这条连接不再订阅任何会话（断开时调用）。
+func (h *liveHub) unsubscribe(c *conn) {
+	h.mu.Lock()
+	all := make([]*liveLog, 0, len(h.logs))
+	for _, l := range h.logs {
+		all = append(all, l)
+	}
+	h.mu.Unlock()
+	for _, l := range all {
+		l.removeSub(c)
+	}
+}
+
+// keepOnly：一条连接只订阅一个会话（先退掉别的）。
+func (h *liveHub) keepOnly(c *conn, id string) {
+	h.mu.Lock()
+	all := make([]string, 0, len(h.logs))
+	for k := range h.logs {
+		all = append(all, k)
+	}
+	h.mu.Unlock()
+	for _, k := range all {
+		if k == id {
+			continue
+		}
+		h.log(k).removeSub(c)
+	}
+}
+
+// withSession：事件 data 里补上 sessionId（手机按会话分流）。
+func withSession(id string, data any) map[string]any {
+	var out map[string]any
+	switch v := data.(type) {
+	case map[string]any:
+		out = make(map[string]any, len(v)+1)
+		for k, x := range v {
+			out[k] = x
+		}
+	case HistoryMessage:
+		out = map[string]any{"message": v}
+	case SessionSummary:
+		s := sanitizeSummary(v)
+		s.ID = id
+		b, _ := json.Marshal(s)
+		out = map[string]any{}
+		_ = json.Unmarshal(b, &out)
+	case PendingApproval:
+		out = map[string]any{"approval": v}
+	case PendingQuestion:
+		out = map[string]any{"question": v}
+	case string:
+		out = map[string]any{"message": v}
+	default:
+		out = map[string]any{"data": v}
+	}
+	out["sessionId"] = id
+	return out
+}
+
+// ---- 门面 ----
+
+// sessionFacade：Service 上会话方法的那一半。
+type sessionFacade struct {
+	src SessionSource
+	hub *liveHub
+}
+
+// SourceApprovalKind：宿主的真相源说一张批准卡是什么（"tool" | "plan" | "none"；
+// 见 sessionFacade 里的 approvalKind）。不在手机协议上，只给宿主画卡片用。
+func (s *Service) SourceApprovalKind(sessionID, approvalID string) string {
+	if s == nil || s.sessions == nil || s.sessions.src == nil {
+		return "none"
+	}
+	return s.sessions.approvalKind(sessionID, approvalID)
+}
+
+// approvalKind：真相源实现了 ApprovalSource（approvalExtensions）就问它，否则一律按 tool。
+func (f *sessionFacade) approvalKind(sessionID, approvalID string) string {
+	if f == nil || f.src == nil {
+		return "none"
+	}
+	if ext, ok := f.src.(approvalExtensions); ok {
+		return ext.ApprovalKind(sessionID, approvalID)
+	}
+	return "tool"
+}
+
+// sourceEvent：把电脑上的一件事交给门面——toSession 的会话记进水位、推给订阅了它的手机。
+// 其它会话上的事直接丢掉（一条连接一个会话；不在订阅列表里的不占水位）。
+// 会话不存在 / 门面没有真相源时什么也不做（入口见 Service.SourceEvent）。
+func (f *sessionFacade) sourceEvent(toSession string, ev SourceEvent) {
+	if f == nil || f.hub == nil || !validSessionID(toSession) {
+		return
+	}
+	var kind string
+	var data any
+	var size int
+	switch ev.Type {
+	case EventMessage:
+		msg := sanitizeMessage(ev.Message)
+		kind = EventMessage
+		data = msg
+		size = estimateMessageSize(msg)
+	case EventApproval:
+		ap := sanitizeApproval(ev.Approval)
+		kind = EventApproval
+		data = ap
+		size = len(ap.Summary) + 160
+	case EventApprovalDone:
+		decision := ev.Decision
+		if decision != "reject" && decision != "expired" {
+			decision = "allow"
+		}
+		kind = EventApprovalDone
+		data = map[string]any{"approvalId": ev.Approval.ID, "decision": decision}
+		size = 96
+	case EventQuestion:
+		q := sanitizeQuestion(ev.Question)
+		kind = EventQuestion
+		data = q
+		size = 512
+	case EventQuestionDone:
+		kind = EventQuestionDone
+		data = map[string]any{"questionId": clipText(ev.Question.ID, 128)}
+		size = 96
+	case EventUpdate:
+		kind = EventUpdate
+		data = ev.Summary
+		size = 512
+	case EventError:
+		kind = EventError
+		data = clipText(ev.ErrorText, 2048)
+		size = len(ev.ErrorText) + 64
+	default:
+		return
+	}
+	f.hub.append(toSession, kind, data, size)
+}
+
+func (s *Service) source() (SessionSource, error) {
+	if s.sessions == nil || s.sessions.src == nil {
+		return nil, errCode(CodeUnavailable, "sessions: desktop session source is not wired")
+	}
+	return s.sessions.src, nil
+}
+
+// mapSourceErr：真相源的错误 → 协议错误码（只暴露「不存在」与粗粒度原因，不透传内部细节）。
+func mapSourceErr(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, ErrSessionNotFound) {
+		return errCode(CodeNotFound, "session not found")
+	}
+	// 真相源用门面自己的码报的错：原样回去（适配器只在这几种码里选）
+	var pe *Error
+	if errors.As(err, &pe) {
+		switch pe.Code {
+		case CodeBadInput, CodeForbidden, CodeNotFound, CodeUnavailable:
+			return errCode(pe.Code, pe.Message)
+		}
+		return errCode(CodeInternal, pe.Message)
+	}
+	var ce *contract.Error
+	if errors.As(err, &ce) {
+		switch ce.Code {
+		case "NOT_FOUND", "CONVERSATION_NOT_FOUND":
+			return errCode(CodeNotFound, "session not found")
+		case "BAD_INPUT", "RUNTIME_REQUEST_TOO_LARGE":
+			return errCode(CodeBadInput, ce.Message)
+		case "RUNTIME_BUSY", "RUNTIME_STALE", "RUNTIME_UNRESOLVED":
+			return errCode(CodeForbidden, ce.Message)
+		case "UNAVAILABLE", "RUNTIME_UNAVAILABLE":
+			return errCode(CodeUnavailable, "the desktop cannot run this session right now")
+		}
+		return errCode(CodeInternal, ce.Message)
+	}
+	return errCode(CodeInternal, "session operation failed")
+}

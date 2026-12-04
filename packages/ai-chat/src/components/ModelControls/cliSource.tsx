@@ -27,7 +27,7 @@ import {
   type SelectOption,
 } from '@nomi-ai/ui';
 import { IconRefresh as RefreshCw } from '@tabler/icons-react';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useCliAccounts } from '../../hooks/useCliAccounts';
 import { accountDisplayLabel, type AccountKind } from '../../services/cliAccountClient';
@@ -152,11 +152,15 @@ export function useCatalog(backend: string, source: TabSource) {
     src ? { source: src } : {},
   );
   const cached = memCached === undefined ? undefined : validCatalog(memCached);
+  const activeKeyRef = useRef(key);
+  activeKeyRef.current = key;
+  const refreshSeqRef = useRef(0);
   const [st, setSt] = useState<{ key: string; catalog: BackendModelCatalog | null } | null>(null);
   const catalog = st?.key === key ? st.catalog : cached;
   const [refreshing, setRefreshing] = useState(false);
   useEffect(() => {
     let alive = true;
+    setRefreshing(false);
     const load = () =>
       void fetchCatalog(backend, false, source).then((c) => {
         if (alive) setSt({ key: `${backend}|${source}`, catalog: c });
@@ -168,13 +172,17 @@ export function useCatalog(backend: string, source: TabSource) {
         : () => undefined;
     return () => {
       alive = false;
+      refreshSeqRef.current++;
       off();
     };
   }, [backend, source]);
   const refresh = () => {
+    const reqKey = key;
+    const seq = ++refreshSeqRef.current;
     setRefreshing(true);
     void fetchCatalog(backend, true, source).then((c) => {
-      if (c) setSt({ key, catalog: c });
+      if (activeKeyRef.current !== reqKey || refreshSeqRef.current !== seq) return;
+      if (c) setSt({ key: reqKey, catalog: c });
       setRefreshing(false);
     });
   };
@@ -671,9 +679,10 @@ export function useCliModelEffortSource({
     />
   );
   // 模型页的提示（读不到目录的原因）：放在选择器顶部
-  const pickerNotice = catalog.error ? (
+  const catalogNotice = catalog.error ?? catalog.refreshError;
+  const pickerNotice = catalogNotice ? (
     <div className="cd-model-picker__notice" role="status" data-testid="model-error">
-      {t('ui.chat-settings.couldn-t-read-the-model-list-from', sourceName, catalog.error)}
+      {t('ui.chat-settings.couldn-t-read-the-model-list-from', sourceName, catalogNotice)}
     </div>
   ) : null;
 

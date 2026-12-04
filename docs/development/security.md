@@ -165,6 +165,34 @@ Agents 自带的沙箱（如 Codex 的 Seatbelt）照常生效；这一层只解
   （`internal/gateway/net`），防解析后被重绑定到内网。
 - 网关、契约服务都只监听回环地址，并校验 `Host` 头。
 
+### 手机控制面
+
+`apps/desktop-go/internal/core/app/mobilecp`（用户说明见 [隐私与安全「手机连接」](../features/privacy-security.md#手机连接可选默认关)，设计见
+[mobile-control-plane.md](../design/mobile-control-plane.md)）。它是**另一个**端口，和上面的 UI 契约 WebSocket 无关；`internal/contract/websocket.go`
+的「回环 + 每窗口一次性 token」不因手机放宽。
+
+- **绑定**：只由 `userData/settings.json` 的 `mobileCp.allowPhone` 决定（缺省或不是布尔值 = 关，`SettingsStore`）。关：听 `127.0.0.1`（本机仍可用已有设备 token；`pair` 回 `FORBIDDEN`）；开：听 `0.0.0.0`（tcp4，不额外覆盖 IPv6），改开关不用重启，`SetAllowPhone` 立即重新绑定。
+  不存在「不听回环只听局域网又不认证」或「URL 当密码」的形态。两种监听都**只说 TLS**（WSS，`tls.go`）：监听上就包了 TLS 1.2 起，
+  明文 HTTP / `ws://` 在握手前就被拒，TLS 起不来就不监听、**不回退到明文**，也没有公网隧道 / 中转（ngrok 等）。
+- **认证**：升级前挡掉没有子协议 `mobilecp.v1`、带了 `Origin`（`403`）或 token 不对的连接；`Host` 头也要校验（必须是 IP 字面量或 `localhost`，挡 DNS 重绑定）。唯一允许认证前调用的是 `pair`，
+  它只认一次性配对密钥（`pairing.go`：16 字节随机、`PairingTTL` 5 分钟、内存里只存 SHA-256、用掉即作废，重新生成让旧的失效）；
+  之后每次连接都带设备 token（`devices.authenticate`）。
+- **不提供网页，任何 `Origin` 都拒绝**（`service.go` 的 `serve` / `serveWS`）：手机端只有原生 App（`apps/mobile`），它不带 `Origin`；
+  带了 `Origin` 的握手只可能来自浏览器里的网页，一律 `403`，哪怕 token 有效、哪怕写的是控制服务自己的地址。普通 HTTP 请求一律 `404`：
+  没有页面、静态文件、`/cert.pem`，也没有只为页面服务的 CSP / ETag。以前的 PWA 与它的同源放行规则都已删除。
+- **落盘**：设备元信息（id、名称、创建 / 最后出现时间）加 token 与配对密钥的 SHA-256 指纹，在 `userData/mobile-control/devices.json`（0600，没有明文）；
+  token 明文只在 go-keyring 的 `hostports.GoProductName` 服务下，按设备 id 一条（`mobile-control-device:<id>`），认证时两处都比对。钥匙串写不进去就不发凭据，
+  不降级成明文；撤销设备删钥匙串条目与元信息。
+- **权限**：电脑仍是会话的真相源（`SessionSource`）：手机只经受限的 RPC 看 / 发 / 停下会话、审批确认，拿不到供应商 API Key、CLI 令牌或任意文件系统访问。
+- **撤销范围**：设备 token 只能撤销它自己——`devices.revoke` 的 `id` 必须等于这条连接认证到的设备（`dispatch` 先比 id 再看是否存在），
+  撤销别的设备（存在的或不存在的）一律 `FORBIDDEN`，一台手机不能把另一台踢下线。撤销任意设备只有电脑上的 `Service.RevokeDevice`
+  （契约 `mobileCp.revokeDevice`）一个入口；`devices.list` 给手机的仍只有名字与时间，没有 token 或指纹。
+- **TLS 与证书固定**（`tls.go`）：私钥长期（ECDSA P-256，`userData/mobile-control/tls/key.pem`，0600，不进日志 / 诊断）；自签证书的 SAN 覆盖 `127.0.0.1`、
+  `localhost` 与当前局域网 IPv4，地址变了就用**同一把密钥**重签，所以固定值不变。配对载荷的 `tls.spkiSha256`、`hello.tls.spkiSha256`、`mobileCp.state.tlsPin` 都是
+  SHA-256(SPKI) 的小写 hex。证书不经网络提供：手机 App 只按配对链接里的固定值校验（`SecurityContext(withTrustedRoots: false)` + 比 SPKI，
+  Go 侧同一做法是 `PinnedTLSConfig`），不信任系统根证书，也不需要用户把证书装进手机；没有固定值的配对链接 App 不接受。
+- 第一阶段仅局域网：没有中转、推送或公网隧道（ngrok 等）。
+
 ## 密钥与隐私
 
 - API Key 等机密：系统钥匙串里存一把主密钥，磁盘上存加密后的 `enc:` 值（`internal/core/foundation/security/secretbox.go`）；钥匙串不可用时失败关闭，不落明文。

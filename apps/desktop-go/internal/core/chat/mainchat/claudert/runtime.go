@@ -720,6 +720,9 @@ func (r *Runtime) Approve(ctx context.Context, a cr.ApprovalDecision) error {
 	drv := w.driver
 	w.mu.Unlock()
 	answer := util.NewObj("decision", "deny")
+	if fb := strings.TrimSpace(a.Feedback); fb != "" {
+		answer.Set("message", fb)
+	}
 	if a.Allow {
 		answer = util.NewObj("decision", "allow", "updatedInput", input)
 	}

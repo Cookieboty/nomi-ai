@@ -5,13 +5,41 @@ All notable changes to Nomi. Generated from [changesets](.changeset/) by
 
 ## Unreleased
 
+### Maintenance
+
+- **release:** empty changeset after archiving 2.5.12
+
+## 2.5.12 — 2026-12-04
+
 ### Features
 
 - **chat:** 侧栏删掉 52px 独立导航栏并将任务/看板/素材库/设置收进顶栏用户菜单；CLI 模式会话列表左侧新增竖排 agent 视图切换列（会话/项目树/历史/搜索按 agent 隔离）；下线端信息卡；变更摘要卡每行可「打开文件」，文件区铺满时对话收成浮窗；统一图片主题玻璃体系与侧栏/抽屉拖拽收起标准。 (`@nomi-ai/ai-chat` minor)
+- **desktop:** 关闭桌面角色窗口不再退出进程 (`@nomi-ai/desktop-go` patch)
+- **go:** 将 Nomi 底座及协议探测的默认 User-Agent 改为 nomi/<version> (`@nomi-ai/desktop-go` patch)
+- **mobile:** 新增「实验性功能」菜单与手机连接方式 Tabs，支持手机端底座切换、新建会话及重连上限控制 (`@nomi-ai/i18n` patch)
+- **mobile:** 重构手机端三栏架构与视觉排版，升级纯矢量启动动效与 Markdown 渲染，修复并发缓存与传输边界问题
+- **mobilecp:** 可选的自托管中继进入契约与设置页（默认关）。新增 `mobileCp.setRelay` (`@nomi-ai/contract` minor, `@nomi-ai/i18n` patch)
+- **mobilecp:** 已鉴权连接上的双向文件传输（单文件 25 MiB）。 (`@nomi-ai/contract` patch, `@nomi-ai/i18n` patch)
+- **mobilecp:** 新增 `mobileCp.setAdvertisedHost`，配对链接可改用用户自备通道（Tailscale / Headscale / (`@nomi-ai/contract` patch)
+- **mobilecp:** 新增 `mobileCp.setDiscoverable`，`MobileCpState` 增加 `discoverable`：允许手机连接时 (`@nomi-ai/contract` patch)
+- **mobilecp:** 短码配对必须由电脑确认这台手机后才签发令牌。 (`@nomi-ai/contract` patch, `@nomi-ai/i18n` patch)
+- **mobilecp:** 设置 → 隐私与权限 → 手机新增「对外公布的地址（可选）」：填 Tailscale / Headscale / (`@nomi-ai/i18n` patch)
+- **mobilecp:** 设置 → 隐私与权限 → 手机新增「让已配对的手机在局域网里找到这台电脑（mDNS）」开关， (`@nomi-ai/i18n` patch)
+- **mobilecp:** 设置页可开关「允许手机连接」、显示配对二维码/链接并撤销已配对设备（默认关闭）。 (`@nomi-ai/contract` patch, `@nomi-ai/i18n` patch)
+
+### Fixes
+
+- **chat:** 完善模型目录刷新失败缓存回退与托管默认底座偏好清理 (`@nomi-ai/ai-chat` patch)
+- **cli:** 修复 Antigravity 本机 ACP 登录流程并补充共享登出提示 (`@nomi-ai/desktop-go` patch)
 
 ### Maintenance
 
 - **release:** empty changeset after archiving 2.5.11
+
+### Other
+
+- **chat:** 为主内容面板添加右上圆角及非全屏左右留白 (`@nomi-ai/ai-chat` patch)
+- 手机控制面新增可选的推送提醒（默认关）：`mobileCp.setPush` / `mobileCp.testPush` 与 (`@nomi-ai/contract` minor, `@nomi-ai/i18n` patch)
 
 ## 2.5.11 — 2026-12-02
 

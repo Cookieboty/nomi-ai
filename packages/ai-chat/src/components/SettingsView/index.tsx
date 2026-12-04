@@ -17,6 +17,7 @@ import { AboutSection } from './AboutSection';
 import { AppIconSettings } from './AppIconSettings';
 import { ComputerSection } from './ComputerSection';
 import { ConversationFontSizeSettings } from './ConversationFontSizeSettings';
+import { ExperimentalSection } from './ExperimentalSection';
 import { GeneralHero } from './GeneralHero';
 import styles from './index.module.css';
 import { IslandSettings } from './IslandSettings';
@@ -241,6 +242,8 @@ export const SettingsView: React.FC<Props> = ({
         return (
           <PrivacySection tab={tabOf('privacy')} onTab={(x) => setTab('privacy', x)} go={go} />
         );
+      case 'experimental':
+        return <ExperimentalSection />;
       case 'about':
         return <AboutSection />;
       case 'debug':

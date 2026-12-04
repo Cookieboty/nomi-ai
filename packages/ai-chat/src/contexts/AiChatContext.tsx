@@ -14,10 +14,12 @@ import React, {
 } from 'react';
 
 import { startupBrandIntro } from '../components/BrandIntro/state';
+import { api, hasTransport } from '../services/api';
 import { notifyConversationsChanged, type ConversationStore } from '../services/conversationStore';
 import { splitSteerContent } from '../services/history';
 import { createIPCClient } from '../services/IPCClient';
 import { applyManagedDefaultToConversation } from '../services/managedDefaultRuntime';
+import { isActiveManagedPhase, type ManagedRuntimeState } from '../services/managedMainChat';
 import { stopReplySpeech } from '../services/replySpeech';
 import type { ImageAttachment } from '../services/screenClient';
 import type { ChatConfig, ChatMessage } from '../types/chat';
@@ -47,6 +49,7 @@ import { useNomiSteer, type SteerLedger } from './nomiSteer';
 import { useAiChatBridges, type SendStreamFn } from './useAiChatBridges';
 import { useMemoryIngest } from './useChatMemory';
 import { useChatSends } from './useChatSends';
+import { useExternalManagedSync } from './useExternalManagedSync';
 
 export interface AiChatActionsValue {
   dispatch: React.Dispatch<AiChatAction>;
@@ -149,6 +152,7 @@ export function AiChatContextProvider({ children, client }: AiChatContextProvide
   const historySeq = useRef(0);
   /** 只按加载本身计数：新建 / 清空会话也会推进 historySeq，但不能因此让开屏的 nomi 任务永远等不到完成 */
   const historyLoadSeq = useRef(0);
+  const observeExternalRuntimeRef = useRef<((state: ManagedRuntimeState) => void) | null>(null);
 
   // 当外部提供 ClientAIClient 时，使用绑定该 client 的 IPCClient（首屏已绑定的直接复用）；
   // 否则沿用初始化时通过工厂函数产出的实例（可能是 Mock）。
@@ -316,11 +320,26 @@ export function AiChatContextProvider({ children, client }: AiChatContextProvide
       const convoId = client.currentConversationId?.();
       // 回到正在回复的会话：这一轮还没落盘，把它的用户消息与已生成的部分补回来
       const f = inflight.current.get(convoKey(convoId));
-      const live = !!(
+      let live = !!(
         f ||
         activeStream.current.has(convoKey(convoId)) ||
         busyIn(stateRef.current, convoId)
       );
+      if (
+        !live &&
+        convoId &&
+        hasTransport() &&
+        typeof api.conversations?.runtimeState === 'function' &&
+        client.isManagedConversation?.(convoId) &&
+        history[history.length - 1]?.role === 'user'
+      ) {
+        const rt = await api.conversations.runtimeState({ id: convoId }).catch(() => null);
+        if (my !== historySeq.current) return;
+        if (rt && isActiveManagedPhase(rt.phase)) {
+          live = true;
+          observeExternalRuntimeRef.current?.(rt);
+        }
+      }
       // 重启后：把元信息里记下的、已经交给这一轮的插入补成用户消息（还在回复则只在轨迹里显示，不重复）。
       const storedSteers = convoId
         ? client.conversationStore?.()?.get(convoId)?.deliveredSteers
@@ -432,6 +451,17 @@ export function AiChatContextProvider({ children, client }: AiChatContextProvide
   }, []);
 
   // 初始化数据（ipcClient 变化时重新加载，保证 SDK client 就绪后拉到最新数据）
+  const observeExternalRuntime = useExternalManagedSync({
+    ipcClient: state.ipcClient,
+    dispatch,
+    activeStream,
+    inflight,
+    loadChatHistory,
+  });
+  useLayoutEffect(() => {
+    observeExternalRuntimeRef.current = observeExternalRuntime;
+  }, [observeExternalRuntime]);
+
   useEffect(() => {
     loadConfig();
     void loadChatHistory();

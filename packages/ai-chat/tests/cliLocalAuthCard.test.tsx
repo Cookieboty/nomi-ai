@@ -3,10 +3,11 @@
  * 本机官方登录卡片按清单能力位 capabilities.localAuth 显示（不按 CLI 名字）：
  * 有能力的（现只有 antigravity）显示状态与登录；没有的不显示登录 / 退出，也不问内核。
  */
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { resetConfirmDialogForTest } from '../src/components/ConfirmDialog';
 import { CliLocalAuthCard } from '../src/components/ProvidersPage/CliLocalAuthCard';
 import { cliLocalAuthClient } from '../src/services/cliLocalAuthClient';
 
@@ -46,6 +47,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  resetConfirmDialogForTest();
   listeners.clear();
   calls.length = 0;
   vi.restoreAllMocks();
@@ -119,5 +121,86 @@ describe('CliLocalAuthCard 按能力位显示', () => {
     expect(r.queryByTestId('cli-local-auth-status-badge')).toBeNull();
     await waitFor(() => expect(listeners.get('cli.localAuthEvent')?.size ?? 0).toBe(0));
     expect(calls).toEqual([]);
+  });
+
+  it('点击退出登录时弹出共享客户端警示确认框，取消不登出、确认后才登出', async () => {
+    let loggedIn = true;
+    installFakeApi(async (name: string, input?: { kind?: string }) => {
+      if (name === 'cli.localAuthStatus') {
+        return { kind: input?.kind, loggedIn, canLogin: true, canLogout: true };
+      }
+      if (name === 'cli.localAuthLogout') {
+        calls.push(`cli.localAuthLogout:${input?.kind}`);
+        loggedIn = false;
+        return { loggedIn: false };
+      }
+      return {};
+    });
+
+    const r = render(<CliLocalAuthCard kind="antigravity" />);
+    await waitFor(() =>
+      expect(r.getByTestId('cli-local-auth-status-badge').textContent).toBe('已登录'),
+    );
+
+    fireEvent.click(r.getByTestId('cli-local-auth-logout'));
+    const dialog = await screen.findByTestId('confirm-dialog');
+    expect(dialog.textContent).toContain('Antigravity 客户端');
+    expect(dialog.textContent).toContain('agy CLI');
+
+    fireEvent.click(screen.getByTestId('confirm-dialog-cancel'));
+    await waitFor(() => expect(screen.queryByTestId('confirm-dialog')).toBeNull());
+    expect(calls.filter((c) => c.startsWith('cli.localAuthLogout:'))).toEqual([]);
+    expect(r.getByTestId('cli-local-auth-status-badge').textContent).toBe('已登录');
+
+    fireEvent.click(r.getByTestId('cli-local-auth-logout'));
+    await screen.findByTestId('confirm-dialog');
+    fireEvent.click(screen.getByTestId('confirm-dialog-ok'));
+    await waitFor(() => expect(calls).toContain('cli.localAuthLogout:antigravity'));
+    await waitFor(() =>
+      expect(r.getByTestId('cli-local-auth-status-badge').textContent).toBe('未登录'),
+    );
+  });
+
+  it('点击登录后收到无 url 的 waiting 事件与 done 事件也能正常展示等待与完成提示', async () => {
+    let loggedIn = false;
+    const fake = installFakeApi(async (name: string, input?: { kind?: string }) => {
+      if (name === 'cli.localAuthStatus') {
+        return { kind: input?.kind, loggedIn, canLogin: true, canLogout: true };
+      }
+      if (name === 'cli.localAuthLoginStart') {
+        return { id: 'local:antigravity:1', kind: 'antigravity', state: 'starting' };
+      }
+      return {};
+    });
+
+    const r = render(<CliLocalAuthCard kind="antigravity" />);
+    await waitFor(() =>
+      expect(r.getByTestId('cli-local-auth-status-badge').textContent).toBe('未登录'),
+    );
+
+    fireEvent.click(r.getByTestId('cli-local-auth-login'));
+    await screen.findByTestId('cli-local-auth-login-dialog');
+
+    await act(async () => {
+      await fake.emit('cli.localAuthEvent', {
+        id: 'local:antigravity:1',
+        kind: 'antigravity',
+        state: 'waiting',
+      });
+    });
+    await waitFor(() => expect(screen.getByTestId('cli-local-auth-waiting')).toBeTruthy());
+
+    loggedIn = true;
+    await act(async () => {
+      await fake.emit('cli.localAuthEvent', {
+        id: 'local:antigravity:1',
+        kind: 'antigravity',
+        state: 'done',
+      });
+    });
+    await waitFor(() => expect(screen.getByTestId('cli-local-auth-login-done')).toBeTruthy());
+    await waitFor(() =>
+      expect(r.getByTestId('cli-local-auth-status-badge').textContent).toBe('已登录'),
+    );
   });
 });

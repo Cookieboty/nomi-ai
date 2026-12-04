@@ -54,7 +54,7 @@ export const manifest: CliManifest = {
     usageQuota: true,
     progressMonitor: false,
     terminalCommand: true,
-    // 应用内本机官方登录：入口走 `agy acp --login`，退出走 ACP `logout`（目前只有它实现）
+    // 应用内本机官方登录：入口走 `agy acp`（ACP `authenticate`），退出走 ACP `logout`（目前只有它实现）
     localAuth: true,
     // 新版 Antigravity 服务条款已开放未修改官方 harness 的 ACP 封装、子代理/工具委派、headless `/usage` 与 MCP 扩展；
     // 仍不支持第三方模型网关转发与多账号池化（officialAccount/thirdParty 保持 false）

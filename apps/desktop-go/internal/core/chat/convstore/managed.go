@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
+	"time"
 
 	cr "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/conversationruntime"
 )
@@ -259,6 +261,128 @@ func (l *ManagedLease) UpdateMeta(fn func(meta map[string]any) bool) error {
 		meta["projectId"] = origProjectID
 	} else {
 		delete(meta, "projectId")
+	}
+	b, err := json.Marshal(meta)
+	if err != nil {
+		return err
+	}
+	norm, normID, err := normMeta(b, l.id)
+	if err != nil {
+		return err
+	}
+	if normID != l.id {
+		return ErrBadID
+	}
+	old.Sequence++
+	old.Meta = norm
+	old.Checksum = documentSum(old)
+	docBytes, err := json.Marshal(old)
+	if err != nil {
+		return err
+	}
+	if err = atomicManaged(path, docBytes, l.ops); err != nil {
+		l.lastDoc = nil
+		if l.store.managedCache != nil {
+			delete(l.store.managedCache, path)
+		}
+		return err
+	}
+	if l.store.managedCache != nil {
+		delete(l.store.managedCache, path)
+	}
+	l.sequence = old.Sequence
+	if fp, ok := statFingerprint(path); ok {
+		docCopy := old
+		l.lastDoc = &docCopy
+		l.lastFP = fp
+	} else {
+		l.lastDoc = nil
+	}
+	return nil
+}
+
+// BindProjectIfUnset 仅在托管会话尚未绑定 projectId 时允许一次性写入，不改变已有绑定或其它身份字段。
+func (l *ManagedLease) BindProjectIfUnset(projectID string) error {
+	projectID = strings.TrimSpace(projectID)
+	if projectID == "" {
+		return errors.New("projectId is required")
+	}
+	return l.writeProjectID(projectID, true)
+}
+
+// SetProjectID 更新托管会话的 projectId（空串表示解除项目绑定），保留 createdAt/backend 等受保护字段。
+func (l *ManagedLease) SetProjectID(projectID string) error {
+	return l.writeProjectID(strings.TrimSpace(projectID), false)
+}
+
+func (l *ManagedLease) writeProjectID(projectID string, requireUnset bool) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.closed {
+		return ErrManagedConflict
+	}
+	done, err := l.store.lockStore()
+	if err != nil {
+		return err
+	}
+	defer done()
+	path := l.store.managedPath(l.id)
+	var old ManagedDocument
+	if fp, ok := statFingerprint(path); ok && l.lastDoc != nil && fp == l.lastFP && l.lastDoc.Sequence == l.sequence {
+		old = *l.lastDoc
+	} else {
+		old, err = readManaged(path)
+		if err != nil {
+			l.lastDoc = nil
+			if l.store.managedCache != nil {
+				delete(l.store.managedCache, path)
+			}
+			return err
+		}
+	}
+	if old.Deleted {
+		return ErrNotFound
+	}
+	if old.Sequence != l.sequence || old.Sequence == ^uint64(0) {
+		return ErrManagedConflict
+	}
+	var meta map[string]any
+	dec := json.NewDecoder(bytes.NewReader(old.Meta))
+	dec.UseNumber()
+	if err = dec.Decode(&meta); err != nil || meta == nil {
+		return ErrManagedCorrupt
+	}
+	cur, _ := meta["projectId"].(string)
+	cur = strings.TrimSpace(cur)
+	if requireUnset && cur != "" {
+		if cur == projectID {
+			return nil
+		}
+		return errors.New("projectId is already bound")
+	}
+	if !requireUnset && cur == projectID {
+		return nil
+	}
+	origCreatedAt, hasCreatedAt := meta["createdAt"]
+	origBackend, hasBackend := meta["backend"]
+	meta["id"] = l.id
+	if projectID == "" {
+		delete(meta, "projectId")
+	} else {
+		meta["projectId"] = projectID
+	}
+	if !requireUnset {
+		meta["updatedAt"] = time.Now().UnixMilli()
+	}
+	if hasCreatedAt {
+		meta["createdAt"] = origCreatedAt
+	} else {
+		delete(meta, "createdAt")
+	}
+	if hasBackend {
+		meta["backend"] = origBackend
+	} else {
+		delete(meta, "backend")
 	}
 	b, err := json.Marshal(meta)
 	if err != nil {

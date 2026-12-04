@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/contract/gen"
@@ -182,18 +183,175 @@ func RuntimeView(r *mainchat.Registry, id string) (any, error) {
 	}
 	return out, nil
 }
-func InstallConversationRuntime(router *contract.Router, s *convstore.Store) *mainchat.Registry {
+
+// RuntimeSignals：注册在主会话运行时上的两个变化回调（见 NewConversationRuntime）。
+//
+// 它们和推给对话窗口的 conversations.runtimeChanged / conversations.changed 是同一次调用：
+// 电脑上只有这一个进程，别的消费者（手机控制面的会话适配器）在这里挂一份，不另起轮询
+// （运行时装好之后才挂的订阅者用 RuntimeListeners）。
+type RuntimeSignals struct {
+	// Changed：这一轮的状态变了（开始 / 结束 / 批准卡出现或回收 / 标题与元信息变化）；
+	// 流式更新合并成低频的一次（SetStreamNotify 没设时也走它）
+	Changed func(id string)
+	// Stream：流式更新（每 50ms 一次），只给「还要在界面上刷半截回答」的订阅者
+	Stream func(id string)
+}
+
+// NewConversationRuntime：构造主会话运行时并挂上变化回调（只接信号，不注册契约过程）。
+// 返回的 onOff 退掉所有信号（测试与非契约宿主用）。
+func NewConversationRuntime(s *convstore.Store, sig RuntimeSignals) (*mainchat.Registry, func()) {
 	var registry *mainchat.Registry
 	registry = mainchat.New(s, func(id string) {
-		if view, err := RuntimeView(registry, id); err == nil {
-			router.EmitTo("conversations.runtimeChanged", view, "chat")
+		if sig.Changed != nil {
+			sig.Changed(id)
 		}
-		router.EmitTo("conversations.changed", map[string]any{"source": "runtime", "ids": []string{id}, "index": true}, "chat")
 	})
-	registry.SetStreamNotify(func(id string) {
-		if view, err := RuntimeView(registry, id); err == nil {
-			router.EmitTo("conversations.runtimeChanged", view, "chat")
+	if sig.Stream != nil {
+		registry.SetStreamNotify(sig.Stream)
+	}
+	off := func() {
+		registry.SetStreamNotify(nil)
+	}
+	return registry, off
+}
+
+// RuntimeListeners：主会话运行时的变化回调，运行时装好之后再挂的订阅者（手机控制面的会话适配器）。
+//
+// InstallConversationRuntime 在进程启动很早时跑（那时手机控制面还没构造），运行时本身只认一份
+// RuntimeSignals；所以这里留一个可后挂的订阅表：变化先按原样推给对话窗口（行为不变），再按注册顺序
+// 转给订阅者。subscribe 之后才发生变化，不做回放：新订阅者自己先 List / History 一次。
+//
+// 回调可能在运行时的任意 goroutine 或被合并成低频一次的后台 goroutine 上跑：订阅者不得阻塞，
+// 也不要在回调里再改运行时（适配器只记下来、稍后统一读一次状态）。
+type listenerEntry struct {
+	id uint64
+	fn func(id string)
+}
+
+type RuntimeListeners struct {
+	mu       sync.Mutex
+	nextID   uint64
+	changed  []listenerEntry
+	stream   []listenerEntry
+	streamOn bool
+}
+
+// AddChanged：订阅「这一轮的状态变了」（开始 / 结束 / 批准卡出现或回收 / 标题与元信息变化）。
+// 返回取消函数（按唯一 ID 移除，避免同模板闭包互相误删）。
+func (l *RuntimeListeners) AddChanged(fn func(id string)) func() {
+	if l == nil || fn == nil {
+		return func() {}
+	}
+	l.mu.Lock()
+	l.nextID++
+	id := l.nextID
+	l.changed = append(l.changed, listenerEntry{id: id, fn: fn})
+	l.mu.Unlock()
+	return func() {
+		l.mu.Lock()
+		l.changed = removeListener(l.changed, id)
+		l.mu.Unlock()
+	}
+}
+
+// AddStream：订阅流式更新（每 50ms 一次，只在第一个订阅者到来时打开 SetStreamNotify）。
+// 返回取消函数；最后一个订阅者退订时关掉流式通知（回到「只有 Changed」）。
+func (l *RuntimeListeners) AddStream(fn func(id string), setStreamNotify func(func(string))) func() {
+	if l == nil || fn == nil {
+		return func() {}
+	}
+	l.mu.Lock()
+	l.nextID++
+	id := l.nextID
+	l.stream = append(l.stream, listenerEntry{id: id, fn: fn})
+	first := !l.streamOn
+	l.streamOn = true
+	l.mu.Unlock()
+	if first && setStreamNotify != nil {
+		setStreamNotify(l.streamChanged)
+	}
+	return func() {
+		l.mu.Lock()
+		l.stream = removeListener(l.stream, id)
+		last := l.streamOn && len(l.stream) == 0
+		if last {
+			l.streamOn = false
 		}
+		l.mu.Unlock()
+		if last && setStreamNotify != nil {
+			setStreamNotify(nil)
+		}
+	}
+}
+
+// changedNotify：一次变化的订阅者（先快照再调，回调里退订不会卡住）。
+func (l *RuntimeListeners) changedNotify(id string) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	fns := make([]func(string), len(l.changed))
+	for i, e := range l.changed {
+		fns[i] = e.fn
+	}
+	l.mu.Unlock()
+	for _, fn := range fns {
+		fn(id)
+	}
+}
+
+// streamChanged：一次流式更新的订阅者。
+func (l *RuntimeListeners) streamChanged(id string) {
+	if l == nil {
+		return
+	}
+	l.mu.Lock()
+	fns := make([]func(string), len(l.stream))
+	for i, e := range l.stream {
+		fns[i] = e.fn
+	}
+	l.mu.Unlock()
+	for _, fn := range fns {
+		fn(id)
+	}
+}
+
+func removeListener(list []listenerEntry, id uint64) []listenerEntry {
+	for i, e := range list {
+		if e.id == id {
+			copy(list[i:], list[i+1:])
+			list[len(list)-1] = listenerEntry{}
+			return list[:len(list)-1]
+		}
+	}
+	return list
+}
+
+func InstallConversationRuntime(router *contract.Router, s *convstore.Store) *mainchat.Registry {
+	return InstallConversationRuntimeWith(router, s, nil)
+}
+
+// InstallConversationRuntimeWith：同 InstallConversationRuntime，另把可后挂的订阅表交给调用方
+// （Bundle.RuntimeListeners；nil = 不暴露）。
+func InstallConversationRuntimeWith(router *contract.Router, s *convstore.Store, listeners *RuntimeListeners) *mainchat.Registry {
+	if listeners == nil {
+		listeners = &RuntimeListeners{} // 没人要后挂口：仍然有一个（nil 方法在 nil 接收者上是安全的，但这里不靠它）
+	}
+	var registry *mainchat.Registry
+	registry, _ = NewConversationRuntime(s, RuntimeSignals{
+		Changed: func(id string) {
+			if view, err := RuntimeView(registry, id); err == nil {
+				router.EmitTo("conversations.runtimeChanged", view, "chat")
+			}
+			router.EmitTo("conversations.changed", map[string]any{"source": "runtime", "ids": []string{id}, "index": true}, "chat")
+			listeners.changedNotify(id)
+		},
+		Stream: func(id string) {
+			if view, err := RuntimeView(registry, id); err == nil {
+				router.EmitTo("conversations.runtimeChanged", view, "chat")
+			}
+			listeners.streamChanged(id)
+		},
 	})
 	contract.CallTyped(router, gen.ProcConversationsRuntimeCapabilities, func(_ context.Context, _ contract.Caller, in gen.ConversationsRuntimeCapabilitiesInputT) (gen.ConversationsRuntimeCapabilitiesOutputT, error) {
 		detail := "Experimental explicit opt-in; API mode supports Nomi tools and approvals with a configured provider; installed CLI backends have unverified login and declared capability limits"

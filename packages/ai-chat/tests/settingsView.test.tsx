@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
 import { ModalHostContext, Modal, t } from '@nomi-ai/ui';
-import { act, cleanup, fireEvent, render } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { resetConfirmDialogForTest } from '../src/components/ConfirmDialog';
 import {
   SettingsView,
   SETTINGS_NAV_GROUPS,
@@ -17,7 +18,27 @@ import {
 } from '../src/components/SettingsView/sections';
 import { AiChatContextProvider } from '../src/contexts/AiChatContext';
 
-afterEach(cleanup);
+import { installFakeApi, resetFakeApi } from './helpers/fakeApi';
+
+vi.mock('../src/services/api', async () => (await import('./helpers/fakeApi')).fakeApiModule());
+
+afterEach(() => {
+  resetConfirmDialogForTest();
+  cleanup();
+  // 没装假内核（或装过后重置）时 hasTransport() 为 false，用例走本地退路；别让上一个用例的假内核漏到下一个
+  resetFakeApi();
+});
+
+/** 手机控制面（设置 → 隐私与权限 → 手机）的初始状态：默认关闭，只在本机回环上监听 */
+const offState = {
+  enabled: false,
+  listening: true,
+  address: '127.0.0.1:4711',
+  lanAddresses: [],
+  pairingOpen: false,
+  pairingSecs: 0,
+  devices: [],
+};
 
 const Harness = ({
   onClose,
@@ -86,6 +107,7 @@ describe('SettingsView 合并后的标签页分区', () => {
   it('隐私与权限：默认「隐私与数据」，方向键切换且 aria 状态正确；桌面权限入口跳到「Nomi」', () => {
     const r = render(<Harness onClose={() => undefined} />);
     const page = 'settings-privacy-page';
+    // 三个标签：隐私与数据 / 外发保护 / 数据导出
     expect(tabs(r, page)).toHaveLength(3);
     expect(r.getByTestId(`${page}-tab-data`).getAttribute('aria-selected')).toBe('true');
     expect(r.getByTestId('settings-privacy')).toBeTruthy();
@@ -130,7 +152,61 @@ describe('SettingsView 合并后的标签页分区', () => {
     expect(r.queryByTestId('settings-privacy')).toBeNull();
   });
 
-  it('深链接标签：desktop / export / memory / schedule / providers / assistants / requests 分别落在对应标签，并兼容旧 models/coding', () => {
+  it('实验性功能：直接显示手机连接（默认关），打开「允许手机连接」即确认接受实验性功能', async () => {
+    let phoneEnabled = false;
+    const setAllow = vi.fn((input: { allow: boolean }) => {
+      phoneEnabled = input.allow;
+      return { ...offState, enabled: phoneEnabled };
+    });
+    const getState = vi.fn(() => ({ ...offState, enabled: phoneEnabled }));
+    installFakeApi({
+      'mobileCp.state': getState,
+      'mobileCp.setAllowPhone': setAllow,
+      'updates.get': () => ({ status: 'idle', currentVersion: '1.1.1', autoCheck: true }),
+    });
+    try {
+      const r = render(<Harness onClose={() => undefined} start="experimental" />);
+      expect(r.getByTestId('settings-experimental')).toBeTruthy();
+      expect(r.getByTestId('settings-phone')).toBeTruthy();
+      expect(r.queryByTestId('experimental-enabled-switch')).toBeNull();
+      expect(within(r.getByTestId('settings-phone')).queryByText(/诺米|Nomi/)).toBeNull();
+
+      const allowSw = await r.findByTestId('mobile-allow-switch');
+      await waitFor(() => expect(allowSw.hasAttribute('disabled')).toBe(false));
+      expect(allowSw.getAttribute('aria-checked')).toBe('false');
+
+      // 点击开启 → 弹出实验性功能与局域网监听确认框，点取消保持关闭
+      fireEvent.click(allowSw);
+      const cancelBtn = await waitFor(() => {
+        const dialog = document.querySelector('[data-testid="confirm-dialog"]');
+        expect(dialog?.textContent).toContain('实验性功能');
+        const el = document.querySelector('[data-testid="confirm-dialog-cancel"]');
+        expect(el).toBeTruthy();
+        return el as HTMLElement;
+      });
+      fireEvent.click(cancelBtn);
+      await waitFor(() =>
+        expect(document.querySelector('[data-testid="confirm-dialog"]')).toBeNull(),
+      );
+      expect(allowSw.getAttribute('aria-checked')).toBe('false');
+      expect(setAllow).not.toHaveBeenCalled();
+
+      // 再次点击并确认 → 视为接受实验性功能并启用手机连接
+      fireEvent.click(allowSw);
+      const okBtn = await waitFor(() => {
+        const el = document.querySelector('[data-testid="confirm-dialog-ok"]');
+        expect(el).toBeTruthy();
+        return el as HTMLElement;
+      });
+      fireEvent.click(okBtn);
+      await waitFor(() => expect(setAllow).toHaveBeenCalledWith({ allow: true }));
+      await waitFor(() => expect(allowSw.getAttribute('aria-checked')).toBe('true'));
+    } finally {
+      resetFakeApi();
+    }
+  });
+
+  it('深链接标签：desktop / export / memory / schedule / providers / assistants / requests 分别落在对应标签，并兼容旧 models/coding 与 privacy+phone', () => {
     const cases: Array<[SettingsSection, SettingsTab, string]> = [
       ['nomi', 'tools', 'settings-nomi'],
       ['nomi', 'archived', 'settings-nomi'],
@@ -176,6 +252,18 @@ describe('SettingsView 合并后的标签页分区', () => {
     expect(
       legacyCoding.getByTestId('settings-ai-page-tab-assistants').getAttribute('aria-selected'),
     ).toBe('true');
+    cleanup();
+    const legacyPhone = render(
+      <AiChatContextProvider>
+        <SettingsView
+          section="privacy"
+          onSection={() => undefined}
+          onClose={() => undefined}
+          deepLink={{ tab: 'phone' as SettingsTab }}
+        />
+      </AiChatContextProvider>,
+    );
+    expect(legacyPhone.getByTestId('settings-experimental')).toBeTruthy();
     cleanup();
   });
 
@@ -313,7 +401,7 @@ describe('SettingsView 合并后的标签页分区', () => {
     expect(r.getByTestId('settings-help')).toBeTruthy();
   });
 
-  it('菜单有 10 个分区：Nomi 紧跟通用，模型与 Agents合并为 ai，关于在最后', () => {
+  it('菜单有 11 个分区：Nomi 紧跟通用，模型与 Agents合并为 ai，实验性功能在隐私之后，关于在最后', () => {
     const r = render(<Harness onClose={() => undefined} />);
     const ids = r
       .getAllByTestId(/^settings-nav-/)
@@ -328,6 +416,7 @@ describe('SettingsView 合并后的标签页分区', () => {
       'ext',
       'connections',
       'privacy',
+      'experimental',
       'about',
     ]);
   });

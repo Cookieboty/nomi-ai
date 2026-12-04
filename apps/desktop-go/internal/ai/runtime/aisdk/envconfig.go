@@ -7,6 +7,7 @@ import (
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/ai/bundleigbase/llm"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/ai/bundleigbase/tools"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/hostports"
 )
 
 // Options：AiSdkLlmProviderOptions 中与配置相关的字段（指针 = 可为 undefined）
@@ -21,6 +22,8 @@ type Options struct {
 	ModelMap       []any
 	Thinking       *bool
 	UserAgent      string
+	// ExactUserAgent：在不改变自定义 UserAgent / Headers 的前提下覆盖最终 HTTP User-Agent（不附带 ai-sdk 后缀）
+	ExactUserAgent string
 	Headers        any
 	// 工具循环 / 网关字段
 	MaxSteps          *int
@@ -57,5 +60,6 @@ func EnvProviderConfig(e llm.LLMProviderEntry) Options {
 		BaseURL:        or(e.BaseURL, or(d.BaseURL, "http://127.0.0.1")),
 		DefaultModel:   or(e.Model, or(d.Model, "default")),
 		RequiresAPIKey: &req,
+		ExactUserAgent: hostports.NomiUserAgent(),
 	}
 }

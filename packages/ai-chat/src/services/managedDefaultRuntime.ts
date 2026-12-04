@@ -4,8 +4,9 @@ import { isInteractiveOnly } from '../utils/cliCaps';
 import { api, hasTransport } from './api';
 import { getManagedDefaultRuntime, type ManagedBackendDefaultPref } from './chatPrefs';
 import { notifyConversationsChanged, type ConversationStore } from './conversationStore';
+import { gatewayClientAvailable, gatewayClient, type GatewayState } from './gatewayClient';
 import { updateManagedConversationMeta } from './managedMainChat';
-import { gatewayStateSnapshot, nomiMainRef, setNomiModel, splitRef } from './nomiModel';
+import { gatewayStateSnapshot, nomiMainRef, splitRef } from './nomiModel';
 import { clampThinkingLevel, thinkingProfileOf } from './thinkingDepth';
 
 const IDLE_PHASES = new Set(['idle', 'completed', 'canceled', 'failed-pre-submit']);
@@ -15,6 +16,25 @@ type ManagedPrefStore = Pick<
   'flush' | 'hasMessages' | 'isManaged' | 'refreshManaged'
 > &
   Partial<Pick<ConversationStore, 'get' | 'updateMeta'>>;
+
+async function resolveGatewayStateForApiPref(): Promise<GatewayState | null> {
+  if (gatewayClientAvailable()) {
+    const fresh = await gatewayClient.state().catch(() => null);
+    if (fresh && Array.isArray(fresh.providers)) {
+      return fresh;
+    }
+  }
+  return gatewayStateSnapshot();
+}
+
+function isEnabledGatewayModel(gw: GatewayState, ref: string): boolean {
+  const parts = splitRef(ref);
+  if (!parts) return false;
+  const provider = gw.providers.find((p) => p.id === parts.provider);
+  if (!provider || provider.enabled === false) return false;
+  const model = provider.models.find((m) => m.id === parts.model);
+  return Boolean(model && model.enabled !== false);
+}
 
 const PREFERRED_MANAGED_MODES = ['auto', 'acceptEdits', 'ask'] as const;
 
@@ -116,31 +136,19 @@ export async function applyManagedDefaultToConversation(
         }
       }
       const apiPref = pref.perBackend?.api;
-      const gw = gatewayStateSnapshot();
-      let targetModelRef = nomiMainRef(gw);
-      if (apiPref?.model && gw) {
-        const parts = splitRef(apiPref.model);
-        const hasModel = Boolean(
-          parts &&
-          gw.providers
-            .find((p) => p.id === parts.provider)
-            ?.models.some((m) => m.id === parts.model && m.enabled !== false),
-        );
-        if (hasModel) {
-          targetModelRef = apiPref.model;
-          if (apiPref.model !== nomiMainRef(gw)) {
-            await setNomiModel(apiPref.model).catch(() => undefined);
-          }
-        }
-      }
       if (apiPref?.effort) {
-        const profile = gw && targetModelRef ? thinkingProfileOf(gw, targetModelRef) : null;
-        const targetEffort = profile
-          ? clampThinkingLevel(apiPref.effort, profile.levels)
-          : !gw
-            ? apiPref.effort
-            : undefined;
-        if (targetEffort) {
+        const gw = await resolveGatewayStateForApiPref();
+        let targetEffort: string | undefined;
+        if (gw) {
+          const targetModelRef = nomiMainRef(gw);
+          if (targetModelRef && isEnabledGatewayModel(gw, targetModelRef)) {
+            const profile = thinkingProfileOf(gw, targetModelRef);
+            targetEffort = profile ? clampThinkingLevel(apiPref.effort, profile.levels) : undefined;
+          }
+        } else {
+          targetEffort = apiPref.effort;
+        }
+        if (targetEffort && !store?.hasMessages?.(convoId)) {
           const existingMeta = store?.get?.(convoId);
           if (!existingMeta || existingMeta.reasoningEffort !== targetEffort) {
             const nowManaged = store?.isManaged?.(convoId) ?? managed;

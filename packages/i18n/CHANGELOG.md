@@ -1,5 +1,71 @@
 # @nomi-ai/i18n
 
+## 0.3.12
+
+### Patch Changes
+
+- 799ee0d: feat(mobile): 新增「实验性功能」菜单与手机连接方式 Tabs，支持手机端底座切换、新建会话及重连上限控制
+
+  Adds the "Experimental features" settings menu with "Connection methods" tabs and QR pairing, adds mobile session runtime switching and creation, fixes unmanaged/CLI mirror message sending, and caps automatic reconnects at 3 attempts before staying offline.
+
+- 29738aa: feat(mobilecp): 设置 → 隐私与权限 → 手机新增「对外公布的地址（可选）」：填 Tailscale / Headscale /
+  WireGuard / Cloudflare Tunnel / frp 这类自建通道给出的主机名或 IP，配对链接就改用它（留空 = 本机局域网
+  IPv4），并显示当前链接公布的地址与可达路径。手机页常驻「电脑要保持开机联网」的提示。
+
+  Adds an "Advertised address (optional)" field under Settings → Privacy & Permissions → Phone so
+  pairing links can use a host from a user-run channel (Tailscale / Headscale / WireGuard / Cloudflare
+  Tunnel / frp); empty falls back to the LAN IPv4. The current pairing host and its reachability are
+  shown, plus a persistent keep-awake hint.
+
+- 0091c26: feat(mobilecp): 设置 → 隐私与权限 → 手机新增「让已配对的手机在局域网里找到这台电脑（mDNS）」开关，
+  只在「允许手机连接」开着时显示，跟着 `MobileCpState.discoverable` 走。广告里只有地址、电脑名与证书
+  公钥，没有配对密钥或设备凭据；新手机仍然要用配对链接，浏览器里的手机页用不上，原生外壳可以。
+
+  Adds a "Let paired phones find this computer on the LAN (mDNS)" switch under Settings → Privacy &
+  Permissions → Phone, shown only while "Allow phone connections" is on and bound to
+  `MobileCpState.discoverable`. The announcement carries no pairing secret or device credentials; new
+  phones still need a pairing link, and only native shells can browse mDNS.
+
+- 2bf0124: feat(mobilecp): 已鉴权连接上的双向文件传输（单文件 25 MiB）。
+
+  新增手机协议 `files.info` / `files.put.*` / `files.list` / `files.get.chunk`，以及状态里只读的
+  `fileTransfer`（电脑「Nomi Mobile/From Phone」与「To Phone」路径）。文件只走已经配对并鉴权的
+  连接，不经网盘或 Nomi 服务器；超限明确报错，不截断。设置页展示落盘位置。
+
+- ea7a7b2: 手机控制面新增可选的推送提醒（默认关）：`mobileCp.setPush` / `mobileCp.testPush` 与
+  `MobileCpState.push`。只发到用户自己的 ntfy 主题（https://主机/主题），正文只有「有操作在等你批准」
+  「一个会话这一轮完成了」这类固定提示，不带会话内容；访问令牌只存系统钥匙串。设置页新增「推送提醒（可选）」
+  分组与 zh/en 文案。APNs / FCM 只能经用户自己的中继，这一版未提供。
+- 0b0123e: feat(mobilecp): 可选的自托管中继进入契约与设置页（默认关）。新增 `mobileCp.setRelay`
+  （`{ enabled, url, accessSecret? }`，打开时必须是合法的 `wss://`，`ws://` 只给本机回环测试）与
+  `MobileCpState.relay`（开关、地址、是否存了访问口令、应连 / 已连的手机邮箱数、最近一次失败的类别）；
+  设备可带公开的 `relayMailbox`。访问口令只进系统钥匙串，状态里永远没有口令与中继密钥。设置 → 隐私与
+  权限 → 手机在「允许手机连接」开着时显示中继分组与 zh/en 文案：中继只转发端到端加密的密文，不是
+  真相源、不是必需的托管服务，电脑仍然要开着；配对不能经中继进行。
+
+  Adds the optional self-hosted relay (off by default) to the contract and settings: `mobileCp.setRelay`
+  (`wss://` required to enable; `ws://` only on loopback for local testing) and `MobileCpState.relay`
+  (switch, address, whether an access secret is stored, mailbox worker counts and the last error class).
+  The access secret lives only in the system keychain. The settings page explains that the relay only
+  forwards end-to-end encrypted ciphertext, is never the source of truth, and pairing never goes through it.
+
+- 46ed72b: feat(mobilecp): 设置页可开关「允许手机连接」、显示配对二维码/链接并撤销已配对设备（默认关闭）。
+
+  设置 → 隐私与权限 → 手机：默认关闭「允许手机连接」，开启后可生成配对二维码/链接，
+  并可撤销已配对设备；新增 `mobileCp.*` 应用契约与中英文案。隐私与安全说明补充手机控制面
+  默认关闭、未开启时只听回环，开启后局域网连接必须认证、链接当口令、令牌可撤销。
+
+  Settings → Privacy & permissions → Phone: "Allow phone connections" is off by default; when
+  enabled it shows a pairing QR code/link and lets you revoke paired devices. Adds the
+  `mobileCp.*` app contract and zh/en copy, and documents the off-by-default phone control plane
+  in the privacy & security docs.
+
+- edf6f55: feat(mobilecp): 短码配对必须由电脑确认这台手机后才签发令牌。
+
+  新增 `mobileCp.shortCode` / `cancelShortCode` / `confirmPair` / `rejectPair`，以及手机协议
+  `pair.offer`。短码 5 分钟有效、最多 5 次猜错，不进状态与日志；不能经中继配对。设置页可显示
+  短码并确认 / 拒绝待配对手机。现有 `nomi-phone://pair#` 链接保留。
+
 ## 0.3.11
 
 ### Patch Changes

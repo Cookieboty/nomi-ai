@@ -296,7 +296,6 @@ export const NomiModelSwitch: React.FC<{ binding?: NomiModelBinding }> = ({ bind
       if (shouldUpdateEffort) save(nextEffortToSave);
       saveManagedDefaultRuntime({
         backend: 'api',
-        model: ref,
         effort: nextEffortToSave ?? (shouldUpdateEffort ? 'default' : (stored ?? 'default')),
       });
     }
@@ -363,7 +362,6 @@ export const NomiModelSwitch: React.FC<{ binding?: NomiModelBinding }> = ({ bind
           if (!binding) {
             saveManagedDefaultRuntime({
               backend: 'api',
-              ...(activeRef ? { model: activeRef } : {}),
               effort: next,
             });
           }
@@ -374,7 +372,6 @@ export const NomiModelSwitch: React.FC<{ binding?: NomiModelBinding }> = ({ bind
         if (!binding) {
           saveManagedDefaultRuntime({
             backend: 'api',
-            ...(activeRef ? { model: activeRef } : {}),
             effort: 'default',
           });
         }

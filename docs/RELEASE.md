@@ -75,3 +75,16 @@ Nomi 的安装包（`apps/desktop-go`，Go 内核 + Wails v3）由
 2.1.1 起 CI 不再验证这条升级路径（2.0.4 → 新版的应用内升级、electron-updater 解析 `latest*.yml`、Squirrel.Mac 签名标识、
 与 2.0.4 的 Info.plist 对比都已去掉）：`latest*.yml` 照常生成，但不保证 2.0.4 能升级成功。`verify` 只验证新安装包本身
 （安装、启动、桌面角色窗口），`manifest` 只校验应用自己读的 `latest-go.json`。
+
+## 手机端（Android / iOS）
+
+手机 App（`apps/mobile`，Flutter）由
+[`.github/workflows/mobile.yml`](../.github/workflows/mobile.yml) 构建。它不是桌面安装包的替代，电脑仍要开着、在线；设置里「允许手机连接」默认关闭。
+
+| 事件 | 做什么 |
+| --- | --- |
+| push `main` / `release/**` 或 PR（改动了 `apps/mobile` / 图标脚本 / 本 workflow） | 分析、测试，并构建 Android arm64 APK 与 iOS 无签名 IPA，产物留在 artifact |
+| `workflow_dispatch` 或 tag `mobile-v*` | 同上 |
+| GitHub Release 正式发布（`v*` tag，由 `desktop-go-package` 发布桌面包之后） | 再跑一遍测试与双平台构建，并把 `Nomi-X.Y.Z-android-arm64.apk`、`Nomi-X.Y.Z-ios-unsigned.ipa` 附加到**同一个** Release |
+
+签名：Android 若仓库里没有正式 `key.properties` / 密钥，release 构建会回退到 debug 签名，这样的包不能上架。iOS 使用 `flutter build ios --release --no-codesign`，产物是无签名 IPA。不要把这两个包称为已签名。

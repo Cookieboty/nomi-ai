@@ -499,7 +499,8 @@ func (w *Wails) create(k shell.WindowKind, at *shell.Rect) *application.WebviewW
 		w.release(win)
 		if cur {
 			w.notify(k, "closed")
-			// 用户关的（Destroy 主动销毁时 cur 为 false）：关闭桌面角色即退出 / closeMain=quit
+			// 用户关的（Destroy 主动销毁时 cur 为 false）。要不要退出进程由内核按 internal/shell/closepolicy 决定：
+			// 关桌面角色窗口不再退出（收起桌面角色，服务与 agent 继续跑），只有主界面 + closeMain=quit 才退出
 			w.notify(k, "user-closed")
 		}
 	})

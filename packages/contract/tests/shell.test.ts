@@ -164,6 +164,20 @@ describe('shell · 过程表', () => {
       'sideTerminal.close': 'mutation surfaces=chat',
       'sideTerminal.closeAll': 'mutation surfaces=chat',
       'sideTerminal.sync': 'mutation surfaces=chat',
+      'mobileCp.state': 'query surfaces=chat|settings',
+      'mobileCp.setAllowPhone': 'mutation surfaces=chat|settings',
+      'mobileCp.setAdvertisedHost': 'mutation surfaces=chat|settings',
+      'mobileCp.setDiscoverable': 'mutation surfaces=chat|settings',
+      'mobileCp.setRelay': 'mutation surfaces=chat|settings',
+      'mobileCp.setPush': 'mutation surfaces=chat|settings',
+      'mobileCp.testPush': 'mutation surfaces=chat|settings',
+      'mobileCp.pairingLink': 'mutation surfaces=chat|settings',
+      'mobileCp.cancelPairing': 'mutation surfaces=chat|settings',
+      'mobileCp.shortCode': 'mutation surfaces=chat|settings',
+      'mobileCp.cancelShortCode': 'mutation surfaces=chat|settings',
+      'mobileCp.confirmPair': 'mutation surfaces=chat|settings',
+      'mobileCp.rejectPair': 'mutation surfaces=chat|settings',
+      'mobileCp.revokeDevice': 'mutation surfaces=chat|settings',
     });
   });
 
@@ -191,6 +205,7 @@ describe('shell · 过程表', () => {
       'browserWindow.closed',
       'sideTerminal.data',
       'sideTerminal.exit',
+      'mobileCp.changed',
     ]);
   });
 
@@ -213,6 +228,7 @@ describe('shell · 过程表', () => {
       'chatWindow',
       'browserWindow',
       'sideTerminal',
+      'mobileCp',
     ]);
     for (const name of [...Object.keys(shellProcedures), ...Object.keys(shellEvents)]) {
       expect(ns.has(name.split('.')[0]!)).toBe(true);
@@ -301,6 +317,160 @@ describe('shell · schema', () => {
     );
     expect(S.PrivacyAllowInput.safeParse({ tag: 't' }).success).toBe(false);
     expect(S.TerminalSetInput.safeParse({ enabled: 'yes' }).success).toBe(false);
+  });
+
+  it('手机控制面：状态没有口令；入参类型不对拒绝；配对链接只在结果里', () => {
+    const state = {
+      enabled: false,
+      listening: true,
+      address: '127.0.0.1:4711',
+      lanAddresses: [],
+      advertisedHost: '',
+      discoverable: true,
+      pairingHost: '127.0.0.1',
+      pairingReachability: 'loopback',
+      pairingOpen: false,
+      pairingSecs: 0,
+      devices: [{ id: 'd1', name: 'Pixel', createdAt: 1, lastSeenAt: 0 }],
+      relay: {
+        enabled: false,
+        url: '',
+        hasAccessSecret: false,
+        workers: 0,
+        online: 0,
+        lastError: '',
+      },
+      push: { enabled: false, url: '', hasToken: false, lastSentAt: 0, lastError: '' },
+    };
+    expect(S.MobileCpState.safeParse(state).success).toBe(true);
+    expect(
+      S.MobileCpState.safeParse({
+        ...state,
+        fileTransfer: {
+          fromPhone: '/Users/x/Documents/Nomi Mobile/From Phone',
+          toPhone: '/Users/x/Documents/Nomi Mobile/To Phone',
+          maxBytes: 26214400,
+        },
+      }).success,
+    ).toBe(true);
+    // 用户自己搭的通道：配对地址是一个主机名，可达路径是 tunnel
+    expect(
+      S.MobileCpState.safeParse({
+        ...state,
+        advertisedHost: 'studio.tail1abc.ts.net',
+        pairingHost: 'studio.tail1abc.ts.net',
+        pairingReachability: 'tunnel',
+      }).success,
+    ).toBe(true);
+    expect(S.MobileCpState.safeParse({ ...state, pairingReachability: 'relay' }).success).toBe(
+      false,
+    );
+    expect(S.MobileCpState.safeParse({ ...state, enabled: 'yes' }).success).toBe(false);
+    // 「在局域网里被发现」：布尔，缺了就是不合法的状态（内核总是给）
+    expect(S.MobileCpState.safeParse({ ...state, discoverable: false }).success).toBe(true);
+    expect(S.MobileCpState.safeParse({ ...state, discoverable: 'on' }).success).toBe(false);
+    const { discoverable: _discoverable, ...withoutDiscoverable } = state;
+    expect(S.MobileCpState.safeParse(withoutDiscoverable).success).toBe(false);
+    expect(S.MobileCpSetDiscoverableInput.safeParse({ on: true }).success).toBe(true);
+    expect(S.MobileCpSetDiscoverableInput.safeParse({ on: false }).success).toBe(true);
+    expect(S.MobileCpSetDiscoverableInput.safeParse({}).success).toBe(false);
+    expect(S.MobileCpSetDiscoverableInput.safeParse({ on: 'on' }).success).toBe(false);
+    expect(S.MobileCpSetDiscoverableInput.safeParse({ on: 1 }).success).toBe(false);
+    // 可选中继：状态里必须有（内核总是给），没有口令 / 密钥；设备可以带公开的邮箱名
+    const { relay: _relay, ...withoutRelay } = state;
+    expect(S.MobileCpState.safeParse(withoutRelay).success).toBe(false);
+    expect(
+      S.MobileCpState.safeParse({
+        ...state,
+        devices: [{ id: 'd1', name: 'Pixel', createdAt: 1, lastSeenAt: 0, relayMailbox: 'mb' }],
+        relay: {
+          enabled: true,
+          url: 'wss://relay.example.com',
+          hasAccessSecret: true,
+          workers: 1,
+          online: 0,
+          lastError: 'http 404',
+        },
+      }).success,
+    ).toBe(true);
+    expect(
+      S.MobileCpState.safeParse({ ...state, relay: { ...state.relay, online: 'yes' } }).success,
+    ).toBe(false);
+    // 推送提醒：状态里必须有；setPush 打开必须是 https://主机/主题（http:// 只给本机回环）
+    const { push: _push, ...withoutPush } = state;
+    expect(S.MobileCpState.safeParse(withoutPush).success).toBe(false);
+    expect(
+      S.MobileCpState.safeParse({
+        ...state,
+        push: {
+          enabled: true,
+          url: 'https://ntfy.sh/t',
+          hasToken: true,
+          lastSentAt: 1,
+          lastError: 'http 401',
+        },
+      }).success,
+    ).toBe(true);
+    const pushOk = (v: unknown) => S.MobileCpSetPushInput.safeParse(v).success;
+    expect(pushOk({ enabled: true, url: 'https://ntfy.sh/nomi-abc_1' })).toBe(true);
+    expect(pushOk({ enabled: true, url: 'https://ntfy.example.com:8443/t/' })).toBe(true);
+    expect(pushOk({ enabled: true, url: 'http://127.0.0.1:2586/t' })).toBe(true);
+    expect(pushOk({ enabled: false, url: '' })).toBe(true);
+    expect(pushOk({ enabled: true, url: '' })).toBe(false);
+    expect(pushOk({ enabled: true, url: 'http://ntfy.example.com/t' })).toBe(false);
+    expect(pushOk({ enabled: true, url: 'https://ntfy.example.com' })).toBe(false);
+    expect(pushOk({ enabled: true, url: 'https://ntfy.example.com/a/b' })).toBe(false);
+    expect(pushOk({ enabled: true, url: 'https://ntfy.example.com/t?x=1' })).toBe(false);
+    expect(pushOk({ enabled: true, url: 'https://ntfy.sh/t', token: 'tk_1' })).toBe(true);
+    expect(pushOk({ enabled: true, url: 'https://ntfy.sh/t', token: 'bad token' })).toBe(false);
+    expect(pushOk({ url: 'https://ntfy.sh/t' })).toBe(false);
+    // setRelay：打开必须是 wss://（ws:// 只给本机回环）；关着可以留着任何地址（内核再校验）
+    const relayOk = (v: unknown) => S.MobileCpSetRelayInput.safeParse(v).success;
+    expect(relayOk({ enabled: true, url: 'wss://relay.example.com' })).toBe(true);
+    expect(relayOk({ enabled: true, url: 'wss://relay.example.com:8443/nomi' })).toBe(true);
+    expect(relayOk({ enabled: true, url: 'ws://127.0.0.1:47910' })).toBe(true);
+    expect(relayOk({ enabled: true, url: 'ws://localhost:47910' })).toBe(true);
+    expect(relayOk({ enabled: false, url: '' })).toBe(true);
+    expect(relayOk({ enabled: true, url: '' })).toBe(false);
+    expect(relayOk({ enabled: true, url: 'https://relay.example.com' })).toBe(false);
+    expect(relayOk({ enabled: true, url: 'ws://relay.example.com' })).toBe(false);
+    expect(relayOk({ enabled: true, url: 'ws://192.168.1.5:47910' })).toBe(false);
+    expect(relayOk({ enabled: true, url: 'wss://u:p@relay.example.com' })).toBe(false);
+    expect(relayOk({ enabled: true, url: 'wss://relay.example.com/?k=1' })).toBe(false);
+    expect(relayOk({ enabled: true, url: 'relay.example.com' })).toBe(false);
+    expect(
+      relayOk({ enabled: true, url: 'wss://relay.example.com', accessSecret: 'a-b_c.d~1' }),
+    ).toBe(true);
+    expect(relayOk({ enabled: true, url: 'wss://relay.example.com', accessSecret: '' })).toBe(true);
+    expect(
+      relayOk({ enabled: true, url: 'wss://relay.example.com', accessSecret: 'has space' }),
+    ).toBe(false);
+    expect(relayOk({ enabled: 'on', url: 'wss://relay.example.com' })).toBe(false);
+    expect(relayOk({ url: 'wss://relay.example.com' })).toBe(false);
+    expect(
+      S.MobileCpState.safeParse({ ...state, devices: [{ id: 'd1', name: 'Pixel' }] }).success,
+    ).toBe(false);
+    expect(S.MobileCpSetAllowPhoneInput.safeParse({ allow: true }).success).toBe(true);
+    expect(S.MobileCpSetAllowPhoneInput.safeParse({ allow: 'on' }).success).toBe(false);
+    expect(S.MobileCpSetAllowPhoneInput.safeParse({}).success).toBe(false);
+    // 对外公布的地址：一个主机名或 IP，空 = 自动；类型不对拒绝
+    expect(S.MobileCpSetAdvertisedHostInput.safeParse({ host: '' }).success).toBe(true);
+    expect(S.MobileCpSetAdvertisedHostInput.safeParse({ host: '100.64.0.7' }).success).toBe(true);
+    expect(S.MobileCpSetAdvertisedHostInput.safeParse({ host: 'nomi.example.com' }).success).toBe(
+      true,
+    );
+    expect(S.MobileCpSetAdvertisedHostInput.safeParse({}).success).toBe(false);
+    expect(S.MobileCpSetAdvertisedHostInput.safeParse({ host: 7 }).success).toBe(false);
+    expect(S.MobileCpDeviceIdInput.safeParse({ id: 'd1' }).success).toBe(true);
+    expect(S.MobileCpDeviceIdInput.safeParse({ id: '' }).success).toBe(false);
+    expect(
+      S.MobileCpPairingLink.safeParse({
+        url: 'nomi-phone://pair#p',
+        expiresIn: 300,
+        qrDataUrl: 'data:image/png;base64,AA==',
+      }).success,
+    ).toBe(true);
+    expect(S.MobileCpPairingLink.safeParse({ url: 'nomi-phone://pair#p' }).success).toBe(false);
   });
 
   it('用量 / 质量：查询参数与结果', () => {
@@ -417,6 +587,28 @@ describe('shell · 端到端（strict 序列化）', () => {
         status: 'ready' as const,
         entries: { 'ai-chat:conversations': '[]' },
       }),
+      'mobileCp.state': () => ({
+        enabled: false,
+        listening: true,
+        address: '127.0.0.1:1',
+        lanAddresses: [],
+        advertisedHost: '',
+        discoverable: true,
+        pairingHost: '127.0.0.1',
+        pairingReachability: 'loopback' as const,
+        pairingOpen: false,
+        pairingSecs: 0,
+        devices: [],
+        relay: {
+          enabled: false,
+          url: '',
+          hasAccessSecret: false,
+          workers: 0,
+          online: 0,
+          lastError: '',
+        },
+        push: { enabled: false, url: '', hasToken: false, lastSentAt: 0, lastError: '' },
+      }),
     };
     const mascot = createTestClient(appContract, handlers, {
       caller: { surface: 'mascot', trusted: true },
@@ -437,6 +629,9 @@ describe('shell · 端到端（strict 序列化）', () => {
       await expect(mascot.api.migration.chatHistory()).rejects.toMatchObject({
         code: 'FORBIDDEN',
       });
+      // 手机控制面只在对话窗口 / 设置页，桌面角色窗口不行
+      await expect(mascot.api.mobileCp.state()).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      expect(await chat.api.mobileCp.state()).toMatchObject({ enabled: false });
       expect(await chat.api.migration.chatHistory()).toEqual({
         status: 'ready',
         entries: { 'ai-chat:conversations': '[]' },
@@ -469,11 +664,19 @@ describe('shell · 端到端（strict 序列化）', () => {
   });
 
   it('事件：null 事件与状态事件推给订阅者', async () => {
-    const { api, router, close } = createTestClient(appContract, {});
+    // 带界面白名单的事件（mobileCp.changed）只推给 chat / settings，所以这里用对话窗口身份
+    const { api, router, close } = createTestClient(
+      appContract,
+      {},
+      {
+        caller: { surface: 'chat', trusted: true },
+      },
+    );
     try {
       const got: unknown[] = [];
       const off1 = api.on('gateway.changed', (p) => got.push(['gateway', p]));
       const off2 = api.on('updates.changed', (p) => got.push(['updates', p.status]));
+      const off3 = api.on('mobileCp.changed', (p) => got.push(['mobileCp', p.enabled]));
       await tick();
       router.events.publish('gateway.changed', null);
       router.events.publish('updates.changed', {
@@ -481,13 +684,37 @@ describe('shell · 端到端（strict 序列化）', () => {
         currentVersion: '1',
         autoCheck: false,
       });
+      router.events.publish('mobileCp.changed', {
+        enabled: true,
+        listening: true,
+        address: '0.0.0.0:1',
+        lanAddresses: ['192.168.1.2'],
+        advertisedHost: '',
+        discoverable: true,
+        pairingHost: '192.168.1.2',
+        pairingReachability: 'lan',
+        pairingOpen: false,
+        pairingSecs: 0,
+        devices: [],
+        relay: {
+          enabled: false,
+          url: '',
+          hasAccessSecret: false,
+          workers: 0,
+          online: 0,
+          lastError: '',
+        },
+        push: { enabled: false, url: '', hasToken: false, lastSentAt: 0, lastError: '' },
+      });
       await tick();
       expect(got).toEqual([
         ['gateway', null],
         ['updates', 'downloaded'],
+        ['mobileCp', true],
       ]);
       off1();
       off2();
+      off3();
     } finally {
       close();
     }

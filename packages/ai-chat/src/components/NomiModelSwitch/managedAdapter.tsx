@@ -244,12 +244,20 @@ function useManagedCatalog(backend: string | null, source: ManagedRuntimeSource)
       )
     : undefined;
   const cached = memCached === undefined ? undefined : validCatalog(memCached);
+  const activeKeyRef = useRef(key);
+  activeKeyRef.current = key;
+  const refreshSeqRef = useRef(0);
   const [st, setSt] = useState<{ key: string; catalog: BackendModelCatalog | null } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const catalog = key ? (st?.key === key ? st.catalog : cached) : undefined;
 
   useEffect(() => {
-    if (!backend) return;
+    setRefreshing(false);
+    if (!backend) {
+      return () => {
+        refreshSeqRef.current++;
+      };
+    }
     let alive = true;
     const load = () =>
       void fetchManagedCatalog(backend, false, source).then((c) => {
@@ -262,18 +270,22 @@ function useManagedCatalog(backend: string | null, source: ManagedRuntimeSource)
         : () => undefined;
     return () => {
       alive = false;
+      refreshSeqRef.current++;
       off();
     };
   }, [backend, source]);
 
   const refresh = useCallback(() => {
     if (!backend) return;
+    const reqKey = key;
+    const seq = ++refreshSeqRef.current;
     setRefreshing(true);
     void fetchManagedCatalog(backend, true, source).then((c) => {
-      if (c) setSt({ key: `${backend}|${source}`, catalog: c });
+      if (activeKeyRef.current !== reqKey || refreshSeqRef.current !== seq) return;
+      if (c) setSt({ key: reqKey, catalog: c });
       setRefreshing(false);
     });
-  }, [backend, source]);
+  }, [backend, source, key]);
 
   return { catalog, refreshing, refresh };
 }
@@ -632,16 +644,17 @@ export function useCliManagedSource({
       return clamped !== targetProfile.default ? { effort: clamped } : {};
     };
 
+    const tpCatalogNotice = catalog?.error ?? catalog?.refreshError;
     const modelPage: ModelPageSource = {
       providers: tpProviders,
       value: pickerValue,
       extraOptions,
-      notice: catalog?.error ? (
+      notice: tpCatalogNotice ? (
         <div className="cd-model-picker__notice" role="status" data-testid="model-error">
           {t(
             'ui.chat-settings.couldn-t-read-the-model-list-from',
             sourceNameForRefresh,
-            catalog.error,
+            tpCatalogNotice,
           )}
         </div>
       ) : null,
@@ -760,7 +773,9 @@ export function useCliManagedSource({
 
   // ===================== 本机 / 官方账号来源 =====================
   const staticModels = activeChoice?.models ?? [];
-  const hasCatalog = Boolean(catalog && (catalog.models.length > 0 || catalog.error));
+  const hasCatalog = Boolean(
+    catalog && (catalog.models.length > 0 || catalog.error || catalog.refreshError),
+  );
   const catalogModels = hasCatalog ? (catalog?.models ?? []) : [];
 
   const matchedCatalogModel = currentModel
@@ -919,13 +934,14 @@ export function useCliManagedSource({
         : CUSTOM
       : null;
 
+    const localCatalogNotice = catalog.error ?? catalog.refreshError;
     modelPage = {
       providers: [ownProvider],
       value: pickerValue,
       extraOptions,
-      notice: catalog.error ? (
+      notice: localCatalogNotice ? (
         <div className="cd-model-picker__notice" role="status" data-testid="model-error">
-          {t('ui.chat-settings.couldn-t-read-the-model-list-from', cliTitle, catalog.error)}
+          {t('ui.chat-settings.couldn-t-read-the-model-list-from', cliTitle, localCatalogNotice)}
         </div>
       ) : null,
       backEnd: refreshButton,
@@ -948,7 +964,7 @@ export function useCliManagedSource({
         return 'effort';
       },
     };
-    showModelRow = catalog.models.length > 0 || Boolean(catalog.error);
+    showModelRow = catalog.models.length > 0 || Boolean(catalog.error || catalog.refreshError);
   } else if (staticModels.length > 1) {
     const modelValue = view.model || staticModels[0]?.id || 'cli-default';
     simpleModelChoice = {

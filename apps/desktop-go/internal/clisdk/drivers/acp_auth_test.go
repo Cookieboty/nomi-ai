@@ -202,3 +202,76 @@ func TestAcpDriverStartAuthenticatesBeforeNewSession(t *testing.T) {
 		}
 	})
 }
+
+func TestSelectInteractiveAcpAuthMethod(t *testing.T) {
+	cases := []struct {
+		name string
+		init any
+		want string
+	}{
+		{
+			name: "nil init",
+			init: nil,
+			want: "",
+		},
+		{
+			name: "empty authMethods",
+			init: O("authMethods", []any{}),
+			want: "",
+		},
+		{
+			name: "antigravity 1.5.22 prefers oauth-personal",
+			init: O(
+				"authMethods", []any{
+					O("id", "oauth-personal", "name", "Log in with Google"),
+					O("id", "oauth-business", "name", "Log in with Gemini Enterprise"),
+					O("id", "gemini-api-key", "name", "Gemini API key"),
+					O("id", "agent-platform", "name", "Gemini Enterprise Agent Platform"),
+				},
+			),
+			want: "oauth-personal",
+		},
+		{
+			name: "oauth-business fallback when no oauth-personal",
+			init: O(
+				"authMethods", []any{
+					O("id", "gemini-api-key", "name", "Gemini API key"),
+					O("id", "oauth-business", "name", "Log in with Gemini Enterprise"),
+				},
+			),
+			want: "oauth-business",
+		},
+		{
+			name: "cached_token and grok.com selects grok.com",
+			init: O(
+				"authMethods", []any{O("id", "cached_token"), O("id", "grok.com")},
+			),
+			want: "grok.com",
+		},
+		{
+			name: "silent methods only returns empty",
+			init: O(
+				"authMethods", []any{O("id", "cached_token"), O("id", "api_key")},
+			),
+			want: "",
+		},
+		{
+			name: "prefers browser over terminal",
+			init: O(
+				"authMethods", []any{
+					O("id", "cli-login", "type", "terminal"),
+					O("id", "web-login", "type", "browser"),
+				},
+			),
+			want: "web-login",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := SelectInteractiveAcpAuthMethod(tc.init); got != tc.want {
+				t.Fatalf("SelectInteractiveAcpAuthMethod = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

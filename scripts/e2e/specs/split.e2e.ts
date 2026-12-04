@@ -20,12 +20,26 @@ describe('split view with two sessions', () => {
   it('opens a second session side by side and chats in both', async () => {
     await e.send('分屏左边的会话');
     await e.waitIdle();
-    await e.newGrokSession();
+    await e.selectAgentFilter('grok');
+    const grokRows = e.historyItems('grok');
+    await expect(grokRows).toHaveCount(1);
+    const firstId = await grokRows.first().getAttribute('data-conversation-id');
+    expect(firstId).toBeTruthy();
+    const firstRow = e.sessionRowById(firstId!, 'grok');
+    await expect(firstRow.getByText(/^分屏左边的会话/)).toBeVisible();
+    await expect(firstRow.getByRole('img', { name: /Grok/ })).toBeVisible();
+
+    const secondId = await e.newGrokSession();
+    expect(secondId).not.toBe(firstId);
     await e.send('分屏右边的会话');
     await e.waitIdle();
     await expect(e.panel().getByText('【Mock Grok】acp new nokey: 分屏右边的会话')).toBeVisible();
+    const secondRow = e.sessionRowById(secondId, 'grok');
+    await expect(secondRow.getByText(/^分屏右边的会话/)).toBeVisible();
+    await expect(secondRow.getByRole('img', { name: /Grok/ })).toBeVisible();
     // 把第一个会话拖到右半边：当前会话留在左边
-    await e.dragSessionToPane(/^分屏左边的会话/, 'right');
+    await expect(firstRow.getByText(/^分屏左边的会话/)).toBeVisible();
+    await e.dragSessionToPane(firstRow, 'right');
     const panes = e.page.getByRole('region', { name: '会话面板' });
     await expect(panes).toHaveCount(2);
     await expect(e.page.getByTestId('session-pane-name')).toHaveText([

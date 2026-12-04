@@ -574,6 +574,215 @@ export const DiagnosticsExportResult = loose({
   error: z.string().optional(),
 });
 
+// ---------------------------------------------------------------------------
+// mobileCp（手机控制面，docs/design/mobile-control-plane.md）
+// ---------------------------------------------------------------------------
+
+/** 配对过的手机：只有元信息，没有 token、没有指纹 */
+export const MobileCpDevice = loose({
+  id: z.string(),
+  name: z.string(),
+  /** 毫秒时间戳 */
+  createdAt: z.number(),
+  /** 毫秒时间戳（0 = 还没连过） */
+  lastSeenAt: z.number(),
+  /** 可选中继上的邮箱名（公开给中继的派生值；中继密钥本身只在电脑钥匙串与手机里）。没有 = 配对时没拿到中继密钥 */
+  relayMailbox: z.string().optional(),
+});
+
+/**
+ * 可选的自托管中继（docs/features/mobile-control-reachability.md）：默认关；只转发端到端加密的密文，
+ * 不是真相源，也不是必需的托管服务。没有访问口令本身、没有中继密钥。
+ */
+export const MobileCpRelayState = loose({
+  /** 中继开着（只有地址合法时才可能为真） */
+  enabled: z.boolean(),
+  /** 用户自己的中继地址（wss://…；空 = 没设） */
+  url: z.string(),
+  /** 运营方访问口令是否已存进系统钥匙串（口令本身不出钥匙串） */
+  hasAccessSecret: z.boolean(),
+  /** 应该连着中继的已配对手机数 */
+  workers: z.number(),
+  /** 其中电脑已经连上该手机邮箱的数量（≠ 手机在线） */
+  online: z.number(),
+  /** 最近一次连不上的类别（如 auth rejected / mailbox capacity / timeout / http 404），没有为空 */
+  lastError: z.string(),
+});
+
+/**
+ * 可选的推送提醒（docs/features/mobile-control-reachability.md）：默认关；只发到用户自己的 ntfy 主题，
+ * 正文只有「有操作在等你批准 / 一个会话这一轮完成了」这类固定提示，没有会话内容。没有访问令牌本身。
+ */
+export const MobileCpPushState = loose({
+  enabled: z.boolean(),
+  /** ntfy 主题地址（https://主机/主题；空 = 没设） */
+  url: z.string(),
+  /** ntfy 访问令牌是否已存进系统钥匙串 */
+  hasToken: z.boolean(),
+  /** 最近一次成功推送的毫秒时间戳（0 = 还没有） */
+  lastSentAt: z.number(),
+  /** 最近一次失败的类别（如 http 401 / timeout / connection error），没有为空 */
+  lastError: z.string(),
+});
+
+/** 设置页展示的待确认手机：只有显示名与请求 id，没有短码、没有令牌。 */
+export const MobileCpPendingPair = loose({
+  id: z.string().min(1).max(64),
+  name: z.string(),
+});
+
+/**
+ * 手机控制面的状态（= Go 内核 `mobilecp.State`，camelCase JSON）。
+ * 没有配对密钥、没有配对链接、没有短码、没有设备 token、没有指纹：
+ * 配对链接只在 `pairingLink` 的结果里出现一次，短码只在 `shortCode` 的结果里出现一次。
+ */
+/** 文件传输的落盘位置与单文件上限（没有文件内容、没有临时路径） */
+export const MobileCpFileTransfer = loose({
+  fromPhone: z.string(),
+  toPhone: z.string(),
+  maxBytes: z.number(),
+});
+
+export const MobileCpState = loose({
+  /** 「允许手机连接」；关 = 只听 127.0.0.1，也没有任何可用方法 */
+  enabled: z.boolean(),
+  listening: z.boolean(),
+  /** 正在监听的地址（关着时是 127.0.0.1:<端口>；没在监听为空） */
+  address: z.string(),
+  /** 本机的局域网 IPv4（关着时为空） */
+  lanAddresses: z.array(z.string()),
+  /** 用户在设置里填的「配对链接对外公布的地址」（空 = 自动用本机局域网 IPv4） */
+  advertisedHost: z.string(),
+  /**
+   * 「在局域网里被发现」（mDNS，settings.json 的 `mobileCp.discoverable`；缺键 = 开）。
+   * 只在「允许手机连接」开着时广告，而且广告不是凭据：新手机照样要配对链接。
+   */
+  discoverable: z.boolean(),
+  /** 配对链接现在实际会广告的地址（用户填的那个、或本机第一个局域网 IPv4、或回环） */
+  pairingHost: z.string(),
+  /** `pairingHost` 对应的可达路径：局域网 / 用户自己搭的通道 / 只在本机 */
+  pairingReachability: z.enum(['lan', 'tunnel', 'loopback']),
+  /** 有进行中的配对链接 */
+  pairingOpen: z.boolean(),
+  /** 进行中的配对还剩几秒 */
+  pairingSecs: z.number(),
+  /** 有进行中的短码（状态里没有短码本身） */
+  shortCodeOpen: z.boolean().optional().default(false),
+  /** 进行中的短码还剩几秒 */
+  shortCodeSecs: z.number().optional().default(0),
+  /** 正在等电脑确认的手机（只有 id 与显示名；没有短码、没有令牌） */
+  pendingPair: MobileCpPendingPair.nullable().optional(),
+  devices: z.array(MobileCpDevice),
+  /** 可选的自托管中继：设置与连接状态（默认关） */
+  relay: MobileCpRelayState,
+  /** 可选的推送提醒（默认关；只发到用户自己的 ntfy，正文不带会话内容） */
+  push: MobileCpPushState,
+  /** 文件传输落盘位置与 25 MiB 上限（旧内核可能没有这个字段） */
+  fileTransfer: MobileCpFileTransfer.optional(),
+});
+export const MobileCpSetAllowPhoneInput = z.object({ allow: z.boolean() });
+/**
+ * 配对链接对外公布的地址（docs/features/mobile-control-reachability.md）：用户自己搭的通道
+ * （Tailscale / Headscale / WireGuard / Cloudflare Tunnel / frp）给出的一个主机名或 IP。
+ * 空字符串 = 自动用本机局域网 IPv4；不带协议、端口、路径、用户信息与通配符（内核再校验一次）。
+ */
+export const MobileCpSetAdvertisedHostInput = z.object({ host: z.string().max(260) });
+/** 「在局域网里被发现」：只决定要不要用 mDNS 广告这个控制服务，不改变认证 */
+export const MobileCpSetDiscoverableInput = z.object({ on: z.boolean() });
+/**
+ * 可选的自托管中继：打开时 `url` 必须是合法的 wss://（ws:// 只给本机回环测试），内核再校验一次。
+ * `accessSecret`：不传 = 不改；空字符串 = 从钥匙串删掉；其他 = 存进系统钥匙串（不进 settings.json）。
+ */
+export const MobileCpSetRelayInput = z
+  .object({
+    enabled: z.boolean(),
+    url: z.string().max(512),
+    accessSecret: z
+      .string()
+      .max(256)
+      .regex(/^[A-Za-z0-9._~-]*$/)
+      .optional(),
+  })
+  .refine((v) => !v.enabled || isRelayUrl(v.url), {
+    message: 'relay url must be wss://',
+    path: ['url'],
+  });
+
+/**
+ * 推送提醒：打开时 `url` 必须是 https://主机[:端口]/主题（http:// 只给本机回环），内核再校验一次。
+ * `token`：不传 = 不改；空字符串 = 从钥匙串删掉；其他 = 存进系统钥匙串（不进 settings.json）。
+ */
+export const MobileCpSetPushInput = z
+  .object({
+    enabled: z.boolean(),
+    url: z.string().max(512),
+    token: z
+      .string()
+      .max(256)
+      .regex(/^[A-Za-z0-9._~-]*$/)
+      .optional(),
+  })
+  .refine((v) => !v.enabled || isPushUrl(v.url), {
+    message: 'push url must be https://host/topic',
+    path: ['url'],
+  });
+
+/** 和内核 CleanPushURL 同一条规则的前端预检：https://主机[:端口]/主题（http:// 只给本机回环） */
+export function isPushUrl(raw: string): boolean {
+  const s = raw.trim();
+  if (!s) return false;
+  let u: URL;
+  try {
+    u = new URL(s);
+  } catch {
+    return false;
+  }
+  if (!u.hostname || u.username || u.password || u.search || u.hash) return false;
+  if (!/^\/?[A-Za-z0-9_-]{1,64}\/?$/.test(u.pathname)) return false;
+  if (u.protocol === 'https:') return true;
+  if (u.protocol !== 'http:') return false;
+  const h = u.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  return h === 'localhost' || h === '::1' || /^127\.\d+\.\d+\.\d+$/.test(h);
+}
+
+/** 和内核 CleanRelayURL 同一条规则的前端预检：wss://host[...]，或本机回环上的 ws:// */
+export function isRelayUrl(raw: string): boolean {
+  const s = raw.trim();
+  if (!s) return false;
+  let u: URL;
+  try {
+    u = new URL(s);
+  } catch {
+    return false;
+  }
+  if (!u.hostname || u.username || u.password || u.search || u.hash) return false;
+  if (u.protocol === 'wss:') return true;
+  if (u.protocol !== 'ws:') return false;
+  const h = u.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  return h === 'localhost' || h === '::1' || /^127\.\d+\.\d+\.\d+$/.test(h);
+}
+export const MobileCpDeviceIdInput = z.object({ id: z.string().min(1).max(64) });
+/**
+ * 配对链接（口令）：只在这一次的结果里出现，不进 State、不进事件、不进日志。
+ * `qrDataUrl` 是链接编码成的 PNG / SVG data URL。
+ */
+export const MobileCpPairingLink = loose({
+  url: z.string(),
+  /** 有效期（秒） */
+  expiresIn: z.number(),
+  qrDataUrl: z.string().optional(),
+});
+/**
+ * 短码（口令）：只在 `mobileCp.shortCode` 的这一次结果里出现，不进 State、不进事件、不进日志。
+ * 短码本身不能授权：手机提交后，必须由电脑用户确认这台设备才会签发令牌。
+ */
+export const MobileCpShortCode = loose({
+  /** 8 位短码，已格式化成 XXXX-XXXX */
+  code: z.string(),
+  /** 有效期（秒） */
+  expiresIn: z.number(),
+});
+
 export const IconVariant = z.enum(['ink', 'cream', 'sunset']);
 export const AppIconState = loose({
   variant: IconVariant,

@@ -660,3 +660,34 @@ describe('确认框与弹出菜单层级', () => {
     }
   });
 });
+
+describe('workspace-card 与侧栏圆角及非全屏左右留白', () => {
+  it('默认非全屏时左右均留出 --cd-space-2 间距且右上角圆角，侧栏展开无缝拼接、全屏与图片主题各自贴边', () => {
+    const appCss = read('src/App.css');
+    const card = ruleBody(appCss, '.workspace-card');
+    expect(card).toContain(
+      'margin: var(--cd-space-2) var(--cd-space-2) var(--cd-space-0-5) var(--cd-space-2)',
+    );
+    expect(card).toContain(
+      'border-radius: var(--cd-radius-xl) var(--cd-radius-xl) var(--cd-radius-xl) 0',
+    );
+    expect(ruleBody(appCss, "[data-panel='open'] + .workspace-card")).toContain('margin-left: 0');
+    const fullCard = ruleBody(appCss, 'html[data-window-fullscreen] .workspace-card');
+    expect(fullCard).toContain('margin-left: 0');
+    expect(fullCard).toContain('margin-right: 0');
+    const chatBgCard = ruleBody(appCss, 'html[data-chat-bg][data-platform] .workspace-card');
+    expect(chatBgCard).toContain('margin: 0');
+    expect(chatBgCard).toContain('border-radius: 0');
+
+    const sidebarCss = read('src/components/Sidebar/index.module.css');
+    expect(ruleBody(sidebarCss, '.panel:not(.panelFloating)')).toContain(
+      'margin: var(--cd-space-2) 0 var(--cd-space-0-5) var(--cd-space-2)',
+    );
+    expect(
+      ruleBody(sidebarCss, ':global(html[data-window-fullscreen]) .panel:not(.panelFloating)'),
+    ).toContain('margin-left: 0');
+    expect(
+      ruleBody(sidebarCss, ':global(html[data-chat-bg]) .panel:not(.panelFloating)'),
+    ).toContain('margin-left: 0');
+  });
+});

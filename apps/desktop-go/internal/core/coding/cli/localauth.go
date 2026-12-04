@@ -532,7 +532,8 @@ func (s *LocalAuthService) fail(sess *localAuthSession, message string) {
 	removeLoginTempDir(child, rmDir)
 }
 
-// StartLogin starts `<bin> acp --login` in an isolated temp dir and streams login events until done, cancelled, or error.
+// StartLogin starts `<bin> acp` in an isolated temp dir, runs ACP initialize + authenticate
+// (browser loopback callback), verifies real sign-in state, and streams login events until done, cancelled, or error.
 func (s *LocalAuthService) StartLogin(kind string) (*util.Obj, error) {
 	if !LocalAuthSupported(kind) {
 		return nil, errors.New(i18n.T("electron.common.cli-local-auth-not-supported", kind))
@@ -571,7 +572,7 @@ func (s *LocalAuthService) StartLogin(kind string) (*util.Obj, error) {
 	s.order = append(s.order, id)
 	s.mu.Unlock()
 
-	onData := func(chunk string) {
+	onStderr := func(chunk string) {
 		var emitEv *util.Obj
 		s.mu.Lock()
 		if sess.finished || sess.last.Get("state") == "verifying" {
@@ -593,7 +594,25 @@ func (s *LocalAuthService) StartLogin(kind string) (*util.Obj, error) {
 		}
 	}
 
-	s.spawn(bin, []string{"acp", "--login"}, cwd, func(child *nodeproc.Child) {
+	failRPC := func(err error) {
+		s.mu.Lock()
+		fin := sess.finished
+		rawOut := sess.out
+		s.mu.Unlock()
+		if fin {
+			return
+		}
+		msg := rpc.InnermostMessage(err.Error())
+		if msg == "" {
+			msg = lastNonEmptyLines(rawOut, 3)
+		}
+		if msg == "" {
+			msg = err.Error()
+		}
+		s.fail(sess, msg)
+	}
+
+	s.spawn(bin, localAuthAcpArgs(kind), cwd, func(child *nodeproc.Child) {
 		s.mu.Lock()
 		sess.child = child
 		if !sess.finished {
@@ -606,68 +625,112 @@ func (s *LocalAuthService) StartLogin(kind string) (*util.Obj, error) {
 		// 在读取 pipe 前先发出 starting，保证事件顺序
 		s.emit(initEv)
 
-		child.OnStdout(onData)
-		child.OnStderr(onData)
+		child.OnStderr(onStderr)
 		child.OnError(func(e error) { s.fail(sess, e.Error()) })
 		child.OnClose(func(code *int, _ string) {
+			s.mu.Lock()
+			if sess.finished || sess.last.Get("state") == "verifying" {
+				s.mu.Unlock()
+				return
+			}
+			rawOut := sess.out
+			s.mu.Unlock()
+			c := "null"
+			if code != nil {
+				c = fmt.Sprint(*code)
+			}
+			msg := lastNonEmptyLines(rawOut, 3)
+			if msg == "" {
+				msg = i18n.T("electron.common.sign-in-didn-t-finish-exit-code", c)
+			}
+			s.fail(sess, msg)
+		})
+
+		conn := rpc.NewConnection(clisdk.ProcChild{Child: child}, rpc.Handlers{
+			OnNotification: func(string, rpc.Json) {},
+			OnRequest: func(string, rpc.Json) *util.Future[any] {
+				return util.RejectedFuture[any](errors.New("not supported"))
+			},
+		}, rpc.ConnectionOptions{TimeoutMessage: AcpTimeoutMessageFor(kind)})
+
+		go func() {
+			probeMs := s.probeMs()
+			initOpts := rpc.RequestOptions{TimeoutMs: &probeMs}
+			initV, err := conn.Request("initialize", acpInitializeParams(kind), initOpts).Wait()
+			if err != nil {
+				failRPC(err)
+				return
+			}
+			methodID := drivers.SelectInteractiveAcpAuthMethod(initV)
+			if methodID == "" {
+				s.fail(sess, "ACP agent does not advertise an interactive sign-in method")
+				return
+			}
+
 			s.mu.Lock()
 			if sess.finished {
 				s.mu.Unlock()
 				return
 			}
-			if code == nil || *code != 0 {
-				rawOut := sess.out
+			waitProps := util.NewObj("state", "waiting")
+			if sess.lastURL != "" {
+				waitProps.Set("url", sess.lastURL)
+			}
+			waitEv := makeAuthEvent(sess, waitProps)
+			s.mu.Unlock()
+			s.emit(waitEv)
+
+			loginMs := s.loginTimeoutMs()
+			authOpts := rpc.RequestOptions{TimeoutMs: &loginMs}
+			if _, err := conn.Request("authenticate", util.NewObj("methodId", methodID), authOpts).Wait(); err != nil {
+				failRPC(err)
+				return
+			}
+
+			s.mu.Lock()
+			if sess.finished {
 				s.mu.Unlock()
-				c := "null"
-				if code != nil {
-					c = fmt.Sprint(*code)
-				}
-				msg := lastNonEmptyLines(rawOut, 3)
-				if msg == "" {
-					msg = i18n.T("electron.common.sign-in-didn-t-finish-exit-code", c)
-				}
-				s.fail(sess, msg)
 				return
 			}
 			verifyEv := makeAuthEvent(sess, util.NewObj("state", "verifying"))
+			c := sess.child
 			s.mu.Unlock()
 			s.emit(verifyEv)
 
-			go func() {
-				s.mu.Lock()
-				fin := sess.finished
+			s.bumpGen(kind)
+			if c != nil {
+				func() {
+					defer func() { _ = recover() }()
+					KillProcessTree(clisdk.ProcChild{Child: c})
+				}()
+			}
+
+			status, err := s.Status(kind, true)
+			s.mu.Lock()
+			if sess.finished {
 				s.mu.Unlock()
-				if fin {
-					return
-				}
-				status, err := s.Status(kind, true)
-				s.mu.Lock()
-				if sess.finished {
-					s.mu.Unlock()
-					return
-				}
-				if err == nil && util.Truthy(status.Get("loggedIn")) {
-					sess.finished = true
-					doneEv := makeAuthEvent(sess, util.NewObj("state", "done"))
-					t, rmDir := s.cleanupLocked(sess)
-					c := sess.child
-					s.mu.Unlock()
-					if t != nil {
-						t.Stop()
-					}
-					s.emitChanged(kind)
-					s.emit(doneEv)
-					removeLoginTempDir(c, rmDir)
-					return
-				}
+				return
+			}
+			if err == nil && util.Truthy(status.Get("loggedIn")) {
+				sess.finished = true
+				doneEv := makeAuthEvent(sess, util.NewObj("state", "done"))
+				t, rmDir := s.cleanupLocked(sess)
 				s.mu.Unlock()
-				msg := i18n.T("electron.common.sign-in-finished-but-the-cli-still-reports")
-				if err != nil {
-					msg = err.Error()
+				if t != nil {
+					t.Stop()
 				}
-				s.fail(sess, msg)
-			}()
-		})
+				s.emitChanged(kind)
+				s.emit(doneEv)
+				removeLoginTempDir(c, rmDir)
+				return
+			}
+			s.mu.Unlock()
+			msg := i18n.T("electron.common.sign-in-finished-but-the-cli-still-reports")
+			if err != nil {
+				msg = err.Error()
+			}
+			s.fail(sess, msg)
+		}()
 	})
 	return initEv, nil
 }

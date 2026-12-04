@@ -5,16 +5,21 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	blm "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/ai/bundleigbase/llm"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/ai/sdk/facade"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/cliplugins/builtin"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/app/browserwindow"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/app/mobilecp"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/app/tabwindows"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/chatassets"
 	mainchathost "github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/chat/mainchat/host"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/coding/cli"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/coding/cli/accounts"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/coding/cli/harness"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/coding/sideterminal"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/companion/character"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/companion/island"
@@ -23,6 +28,7 @@ import (
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/media/voice"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/mediahandlers"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/provider/providerlink"
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/provider/usage"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/shellhandlers"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/workspace/desktop"
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/workspace/resourcepreview"
@@ -245,5 +251,38 @@ func (a *bootstrapApp) initHandlers() {
 	})
 	a.addCleanup(sideTermMgr.CloseAll)
 	sideterminal.Register(a.router, sideTermMgr)
+	// 手机控制面（internal/core/app/mobilecp，见 docs/design/mobile-control-plane.md）：默认关闭。
+	// phoneCtl 要等会话适配器，在 procs.Install 之后才构造，所以这里只登记过程，
+	// 用 getter 拿到稍后填好的实例（没填好时回 UNAVAILABLE）。
+	var phoneCtlHolder atomic.Pointer[mobilecp.Service]
+	shellhandlers.InstallMobileCp(a.router, func() *mobilecp.Service { return phoneCtlHolder.Load() })
 	log.Printf("[desktop-go] %d contract procedures stubbed (not implemented yet)", procs.Install(a.router))
+
+	// 开关是 settings.json 的 mobileCp.allowPhone。关着也只听 127.0.0.1；不依赖任何窗口，
+	// 也不与契约 WebSocket 共用端口。设置页（mobileCp.*）读写同一个开关；状态变化经
+	// mobileCp.changed 推给对话窗口与设置页（只带状态：没有配对链接、没有 token）。
+	// 会话真相源：对话 = convstore + 主会话运行时，CLI = harness 标签。
+	sessions := newMobilecpSessionSource(a.bundle.Conversations, a.bundle.ConversationRuntime,
+		func() *harness.Orchestrator { return harnessOrch })
+	sessions.SetWorkspace(projs, func(ids []string) {
+		a.router.EmitTo("conversations.changed", map[string]any{"source": "mobilecp", "ids": ids, "index": true}, "chat")
+	})
+	sessions.SetChatAssets(a.chatAssetsLib, filepath.Join(a.userData, "chat", "images"))
+	sessions.SetModelsAndQuota(a.gatewaySvc, func() *usage.UsageService { return usageRef.Load() }, func() *accounts.AccountService { return accountsRef.Load() })
+	sessions.SetAskAndWorkspaceGuard(askBroker, a.desktopSvc.Broker.CheckProtectedDir, a.desktopSvc.Broker.CheckProjectFolder)
+	phoneCtl := mobilecp.New(mobilecp.Options{
+		UserData:     a.userData,
+		SettingsFile: filepath.Join(a.userData, "settings.json"),
+		Sessions:     sessions,
+	})
+	phoneCtlHolder.Store(phoneCtl)
+	phoneCtl.OnChanged(func() {
+		a.router.EmitTo("mobileCp.changed", phoneCtl.State(), "chat")
+		a.router.EmitTo("mobileCp.changed", phoneCtl.State(), "settings")
+	})
+	wireMobilecpSessions(sessions, phoneCtl, a.bundle.RuntimeListeners, harnessOrch)
+	if err := phoneCtl.Start(); err != nil {
+		log.Printf("[mobilecp] start failed: %v", err)
+	}
+	a.addCleanup(phoneCtl.Stop)
 }

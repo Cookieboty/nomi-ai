@@ -12,6 +12,7 @@ import {
   buildManagedRuntimeInitFromPref,
   defaultManagedPermissionMode,
 } from '../src/services/managedDefaultRuntime';
+import { resetGatewayStateCache, watchNomiModel } from '../src/services/nomiModel';
 import { createSideChat, resetSideChats, sideChatState } from '../src/services/sideChat';
 
 import { installFakeApi, resetFakeApi } from './helpers/fakeApi';
@@ -28,6 +29,7 @@ describe('managed default runtime preference and new conversation adoption', () 
 
   afterEach(() => {
     clearManagedDefaultRuntime();
+    resetGatewayStateCache();
     resetFakeApi();
   });
 
@@ -503,7 +505,7 @@ describe('managed default runtime preference and new conversation adoption', () 
     expect(fake2.inputs('conversations.runtimeSwitch')).toHaveLength(1);
   });
 
-  it('persists api model and effort across backend switches and applies them to new empty conversations', async () => {
+  it('persists api effort (not model) across backend switches and applies it to new empty conversations without overwriting global main', async () => {
     saveManagedDefaultRuntime({ backend: 'api', model: 'amux/gpt-5', effort: 'high' });
     saveManagedDefaultRuntime({
       backend: 'claude',
@@ -516,7 +518,7 @@ describe('managed default runtime preference and new conversation adoption', () 
     expect(getManagedDefaultRuntime()).toEqual({
       backend: 'api',
       perBackend: {
-        api: { model: 'amux/gpt-5', effort: 'high' },
+        api: { effort: 'high' },
         claude: { source: 'local', model: 'opus', effort: 'xhigh' },
       },
     });
@@ -568,11 +570,351 @@ describe('managed default runtime preference and new conversation adoption', () 
 
     expect(ok).toBe(true);
     expect(updateMeta).toHaveBeenCalledWith('c_api_new', { reasoningEffort: 'high' });
+    expect(fake.inputs('gateway.setAssignment')).toHaveLength(0);
     expect(fake.inputs('conversations.runtimeSwitch')).toHaveLength(0);
 
     resetSideChats();
     const scId = createSideChat('main');
     expect(sideChatState(scId)?.effort).toBe('high');
     resetSideChats();
+  });
+
+  it('keeps updated global main model B on new conversation without reverting to old chat preference A and clamps effort for B', async () => {
+    saveManagedDefaultRuntime({ backend: 'api', effort: 'xhigh' });
+
+    const makeGateway = (mainRef: string, bThinking: boolean) => ({
+      status: { state: 'running', port: 1, url: 'http://127.0.0.1:1' },
+      providers: [
+        {
+          id: 'provA',
+          name: 'Provider A',
+          enabled: true,
+          models: [
+            {
+              id: 'model-a',
+              enabled: true,
+              effective: {
+                ctx: 1,
+                maxOutput: 1,
+                thinking: {
+                  control: 'effort',
+                  levels: ['low', 'medium', 'high', 'xhigh'],
+                  default: 'high',
+                },
+              },
+            },
+          ],
+        },
+        {
+          id: 'provB',
+          name: 'Provider B',
+          enabled: true,
+          models: [
+            {
+              id: 'model-b',
+              enabled: true,
+              effective: bThinking
+                ? {
+                    ctx: 1,
+                    maxOutput: 1,
+                    thinking: {
+                      control: 'effort',
+                      levels: ['low', 'medium', 'high'],
+                      default: 'medium',
+                    },
+                  }
+                : { ctx: 1, maxOutput: 1 },
+            },
+          ],
+        },
+      ],
+      clients: { nomi: { models: { main: mainRef } } },
+    });
+
+    const fake = installFakeApi((name) => {
+      if (name === 'conversations.runtimeCapabilities') {
+        return { supported: true, backends: ['api'], detail: '', choices: [] };
+      }
+      if (name === 'gateway.state') {
+        return makeGateway('provB/model-b', true);
+      }
+      return {};
+    });
+
+    const updateMeta = vi.fn();
+    const ok = await applyManagedDefaultToConversation('c_new_b', {
+      flush: vi.fn(async () => undefined),
+      hasMessages: () => false,
+      isManaged: () => false,
+      refreshManaged: vi.fn(async () => undefined),
+      get: () => undefined,
+      updateMeta,
+    });
+
+    expect(ok).toBe(true);
+    expect(fake.inputs('gateway.setAssignment')).toHaveLength(0);
+    expect(updateMeta).toHaveBeenCalledWith('c_new_b', { reasoningEffort: 'high' });
+
+    // If current main model B does not support thinking, skip writing reasoningEffort.
+    resetFakeApi();
+    const fakeNoThink = installFakeApi((name) => {
+      if (name === 'conversations.runtimeCapabilities') {
+        return { supported: true, backends: ['api'], detail: '', choices: [] };
+      }
+      if (name === 'gateway.state') {
+        return makeGateway('provB/model-b', false);
+      }
+      return {};
+    });
+    const updateMeta2 = vi.fn();
+    const ok2 = await applyManagedDefaultToConversation('c_new_b_nothink', {
+      flush: vi.fn(async () => undefined),
+      hasMessages: () => false,
+      isManaged: () => false,
+      refreshManaged: vi.fn(async () => undefined),
+      get: () => undefined,
+      updateMeta: updateMeta2,
+    });
+
+    expect(ok2).toBe(false);
+    expect(fakeNoThink.inputs('gateway.setAssignment')).toHaveLength(0);
+    expect(updateMeta2).not.toHaveBeenCalled();
+  });
+
+  it('strips legacy perBackend.api.model from localStorage and skips effort when current main model is disabled', async () => {
+    window.localStorage.setItem(
+      'ai-chat:managedDefaultRuntime',
+      JSON.stringify({
+        backend: 'api',
+        perBackend: { api: { model: 'provA/disabled-a', effort: 'high' } },
+      }),
+    );
+
+    expect(getManagedDefaultRuntime()).toEqual({
+      backend: 'api',
+      perBackend: { api: { effort: 'high' } },
+    });
+
+    const fake = installFakeApi((name) => {
+      if (name === 'conversations.runtimeCapabilities') {
+        return { supported: true, backends: ['api'], detail: '', choices: [] };
+      }
+      if (name === 'gateway.state') {
+        return {
+          status: { state: 'running', port: 1, url: 'http://127.0.0.1:1' },
+          providers: [
+            {
+              id: 'provA',
+              name: 'Provider A',
+              enabled: true,
+              models: [{ id: 'disabled-a', enabled: false }],
+            },
+            {
+              id: 'provB',
+              name: 'Provider B',
+              enabled: true,
+              models: [
+                {
+                  id: 'model-b',
+                  enabled: true,
+                  effective: {
+                    ctx: 1,
+                    maxOutput: 1,
+                    thinking: {
+                      control: 'effort',
+                      levels: ['low', 'medium'],
+                      default: 'low',
+                    },
+                  },
+                },
+              ],
+            },
+          ],
+          clients: { nomi: { models: { main: 'provB/model-b' } } },
+        };
+      }
+      return {};
+    });
+
+    const updateMeta = vi.fn();
+    const ok = await applyManagedDefaultToConversation('c_legacy_pref', {
+      flush: vi.fn(async () => undefined),
+      hasMessages: () => false,
+      isManaged: () => false,
+      refreshManaged: vi.fn(async () => undefined),
+      get: () => undefined,
+      updateMeta,
+    });
+
+    expect(ok).toBe(true);
+    expect(fake.inputs('gateway.setAssignment')).toHaveLength(0);
+    expect(updateMeta).toHaveBeenCalledWith('c_legacy_pref', { reasoningEffort: 'medium' });
+
+    // When the current main model itself is disabled in gateway, do not force reasoningEffort.
+    resetFakeApi();
+    const fakeDisabledMain = installFakeApi((name) => {
+      if (name === 'conversations.runtimeCapabilities') {
+        return { supported: true, backends: ['api'], detail: '', choices: [] };
+      }
+      if (name === 'gateway.state') {
+        return {
+          status: { state: 'running', port: 1, url: 'http://127.0.0.1:1' },
+          providers: [
+            {
+              id: 'provB',
+              name: 'Provider B',
+              enabled: true,
+              models: [
+                {
+                  id: 'model-b',
+                  enabled: false,
+                  effective: {
+                    ctx: 1,
+                    maxOutput: 1,
+                    thinking: {
+                      control: 'effort',
+                      levels: ['low', 'medium', 'high'],
+                      default: 'medium',
+                    },
+                  },
+                },
+              ],
+            },
+          ],
+          clients: { nomi: { models: { main: 'provB/model-b' } } },
+        };
+      }
+      return {};
+    });
+
+    const updateMetaDisabled = vi.fn();
+    const okDisabled = await applyManagedDefaultToConversation('c_disabled_main', {
+      flush: vi.fn(async () => undefined),
+      hasMessages: () => false,
+      isManaged: () => false,
+      refreshManaged: vi.fn(async () => undefined),
+      get: () => undefined,
+      updateMeta: updateMetaDisabled,
+    });
+    expect(okDisabled).toBe(false);
+    expect(fakeDisabledMain.inputs('gateway.setAssignment')).toHaveLength(0);
+    expect(updateMetaDisabled).not.toHaveBeenCalled();
+  });
+
+  it('handles unready gateway state and concurrent gateway updates without overwriting global main', async () => {
+    saveManagedDefaultRuntime({ backend: 'api', effort: 'xhigh' });
+
+    // 1) Gateway not ready yet (gateway.state rejects, snapshot is null): preserve effort without global writes.
+    resetGatewayStateCache();
+    const fakeUnready = installFakeApi((name) => {
+      if (name === 'conversations.runtimeCapabilities') {
+        return { supported: true, backends: ['api'], detail: '', choices: [] };
+      }
+      if (name === 'gateway.state') {
+        throw new Error('gateway starting');
+      }
+      return {};
+    });
+    const updateMetaUnready = vi.fn();
+    const okUnready = await applyManagedDefaultToConversation('c_gw_unready', {
+      flush: vi.fn(async () => undefined),
+      hasMessages: () => false,
+      isManaged: () => false,
+      refreshManaged: vi.fn(async () => undefined),
+      get: () => undefined,
+      updateMeta: updateMetaUnready,
+    });
+    expect(okUnready).toBe(true);
+    expect(fakeUnready.inputs('gateway.setAssignment')).toHaveLength(0);
+    expect(updateMetaUnready).toHaveBeenCalledWith('c_gw_unready', { reasoningEffort: 'xhigh' });
+
+    // 2) Stale local snapshot (main = model-a) while fresh gateway.state already switched to model-b during runtimeSwitch.
+    resetFakeApi();
+    let gwCalls = 0;
+    const staleSnapGw = {
+      status: { state: 'running', port: 1, url: 'http://127.0.0.1:1' },
+      providers: [
+        {
+          id: 'provA',
+          name: 'Provider A',
+          enabled: true,
+          models: [
+            {
+              id: 'model-a',
+              enabled: true,
+              effective: {
+                ctx: 1,
+                maxOutput: 1,
+                thinking: {
+                  control: 'effort',
+                  levels: ['low', 'medium', 'high', 'xhigh'],
+                  default: 'high',
+                },
+              },
+            },
+          ],
+        },
+        {
+          id: 'provB',
+          name: 'Provider B',
+          enabled: true,
+          models: [
+            {
+              id: 'model-b',
+              enabled: true,
+              effective: {
+                ctx: 1,
+                maxOutput: 1,
+                thinking: {
+                  control: 'effort',
+                  levels: ['low', 'medium'],
+                  default: 'low',
+                },
+              },
+            },
+          ],
+        },
+      ],
+      clients: { nomi: { models: { main: 'provA/model-a' } } },
+    };
+    const fakeConcurrent = installFakeApi((name) => {
+      if (name === 'conversations.runtimeCapabilities') {
+        return { supported: true, backends: ['api', TEST_ACP_BACKEND], detail: '', choices: [] };
+      }
+      if (name === 'conversations.runtimeState') {
+        return {
+          id: 'c_concurrent',
+          backend: TEST_ACP_BACKEND,
+          phase: 'idle',
+          generation: 7,
+        };
+      }
+      if (name === 'gateway.state') {
+        gwCalls++;
+        if (gwCalls === 1) return staleSnapGw;
+        return {
+          ...staleSnapGw,
+          clients: { nomi: { models: { main: 'provB/model-b' } } },
+        };
+      }
+      return {};
+    });
+
+    // Populate in-memory snapshot with stale provA/model-a.
+    watchNomiModel();
+    await vi.waitFor(() => expect(gwCalls).toBe(1));
+
+    const refreshManaged = vi.fn(async () => undefined);
+    const okConcurrent = await applyManagedDefaultToConversation('c_concurrent', {
+      flush: vi.fn(async () => undefined),
+      hasMessages: () => false,
+      isManaged: () => true,
+      refreshManaged,
+    });
+    expect(okConcurrent).toBe(true);
+    expect(fakeConcurrent.inputs('gateway.setAssignment')).toHaveLength(0);
+    expect(fakeConcurrent.inputs('conversations.runtimeUpdateMeta')).toEqual([
+      { id: 'c_concurrent', reasoningEffort: 'medium' },
+    ]);
   });
 });
