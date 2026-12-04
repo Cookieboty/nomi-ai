@@ -129,9 +129,9 @@ html[data-chat-bg] .ai-chat-app::before {
   display: flex;
   position: relative;
   z-index: 1;
-  margin: var(--cd-space-2) var(--cd-space-0-5) var(--cd-space-0-5) 0;
+  margin: var(--cd-space-2) var(--cd-space-2) var(--cd-space-0-5) var(--cd-space-2);
   border: none;
-  border-radius: var(--cd-radius-xl) 0 var(--cd-radius-xl) 0;
+  border-radius: var(--cd-radius-xl) var(--cd-radius-xl) var(--cd-radius-xl) 0;
   background: var(--cd-workspace-bg);
   box-shadow:
     var(--cd-shadow-workspace),
@@ -197,8 +197,14 @@ html[data-platform] .workspace-card {
   /* 与顶栏直接相接，外阴影透过顶栏的透明背景向上延伸。 */
   margin-top: 0;
 }
+/* 窗口全屏时贴合屏幕左右两侧，收掉非全屏态的左右留白 */
+html[data-window-fullscreen] .workspace-card {
+  margin-left: 0;
+  margin-right: 0;
+}
 /* 会话面板展开：面板（浅灰）+ 对话区（白）拼成同一张卡片，卡片左边框就是两者的分隔线 */
 [data-panel='open'] + .workspace-card {
+  margin-left: 0;
   border-top-left-radius: 0;
   border-bottom-left-radius: 0;
   box-shadow:
@@ -214,10 +220,10 @@ html[data-chat-bg] .workspace-card {
 }
 /*
  * 图片主题下这不再是「浮在工作区底色上的圆角纸卡片」，而是直接铺在底图上的一层：
- * 基础样式的 border-radius 是 `20px 0 20px 0`（左右下角各鼓一个），
+ * 基础样式的 border-radius 是 `20px 20px 20px 0`（左上、右上、右下三个角），
  * 平时会话面板展开会被 `[data-panel='open'] + .workspace-card { border-top-left-radius: 0 }` 盖住左上角；
  * 一旦收起会话列表（面板不在了），左上角那个 20px 圆角就单独露出来 → 「主会话左上角又是个椭圆角」。
- * 外边距（上 8px / 右 2px / 下 2px）同理：图片主题下窗口边缘不应留缝。
+ * 外边距（上 8px / 左右 8px / 下 2px）同理：图片主题下窗口边缘不应留缝。
  *
  * 选择器多带一个 [data-platform] 只为提高特异性——底下的
  * `html[data-platform] .workspace-card { height: calc(100vh - titlebar - 2px) }` 写在文件末尾，

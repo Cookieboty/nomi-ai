@@ -58,7 +58,7 @@
  * 同样的上下外边距、边框与圆角，右侧不画边（对话卡片的左边框就是分隔线）。
  */
 .panel:not(.panelFloating) {
-  margin: var(--cd-space-2) 0 var(--cd-space-0-5);
+  margin: var(--cd-space-2) 0 var(--cd-space-0-5) var(--cd-space-2);
   background: var(--cd-sidebar-panel-bg);
   border: none;
   border-radius: var(--cd-radius-xl) 0 0 0;
@@ -78,6 +78,9 @@
 }
 :global(html[data-platform]) .panel:not(.panelFloating) {
   margin-top: 0;
+}
+:global(html[data-window-fullscreen]) .panel:not(.panelFloating) {
+  margin-left: 0;
 }
 @media (prefers-reduced-motion: no-preference) {
   .panel:not(.panelFloating) {
@@ -714,8 +717,9 @@
 :global(html[data-chat-bg]) .panel:not(.panelFloating) {
   position: relative;
   z-index: 0;
-  /* 贴合 titlebar：基础样式有 margin-top: space-2，图片主题下会漏一条缝 */
+  /* 贴合 titlebar 与窗口左侧：基础样式有 margin-top / margin-left: space-2，图片主题下会漏一条缝 */
   margin-top: 0;
+  margin-left: 0;
   border-radius: 0;
 }
 :global(html[data-chat-bg]) .panel:not(.panelFloating)::after {
