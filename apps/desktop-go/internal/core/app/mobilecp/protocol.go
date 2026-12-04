@@ -239,6 +239,7 @@ func (s *Service) handleRelayAuth(c *conn, params json.RawMessage) error {
 		return errNotAuthed
 	}
 	c.setDevice(dev)
+	s.changed()
 	return nil
 }
 

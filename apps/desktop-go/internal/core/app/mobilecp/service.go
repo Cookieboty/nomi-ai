@@ -572,6 +572,10 @@ func (s *Service) serveWS(w http.ResponseWriter, r *http.Request) {
 		s.forget(c)
 		return
 	}
+	// 已配对手机连上时立即推送 mobilecp.changed，让桌面设置页即时更新 lastSeenAt（不再停留「还没连接过」）。
+	if dev != nil {
+		s.changed()
+	}
 	defer func() {
 		c.cancel()
 		s.forget(c)
@@ -582,9 +586,13 @@ func (s *Service) serveWS(w http.ResponseWriter, r *http.Request) {
 func (s *Service) forget(c *conn) {
 	s.mu.Lock()
 	delete(s.conns, c)
+	stopped := s.stopped
 	s.mu.Unlock()
 	if c.t != nil {
 		c.t.Close()
+	}
+	if !stopped && c.device() != nil {
+		s.changed()
 	}
 }
 

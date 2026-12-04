@@ -374,16 +374,62 @@ void main() {
       await settle(t, 14);
 
       expect(find.text('Structured answer'), findsOneWidget);
+      // 默认极简模式：过程条先收起，不直接在正文下平铺 10 几行工具，也不显示残留 running 转圈
+      expect(find.byKey(const Key('minimal-steps-toggle')), findsOneWidget);
+      expect(find.byKey(const Key('thinking-tile')), findsNothing);
+      expect(find.text('Bash go test'), findsNothing);
+      await t.tap(find.byKey(const Key('minimal-steps-toggle')));
+      await settle(t);
+      expect(find.byKey(const Key('minimal-steps-body')), findsOneWidget);
       expect(find.byKey(const Key('thinking-tile')), findsOneWidget);
       expect(find.text('Bash go test'), findsOneWidget);
       expect(find.text('600ms'), findsOneWidget);
-      expect(find.text('1.4s'), findsOneWidget);
       expect(find.byKey(const Key('load-older-history')), findsOneWidget);
 
       await t.tap(find.byKey(const Key('load-older-history')));
       await settle(t, 12);
       expect(historyCalls.any((c) => c['beforeSeq'] == 10), isTrue);
       expect(find.text('Earliest question'), findsOneWidget);
+
+      await h.close(t);
+    });
+
+    testWidgets('settled assistant message settles any leftover running tool status in minimal mode', (t) async {
+      final srv = fakeComputer();
+      srv.handlers['sessions.history'] = (p) => {
+            'session': {'id': p['sessionId'], 'status': 'idle'},
+            'events': [
+              {
+                'id': 'm_finished',
+                'role': 'assistant',
+                'text': '已结束轮次的结果',
+                'partial': false,
+                'durationMs': 12000,
+                'trace': [
+                  {'id': 't1', 'kind': 'tool', 'name': 'workspace_run', 'title': 'go test', 'status': 'running'},
+                ],
+              },
+            ],
+            'approvals': [],
+            'watermark': 2,
+          };
+      srv.handlers['sessions.subscribe'] = (p) => {
+            'session': {'id': p['sessionId'], 'status': 'idle'},
+            'watermark': 2,
+          };
+
+      final h = await boot(t, server: srv);
+      await t.tap(find.byKey(const Key('session-c:a')));
+      await settle(t, 14);
+
+      expect(find.byKey(const Key('minimal-steps-toggle')), findsOneWidget);
+      await t.tap(find.byKey(const Key('minimal-steps-toggle')));
+      await settle(t);
+      // 已定稿消息里绝不能残留转圈加载器
+      expect(
+        find.descendant(of: find.byKey(const Key('minimal-steps-body')), matching: find.byType(CircularProgressIndicator)),
+        findsNothing,
+      );
 
       await h.close(t);
     });
@@ -646,13 +692,28 @@ void main() {
       expect(find.byKey(const Key('session-quota-pill')), findsOneWidget);
       expect(find.textContaining('82%'), findsOneWidget);
 
-      // 打开模型与思考深度抽屉：应渲染分池额度、模型列表和思考深度胶囊
+      // 打开模型与思考深度抽屉：默认使用紧凑单行额度条留出大面积模型区，同时支持模型厂商快捷筛选与展开详情
       await t.tap(find.byKey(const Key('model-selector-pill')));
       await settle(t, 12);
       expect(find.byKey(const Key('model-selector-sheet')), findsOneWidget);
       expect(find.byKey(const Key('quota-card-antigravity')), findsOneWidget);
       expect(find.textContaining('Gemini · '), findsOneWidget);
       expect(find.textContaining('Claude / GPT · '), findsOneWidget);
+      // 验证单底座多厂商模型快捷筛选（Google vs Anthropic）
+      expect(find.byKey(const Key('model-vendor-google')), findsOneWidget);
+      expect(find.byKey(const Key('model-vendor-anthropic')), findsOneWidget);
+      await t.tap(find.byKey(const Key('model-vendor-anthropic')));
+      await settle(t);
+      expect(find.byKey(const Key('model-option-claude-sonnet-4')), findsOneWidget);
+      expect(find.byKey(const Key('model-option-gemini-4-neon')), findsNothing);
+      await t.tap(find.byKey(const Key('model-vendor-__all__')));
+      await settle(t);
+      // 展开折叠额度条核对详情，然后再收起
+      await t.tap(find.byKey(const Key('quota-expand-antigravity')));
+      await settle(t);
+      expect(find.textContaining('82%'), findsWidgets);
+      await t.tap(find.byKey(const Key('quota-expand-antigravity')));
+      await settle(t);
       expect(find.byKey(const Key('thinking-depth-bar')), findsOneWidget);
       expect(find.byKey(const Key('effort-chip-high')), findsOneWidget);
 
@@ -840,7 +901,7 @@ void main() {
       await t.tap(find.byKey(const Key('session-c:m')));
       await settle(t, 14);
 
-      // 1) 打开底座与模型工作台，验证左右双栏供应商导航与搜索
+      // 1) 打开底座与模型工作台，验证顶部供应商快捷芯片切换与全局搜索
       await t.tap(find.byKey(const Key('model-selector-pill')));
       await settle(t, 12);
       expect(find.byKey(const Key('model-provider-__all__')), findsOneWidget);
@@ -848,11 +909,17 @@ void main() {
       expect(find.byKey(const Key('model-provider-deepseek')), findsOneWidget);
       expect(find.byKey(const Key('model-option-openai/gpt-5')), findsOneWidget);
 
-      // 切换左侧供应商到 DeepSeek
+      // 切换供应商快捷芯片到 DeepSeek
       await t.tap(find.byKey(const Key('model-provider-deepseek')));
       await settle(t);
       expect(find.byKey(const Key('model-option-deepseek/deepseek-chat')), findsOneWidget);
       expect(find.byKey(const Key('model-option-openai/gpt-5')), findsNothing);
+
+      // 切回全部供应商，确认厂商快捷筛选（OpenAI vs DeepSeek）同步可用
+      await t.tap(find.byKey(const Key('model-provider-__all__')));
+      await settle(t);
+      expect(find.byKey(const Key('model-vendor-openai')), findsOneWidget);
+      expect(find.byKey(const Key('model-vendor-deepseek')), findsOneWidget);
 
       // 搜索 GPT 命中 OpenAI 模型
       await t.enterText(find.byKey(const Key('model-search-field')), 'GPT');

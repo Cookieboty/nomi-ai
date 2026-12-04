@@ -1583,3 +1583,32 @@ func TestMobilecpRestartPreservesPortForPairedPhone(t *testing.T) {
 		t.Fatalf("reconnect hello error=%q", code)
 	}
 }
+
+func TestDeviceConnectBroadcastsLastSeenUpdate(t *testing.T) {
+	s, clk := newTestService(t, true)
+	var changes int
+	s.OnChanged(func() { changes++ })
+	startService(t, s)
+
+	out := pair(t, s, decodeSecret(t, s))
+	if devs := s.Devices(); len(devs) != 1 || devs[0].LastSeenAt != 0 {
+		t.Fatalf("expected paired device with LastSeenAt=0 before connect, got %+v", devs)
+	}
+
+	changes = 0
+	clk.Advance(10 * time.Second)
+	c, status := dial(t, s, out.Token, "")
+	if status != http.StatusSwitchingProtocols {
+		t.Fatalf("dial status %d", status)
+	}
+	if _, code := call(t, c, "h1", "hello", nil); code != "" {
+		t.Fatalf("hello code=%q", code)
+	}
+	if changes == 0 {
+		t.Fatal("expected OnChanged to fire when authenticated phone connects")
+	}
+	devs := s.State().Devices
+	if len(devs) != 1 || devs[0].LastSeenAt <= 0 {
+		t.Fatalf("expected updated LastSeenAt in state after connect, got %+v", devs)
+	}
+}

@@ -721,6 +721,9 @@ func tabMessage(m *util.Obj) mobilecp.HistoryMessage {
 					DurationMs: dur,
 				})
 			case "thinking":
+				if util.Str(ev.Get("parentId")) != "" {
+					continue
+				}
 				if txt := strings.TrimSpace(util.Str(ev.Get("text"))); txt != "" {
 					at, _ := util.Num(ev.Get("at"))
 					endAt, _ := util.Num(ev.Get("endedAt"))
@@ -750,17 +753,7 @@ func tabMessage(m *util.Obj) mobilecp.HistoryMessage {
 					})
 				}
 			case "agent-text", "agent-input":
-				if txt := strings.TrimSpace(util.Str(ev.Get("text"))); txt != "" {
-					at, _ := util.Num(ev.Get("at"))
-					traces = append(traces, mobilecp.TraceItem{
-						ID:     util.Str(ev.Get("parentId")),
-						Kind:   "agent",
-						Name:   util.Str(ev.Get("agent")),
-						Title:  typ,
-						Detail: clipRunes(txt, 1600),
-						At:     int64(at),
-					})
-				}
+				continue
 			}
 		}
 	}
@@ -775,6 +768,10 @@ func tabMessage(m *util.Obj) mobilecp.HistoryMessage {
 	}
 	ts, _ := util.Num(m.Get("timestamp"))
 	durMs, _ := util.Num(m.Get("durationMs"))
+	stopped := util.Truthy(m.Get("stopped"))
+	if len(traces) > 0 {
+		traces = reduceTraceItems(traces, true, stopped)
+	}
 	return mobilecp.HistoryMessage{
 		ID:         id,
 		Role:       util.Str(m.Get("role")),
@@ -784,7 +781,7 @@ func tabMessage(m *util.Obj) mobilecp.HistoryMessage {
 		ImageItems: imgItems,
 		Trace:      traces,
 		DurationMs: int64(durMs),
-		Stopped:    util.Truthy(m.Get("stopped")),
+		Stopped:    stopped,
 	}
 }
 

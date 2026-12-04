@@ -658,3 +658,40 @@ func TestMobilecpAskUserAndGatewayModelsAndWorkspaceDirs(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestReduceTraceItemsMergesStartDoneAndSettlesHistory(t *testing.T) {
+	raw := json.RawMessage(`{
+		"id": "m_trace",
+		"role": "assistant",
+		"content": "完成审查",
+		"timestamp": 1000,
+		"durationMs": 5000,
+		"trace": [
+			{"type":"thinking","text":"先读文件","at":100},
+			{"type":"thinking","text":"再跑测试","at":120},
+			{"type":"thinking","text":"子代理思考","parentId":"sub1","at":130},
+			{"type":"agent-text","agent":"reviewer","text":"内部文本"},
+			{"type":"tool","id":"call_1","name":"workspace_run","detail":"go test","status":"start","at":200},
+			{"type":"tool","id":"call_1","name":"workspace_run","detail":"go test","status":"done","output":"ok","endedAt":450},
+			{"type":"tool","id":"call_2","name":"delegate_followup","detail":"check","status":"start","at":500},
+			{"type":"tool","id":"call_2","name":"delegate_followup","detail":"check","status":"error","output":"denied","endedAt":600},
+			{"type":"tool","id":"call_3","name":"plan_update","detail":"step 1","status":"start","at":700}
+		]
+	}`)
+	msg := convStoredMessage("cid1", 0, raw)
+	if len(msg.Trace) != 4 {
+		t.Fatalf("expected 4 reduced items (1 merged thinking + 3 tools), got %d: %+v", len(msg.Trace), msg.Trace)
+	}
+	if msg.Trace[0].Kind != "thinking" || !strings.Contains(msg.Trace[0].Detail, "先读文件") || !strings.Contains(msg.Trace[0].Detail, "再跑测试") {
+		t.Fatalf("expected merged thinking, got %+v", msg.Trace[0])
+	}
+	if msg.Trace[1].Status != "done" || msg.Trace[1].DurationMs != 250 || msg.Trace[1].Output != "ok" {
+		t.Fatalf("expected merged workspace_run done 250ms, got %+v", msg.Trace[1])
+	}
+	if msg.Trace[2].Status != "error" || msg.Trace[2].DurationMs != 100 {
+		t.Fatalf("expected merged delegate_followup error 100ms, got %+v", msg.Trace[2])
+	}
+	if msg.Trace[3].Status != "done" {
+		t.Fatalf("expected unsettled start in finished turn to settle as done, got %+v", msg.Trace[3])
+	}
+}

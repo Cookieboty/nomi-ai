@@ -1150,6 +1150,7 @@ func extractTraceFromManagedJSON(raw []byte) (trace []mobilecp.TraceItem, durati
 			trace = append(trace, ti)
 		}
 	}
+	trace = reduceTraceItems(trace, true, stopped)
 	return trace, durationMs, stopped
 }
 
@@ -1178,6 +1179,10 @@ func mapTraceObj(obj map[string]any) (mobilecp.TraceItem, bool) {
 	typ := strOf("type")
 	switch typ {
 	case "thinking":
+		// 子代理的零碎思考不混入主时间线
+		if strOf("parentId") != "" {
+			return mobilecp.TraceItem{}, false
+		}
 		txt := strings.TrimSpace(strOf("text"))
 		if txt == "" {
 			return mobilecp.TraceItem{}, false
@@ -1239,21 +1244,173 @@ func mapTraceObj(obj map[string]any) (mobilecp.TraceItem, bool) {
 			At:     numOf("at"),
 		}, true
 	case "agent-text", "agent-input":
-		txt := strings.TrimSpace(strOf("text"))
-		agent := strOf("agent")
-		if txt == "" && agent == "" {
-			return mobilecp.TraceItem{}, false
-		}
-		return mobilecp.TraceItem{
-			ID:     strOf("parentId"),
-			Kind:   "agent",
-			Name:   agent,
-			Title:  typ,
-			Detail: clipRunes(txt, 1600),
-			At:     numOf("at"),
-		}, true
+		return mobilecp.TraceItem{}, false
 	}
 	return mobilecp.TraceItem{}, false
+}
+
+// reduceTraceItems 将存储的原始事件流（start + done/error、分段思考、计划更新）按桌面端 toolTrace/reduce.ts 规则归并：
+// 同一工具调用合并为一条并计算耗时；相邻 thinking 合并；settled=true 时把悬空 running 收口为终态。
+func reduceTraceItems(raw []mobilecp.TraceItem, settled bool, stopped bool) []mobilecp.TraceItem {
+	if len(raw) == 0 {
+		return raw
+	}
+	entries := make([]mobilecp.TraceItem, 0, len(raw))
+	byKey := map[string]int{}
+	planByKey := map[string]int{}
+	running := make([]int, 0, 8)
+
+	removeRunning := func(idx int) {
+		for i, r := range running {
+			if r == idx {
+				running = append(running[:i], running[i+1:]...)
+				return
+			}
+		}
+	}
+
+	mergeToolFields := func(dst *mobilecp.TraceItem, src mobilecp.TraceItem) {
+		if src.Name != "" && (dst.Name == "" || dst.Name == "tool") {
+			dst.Name = src.Name
+		}
+		if src.Title != "" && dst.Title == "" {
+			dst.Title = src.Title
+		}
+		if src.Detail != "" && dst.Detail == "" {
+			dst.Detail = src.Detail
+		}
+		if src.Input != "" && dst.Input == "" {
+			dst.Input = src.Input
+		}
+		if src.Output != "" {
+			dst.Output = src.Output
+		}
+		if dst.At == 0 && src.At > 0 {
+			dst.At = src.At
+		}
+		if src.EndedAt > 0 {
+			dst.EndedAt = src.EndedAt
+		} else if src.At > 0 && dst.EndedAt == 0 && src.Status != "running" {
+			dst.EndedAt = src.At
+		}
+		if src.DurationMs > 0 {
+			dst.DurationMs = src.DurationMs
+		} else if dst.EndedAt > dst.At && dst.At > 0 {
+			dst.DurationMs = dst.EndedAt - dst.At
+		}
+	}
+
+	for _, ev := range raw {
+		switch ev.Kind {
+		case "thinking":
+			txt := strings.TrimSpace(ev.Detail)
+			if txt == "" {
+				continue
+			}
+			if n := len(entries); n > 0 && entries[n-1].Kind == "thinking" {
+				prev := &entries[n-1]
+				prev.Detail = clipRunes(prev.Detail+"\n"+txt, 2400)
+				if ev.EndedAt > prev.EndedAt {
+					prev.EndedAt = ev.EndedAt
+				} else if ev.At > prev.EndedAt {
+					prev.EndedAt = ev.At
+				}
+				if prev.At == 0 {
+					prev.At = ev.At
+				}
+				if prev.EndedAt > prev.At && prev.At > 0 {
+					prev.DurationMs = prev.EndedAt - prev.At
+				}
+				if ev.Status == "running" {
+					prev.Status = "running"
+				}
+				continue
+			}
+			if ev.Status == "" {
+				ev.Status = "done"
+			}
+			entries = append(entries, ev)
+
+		case "plan":
+			key := strings.TrimSpace(ev.ID)
+			if key == "" {
+				key = "default"
+			}
+			if idx, ok := planByKey[key]; ok {
+				if ev.At == 0 {
+					ev.At = entries[idx].At
+				}
+				entries[idx] = ev
+			} else {
+				planByKey[key] = len(entries)
+				entries = append(entries, ev)
+			}
+
+		case "tool":
+			key := strings.TrimSpace(ev.ID)
+			if key == "" {
+				key = strings.TrimSpace(ev.Detail)
+			}
+			if ev.Status == "running" {
+				if key != "" {
+					if idx, ok := byKey[key]; ok {
+						mergeToolFields(&entries[idx], ev)
+						continue
+					}
+				}
+				idx := len(entries)
+				entries = append(entries, ev)
+				if key != "" {
+					byKey[key] = idx
+				}
+				running = append(running, idx)
+				continue
+			}
+			// done / error
+			target := -1
+			if key != "" {
+				if idx, ok := byKey[key]; ok {
+					target = idx
+				}
+			}
+			if target < 0 {
+				for i := len(running) - 1; i >= 0; i-- {
+					r := running[i]
+					if ev.Name == "tool" || ev.Name == "" || entries[r].Name == ev.Name {
+						target = r
+						break
+					}
+				}
+			}
+			if target >= 0 {
+				entries[target].Status = ev.Status
+				mergeToolFields(&entries[target], ev)
+				removeRunning(target)
+			} else {
+				idx := len(entries)
+				entries = append(entries, ev)
+				if key != "" {
+					byKey[key] = idx
+				}
+			}
+
+		default:
+			entries = append(entries, ev)
+		}
+	}
+
+	if settled {
+		fallback := "done"
+		if stopped {
+			fallback = "error"
+		}
+		for i := range entries {
+			if entries[i].Status == "running" {
+				entries[i].Status = fallback
+			}
+		}
+	}
+	return entries
 }
 
 func anyToString(v any) string {
@@ -1358,7 +1515,7 @@ func convRuntimeTraceItems(st cr.SessionState) []mobilecp.TraceItem {
 			})
 		}
 	}
-	return out
+	return reduceTraceItems(out, !isStreamingPhase(st.Phase), false)
 }
 
 func convPartialMessage(cid string, st cr.SessionState) (mobilecp.HistoryMessage, bool) {

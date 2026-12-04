@@ -565,11 +565,24 @@ class S {
   // ---- Unified Runtime & Model Workbench ----
   String get runtimeAndModelTitle => _t('底座与模型', 'Runtime & Model');
   String get allProvidersLabel => _t('全部', 'All');
+  String get vendorAllLabel => _t('全部厂商', 'All vendors');
+  String get vendorOtherLabel => _t('其他', 'Other');
+  String get quotaExpandLabel => _t('展开', 'Details');
+  String get quotaCollapseLabel => _t('收起', 'Hide');
   String get runtimeSectionLabel => _t('执行底座', 'Runtime');
   String switchToRuntimeBtn(String name) => _t('仅切换到 $name', 'Switch to $name');
   String get bindFolderToUseCli => _t('该底座需要绑定电脑工作目录后才可使用', 'Select a computer folder to use this runtime');
   String get pickFolderAction => _t('选择电脑文件夹', 'Choose folder');
   String get viewAllQuotas => _t('全部额度', 'All quotas');
+
+  // ---- Minimal Transcript Mode ----
+  String minimalStepsWorked(String dur, int count) => _t('已处理 $dur · $count 步', 'Worked $dur · $count steps');
+  String minimalStepsDone(int count) => _t('已完成 $count 步', '$count steps');
+  String minimalStepsRunning(int count, String action) =>
+      action.isNotEmpty ? _t('第 $count 步 · $action', 'Step $count · $action') : _t('第 $count 步', 'Step $count');
+  String get minimalStepThinking => _t('思考中', 'Thinking');
+  String minimalStepTool(String name) => _t('调用 $name', 'Running $name');
+  String minimalStepsErrors(int count) => _t('$count 处异常', '$count failed');
   String quotaUpdatedAgo(double? updatedAtMs) {
     if (updatedAtMs == null || updatedAtMs <= 0) return '';
     final diffMin = ((DateTime.now().millisecondsSinceEpoch - updatedAtMs) / 60000).floor();

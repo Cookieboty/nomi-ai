@@ -1110,6 +1110,11 @@ void main() {
       await t.tap(find.byKey(const Key('session-c:a')));
       await settle(t, 12);
       expect(find.text('已经排查完成。'), findsOneWidget);
+      // 移动端默认极简模式：过程步骤默认收起为单行折叠条，点击后再展开完整思考与工具轨迹
+      expect(find.byKey(const Key('minimal-steps-toggle')), findsOneWidget);
+      expect(find.byKey(const Key('thinking-tile')), findsNothing);
+      await t.tap(find.byKey(const Key('minimal-steps-toggle')));
+      await settle(t);
       expect(find.byKey(const Key('thinking-tile')), findsOneWidget);
       expect(find.text('Read server/auth/pool.go'), findsOneWidget);
       expect(find.text('var Max = 16'), findsNothing);

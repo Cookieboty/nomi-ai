@@ -1115,53 +1115,61 @@ class _MessageTileState extends State<MessageTile> {
         );
       case 'assistant':
         if (m.trace.isNotEmpty) {
+          final showMetaLine = m.stopped;
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (m.text.isNotEmpty) MarkdownView(text: m.text, streaming: m.partial),
-              if (m.text.isNotEmpty) const SizedBox(height: Space.x2),
-              for (var i = 0; i < m.trace.length; i++) ...[
-                if (i > 0) const SizedBox(height: Space.x1_5),
-                _buildStructuredTrace(m.trace[i]),
+              _MinimalStepsCard(
+                structuredTraces: m.trace,
+                durationMs: m.durationMs,
+                streaming: m.partial,
+                stopped: m.stopped,
+                buildStructuredTrace: (tr) => _buildStructuredTrace(tr, settled: !m.partial, stopped: m.stopped),
+              ),
+              if (m.text.isNotEmpty) ...[
+                const SizedBox(height: Space.x2_5),
+                MarkdownView(text: m.text, streaming: m.partial),
               ],
               if (m.imageItems.isNotEmpty) ...[
                 const SizedBox(height: Space.x2),
                 _MessageImagesStrip(images: m.imageItems),
               ],
               if (imgs.isNotEmpty) ...[const SizedBox(height: Space.x2), Text(imgs, style: t.footnote)],
-              if (m.stopped || m.durationMs >= 1000) ...[
+              if (showMetaLine) ...[
                 const SizedBox(height: Space.x1_5),
-                _AssistantMetaLine(stopped: m.stopped, durationMs: m.durationMs),
+                _AssistantMetaLine(stopped: m.stopped, durationMs: 0),
               ],
             ],
           );
         }
         final (:body, :traces) = splitAssistantTrace(m.text);
+        final hasLegacyTraces = traces.isNotEmpty;
+        final showLegacyMeta = m.stopped || (!hasLegacyTraces && m.durationMs >= 1000);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (body.isNotEmpty) MarkdownView(text: body, streaming: m.partial),
-            if (traces.isNotEmpty) ...[
-              if (body.isNotEmpty) const SizedBox(height: Space.x2),
-              for (var i = 0; i < traces.length; i++) ...[
-                if (i > 0) const SizedBox(height: Space.x1_5),
-                switch (traces[i]) {
-                  AssistantThinkingTrace(:final text) => ThinkingTile(text: text),
-                  AssistantToolTrace(:final header, :final status, :final output) => ToolRow(
-                      text: output.isEmpty ? header : '$header\n$output',
-                      status: status,
-                    ),
-                },
-              ],
+            if (hasLegacyTraces) ...[
+              _MinimalStepsCard(
+                legacyTraces: traces,
+                durationMs: m.durationMs,
+                streaming: m.partial,
+                stopped: m.stopped,
+                buildStructuredTrace: (tr) => _buildStructuredTrace(tr, settled: !m.partial, stopped: m.stopped),
+              ),
+              if (body.isNotEmpty) const SizedBox(height: Space.x2_5),
             ],
+            if (body.isNotEmpty) MarkdownView(text: body, streaming: m.partial),
             if (m.imageItems.isNotEmpty) ...[
               const SizedBox(height: Space.x2),
               _MessageImagesStrip(images: m.imageItems),
             ],
             if (imgs.isNotEmpty) ...[const SizedBox(height: Space.x2), Text(imgs, style: t.footnote)],
-            if (m.stopped || m.durationMs >= 1000) ...[
+            if (showLegacyMeta) ...[
               const SizedBox(height: Space.x1_5),
-              _AssistantMetaLine(stopped: m.stopped, durationMs: m.durationMs),
+              _AssistantMetaLine(
+                stopped: m.stopped,
+                durationMs: hasLegacyTraces ? 0 : m.durationMs,
+              ),
             ],
           ],
         );
@@ -1178,7 +1186,10 @@ class _MessageTileState extends State<MessageTile> {
     }
   }
 
-  Widget _buildStructuredTrace(TraceItem tr) {
+  Widget _buildStructuredTrace(TraceItem tr, {bool settled = false, bool stopped = false}) {
+    final effStatus = (settled && tr.status == 'running')
+        ? (stopped ? 'error' : 'done')
+        : tr.status;
     if (tr.kind == 'thinking') {
       return ThinkingTile(text: tr.detail.isNotEmpty ? tr.detail : tr.title);
     }
@@ -1187,7 +1198,7 @@ class _MessageTileState extends State<MessageTile> {
       final body = tr.detail.isNotEmpty ? tr.detail : tr.output;
       return ToolRow(
         text: body.isEmpty ? header : '$header\n$body',
-        status: tr.status,
+        status: effStatus,
         durationMs: tr.durationMs,
         isAgent: true,
       );
@@ -1200,9 +1211,207 @@ class _MessageTileState extends State<MessageTile> {
     ].join('\n');
     return ToolRow(
       text: detail.isEmpty ? title : '$title\n$detail',
-      status: tr.status,
+      status: effStatus,
       durationMs: tr.durationMs,
       isAgent: tr.kind == 'agent',
+    );
+  }
+}
+
+/// 移动端默认极简模式的过程折叠条：默认收起为单行横条（「已处理 · N 步」），点开后限高内滚查看完整思考与工具调用。
+class _MinimalStepsCard extends StatefulWidget {
+  const _MinimalStepsCard({
+    this.structuredTraces = const [],
+    this.legacyTraces = const [],
+    required this.durationMs,
+    required this.streaming,
+    required this.stopped,
+    required this.buildStructuredTrace,
+  });
+
+  final List<TraceItem> structuredTraces;
+  final List<AssistantTraceItem> legacyTraces;
+  final int durationMs;
+  final bool streaming;
+  final bool stopped;
+  final Widget Function(TraceItem) buildStructuredTrace;
+
+  @override
+  State<_MinimalStepsCard> createState() => _MinimalStepsCardState();
+}
+
+class _MinimalStepsCardState extends State<_MinimalStepsCard> {
+  bool _open = false;
+
+  String _formatDuration(int ms) {
+    if (ms >= 60000) {
+      final secs = (ms / 1000).floor();
+      final m = secs ~/ 60;
+      final rem = secs % 60;
+      return '${m}m ${rem}s';
+    }
+    return '${(ms / 1000).toStringAsFixed(1)}s';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final s = S.of(context);
+    final c = context.colors;
+    final t = context.type;
+    final settled = !widget.streaming;
+
+    var stepCount = 0;
+    var errorCount = 0;
+    var activeAction = '';
+
+    if (widget.structuredTraces.isNotEmpty) {
+      stepCount = widget.structuredTraces.length;
+      for (final tr in widget.structuredTraces) {
+        final st = (settled && tr.status == 'running')
+            ? (widget.stopped ? 'error' : 'done')
+            : tr.status;
+        if (st == 'error') errorCount++;
+        if (widget.streaming) {
+          if (st == 'running' && tr.kind == 'tool') {
+            final label = tr.title.isNotEmpty ? tr.title : tr.name;
+            activeAction = label.isNotEmpty ? s.minimalStepTool(label) : s.minimalStepThinking;
+          } else if (tr.kind == 'thinking' && activeAction.isEmpty) {
+            activeAction = s.minimalStepThinking;
+          }
+        }
+      }
+    } else {
+      stepCount = widget.legacyTraces.length;
+      for (final tr in widget.legacyTraces) {
+        switch (tr) {
+          case AssistantThinkingTrace():
+            if (widget.streaming && activeAction.isEmpty) activeAction = s.minimalStepThinking;
+          case AssistantToolTrace(:final header, :final status):
+            final eff = (settled && status == 'running')
+                ? (widget.stopped ? 'error' : 'done')
+                : status;
+            if (eff == 'error') errorCount++;
+            if (widget.streaming && eff == 'running') {
+              activeAction = s.minimalStepTool(header);
+            }
+        }
+      }
+    }
+
+    if (stepCount == 0) return const SizedBox.shrink();
+
+    final summaryText = widget.streaming
+        ? s.minimalStepsRunning(stepCount, activeAction)
+        : [
+            if (widget.durationMs >= 1000)
+              s.minimalStepsWorked(_formatDuration(widget.durationMs), stepCount)
+            else
+              s.minimalStepsDone(stepCount),
+            if (errorCount > 0) s.minimalStepsErrors(errorCount),
+          ].join(' · ');
+
+    final hasWarn = errorCount > 0 && !widget.streaming;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        InkWell(
+          key: const Key('minimal-steps-toggle'),
+          borderRadius: BorderRadius.circular(Radii.md),
+          onTap: () => setState(() => _open = !_open),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: Space.x3, vertical: 7),
+            decoration: BoxDecoration(
+              color: c.surfaceMuted.withValues(alpha: 0.72),
+              borderRadius: BorderRadius.circular(Radii.md),
+              border: Border.all(
+                color: hasWarn ? c.danger.withValues(alpha: 0.32) : c.cardBorder,
+                width: 0.65,
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (widget.streaming)
+                  SizedBox(
+                    width: 12,
+                    height: 12,
+                    child: CircularProgressIndicator(strokeWidth: 1.6, color: c.accent),
+                  )
+                else
+                  NomiIcon(
+                    hasWarn ? NomiIconData.alertCircle : NomiIconData.sparkles,
+                    size: 13,
+                    color: hasWarn ? c.danger : c.textSecondary,
+                  ),
+                const SizedBox(width: Space.x2),
+                Flexible(
+                  child: Text(
+                    summaryText,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: t.caption.copyWith(
+                      color: hasWarn ? c.danger : c.textSecondary,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: Space.x1_5),
+                AnimatedRotation(
+                  turns: _open ? 0.25 : 0,
+                  duration: Motion.fast,
+                  child: NomiIcon(NomiIconData.chevronRight, size: 13, color: c.textTertiary),
+                ),
+              ],
+            ),
+          ),
+        ),
+        AnimatedSize(
+          duration: Motion.normal,
+          curve: Motion.curve,
+          alignment: Alignment.topLeft,
+          child: _open
+              ? Container(
+                  key: const Key('minimal-steps-body'),
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(top: Space.x1_5),
+                  padding: const EdgeInsets.all(Space.x2_5),
+                  constraints: const BoxConstraints(maxHeight: 280),
+                  decoration: BoxDecoration(
+                    color: c.surfaceSunken.withValues(alpha: 0.8),
+                    borderRadius: BorderRadius.circular(Radii.md),
+                    border: Border.all(color: c.cardBorder, width: 0.6),
+                  ),
+                  child: SingleChildScrollView(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (widget.structuredTraces.isNotEmpty)
+                          for (var i = 0; i < widget.structuredTraces.length; i++) ...[
+                            if (i > 0) const SizedBox(height: Space.x1_5),
+                            widget.buildStructuredTrace(widget.structuredTraces[i]),
+                          ]
+                        else
+                          for (var i = 0; i < widget.legacyTraces.length; i++) ...[
+                            if (i > 0) const SizedBox(height: Space.x1_5),
+                            switch (widget.legacyTraces[i]) {
+                              AssistantThinkingTrace(:final text) => ThinkingTile(text: text),
+                              AssistantToolTrace(:final header, :final status, :final output) => ToolRow(
+                                  text: output.isEmpty ? header : '$header\n$output',
+                                  status: (settled && status == 'running')
+                                      ? (widget.stopped ? 'error' : 'done')
+                                      : status,
+                                ),
+                            },
+                          ],
+                      ],
+                    ),
+                  ),
+                )
+              : const SizedBox(width: double.infinity),
+        ),
+      ],
     );
   }
 }

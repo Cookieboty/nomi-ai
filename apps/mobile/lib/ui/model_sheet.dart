@@ -18,7 +18,82 @@ const subscriptionQuotaBackends = {'antigravity', 'claude', 'codex', 'grok'};
 
 bool supportsSubscriptionQuota(String backend) => subscriptionQuotaBackends.contains(backend);
 
-/// 打开一体化的《底座 · 文件夹 · 供应商 · 模型 · 思考深度》工作台抽屉。
+/// 模型厂商识别表，规则对齐桌面端 `packages/ui/src/modelVendor.ts`，用于在全场景提供模型厂商快捷筛选。
+class _VendorSpec {
+  const _VendorSpec(this.id, this.name, this.pattern);
+  final String id;
+  final String name;
+  final RegExp pattern;
+}
+
+final List<_VendorSpec> _vendorSpecs = [
+  _VendorSpec('openai', 'OpenAI', RegExp(r'^(gpt|chatgpt|o\d|codex|davinci|text-embedding)')),
+  _VendorSpec('anthropic', 'Anthropic', RegExp(r'^claude')),
+  _VendorSpec('google', 'Google', RegExp(r'^(gemini|gemma)')),
+  _VendorSpec('deepseek', 'DeepSeek', RegExp(r'^deepseek')),
+  _VendorSpec('zai', 'Z.ai', RegExp(r'^(glm|chatglm|codegeex)')),
+  _VendorSpec('xai', 'xAI', RegExp(r'^grok')),
+  _VendorSpec('moonshot', 'Moonshot', RegExp(r'^(kimi|moonshot)')),
+  _VendorSpec('qwen', 'Qwen', RegExp(r'^(qwen|qwq|qvq)')),
+  _VendorSpec('minimax', 'MiniMax', RegExp(r'^(minimax|abab)')),
+  _VendorSpec('bytedance', 'ByteDance', RegExp(r'^doubao')),
+  _VendorSpec('meta', 'Meta', RegExp(r'^(llama|meta-llama)')),
+  _VendorSpec('mistral', 'Mistral', RegExp(r'^(mistral|mixtral|codestral|magistral|devstral)')),
+  _VendorSpec('baidu', 'Baidu', RegExp(r'^ernie')),
+  _VendorSpec('tencent', 'Tencent', RegExp(r'^hunyuan')),
+];
+
+const Map<String, String> _vendorPrefixAlias = {
+  'openai': 'gpt',
+  'anthropic': 'claude',
+  'google': 'gemini',
+  'z-ai': 'glm',
+  'zhipu': 'glm',
+  'zhipuai': 'glm',
+  'x-ai': 'grok',
+  'xai': 'grok',
+  'moonshotai': 'kimi',
+  'alibaba': 'qwen',
+  'bytedance': 'doubao',
+  'meta-llama': 'llama',
+  'mistralai': 'mistral',
+};
+
+final _orchestratorModelRe = RegExp(r'(?:^|[-_/\s(])orchestrator(?:$|[-_/\s)])|^auto$', caseSensitive: false);
+
+({String id, String name, int rank}) _identifyVendor(String modelId, [String label = '']) {
+  for (final candidate in [modelId, label]) {
+    final trimmed = candidate.trim();
+    if (trimmed.isEmpty || _orchestratorModelRe.hasMatch(trimmed)) continue;
+    final parts = trimmed.toLowerCase().split(RegExp(r'[\s/]+'));
+    final last = parts.isEmpty ? '' : parts.last;
+    for (var i = 0; i < _vendorSpecs.length; i++) {
+      if (_vendorSpecs[i].pattern.hasMatch(last)) {
+        return (id: _vendorSpecs[i].id, name: _vendorSpecs[i].name, rank: i);
+      }
+    }
+    if (parts.length >= 2) {
+      final prefix = parts[parts.length - 2];
+      final aliased = _vendorPrefixAlias[prefix] ?? prefix;
+      for (var i = 0; i < _vendorSpecs.length; i++) {
+        if (_vendorSpecs[i].pattern.hasMatch(aliased)) {
+          return (id: _vendorSpecs[i].id, name: _vendorSpecs[i].name, rank: i);
+        }
+      }
+    }
+  }
+  return (id: '_other', name: '', rank: _vendorSpecs.length);
+}
+
+class _VendorGroup {
+  _VendorGroup({required this.id, required this.name, required this.rank});
+  final String id;
+  final String name;
+  final int rank;
+  int count = 0;
+}
+
+/// 打开一体化的《底座 · 文件夹 · 供应商/厂商快捷 · 模型 · 思考深度》工作台抽屉。
 Future<void> showModelSheet(
   BuildContext context, {
   required NomiClient client,
@@ -105,6 +180,7 @@ class _ModelSelectorSheetState extends State<_ModelSelectorSheet> {
   bool _loading = true;
   bool _updating = false;
   bool _refreshingQuota = false;
+  bool _quotaExpanded = false;
   String _error = '';
 
   SessionRuntimes? _runtimes;
@@ -113,6 +189,7 @@ class _ModelSelectorSheetState extends State<_ModelSelectorSheet> {
   String _selectedProjectId = '';
   String _selectedProjectName = '';
   String? _selectedProviderId;
+  String _selectedVendorId = '__all__';
   SessionModelCatalog? _catalog;
   QuotaEntry? _quotaEntry;
   String _quotaNotice = '';
@@ -185,13 +262,16 @@ class _ModelSelectorSheetState extends State<_ModelSelectorSheet> {
     String? backendOverride,
     String? previewSource,
     bool refresh = false,
-    bool resetProvider = false,
+    bool resetFilters = false,
   }) async {
     if (!mounted) return;
     setState(() {
       _loading = true;
       _error = '';
-      if (resetProvider) _selectedProviderId = null;
+      if (resetFilters) {
+        _selectedProviderId = null;
+        _selectedVendorId = '__all__';
+      }
     });
     final targetBackend = (backendOverride != null && backendOverride.isNotEmpty)
         ? backendOverride
@@ -504,6 +584,27 @@ class _ModelSelectorSheetState extends State<_ModelSelectorSheet> {
     return ordered;
   }
 
+  List<_VendorGroup> _buildVendorGroups(List<ModelOption> models, S s) {
+    final map = <String, _VendorGroup>{};
+    for (final m in models) {
+      final v = _identifyVendor(m.id, m.displayLabel);
+      final hit = map[v.id];
+      if (hit != null) {
+        hit.count++;
+      } else {
+        final g = _VendorGroup(
+          id: v.id,
+          name: v.name.isNotEmpty ? v.name : s.vendorOtherLabel,
+          rank: v.rank,
+        );
+        g.count = 1;
+        map[v.id] = g;
+      }
+    }
+    final out = map.values.toList()..sort((a, b) => a.rank.compareTo(b.rank));
+    return out;
+  }
+
   ModelOption? _activeModelOption(SessionModelCatalog cat) {
     final cur = cat.state.model;
     if (cur.isNotEmpty) {
@@ -532,18 +633,31 @@ class _ModelSelectorSheetState extends State<_ModelSelectorSheet> {
     final query = _searchCtrl.text.trim().toLowerCase();
 
     final allModels = cat?.models ?? const <ModelOption>[];
-    final groups = _buildProviderGroups(allModels);
-    final useTwoPane = query.isEmpty && groups.length >= 2;
+    final providerGroups = _buildProviderGroups(allModels);
+    final showProviderQuickBar = query.isEmpty && providerGroups.length >= 2;
 
-    final filteredModels = allModels.where((m) {
+    final scopedByProvider = (showProviderQuickBar &&
+            _selectedProviderId != null &&
+            _selectedProviderId != '__all__')
+        ? allModels.where((m) => m.effectiveProviderId == _selectedProviderId).toList()
+        : allModels;
+
+    final vendorGroups = _buildVendorGroups(scopedByProvider, s);
+    final showVendorQuickBar = query.isEmpty && vendorGroups.length >= 2;
+    final effectiveVendorId = (showVendorQuickBar &&
+            (_selectedVendorId == '__all__' || vendorGroups.any((v) => v.id == _selectedVendorId)))
+        ? _selectedVendorId
+        : '__all__';
+
+    final filteredModels = (query.isNotEmpty ? allModels : scopedByProvider).where((m) {
       if (query.isNotEmpty) {
         return m.label.toLowerCase().contains(query) ||
             m.id.toLowerCase().contains(query) ||
             m.effectiveProviderName.toLowerCase().contains(query) ||
             m.description.toLowerCase().contains(query);
       }
-      if (useTwoPane && _selectedProviderId != null && _selectedProviderId != '__all__') {
-        return m.effectiveProviderId == _selectedProviderId;
+      if (showVendorQuickBar && effectiveVendorId != '__all__') {
+        return _identifyVendor(m.id, m.displayLabel).id == effectiveVendorId;
       }
       return true;
     }).toList();
@@ -563,11 +677,15 @@ class _ModelSelectorSheetState extends State<_ModelSelectorSheet> {
         _selectedProjectId.isEmpty;
     final canSwitchModel = (st.canSwitchModel || _isPreviewingOtherRuntime) &&
         (_runtimes?.canSwitch ?? true);
+    final showSwitchRuntimeInline = _isPreviewingOtherRuntime &&
+        !needsFolderHint &&
+        (previewOpt?.available ?? true) &&
+        (_runtimes?.canSwitch ?? true);
 
     final media = MediaQuery.of(context);
-    final sheetHeight = (media.size.height - media.viewInsets.bottom - 20)
+    final sheetHeight = (media.size.height - media.viewInsets.bottom - 16)
         .clamp(320.0, media.size.height * 0.88);
-    final tightHeight = sheetHeight < 460;
+    final compactKeyboard = sheetHeight < 400;
 
     return Padding(
       padding: EdgeInsets.only(bottom: media.viewInsets.bottom),
@@ -585,7 +703,7 @@ class _ModelSelectorSheetState extends State<_ModelSelectorSheet> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const SizedBox(height: Space.x2),
+                const SizedBox(height: Space.x1_5),
                 Center(
                   child: Container(
                     width: 36,
@@ -598,7 +716,7 @@ class _ModelSelectorSheetState extends State<_ModelSelectorSheet> {
                 ),
                 // 顶栏：关闭 + 标题 + 内嵌文件夹胶囊 + 刷新
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(Space.x3, Space.x2, Space.x2, Space.x1_5),
+                  padding: const EdgeInsets.fromLTRB(Space.x3, Space.x1_5, Space.x2, Space.x1),
                   child: Row(
                     children: [
                       RoundIconButton(
@@ -657,7 +775,7 @@ class _ModelSelectorSheetState extends State<_ModelSelectorSheet> {
                       ),
                       if (_updating || _loading)
                         const Padding(
-                          padding: EdgeInsets.only(left: Space.x2),
+                          padding: EdgeInsets.only(left: Space.x1_5),
                           child: SizedBox(width: 15, height: 15, child: CircularProgressIndicator(strokeWidth: 2)),
                         ),
                       IconButton(
@@ -681,7 +799,7 @@ class _ModelSelectorSheetState extends State<_ModelSelectorSheet> {
                 // 横向底座切换胶带（Runtime Strip）
                 if (_runtimes != null && _runtimes!.runtimes.isNotEmpty)
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(Space.page, 0, Space.page, Space.x2),
+                    padding: const EdgeInsets.fromLTRB(Space.page, 0, Space.page, Space.x1_5),
                     child: SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
                       child: Row(
@@ -700,7 +818,7 @@ class _ModelSelectorSheetState extends State<_ModelSelectorSheet> {
                                   _previewBackend = r.id;
                                   _searchCtrl.clear();
                                 });
-                                unawaited(_loadCatalog(backendOverride: r.id, resetProvider: true));
+                                unawaited(_loadCatalog(backendOverride: r.id, resetFilters: true));
                               },
                             ),
                           ],
@@ -709,12 +827,12 @@ class _ModelSelectorSheetState extends State<_ModelSelectorSheet> {
                     ),
                   ),
 
-                // 跨底座操作 / 绑定目录提示条
+                // 跨底座需要先选电脑目录的引导条
                 if (needsFolderHint)
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(Space.page, 0, Space.page, Space.x2),
+                    padding: const EdgeInsets.fromLTRB(Space.page, 0, Space.page, Space.x1_5),
                     child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: Space.x3, vertical: Space.x2),
+                      padding: const EdgeInsets.symmetric(horizontal: Space.x3, vertical: Space.x1_5),
                       decoration: BoxDecoration(
                         color: c.accentSoft,
                         borderRadius: BorderRadius.circular(Radii.md),
@@ -736,7 +854,7 @@ class _ModelSelectorSheetState extends State<_ModelSelectorSheet> {
                             borderRadius: BorderRadius.circular(Radii.pill),
                             child: Container(
                               key: const Key('model-runtime-pick-folder'),
-                              padding: const EdgeInsets.symmetric(horizontal: Space.x2_5, vertical: 5),
+                              padding: const EdgeInsets.symmetric(horizontal: Space.x2_5, vertical: 4),
                               decoration: BoxDecoration(
                                 color: c.accent,
                                 borderRadius: BorderRadius.circular(Radii.pill),
@@ -750,48 +868,12 @@ class _ModelSelectorSheetState extends State<_ModelSelectorSheet> {
                         ],
                       ),
                     ),
-                  )
-                else if (_isPreviewingOtherRuntime && (previewOpt?.available ?? true) && (_runtimes?.canSwitch ?? true))
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(Space.page, 0, Space.page, Space.x2),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            s.switchRuntimeSub,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: t.caption.copyWith(color: c.textSecondary),
-                          ),
-                        ),
-                        const SizedBox(width: Space.x2),
-                        Pressable(
-                          onTap: _updating ? () {} : () => unawaited(_switchRuntimeOnly()),
-                          borderRadius: BorderRadius.circular(Radii.pill),
-                          child: Container(
-                            key: const Key('model-switch-runtime-only'),
-                            padding: const EdgeInsets.symmetric(horizontal: Space.x2_5, vertical: 5),
-                            decoration: BoxDecoration(
-                              color: c.surfaceMuted,
-                              borderRadius: BorderRadius.circular(Radii.pill),
-                              border: Border.all(color: c.accent.withValues(alpha: 0.45), width: 0.75),
-                            ),
-                            child: Text(
-                              s.switchToRuntimeBtn(
-                                backendName(activeBackend).isNotEmpty ? backendName(activeBackend) : activeBackend,
-                              ),
-                              style: t.caption.copyWith(color: c.accentText, fontWeight: FontWeight.w600),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
                   ),
 
                 // 来源切换 + 多账号选择
                 if (st.availableSources.length > 1)
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(Space.page, 0, Space.page, Space.x2),
+                    padding: const EdgeInsets.fromLTRB(Space.page, 0, Space.page, Space.x1_5),
                     child: SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
                       child: Row(
@@ -812,7 +894,7 @@ class _ModelSelectorSheetState extends State<_ModelSelectorSheet> {
 
                 if ((cat?.accounts ?? const <AccountOption>[]).isNotEmpty)
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(Space.page, 0, Space.page, Space.x2),
+                    padding: const EdgeInsets.fromLTRB(Space.page, 0, Space.page, Space.x1_5),
                     child: SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
                       child: Row(
@@ -835,17 +917,26 @@ class _ModelSelectorSheetState extends State<_ModelSelectorSheet> {
                     ),
                   ),
 
-                // 订阅额度卡（大屏展开 / 小屏键盘弹出时折叠为紧凑提示条以免挤压列表）
-                if (_quotaEntry != null && _quotaEntry!.isSubscription && st.source != 'thirdParty' && !tightHeight)
+                // 订阅额度区：默认折叠为 ~38px 单行极简条（不抢模型列表空间），点开查看完整进度条与重置倒计时
+                if (_quotaEntry != null && _quotaEntry!.isSubscription && st.source != 'thirdParty' && !compactKeyboard)
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(Space.page, 0, Space.page, Space.x2),
-                    child: _QuotaCardWidget(
-                      entry: _quotaEntry!,
-                      refreshing: _refreshingQuota,
-                      notice: _quotaNotice,
-                      compact: true,
-                      onRefresh: () => unawaited(_refreshBackendQuota(_quotaEntry!.id)),
-                    ),
+                    padding: const EdgeInsets.fromLTRB(Space.page, 0, Space.page, Space.x1_5),
+                    child: _quotaExpanded
+                        ? _QuotaCardWidget(
+                            entry: _quotaEntry!,
+                            refreshing: _refreshingQuota,
+                            notice: _quotaNotice,
+                            compact: true,
+                            onRefresh: () => unawaited(_refreshBackendQuota(_quotaEntry!.id)),
+                            onToggleExpand: () => setState(() => _quotaExpanded = false),
+                          )
+                        : _QuotaCompactStrip(
+                            entry: _quotaEntry!,
+                            refreshing: _refreshingQuota,
+                            notice: _quotaNotice,
+                            onRefresh: () => unawaited(_refreshBackendQuota(_quotaEntry!.id)),
+                            onToggleExpand: () => setState(() => _quotaExpanded = true),
+                          ),
                   ),
 
                 if (cat?.localAuthLoggedIn == false && st.source == 'local')
@@ -869,50 +960,146 @@ class _ModelSelectorSheetState extends State<_ModelSelectorSheet> {
                     child: Notice(text: st.lockReason),
                   ),
 
-                // 常驻搜索框
+                // 搜索框 + （跨底座预览时）内嵌「仅切底座」胶囊同行，零额外行高
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(Space.page, 0, Space.page, Space.x2),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: Space.x3),
-                    decoration: BoxDecoration(
-                      color: c.surfaceMuted,
-                      borderRadius: BorderRadius.circular(Radii.md),
-                      border: Border.all(color: c.cardBorder, width: 0.75),
-                    ),
-                    child: Row(
-                      children: [
-                        NomiIcon(NomiIconData.search, size: IconSizes.sm, color: c.textTertiary),
+                  padding: const EdgeInsets.fromLTRB(Space.page, 0, Space.page, Space.x1_5),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: Space.x3),
+                          decoration: BoxDecoration(
+                            color: c.surfaceMuted,
+                            borderRadius: BorderRadius.circular(Radii.md),
+                            border: Border.all(color: c.cardBorder, width: 0.75),
+                          ),
+                          child: Row(
+                            children: [
+                              NomiIcon(NomiIconData.search, size: IconSizes.sm, color: c.textTertiary),
+                              const SizedBox(width: Space.x2),
+                              Expanded(
+                                child: TextField(
+                                  key: const Key('model-search-field'),
+                                  controller: _searchCtrl,
+                                  style: t.body.copyWith(fontSize: 13.5),
+                                  decoration: InputDecoration(
+                                    hintText: s.modelSearchHint,
+                                    hintStyle: t.body.copyWith(fontSize: 13.5, color: c.textTertiary),
+                                    border: InputBorder.none,
+                                    isDense: true,
+                                    contentPadding: const EdgeInsets.symmetric(vertical: 8),
+                                  ),
+                                ),
+                              ),
+                              if (_searchCtrl.text.isNotEmpty)
+                                Pressable(
+                                  onTap: _searchCtrl.clear,
+                                  borderRadius: BorderRadius.circular(Radii.pill),
+                                  child: Padding(
+                                    key: const Key('model-search-clear'),
+                                    padding: const EdgeInsets.all(4),
+                                    child: NomiIcon(NomiIconData.x, size: IconSizes.xs, color: c.textTertiary),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      if (showSwitchRuntimeInline) ...[
                         const SizedBox(width: Space.x2),
-                        Expanded(
-                          child: TextField(
-                            key: const Key('model-search-field'),
-                            controller: _searchCtrl,
-                            style: t.body.copyWith(fontSize: 13.5),
-                            decoration: InputDecoration(
-                              hintText: s.modelSearchHint,
-                              hintStyle: t.body.copyWith(fontSize: 13.5, color: c.textTertiary),
-                              border: InputBorder.none,
-                              isDense: true,
-                              contentPadding: const EdgeInsets.symmetric(vertical: 9),
+                        Pressable(
+                          onTap: _updating ? () {} : () => unawaited(_switchRuntimeOnly()),
+                          borderRadius: BorderRadius.circular(Radii.md),
+                          child: Container(
+                            key: const Key('model-switch-runtime-only'),
+                            padding: const EdgeInsets.symmetric(horizontal: Space.x2_5, vertical: 8),
+                            decoration: BoxDecoration(
+                              color: c.accentSoft,
+                              borderRadius: BorderRadius.circular(Radii.md),
+                              border: Border.all(color: c.accent.withValues(alpha: 0.45), width: 0.75),
+                            ),
+                            child: Text(
+                              s.switchToRuntimeBtn(
+                                backendName(activeBackend).isNotEmpty ? backendName(activeBackend) : activeBackend,
+                              ),
+                              style: t.caption.copyWith(color: c.accentText, fontWeight: FontWeight.w600),
                             ),
                           ),
                         ),
-                        if (_searchCtrl.text.isNotEmpty)
-                          Pressable(
-                            onTap: _searchCtrl.clear,
-                            borderRadius: BorderRadius.circular(Radii.pill),
-                            child: Padding(
-                              key: const Key('model-search-clear'),
-                              padding: const EdgeInsets.all(4),
-                              child: NomiIcon(NomiIconData.x, size: IconSizes.xs, color: c.textTertiary),
-                            ),
-                          ),
                       ],
-                    ),
+                    ],
                   ),
                 ),
 
-                // 核心区：自适应「左供应商窄栏 + 右模型列表」Master-Detail
+                // 快捷筛选 1：多网关供应商快捷条（例如 API / 第三方供应商切换）
+                if (showProviderQuickBar)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(Space.page, 0, Space.page, Space.x1_5),
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          _QuickBarChip(
+                            key: const Key('model-provider-__all__'),
+                            label: s.allProvidersLabel,
+                            count: allModels.length,
+                            selected: _selectedProviderId == '__all__',
+                            onTap: () => setState(() {
+                              _selectedProviderId = '__all__';
+                              _selectedVendorId = '__all__';
+                            }),
+                          ),
+                          for (final g in providerGroups) ...[
+                            const SizedBox(width: Space.x1_5),
+                            _QuickBarChip(
+                              key: Key('model-provider-${g.id}'),
+                              label: g.name.isNotEmpty ? g.name : (g.id == '_default' ? s.allProvidersLabel : g.id),
+                              count: g.models.length,
+                              selected: _selectedProviderId == g.id,
+                              onTap: () => setState(() {
+                                _selectedProviderId = g.id;
+                                _selectedVendorId = '__all__';
+                              }),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+
+                // 快捷筛选 2：全场景模型厂商快捷条（Google / Anthropic / OpenAI / DeepSeek ...，Antigravity 与单供应商亦生效）
+                if (showVendorQuickBar)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(Space.page, 0, Space.page, Space.x1_5),
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          _QuickBarChip(
+                            key: const Key('model-vendor-__all__'),
+                            label: s.vendorAllLabel,
+                            count: scopedByProvider.length,
+                            selected: effectiveVendorId == '__all__',
+                            onTap: () => setState(() => _selectedVendorId = '__all__'),
+                          ),
+                          for (final v in vendorGroups) ...[
+                            const SizedBox(width: Space.x1_5),
+                            _QuickBarChip(
+                              key: Key('model-vendor-${v.id}'),
+                              label: v.name,
+                              count: v.count,
+                              selected: effectiveVendorId == v.id,
+                              onTap: () => setState(() {
+                                _selectedVendorId = effectiveVendorId == v.id ? '__all__' : v.id;
+                              }),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+
+                // 核心模型选择列表：全宽大视区，不再被左侧窄栏与巨型额度卡挤扁
                 Expanded(
                   child: _loading && cat == null
                       ? Center(
@@ -929,82 +1116,23 @@ class _ModelSelectorSheetState extends State<_ModelSelectorSheet> {
                                 ),
                               ),
                             )
-                          : useTwoPane
-                              ? Row(
-                                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                                  children: [
-                                    SizedBox(
-                                      width: 108,
-                                      child: Container(
-                                        decoration: BoxDecoration(
-                                          color: c.surfaceMuted.withValues(alpha: 0.55),
-                                          border: Border(
-                                            top: BorderSide(color: c.cardBorder, width: 0.75),
-                                            right: BorderSide(color: c.cardBorder, width: 0.75),
-                                          ),
-                                        ),
-                                        child: ListView(
-                                          padding: const EdgeInsets.symmetric(vertical: Space.x1_5, horizontal: Space.x1_5),
-                                          children: [
-                                            _ProviderNavItem(
-                                              key: const Key('model-provider-__all__'),
-                                              name: s.allProvidersLabel,
-                                              count: allModels.length,
-                                              selected: _selectedProviderId == '__all__',
-                                              onTap: () => setState(() => _selectedProviderId = '__all__'),
-                                            ),
-                                            const SizedBox(height: Space.x1),
-                                            for (final g in groups) ...[
-                                              _ProviderNavItem(
-                                                key: Key('model-provider-${g.id}'),
-                                                name: g.name.isNotEmpty ? g.name : (g.id == '_default' ? s.allProvidersLabel : g.id),
-                                                count: g.models.length,
-                                                selected: _selectedProviderId == g.id,
-                                                onTap: () => setState(() => _selectedProviderId = g.id),
-                                              ),
-                                              const SizedBox(height: Space.x1),
-                                            ],
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                    Expanded(
-                                      child: Container(
-                                        decoration: BoxDecoration(
-                                          border: Border(top: BorderSide(color: c.cardBorder, width: 0.75)),
-                                        ),
-                                        child: _buildModelList(
-                                          context,
-                                          cat: cat!,
-                                          st: st,
-                                          activeBackend: activeBackend,
-                                          models: filteredModels,
-                                          query: query,
-                                          canSwitchModel: canSwitchModel,
-                                          showProviderInSubtitle: _selectedProviderId == '__all__',
-                                          padding: const EdgeInsets.fromLTRB(Space.x2_5, Space.x2, Space.page, Space.x3),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                )
-                              : _buildModelList(
-                                  context,
-                                  cat: cat!,
-                                  st: st,
-                                  activeBackend: activeBackend,
-                                  models: filteredModels,
-                                  query: query,
-                                  canSwitchModel: canSwitchModel,
-                                  showProviderInSubtitle: true,
-                                  padding: const EdgeInsets.fromLTRB(Space.page, 0, Space.page, Space.x3),
-                                ),
+                          : _buildModelList(
+                              context,
+                              cat: cat!,
+                              st: st,
+                              activeBackend: activeBackend,
+                              models: filteredModels,
+                              query: query,
+                              canSwitchModel: canSwitchModel,
+                              showProviderInSubtitle: query.isNotEmpty || _selectedProviderId == '__all__',
+                              padding: const EdgeInsets.fromLTRB(Space.page, 0, Space.page, Space.x2_5),
+                            ),
                 ),
 
-                // 底部常驻思考深度栏
+                // 底部常驻单行思考深度栏
                 if (activeOpt?.lockedAuto == true)
                   Container(
-                    padding: const EdgeInsets.fromLTRB(Space.page, Space.x2, Space.page, Space.x2_5),
+                    padding: const EdgeInsets.fromLTRB(Space.page, Space.x2, Space.page, Space.x2),
                     decoration: BoxDecoration(
                       color: c.surfaceMuted,
                       border: Border(top: BorderSide(color: c.cardBorder, width: 0.75)),
@@ -1022,42 +1150,38 @@ class _ModelSelectorSheetState extends State<_ModelSelectorSheet> {
                 else if (showEffortBar)
                   Container(
                     key: const Key('thinking-depth-bar'),
-                    padding: const EdgeInsets.fromLTRB(Space.page, Space.x2, Space.page, Space.x2_5),
+                    padding: const EdgeInsets.fromLTRB(Space.page, Space.x2, Space.page, Space.x2),
                     decoration: BoxDecoration(
                       color: c.surfaceMuted,
                       border: Border(top: BorderSide(color: c.cardBorder, width: 0.75)),
                     ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
+                    child: Row(
                       children: [
-                        Row(
-                          children: [
-                            NomiIcon(NomiIconData.bulb, size: IconSizes.xs, color: c.textSecondary),
-                            const SizedBox(width: Space.x1_5),
-                            Text(
-                              s.thinkingDepthLabel,
-                              style: t.caption.copyWith(color: c.textSecondary, fontWeight: FontWeight.w600),
-                            ),
-                          ],
+                        NomiIcon(NomiIconData.bulb, size: IconSizes.xs, color: c.textSecondary),
+                        const SizedBox(width: Space.x1_5),
+                        Text(
+                          s.thinkingDepthLabel,
+                          style: t.caption.copyWith(color: c.textSecondary, fontWeight: FontWeight.w600),
                         ),
-                        const SizedBox(height: Space.x1_5),
-                        SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: Row(
-                            children: [
-                              for (var i = 0; i < efforts.length; i++) ...[
-                                if (i > 0) const SizedBox(width: Space.x1_5),
-                                _SheetFilterChip(
-                                  key: Key('effort-chip-${efforts[i]}'),
-                                  label: s.effortLabel(efforts[i]),
-                                  selected: activeEffort == efforts[i],
-                                  onTap: _updating
-                                      ? () {}
-                                      : () => unawaited(_applyUpdate(effort: efforts[i])),
-                                ),
+                        const SizedBox(width: Space.x2_5),
+                        Expanded(
+                          child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              children: [
+                                for (var i = 0; i < efforts.length; i++) ...[
+                                  if (i > 0) const SizedBox(width: Space.x1_5),
+                                  _SheetFilterChip(
+                                    key: Key('effort-chip-${efforts[i]}'),
+                                    label: s.effortLabel(efforts[i]),
+                                    selected: activeEffort == efforts[i],
+                                    onTap: _updating
+                                        ? () {}
+                                        : () => unawaited(_applyUpdate(effort: efforts[i])),
+                                  ),
+                                ],
                               ],
-                            ],
+                            ),
                           ),
                         ),
                       ],
@@ -1135,6 +1259,174 @@ class _ModelSelectorSheetState extends State<_ModelSelectorSheet> {
   }
 }
 
+/// 折叠态单行极简订阅额度条（~38px 高）：把各池子剩余额度横向紧凑排列，点选展开完整进度与重置时间。
+class _QuotaCompactStrip extends StatelessWidget {
+  const _QuotaCompactStrip({
+    required this.entry,
+    required this.refreshing,
+    required this.onRefresh,
+    required this.onToggleExpand,
+    this.notice = '',
+  });
+
+  final QuotaEntry entry;
+  final bool refreshing;
+  final VoidCallback onRefresh;
+  final VoidCallback onToggleExpand;
+  final String notice;
+
+  @override
+  Widget build(BuildContext context) {
+    final s = S.of(context);
+    final c = context.colors;
+    final t = context.type;
+
+    return Container(
+      key: Key('quota-card-${entry.id}'),
+      padding: const EdgeInsets.fromLTRB(Space.x2_5, 5, Space.x1_5, 5),
+      decoration: BoxDecoration(
+        color: c.surfaceMuted,
+        borderRadius: BorderRadius.circular(Radii.md),
+        border: Border.all(color: c.cardBorder, width: 0.75),
+      ),
+      child: Row(
+        children: [
+          AgentIcon(backend: entry.id, fallback: NomiIconData.sparkles, size: 17),
+          const SizedBox(width: Space.x2),
+          Expanded(
+            child: Pressable(
+              onTap: onToggleExpand,
+              borderRadius: BorderRadius.circular(Radii.sm),
+              child: SizedBox(
+                height: 24,
+                child: entry.windows.isNotEmpty
+                    ? ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        itemCount: entry.windows.length,
+                        separatorBuilder: (_, _) => const SizedBox(width: Space.x1_5),
+                        itemBuilder: (_, i) {
+                          final w = entry.windows[i];
+                          final rem = w.remainingPercent;
+                          final color = w.isDanger
+                              ? c.danger
+                              : (w.isWarning ? const Color(0xFFD97706) : c.accentText);
+                          return Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: c.surface,
+                              borderRadius: BorderRadius.circular(Radii.pill),
+                              border: Border.all(color: c.cardBorder, width: 0.6),
+                            ),
+                            alignment: Alignment.center,
+                            child: Text(
+                              '${w.displayTitle(zh: s.zh)} $rem%',
+                              style: t.caption.copyWith(
+                                fontSize: 11,
+                                color: color,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          );
+                        },
+                      )
+                    : Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          notice.isNotEmpty
+                              ? notice
+                              : (entry.status == 'unavailable' ? s.localNotSignedIn : s.quotaTitle),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: t.caption.copyWith(color: c.textSecondary),
+                        ),
+                      ),
+              ),
+            ),
+          ),
+          Pressable(
+            onTap: refreshing ? () {} : onRefresh,
+            borderRadius: BorderRadius.circular(Radii.pill),
+            child: Padding(
+              key: Key('quota-refresh-${entry.id}'),
+              padding: const EdgeInsets.all(5),
+              child: refreshing
+                  ? const SizedBox(width: 13, height: 13, child: CircularProgressIndicator(strokeWidth: 1.8))
+                  : NomiIcon(NomiIconData.refresh, size: 13, color: c.textSecondary),
+            ),
+          ),
+          Pressable(
+            onTap: onToggleExpand,
+            borderRadius: BorderRadius.circular(Radii.pill),
+            child: Padding(
+              key: Key('quota-expand-${entry.id}'),
+              padding: const EdgeInsets.all(5),
+              child: NomiIcon(NomiIconData.chevronDown, size: 14, color: c.textSecondary),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _QuickBarChip extends StatelessWidget {
+  const _QuickBarChip({
+    super.key,
+    required this.label,
+    required this.count,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final int count;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.colors;
+    final t = context.type;
+    return Pressable(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(Radii.pill),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: Space.x2_5, vertical: 5),
+        decoration: BoxDecoration(
+          color: selected ? c.accentSoft : c.surfaceMuted,
+          borderRadius: BorderRadius.circular(Radii.pill),
+          border: Border.all(
+            color: selected ? c.accent : c.cardBorder,
+            width: selected ? 1.0 : 0.7,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              label,
+              style: t.caption.copyWith(
+                fontSize: 11.5,
+                color: selected ? c.accentText : c.text,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+              ),
+            ),
+            const SizedBox(width: 4),
+            Text(
+              '$count',
+              style: t.caption.copyWith(
+                fontSize: 10.5,
+                color: selected ? c.accentText : c.textTertiary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _RuntimeChip extends StatelessWidget {
   const _RuntimeChip({
     super.key,
@@ -1161,7 +1453,7 @@ class _RuntimeChip extends StatelessWidget {
         onTap: enabled ? onTap : () {},
         borderRadius: BorderRadius.circular(Radii.pill),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: Space.x2_5, vertical: 6),
+          padding: const EdgeInsets.symmetric(horizontal: Space.x2_5, vertical: 5),
           decoration: BoxDecoration(
             color: selected ? c.accentSoft : c.surfaceMuted,
             borderRadius: BorderRadius.circular(Radii.pill),
@@ -1173,7 +1465,7 @@ class _RuntimeChip extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              AgentIcon(backend: option.id, fallback: NomiIconData.robot, size: 16),
+              AgentIcon(backend: option.id, fallback: NomiIconData.robot, size: 15),
               const SizedBox(width: 5),
               Text(
                 name,
@@ -1192,68 +1484,6 @@ class _RuntimeChip extends StatelessWidget {
               ],
             ],
           ),
-        ),
-      ),
-    );
-  }
-}
-
-class _ProviderNavItem extends StatelessWidget {
-  const _ProviderNavItem({
-    super.key,
-    required this.name,
-    required this.count,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String name;
-  final int count;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    final t = context.type;
-    return Pressable(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(Radii.sm),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: Space.x2, vertical: 8),
-        decoration: BoxDecoration(
-          color: selected ? c.surface : Colors.transparent,
-          borderRadius: BorderRadius.circular(Radii.sm),
-          border: Border.all(
-            color: selected ? c.accent.withValues(alpha: 0.45) : Colors.transparent,
-            width: 0.75,
-          ),
-        ),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                name,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: t.caption.copyWith(
-                  fontSize: 11.5,
-                  color: selected ? c.accentText : c.text,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                  height: 1.25,
-                ),
-              ),
-            ),
-            const SizedBox(width: 3),
-            Text(
-              '$count',
-              style: t.caption.copyWith(
-                fontSize: 10,
-                color: selected ? c.accentText : c.textTertiary,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ],
         ),
       ),
     );
@@ -1368,7 +1598,7 @@ class _SheetFilterChip extends StatelessWidget {
       onTap: onTap,
       borderRadius: BorderRadius.circular(Radii.pill),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: Space.x3, vertical: Space.x1_5),
+        padding: const EdgeInsets.symmetric(horizontal: Space.x3, vertical: 5),
         decoration: BoxDecoration(
           color: selected ? c.accent : c.surface,
           borderRadius: BorderRadius.circular(Radii.pill),
@@ -1624,6 +1854,7 @@ class _QuotaCardWidget extends StatelessWidget {
     required this.entry,
     required this.refreshing,
     required this.onRefresh,
+    this.onToggleExpand,
     this.notice = '',
     this.compact = false,
   });
@@ -1631,6 +1862,7 @@ class _QuotaCardWidget extends StatelessWidget {
   final QuotaEntry entry;
   final bool refreshing;
   final VoidCallback onRefresh;
+  final VoidCallback? onToggleExpand;
   final String notice;
   final bool compact;
 
@@ -1729,6 +1961,16 @@ class _QuotaCardWidget extends StatelessWidget {
                       : NomiIcon(NomiIconData.refresh, size: IconSizes.sm, color: c.textSecondary),
                 ),
               ),
+              if (onToggleExpand != null)
+                Pressable(
+                  onTap: onToggleExpand!,
+                  borderRadius: BorderRadius.circular(Radii.pill),
+                  child: Padding(
+                    key: Key('quota-expand-${entry.id}'),
+                    padding: const EdgeInsets.all(6),
+                    child: NomiIcon(NomiIconData.chevronUp, size: IconSizes.sm, color: c.textSecondary),
+                  ),
+                ),
             ],
           ),
           if (notice.isNotEmpty) ...[
