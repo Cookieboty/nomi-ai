@@ -149,27 +149,77 @@ export class E2E {
     await expect(this.page.getByRole('button', { name: /^权限模式/ }).first()).toBeVisible();
   }
 
-  /** 新建一个空白 Grok 会话（CLI 模式下「新建会话」总打开菜单，从菜单选 Grok） */
-  async newGrokSession(): Promise<void> {
-    const history = this.page.getByRole('navigation', { name: '历史对话' });
-    const fresh = history.getByRole('button', { name: /^Grok \d+$/ });
-    const before = await fresh.count();
+  /** 切到侧栏左列的指定 agent 视图（已在对应视图或无筛选列时不点） */
+  async selectAgentFilter(backend: string): Promise<void> {
+    const btn = this.page.getByTestId(`agent-filter-${backend}`);
+    if (!(await btn.isVisible().catch(() => false))) return;
+    if ((await btn.getAttribute('aria-pressed')) !== 'true') {
+      await btn.click();
+    }
+    await expect(btn).toHaveAttribute('aria-pressed', 'true');
+  }
+
+  /** 侧栏「历史对话」里的会话行按钮（保留底座图标后，用 data-testid / data-backend / data-conversation-id 定位） */
+  historyItems(backend?: string): Locator {
+    const backendAttr = backend ? `[data-backend="${backend}"]` : '';
+    return this.page
+      .getByRole('navigation', { name: '历史对话' })
+      .locator(`[data-testid="history-item"]${backendAttr}[data-conversation-id]`);
+  }
+
+  /** 按 conversationId（及可选 backend）定位侧栏会话行按钮 */
+  sessionRowById(conversationId: string, backend?: string): Locator {
+    const backendAttr = backend ? `[data-backend="${backend}"]` : '';
+    return this.page
+      .getByRole('navigation', { name: '历史对话' })
+      .locator(
+        `[data-testid="history-item"]${backendAttr}[data-conversation-id="${conversationId}"]`,
+      );
+  }
+
+  /** 新建一个空白 Grok 会话（CLI 模式下「新建会话」总打开菜单，从菜单选 Grok），返回新建会话 ID */
+  async newGrokSession(): Promise<string> {
+    await this.selectAgentFilter('grok');
+    const grokRows = this.historyItems('grok');
+    const beforeCount = await grokRows.count();
+    const beforeIds = new Set(
+      await grokRows.evaluateAll((els) =>
+        els
+          .map((el) => el.getAttribute('data-conversation-id'))
+          .filter((id): id is string => Boolean(id)),
+      ),
+    );
     await this.page.getByRole('button', { name: '新建会话' }).click();
     await this.page.getByTestId('new-chat-grok').click();
-    // 新会话出现在侧栏（「Grok 2」这类默认名），打开它
-    await expect(fresh).toHaveCount(before + 1);
-    await fresh.first().click();
+    // 新会话出现在侧栏（「Grok 2」这类默认名），用 conversationId 识别新增行并打开它
+    await expect(grokRows).toHaveCount(beforeCount + 1);
+    const afterIds = await grokRows.evaluateAll((els) =>
+      els
+        .map((el) => el.getAttribute('data-conversation-id'))
+        .filter((id): id is string => Boolean(id)),
+    );
+    const createdId = afterIds.find((id) => !beforeIds.has(id));
+    expect(createdId).toBeTruthy();
+    const createdRow = this.sessionRowById(createdId!, 'grok');
+    await expect(createdRow.getByText(/^Grok \d+$/)).toBeVisible();
+    await expect(createdRow.getByRole('img', { name: /Grok/ })).toBeVisible();
+    await createdRow.click();
     await expect(
       this.panel().getByRole('heading', { name: /^Grok( \d+)? · 新会话$/ }),
     ).toBeVisible();
+    return createdId!;
   }
 
   /** 把侧栏的一个会话行拖进主区的左 / 右半边（分屏）。拖拽是 Pointer 实现，要逐步移动 */
-  async dragSessionToPane(rowName: string | RegExp, side: 'left' | 'right'): Promise<void> {
-    const row = this.page
-      .getByRole('navigation', { name: '历史对话' })
-      .getByRole('button', { name: rowName })
-      .first();
+  async dragSessionToPane(
+    target: Locator | string | RegExp,
+    side: 'left' | 'right',
+  ): Promise<void> {
+    const row =
+      typeof target === 'string' || target instanceof RegExp
+        ? this.historyItems().filter({ hasText: target }).first()
+        : target;
+    await expect(row).toBeVisible();
     const from = (await row.boundingBox())!;
     const main = (await this.panel().boundingBox())!;
     const to = {
