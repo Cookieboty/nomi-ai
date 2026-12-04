@@ -22,7 +22,9 @@ import (
 
 const (
 	testWait = 5 * time.Second
-	// testIdle 很短：空闲相关的测试靠它，正常测试里客户端与服务器都在活动，碰不到。
+	// testIdle 只给不转发帧的握手/HTTP 用例，或专门测空闲断开的用例。
+	// 转发测试不要用它：writeTimeout = min(IdleTimeout, 30s)，会被压到 150ms，
+	// CI 上 Ping/转发会被误判为空闲断开。
 	testIdle = 150 * time.Millisecond
 )
 
@@ -55,7 +57,7 @@ func newTestServer(t *testing.T, cfg Config) (*Server, *httptest.Server, *logSin
 	return s, ts, sink
 }
 
-// newTestServerWithIdle：默认配置，只是空闲超时短（测试快）。
+// newTestServerWithIdle：短空闲超时。不要用在会 send/read 转发帧的测试里。
 func newTestServerWithIdle(t *testing.T) (*Server, *httptest.Server, *logSink) {
 	t.Helper()
 	return newTestServer(t, Config{IdleTimeout: testIdle})
@@ -165,11 +167,22 @@ func waitMailboxCount(t *testing.T, s *Server, want int) {
 	waitFor(t, fmt.Sprintf("mailbox count %d", want), func() bool { return s.MailboxCount() == want })
 }
 
-// joinBoth：同一个邮箱上一对桌面 / 手机。
-func joinBoth(t *testing.T, ctx context.Context, ts *httptest.Server, id, auth string) (desktop, phone *websocket.Conn) {
+// waitPresence 等到服务端已经把对应角色放进邮箱槽位。
+// 客户端 Dial 返回只表示握手完成，activate 还在 Accept 之后几行，此时转发会把帧当对端缺席丢掉。
+func waitPresence(t *testing.T, s *Server, id string, wantDesk, wantPhone bool) {
+	t.Helper()
+	waitFor(t, fmt.Sprintf("presence desktop=%v phone=%v", wantDesk, wantPhone), func() bool {
+		d, p := s.Presence(id)
+		return d == wantDesk && p == wantPhone
+	})
+}
+
+// joinBoth：同一个邮箱上一对桌面 / 手机，并等到两边都已进入槽位。
+func joinBoth(t *testing.T, ctx context.Context, s *Server, ts *httptest.Server, id, auth string) (desktop, phone *websocket.Conn) {
 	t.Helper()
 	desktop = dialRole(t, ctx, ts, id, auth, RoleDesktop)
 	phone = dialRole(t, ctx, ts, id, auth, RolePhone)
+	waitPresence(t, s, id, true, true)
 	return desktop, phone
 }
 
@@ -180,7 +193,7 @@ func TestForwardBothDirections(t *testing.T) {
 	// 不用短空闲超时：testIdle 会把写超时压到 150ms，CI 上 Ping/转发会被误判为空闲断开。
 	s, ts, _ := newTestServer(t, Config{})
 	id, auth, _ := keyFor(t)
-	d, p := joinBoth(t, ctx, ts, id, auth)
+	d, p := joinBoth(t, ctx, s, ts, id, auth)
 	if got := d.Subprotocol(); got != Protocol {
 		t.Fatalf("desktop subprotocol = %q, want %q (只回 nomi-relay.v1)", got, Protocol)
 	}
@@ -221,7 +234,7 @@ func TestForwardBothDirections(t *testing.T) {
 // 中继这边看不到任何明文（它只转发字节，没有密钥）。
 func TestSealedFramesAreOpaque(t *testing.T) {
 	ctx := context.Background()
-	_, ts, sink := newTestServerWithIdle(t)
+	s, ts, sink := newTestServer(t, Config{})
 	id, auth, relayKey := keyFor(t)
 
 	_, ds, err := relaycrypto.NewHandshake(relaycrypto.RoleDesktop)
@@ -241,7 +254,7 @@ func TestSealedFramesAreOpaque(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	d, p := joinBoth(t, ctx, ts, id, auth)
+	d, p := joinBoth(t, ctx, s, ts, id, auth)
 	plain := []byte(`{"id":"9","method":"hello","v":1}`)
 	for i := 0; i < 5; i++ {
 		frame := deskSess.Seal(plain)
@@ -278,7 +291,7 @@ func TestWrongRelayAuthSecondJoin(t *testing.T) {
 	id, auth, _ := keyFor(t)
 	_, other, _ := keyFor(t) // 别的 relayKey 派生的 auth（形状合法，但不是这个邮箱的）
 
-	s := New(Config{IdleTimeout: testIdle})
+	s := New(Config{})
 	ts := httptest.NewServer(s)
 	t.Cleanup(ts.Close)
 	t.Cleanup(s.CloseAll)
@@ -293,6 +306,7 @@ func TestWrongRelayAuthSecondJoin(t *testing.T) {
 	}
 	// 原来的桌面连接不受影响：之后手机用对的 relayAuth 连上，桌面照常收发。
 	p := dialRole(t, ctx, ts, id, auth, RolePhone)
+	waitPresence(t, s, id, true, true)
 	send(t, ctx, d, []byte("still fine"))
 	if _, got := readMsg(t, ctx, p); string(got) != "still fine" {
 		t.Fatalf("phone got %q", got)
@@ -348,7 +362,7 @@ func TestMailboxIDShape(t *testing.T) {
 func TestAccessSecret(t *testing.T) {
 	ctx := context.Background()
 	secret := "s3cret-" + strings.Repeat("x", 20)
-	_, ts, sink := newTestServer(t, Config{IdleTimeout: testIdle, AccessSecret: secret})
+	_, ts, sink := newTestServer(t, Config{AccessSecret: secret})
 	id, auth, _ := keyFor(t)
 	base := []string{Protocol, subprotocolRolePrefix + "desktop", subprotocolAuthPrefix + auth}
 
@@ -397,9 +411,9 @@ func TestAccessSecretNotConfigured(t *testing.T) {
 
 func TestTextFrameRejected(t *testing.T) {
 	ctx := context.Background()
-	_, ts, _ := newTestServerWithIdle(t)
+	s, ts, _ := newTestServer(t, Config{})
 	id, auth, _ := keyFor(t)
-	d, p := joinBoth(t, ctx, ts, id, auth)
+	d, p := joinBoth(t, ctx, s, ts, id, auth)
 
 	// 注意：coder/websocket 的 Read 一旦因 ctx 超时返回就会关掉连接，所以这里不用「读超时」来证明
 	// 「没收到东西」，而是最后让新的桌面发一帧二进制，手机收到的第一条必须就是它。
@@ -412,6 +426,7 @@ func TestTextFrameRejected(t *testing.T) {
 	}
 	// 手机没被牵连，也没收到那条文本：新桌面上线后发的二进制帧是手机收到的第一条消息。
 	d2 := dialRole(t, ctx, ts, id, auth, RoleDesktop)
+	waitPresence(t, s, id, true, true)
 	want := []byte{0x01, 0x00, 0x01, 0x02}
 	send(t, ctx, d2, want)
 	typ, got := readMsg(t, ctx, p)
@@ -422,9 +437,9 @@ func TestTextFrameRejected(t *testing.T) {
 
 func TestOversizeFrameRejected(t *testing.T) {
 	ctx := context.Background()
-	_, ts, _ := newTestServer(t, Config{IdleTimeout: testIdle, MaxFrame: 1024})
+	s, ts, _ := newTestServer(t, Config{MaxFrame: 1024})
 	id, auth, _ := keyFor(t)
-	d, _ := joinBoth(t, ctx, ts, id, auth)
+	d, _ := joinBoth(t, ctx, s, ts, id, auth)
 	big := bytes.Repeat([]byte{0x42}, 4096)
 	if err := d.Write(ctx, websocket.MessageBinary, big); err != nil {
 		t.Fatalf("write: %v", err)
@@ -434,9 +449,9 @@ func TestOversizeFrameRejected(t *testing.T) {
 
 func TestEmptyFrameRejected(t *testing.T) {
 	ctx := context.Background()
-	_, ts, _ := newTestServerWithIdle(t)
+	s, ts, _ := newTestServer(t, Config{})
 	id, auth, _ := keyFor(t)
-	d, _ := joinBoth(t, ctx, ts, id, auth)
+	d, _ := joinBoth(t, ctx, s, ts, id, auth)
 	if err := d.Write(ctx, websocket.MessageBinary, nil); err != nil {
 		t.Fatalf("write: %v", err)
 	}
@@ -445,19 +460,18 @@ func TestEmptyFrameRejected(t *testing.T) {
 
 func TestSameRoleReplacement(t *testing.T) {
 	ctx := context.Background()
-	s, ts, _ := newTestServerWithIdle(t)
+	s, ts, _ := newTestServer(t, Config{})
 	id, auth, _ := keyFor(t)
 	old := dialRole(t, ctx, ts, id, auth, RoleDesktop)
 	phone := dialRole(t, ctx, ts, id, auth, RolePhone)
+	waitPresence(t, s, id, true, true)
 
 	updated := dialRole(t, ctx, ts, id, auth, RoleDesktop)
 	reason := expectClose(t, ctx, old, CloseReplaced)
 	if !strings.Contains(reason, "newer") {
 		t.Fatalf("replace reason = %q", reason)
 	}
-	if desk, ph := s.Presence(id); !desk || !ph {
-		t.Fatalf("presence after replace = %v/%v", desk, ph)
-	}
+	waitPresence(t, s, id, true, true)
 	// 新桌面接上了：手机 → 新桌面通，旧桌面收不到。
 	send(t, ctx, phone, []byte("to-new-desktop"))
 	if _, got := readMsg(t, ctx, updated); string(got) != "to-new-desktop" {
@@ -473,6 +487,7 @@ func TestSameRoleReplacement(t *testing.T) {
 	oldPhone := phone
 	newPhone := dialRole(t, ctx, ts, id, auth, RolePhone)
 	expectClose(t, ctx, oldPhone, CloseReplaced)
+	waitPresence(t, s, id, true, true)
 	send(t, ctx, updated, []byte("hi"))
 	if _, got := readMsg(t, ctx, newPhone); string(got) != "hi" {
 		t.Fatalf("new phone got %q", got)
@@ -481,15 +496,19 @@ func TestSameRoleReplacement(t *testing.T) {
 
 func TestPeerAbsentDropsFrames(t *testing.T) {
 	ctx := context.Background()
-	s, ts, _ := newTestServerWithIdle(t)
+	s, ts, _ := newTestServer(t, Config{})
 	id, auth, _ := keyFor(t)
 
 	d := dialRole(t, ctx, ts, id, auth, RoleDesktop)
 	for i := 0; i < 5; i++ {
 		send(t, ctx, d, []byte("no phone yet"))
 	}
+	// 客户端 Write 成功只表示帧进了套接字；服务端 readLoop 可能还没读到。
+	// 等这 5 帧都按「对端缺席」丢掉后，再让手机连上，避免把还在途的帧误判为缓冲补发。
+	waitFor(t, "absent-peer frames dropped", func() bool { return s.framesDropped.Load() == 5 })
 	// 手机后连上来：不会收到之前丢掉的帧（不排队、不存储）。
 	p := dialRole(t, ctx, ts, id, auth, RolePhone)
+	waitPresence(t, s, id, true, true)
 	// 让帧有机会「被补发」（如果实现错了）。
 	send(t, ctx, d, []byte("fresh"))
 	if _, got := readMsg(t, ctx, p); string(got) != "fresh" {
@@ -511,9 +530,9 @@ func TestPeerAbsentDropsFrames(t *testing.T) {
 
 func TestMailboxRemovedWhenBothLeave(t *testing.T) {
 	ctx := context.Background()
-	s, ts, _ := newTestServerWithIdle(t)
+	s, ts, _ := newTestServer(t, Config{})
 	id, auth, _ := keyFor(t)
-	d, p := joinBoth(t, ctx, ts, id, auth)
+	d, p := joinBoth(t, ctx, s, ts, id, auth)
 	if s.MailboxCount() != 1 {
 		t.Fatalf("count = %d", s.MailboxCount())
 	}
@@ -531,6 +550,7 @@ func TestMailboxRemovedWhenBothLeave(t *testing.T) {
 	}
 	// 删掉以后可以用原来的 relayAuth 重新加入（新的首次信任）。
 	d2 := dialRole(t, ctx, ts, id, auth, RoleDesktop)
+	waitPresence(t, s, id, true, false)
 	send(t, ctx, d2, []byte("again"))
 	if s.MailboxCount() != 1 {
 		t.Fatal("rejoined mailbox missing")
@@ -575,7 +595,7 @@ func TestPlainHTTPToMailboxRejected(t *testing.T) {
 
 func TestMailboxCapacity(t *testing.T) {
 	ctx := context.Background()
-	s, ts, _ := newTestServer(t, Config{IdleTimeout: testIdle, MaxMailboxes: 1})
+	s, ts, _ := newTestServer(t, Config{MaxMailboxes: 1})
 	id1, auth1, _ := keyFor(t)
 	d := dialRole(t, ctx, ts, id1, auth1, RoleDesktop)
 
@@ -590,6 +610,7 @@ func TestMailboxCapacity(t *testing.T) {
 	}
 	// 已有的邮箱照样能加入。
 	p := dialRole(t, ctx, ts, id1, auth1, RolePhone)
+	waitPresence(t, s, id1, true, true)
 	send(t, ctx, d, []byte("ok"))
 	readMsg(t, ctx, p)
 	if s.MailboxCount() != 1 {
@@ -600,9 +621,9 @@ func TestMailboxCapacity(t *testing.T) {
 func TestRateLimit(t *testing.T) {
 	ctx := context.Background()
 	// 每秒 1 帧、突发 3：发满 3 条后就会被关。
-	_, ts, _ := newTestServer(t, Config{IdleTimeout: testIdle, RatePerSecond: 1, RateBurst: 3})
+	s, ts, _ := newTestServer(t, Config{RatePerSecond: 1, RateBurst: 3})
 	id, auth, _ := keyFor(t)
-	d, p := joinBoth(t, ctx, ts, id, auth)
+	d, p := joinBoth(t, ctx, s, ts, id, auth)
 	for i := 0; i < 3; i++ {
 		send(t, ctx, d, []byte{byte(i)})
 		if _, got := readMsg(t, ctx, p); len(got) != 1 || got[0] != byte(i) {

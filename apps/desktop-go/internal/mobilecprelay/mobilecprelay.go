@@ -206,6 +206,9 @@ type Server struct {
 	mu        sync.Mutex
 	mailboxes map[string]*mailbox
 	total     int
+
+	// framesDropped：对端不在或已关闭时丢掉的二进制帧数（不排队、不补发）。
+	framesDropped atomic.Int64
 }
 
 // mailbox 是一个邮箱的状态，字段都由 Server.mu 保护。
@@ -481,11 +484,13 @@ func (s *Server) forward(from *conn, data []byte) {
 	peer := *from.mailbox.peerOf(from.role)
 	s.mu.Unlock()
 	if peer == nil || peer == from {
+		s.framesDropped.Add(1)
 		return
 	}
 	peer.mu.Lock()
 	if peer.closed {
 		peer.mu.Unlock()
+		s.framesDropped.Add(1)
 		return
 	}
 	select {
