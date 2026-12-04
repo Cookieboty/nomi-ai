@@ -55,16 +55,19 @@ func (s *fakeStdin) End() {
 }
 
 type fakeChild struct {
-	mu       sync.Mutex
-	killed   bool
-	exitCode *int
-	stdin    *fakeStdin
-	stdoutCb []func(string)
-	stderrCb []func(string)
-	closeCb  []func(*int, string)
-	errorCb  []func(error)
-	started  bool
-	onStart  func(*fakeChild)
+	mu         sync.Mutex
+	killed     bool
+	exitCode   *int
+	stdin      *fakeStdin
+	stdoutCb   []func(string)
+	stderrCb   []func(string)
+	closeCb    []func(*int, string)
+	errorCb    []func(error)
+	started    bool
+	onStart    func(*fakeChild)
+	closeFired bool
+	errFired   bool
+	errVal     error
 }
 
 func newFakeChild(onWrite func(*fakeChild, string), onEnd func(*fakeChild), onStart func(*fakeChild)) *fakeChild {
@@ -103,11 +106,29 @@ func (c *fakeChild) OnStderr(f func(string)) {
 }
 func (c *fakeChild) OnClose(f func(*int, string)) {
 	c.mu.Lock()
+	// 与真实 nodeproc.Child 一致：关闭已经发生时给晚到的监听器补发，避免
+	// Stdin.End 触发的 onEnd 跑在 OnClose 注册之前时把事件丢掉。
+	if c.closeFired {
+		var code *int
+		if c.exitCode != nil {
+			v := *c.exitCode
+			code = &v
+		}
+		c.mu.Unlock()
+		go f(code, "")
+		return
+	}
 	c.closeCb = append(c.closeCb, f)
 	c.mu.Unlock()
 }
 func (c *fakeChild) OnError(f func(error)) {
 	c.mu.Lock()
+	if c.errFired && c.errVal != nil {
+		err := c.errVal
+		c.mu.Unlock()
+		go f(err)
+		return
+	}
 	c.errorCb = append(c.errorCb, f)
 	c.mu.Unlock()
 }
@@ -143,6 +164,7 @@ func (c *fakeChild) emitStderr(s string) {
 func (c *fakeChild) emitClose(code int) {
 	c.mu.Lock()
 	c.exitCode = &code
+	c.closeFired = true
 	cbs := append([]func(*int, string){}, c.closeCb...)
 	c.mu.Unlock()
 	for _, f := range cbs {

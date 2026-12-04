@@ -281,7 +281,6 @@ func discoverCodexCLI(deps ModelDiscoveryDeps, timeoutMs int) (*util.Obj, error)
 	if err != nil {
 		return nil, err
 	}
-	child.Stdin().End()
 	stderr := mdStderrTail(child)
 	return withTimeout(child, timeoutMs, func(done func(*util.Obj), fail func(error)) {
 		var outMu sync.Mutex
@@ -307,6 +306,7 @@ func discoverCodexCLI(deps ModelDiscoveryDeps, timeoutMs int) (*util.Obj, error)
 			model, effort := readCodexConfigDefaults(deps.CodexConfigPath)
 			done(codexp.ParseModels(json, model, effort))
 		})
+		child.Stdin().End()
 	})
 }
 
@@ -471,7 +471,6 @@ func discoverGrokCLI(deps ModelDiscoveryDeps, timeoutMs int) (*util.Obj, error) 
 	if err != nil {
 		return nil, err
 	}
-	child.Stdin().End()
 	stderr := mdStderrTail(child)
 	return withTimeout(child, timeoutMs, func(done func(*util.Obj), fail func(error)) {
 		var outMu sync.Mutex
@@ -495,6 +494,7 @@ func discoverGrokCLI(deps ModelDiscoveryDeps, timeoutMs int) (*util.Obj, error) 
 			}
 			done(grokp.ParseModelsCLI(raw))
 		})
+		child.Stdin().End()
 	})
 }
 
@@ -580,7 +580,6 @@ func discoverAntigravityCLI(deps ModelDiscoveryDeps, timeoutMs int) (*util.Obj, 
 	if err != nil {
 		return nil, err
 	}
-	child.Stdin().End()
 	stderr := mdStderrTail(child)
 	return withTimeout(child, timeoutMs, func(done func(*util.Obj), fail func(error)) {
 		var outMu sync.Mutex
@@ -606,6 +605,7 @@ func discoverAntigravityCLI(deps ModelDiscoveryDeps, timeoutMs int) (*util.Obj, 
 			outMu.Unlock()
 			done(antigravityp.ParseModelsCLI(raw, settingsJSON))
 		})
+		child.Stdin().End()
 	})
 }
 
