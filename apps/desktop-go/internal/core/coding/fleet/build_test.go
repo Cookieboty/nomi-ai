@@ -358,18 +358,54 @@ func closeIdleService(t *testing.T, kills *killLog) *Service {
 
 func TestCloseIdle(t *testing.T) {
 	var log killLog
-	s := closeIdleService(t, &log)
+	// SIGKILL is scheduled on a short wall-clock grace; under -race/Windows load that
+	// timer can fire before CloseIdle returns. Gate SIGKILL until after the SIGTERM assert.
+	var allowKill sync.WaitGroup
+	allowKill.Add(1)
+	in := baseInput()
+	var mu sync.Mutex
+	tick := time.UnixMilli(in.Now)
+	s := New(Deps{
+		SelfPid: 100,
+		Now: func() time.Time {
+			mu.Lock()
+			defer mu.Unlock()
+			tick = tick.Add(2 * time.Second)
+			return tick
+		},
+		ReadProcs: func() *agents.ProcTable {
+			mu.Lock()
+			defer mu.Unlock()
+			return procs(tick, 2)
+		},
+		Tabs: func() []Tab { return in.Tabs },
+		External: func() ([]ExtSession, map[float64]string, map[float64]string) {
+			return in.External, in.ExtCwd, in.ExtSession
+		},
+		Kill: func(pid int, sig string) error {
+			if sig == "SIGKILL" {
+				allowKill.Wait()
+			}
+			log.add(sig + ":" + strconv.Itoa(pid))
+			return nil
+		},
+		KillGrace: time.Millisecond,
+	})
 	if _, err := s.CloseIdle(220, "codex"); err != nil {
 		t.Fatalf("CloseIdle(220) = %v", err)
 	}
 	if kills := log.get(); len(kills) != 1 || kills[0] != "SIGTERM:220" {
 		t.Fatalf("kills = %v, want SIGTERM to the idle tree", kills)
 	}
-	// 测试里的进程表一直有 220：过了宽限期补一刀 SIGKILL
-	time.Sleep(100 * time.Millisecond)
-	if kills := log.get(); len(kills) != 2 || kills[1] != "SIGKILL:220" {
-		t.Fatalf("kills = %v, want SIGKILL after the grace period", kills)
+	allowKill.Done()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if kills := log.get(); len(kills) == 2 && kills[1] == "SIGKILL:220" {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
+	t.Fatalf("kills = %v, want SIGKILL after the grace gate opens", log.get())
 }
 
 func TestCloseIdleRefusesAnythingElse(t *testing.T) {

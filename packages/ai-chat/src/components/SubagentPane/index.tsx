@@ -130,16 +130,19 @@ function panelButtons(a: SubagentPaneActions, withPlugins: boolean) {
 }
 
 const usePaneEscape = (open: boolean, close: () => void) => {
-  React.useEffect(() => {
+  // close 随父组件渲染常换新函数；用 ref 避免反复拆装监听，否则 Esc 可能打在卸载与重绑之间的空窗。
+  const closeRef = React.useRef(close);
+  closeRef.current = close;
+  React.useLayoutEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || shouldIgnoreEscape(e)) return;
       e.preventDefault();
-      close();
+      closeRef.current();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, close]);
+  }, [open]);
 };
 
 /** 失败的消息仍在待发箱中（含附件）；只在用户点重试后再投递，避免错误重试循环。 */

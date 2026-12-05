@@ -1,12 +1,17 @@
 package utils
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
 	"sync"
 	"time"
 )
+
+// ErrWriteSkipped tells Flush to drop a produce result without calling onError
+// (e.g. the tab was closed and the file must stay deleted).
+var ErrWriteSkipped = errors.New("write skipped")
 
 // Produce：写入时才生成内容。
 type Produce func() (string, error)
@@ -210,12 +215,22 @@ func (w *FileWriter) Flush() <-chan struct{} {
 	}
 	var jobs []job
 	for _, b := range batch {
+		// Snapshot gen before produce so Cancel during/after take() invalidates this write.
+		w.mu.Lock()
+		startGen := w.gen[b.file]
+		w.mu.Unlock()
 		data, err := b.p()
 		if err != nil {
-			w.onError(b.file, err)
+			if !errors.Is(err, ErrWriteSkipped) {
+				w.onError(b.file, err)
+			}
 			continue
 		}
 		w.mu.Lock()
+		if w.gen[b.file] != startGen {
+			w.mu.Unlock()
+			continue
+		}
 		w.gen[b.file]++
 		g := w.gen[b.file]
 		w.inflight[b.file] = inflightWrite{data, g}
@@ -305,14 +320,26 @@ func (w *FileWriter) FlushSync() {
 	w.mu.Unlock()
 	for _, b := range batch {
 		w.mu.Lock()
-		w.gen[b.file]++
+		startGen := w.gen[b.file]
 		tmp := w.tmpName(b.file)
 		w.mu.Unlock()
 		data, err := b.p()
-		if err == nil {
-			err = os.WriteFile(tmp, []byte(data), 0o666)
+		if err != nil {
+			if !errors.Is(err, ErrWriteSkipped) {
+				w.onError(b.file, err)
+			}
+			continue
 		}
-		if err == nil {
+		w.mu.Lock()
+		stale := w.gen[b.file] != startGen
+		if !stale {
+			w.gen[b.file]++
+		}
+		w.mu.Unlock()
+		if stale {
+			continue
+		}
+		if err = os.WriteFile(tmp, []byte(data), 0o666); err == nil {
 			err = os.Rename(tmp, b.file)
 		}
 		if err != nil {

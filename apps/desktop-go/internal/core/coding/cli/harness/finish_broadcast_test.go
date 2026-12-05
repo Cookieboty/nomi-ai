@@ -12,6 +12,7 @@ import (
 // 不能把 prepareFinishLocked 里已经排上的广播丢掉，否则 broadcastRunning 永远为 true，
 // 之后所有 harness.tabsChanged 都不再发出（界面停在「运行中」）。
 func TestFinishInBackgroundWindowKeepsQueuedBroadcast(t *testing.T) {
+	t.Setenv("NOMI_USE_MOCK_CLI", "1")
 	tmp := t.TempDir()
 	idle := 0.0
 	o := New(Deps{

@@ -1140,6 +1140,12 @@ func (o *Orchestrator) persistMessagesLocked(id string) {
 		if o.msgSaveGen[id] == wantGen {
 			delete(o.msgSaveGen, id)
 		}
+		// Tab already closed: a late persist must not recreate the deleted file
+		// (including writing "[]" after readMessagesFile misses the path).
+		if !o.tabs.Has(id) {
+			o.mu.Unlock()
+			return "", utils.ErrWriteSkipped
+		}
 		rawList, ok := o.messages[id]
 		var list []*util.Obj
 		if ok {
@@ -1165,9 +1171,11 @@ func (o *Orchestrator) persistMessagesLocked(id string) {
 		}
 		nBytes := util.UTF16Len(j)
 		o.mu.Lock()
-		if o.tabs.Has(id) {
-			o.tabFileBytes[id] = nBytes
+		if !o.tabs.Has(id) {
+			o.mu.Unlock()
+			return "", utils.ErrWriteSkipped
 		}
+		o.tabFileBytes[id] = nBytes
 		o.mu.Unlock()
 		return j, nil
 	})

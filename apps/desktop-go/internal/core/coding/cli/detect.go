@@ -628,7 +628,9 @@ func PeekCliBin(kind string) (string, bool) {
 		return "", false
 	}
 	if hit.bin != "" {
-		if usage.ExistsSync(hit.bin) {
+		// Trust a recent positive hit without re-statting. Windows AV + harness.State()
+		// broadcast used to ExistsSync every CLI on every tabsChanged under -race.
+		if time.Since(hit.at) < 30*time.Second || usage.ExistsSync(hit.bin) {
 			return hit.bin, true
 		}
 		detMu.Lock()
