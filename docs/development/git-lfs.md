@@ -17,7 +17,7 @@
 git lfs install
 
 # 克隆本仓库（会按 pointer 拉取 LFS 对象）
-git clone git@github.com:Cookieboty/nomi-ai.git
+git clone git@github.com:Cookieboty/nomi.git
 # 若已克隆但缺少大文件：
 git lfs pull
 ```

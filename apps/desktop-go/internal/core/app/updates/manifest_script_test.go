@@ -84,7 +84,7 @@ func checkManifest(t *testing.T, path, dir string) manifest {
 		h := sha256.New()
 		n, _ := io.Copy(h, f)
 		f.Close()
-		if e.Sha256 != hex.EncodeToString(h.Sum(nil)) || e.Size != n || e.URL != "https://github.com/Cookieboty/nomi-ai/releases/download/"+m.Tag+"/"+e.File {
+		if e.Sha256 != hex.EncodeToString(h.Sum(nil)) || e.Size != n || e.URL != "https://github.com/Cookieboty/nomi/releases/download/"+m.Tag+"/"+e.File {
 			t.Fatalf("%s entry wrong: %+v", key, e)
 		}
 	}

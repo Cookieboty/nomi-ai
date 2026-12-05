@@ -2,7 +2,7 @@
 
 Nomi 的安装包（`apps/desktop-go`，Go 内核 + Wails v3）由
 [`.github/workflows/desktop-go-package.yml`](../.github/workflows/desktop-go-package.yml) 构建并发布到
-[GitHub Releases](https://github.com/Cookieboty/nomi-ai/releases)。应用读 Release 里的
+[GitHub Releases](https://github.com/Cookieboty/nomi/releases)。应用读 Release 里的
 `latest-go.json`，下载新版并在用户点「重启更新」后安装（mac 用 `-mac.zip` 原地替换，Windows 静默安装，见
 [自动更新](features/auto-update.md)）；
 同一个 Release 还附 `latest.yml` / `latest-mac.yml` / `latest-linux.yml`，给还装着 **2.0.4（Electron）** 的用户在应用内升级

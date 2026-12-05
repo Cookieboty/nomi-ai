@@ -16,7 +16,7 @@ import (
 )
 
 // ReleaseNotesURL：某个版本自己的 latest-go.json（update-manifest.py 把 docs/releases/vX.Y.Z.md 写进 releaseNotes）
-const ReleaseNotesURL = "https://github.com/Cookieboty/nomi-ai/releases/download/v%s/latest-go.json"
+const ReleaseNotesURL = "https://github.com/Cookieboty/nomi/releases/download/v%s/latest-go.json"
 
 // 缓存最近几个版本的说明：升级后「更新日志」离线也能打开
 const notesCacheMax = 5

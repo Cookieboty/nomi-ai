@@ -37,7 +37,7 @@
 
 ## 分支保护
 
-目前 `main` 没有分支保护 / 必需检查（`gh api repos/Cookieboty/nomi-ai/branches/main/protection` → 404，也没有 ruleset），所以 `paths-ignore` 跳过整个 workflow 不会卡住合并。以后若给 `main` 加必需检查，要把 `paths-ignore` 改成 paths-filter job（让必需的 job 以 success / skipped 结束），否则只改文档的 PR 会一直等待必需检查。
+目前 `main` 没有分支保护 / 必需检查（`gh api repos/Cookieboty/nomi/branches/main/protection` → 404，也没有 ruleset），所以 `paths-ignore` 跳过整个 workflow 不会卡住合并。以后若给 `main` 加必需检查，要把 `paths-ignore` 改成 paths-filter job（让必需的 job 以 success / skipped 结束），否则只改文档的 PR 会一直等待必需检查。
 
 ## 重试规则 / Retries
 

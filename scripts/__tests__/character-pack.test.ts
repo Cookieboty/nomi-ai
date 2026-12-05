@@ -96,7 +96,7 @@ describe('pack selection and build data', () => {
           path: './character/manifest.json',
           author: 'Nomi-ai project owner (AI-generated)',
           license: 'MIT',
-          source: 'https://github.com/Cookieboty/nomi-ai/blob/main/docs/BRAND.md',
+          source: 'https://github.com/Cookieboty/nomi/blob/main/docs/BRAND.md',
           tags: ['default', '2d', 'soft', 'brand'],
           config: { voice: { voiceHint: 'xiaoxiao', rate: 0.92, pitch: 1.1 } },
         },

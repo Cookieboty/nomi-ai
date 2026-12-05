@@ -33,7 +33,7 @@ import {
   useUpdateState,
 } from './UpdateSettings';
 
-export const REPO_URL = 'https://github.com/Cookieboty/nomi-ai';
+export const REPO_URL = 'https://github.com/Cookieboty/nomi';
 const ISSUES_URL = `${REPO_URL}/issues`;
 const STAR_DISMISS_KEY = 'ai-chat:about:starDismissed';
 
