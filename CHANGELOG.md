@@ -5,6 +5,10 @@ All notable changes to Nomi. Generated from [changesets](.changeset/) by
 
 ## Unreleased
 
+### Fixes
+
+- **ci:** stabilize races after merging #477 (Esc pane, message persist, CloseIdle, procbox)
+
 ### Maintenance
 
 - **release:** empty changeset after archiving 2.5.13
