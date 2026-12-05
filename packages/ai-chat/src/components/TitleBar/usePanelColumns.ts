@@ -107,9 +107,10 @@ export function usePanelColumns(ref: RefObject<HTMLDivElement | null>, key: stri
 
       const visibleRect = (el: HTMLElement | null) =>
         el && !el.hidden && el.getClientRects().length ? el.getBoundingClientRect() : null;
+      const chatCovered = Boolean(chat?.closest('[data-chat-covered]'));
       const settings = visibleRect(settingsMain);
       const bounds = settings ?? visibleRect(card);
-      const main = settings ?? visibleRect(chat) ?? bounds;
+      const main = settings ?? (chatCovered ? null : visibleRect(chat)) ?? bounds;
       if (!main || !bounds) return;
       const middle = visibleRect(center);
       const right = visibleRect(files);
@@ -122,8 +123,8 @@ export function usePanelColumns(ref: RefObject<HTMLDivElement | null>, key: stri
         : 0;
       if (bar.dataset.columnsSynced !== 'true') bar.dataset.columnsSynced = 'true';
       setVar('--titlebar-main-left', `${mainLeft}px`);
-      setVar('--titlebar-main-right', `${window.innerWidth - main.right}px`);
-      if (splitPanes.length >= 2) {
+      setVar('--titlebar-main-right', `${Math.max(0, window.innerWidth - main.right)}px`);
+      if (!chatCovered && splitPanes.length >= 2) {
         const r0 = visibleRect(splitPanes[0]!);
         const r1 = visibleRect(splitPanes[1]!);
         if (r0 && r1) {
@@ -250,7 +251,16 @@ export function usePanelColumns(ref: RefObject<HTMLDivElement | null>, key: stri
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ['hidden', 'class', 'data-side-max', 'data-side-split', 'data-floating'],
+      attributeFilter: [
+        'hidden',
+        'class',
+        'data-side-max',
+        'data-side-split',
+        'data-floating',
+        'data-chat-covered',
+        'data-preview-chat-min',
+        'data-preview-chat-open',
+      ],
     });
 
     app.addEventListener('transitionrun', onTransitionStart, true);

@@ -4,7 +4,10 @@
 // the desktop keeps one subscription per connection, so the open session is subscribed on the same
 // link that serves the list (over the relay there is only one connection per mailbox anyway).
 //
-// connect(): saved address (TLS-pinned) → mDNS candidates with the same pin → the user's own relay.
+// connect(): saved address (TLS-pinned) → mDNS candidates with the same pin → the computer's advertised
+// tunnel address (learned from an authenticated hello or a hello.advertised push, kept in the keychain)
+// → the user's own relay.
+// Every direct attempt checks the pin; a wrong pin is refused and never overwrites what is saved.
 // After a drop it retries with backoff (1 s doubling to 30 s, with jitter); resume() retries now.
 // pause() drops the link and stops retries (app went to the background); resume() reconnects,
 // still preferring direct over relay. Mid-session upgrade from an already-open relay back to LAN
@@ -524,7 +527,25 @@ class NomiClient {
         if (_stale(gen)) return;
       }
     }
-    // 3) the user's own relay
+    // 3) the advertised tunnel address the computer reported on an authenticated link. mDNS may have
+    //    just re-pointed the saved address (same computer, new LAN address): the tunnel is skipped when
+    //    it is that address. Same pin, same token; a wrong pin is refused (the address stays saved).
+    final tunnel = conn?.tunnel;
+    if (link == null && !_isAuth(err) && tunnel != null) {
+      final rePointed = conn!.host != c.host || conn!.port != c.port;
+      if (!rePointed || tunnel.key != Endpoint(conn!.host, conn!.port).key) {
+        try {
+          link = await dialer.direct(host: tunnel.host, port: tunnel.port, pin: conn!.tlsPin, token: conn!.token);
+        } on Object catch (e) {
+          err = e;
+        }
+        if (_stale(gen)) {
+          if (link != null) unawaited(link.close());
+          return;
+        }
+      }
+    }
+    // 4) the user's own relay
     final relay = conn?.relay;
     if (link == null && !_isAuth(err) && relay != null && relay.url.isNotEmpty) {
       try {
@@ -549,6 +570,31 @@ class NomiClient {
   }
 
   bool _isAuth(Object? e) => e is RpcError && e.code == 'UNAUTHORIZED';
+
+  /// hello.advertisedHost / hello.port from an authenticated link (hello itself, or a later
+  /// hello.advertised push): remember the computer's tunnel address (next to the LAN address, never
+  /// in place of it), or drop it when the computer cleared it. Values that are not an obvious
+  /// hostname / IP or port are ignored; older computers send neither.
+  Future<void> _syncTunnel(Map<String, dynamic> hello) async {
+    if (_disposed) return;
+    final c = conn;
+    if (c == null) return;
+    var next = c;
+    final port = hello['port'];
+    final host = hello['advertisedHost'];
+    if (host is String && host.trim().isNotEmpty && port is int) {
+      final ep = Endpoint.normalize(host, port);
+      if (ep != null && ep.key != c.tunnel?.key) next = next.copyWith(tunnel: ep);
+    } else if (c.tunnel != null) {
+      next = next.copyWith(clearTunnel: true);
+    }
+    if (identical(next, c)) return;
+    conn = next;
+    if (_book.hosts.any((h) => hostId(h) == hostId(next))) _book.put(next);
+    // Not routed through _save(): that re-upserts `conn`, which may already be another computer.
+    await secrets.write(storageKey, _book.encode());
+    if (!_disposed) changed.notify();
+  }
 
   Future<void> _adopt(Link link, int gen) async {
     if (_stale(gen)) {
@@ -591,6 +637,10 @@ class NomiClient {
       lastError = '';
       phase = Phase.online;
       changed.notify();
+      // Both links are authenticated here (hello is only served to a device with its token): record the
+      // computer's advertised tunnel address, and on direct links the relay endpoint. Both run in the
+      // background so that UI-observer rebuilds during the keychain write cannot start a second connect.
+      unawaited(_syncTunnel(hello));
       if (link.route == 'direct') unawaited(_refreshRelayInfo());
       await Future.wait([refreshSessions(), refreshDevices()]);
       if (_stale(gen) || !identical(_rpc, rpc)) return;
@@ -634,7 +684,7 @@ class NomiClient {
     lastError = err is RpcError ? err.code : 'UNREACHABLE';
     _retry?.cancel();
     _retry = null;
-    if (_suspended || _attempt >= maxAutoRetries) {
+    if (_disposed || _suspended || _attempt >= maxAutoRetries) {
       nextRetry = null;
       changed.notify();
       return;
@@ -784,6 +834,8 @@ class NomiClient {
         unawaited(cache.saveSessions(sessions));
         changed.notify();
       }
+    } else if (e.name == 'hello.advertised') {
+      unawaited(_syncTunnel(e.data));
     } else if (e.name == 'session.reminder') {
       final noticeId = '${sid ?? ''}';
       final kind = '${e.data['kind'] ?? ''}';

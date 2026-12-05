@@ -10,12 +10,14 @@ import { formatBucket, heatLevels } from './format';
 import styles from './index.module.css';
 
 /** 迷你趋势线：values 至少 2 个点才画；全 0 时画一条平线 */
-export const Sparkline: React.FC<{ values: number[]; className?: string }> = ({
-  values,
-  className,
-}) => {
+export const Sparkline: React.FC<{
+  values: number[];
+  className?: string;
+  tone?: 1 | 2 | 3 | 4;
+}> = ({ values, className, tone }) => {
   const W = 120;
   const H = 32;
+  const toneClass = tone ? styles[`sparkTone${tone}`] : undefined;
   if (values.length < 2) return <svg className={className} viewBox={`0 0 ${W} ${H}`} aria-hidden />;
   const max = Math.max(...values, 0);
   const step = W / (values.length - 1);
@@ -25,7 +27,7 @@ export const Sparkline: React.FC<{ values: number[]; className?: string }> = ({
   const area = `${line} L${W},${H} L0,${H} Z`;
   return (
     <svg
-      className={className}
+      className={[className, toneClass].filter(Boolean).join(' ')}
       viewBox={`0 0 ${W} ${H}`}
       preserveAspectRatio="none"
       aria-hidden

@@ -58,7 +58,13 @@ describe('设置分区：合并后的菜单', () => {
       'local',
       'monitor',
     ]);
-    expect(SECTION_TABS.usage.map((t) => t.id)).toEqual(['cost', 'compare', 'trend', 'requests']);
+    expect(SECTION_TABS.usage.map((t) => t.id)).toEqual([
+      'overview',
+      'quota',
+      'details',
+      'quality',
+      'config',
+    ]);
     expect(SECTION_TABS.knowledge.map((t) => t.id)).toEqual(['kb', 'memory', 'schedule']);
     // 桌面权限从「隐私与权限」挪到「Nomi」（Nomi 自己的工具权限）
     // 已归档的对话从「通用」挪到「Nomi」（归档的是 Nomi 对话）
@@ -66,7 +72,8 @@ describe('设置分区：合并后的菜单', () => {
     expect(SECTION_TABS.nomi.map((t) => t.id)).toEqual(['permissions', 'tools', 'archived']);
     // 手机控制面已移至「实验性功能」分区；隐私与权限保持三个标签
     expect(SECTION_TABS.privacy.map((t) => t.id)).toEqual(['data', 'outbound', 'export']);
-    expect(tabOf('usage', 'requests')).toBe('requests');
+    expect(tabOf('usage', 'quality')).toBe('quality');
+    expect(tabOf('usage', 'requests')).toBeUndefined();
     expect(tabOf('knowledge', 'schedule')).toBe('schedule');
     expect(tabOf('knowledge', 'notes')).toBeUndefined();
     expect(tabOf('privacy', 'export')).toBe('export');
@@ -77,6 +84,18 @@ describe('设置分区：合并后的菜单', () => {
   it('normalizeSettingsTarget：兼容旧 models / coding 及 privacy+phone 深链接归一化', () => {
     expect(normalizeSettingsTarget('privacy', 'phone')).toEqual({
       section: 'experimental',
+    });
+    expect(normalizeSettingsTarget('usage', 'cost')).toEqual({
+      section: 'usage',
+      tab: 'overview',
+    });
+    expect(normalizeSettingsTarget('usage', 'requests')).toEqual({
+      section: 'usage',
+      tab: 'quality',
+    });
+    expect(normalizeSettingsTarget('usage', 'pricing')).toEqual({
+      section: 'usage',
+      tab: 'config',
     });
     expect(normalizeSettingsTarget('models', 'local')).toEqual({
       section: 'ai',

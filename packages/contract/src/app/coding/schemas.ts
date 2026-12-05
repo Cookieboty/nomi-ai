@@ -134,6 +134,9 @@ export const GitDiffResult = loose({
   gitRoot: z.string().optional(),
 });
 
+/** 一个文件夹下直接子目录里各自独立的 git 仓库（一个目录放了多个项目时右栏按仓库分段）；没有时为空 */
+export const GitRepoList = z.array(z.string());
+
 /** 只要改动规模（会话详情的「变更」）：status 原文（按行计文件数）与相对 HEAD 的增删行；不带整份 diff */
 export const GitSummaryResult = loose({
   ok: z.boolean(),

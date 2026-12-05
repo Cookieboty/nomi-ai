@@ -117,6 +117,10 @@ export const ManagedRuntimeProvider: React.FC<{
       return;
     }
     try {
+      if (conversationId) {
+        await ipcStoreRef.current?.flush?.();
+        if (!mountedRef.current || reqId !== seqRef.current) return;
+      }
       const next = await fetchManagedView(conversationId);
       if (!mountedRef.current || reqId !== seqRef.current) return;
       if (conversationId) {

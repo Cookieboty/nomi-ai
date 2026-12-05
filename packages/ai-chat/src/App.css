@@ -604,9 +604,10 @@ html[data-platform='darwin'] .app-titlebar {
 html[data-platform]:not([data-platform='darwin']) .app-titlebar-lead {
   left: var(--cd-space-2);
 }
-/* macOS 全屏：红绿灯不见了，左侧留白一并收掉 */
+/* macOS 全屏：红绿灯不见了，左右留白一并收掉 */
 html[data-platform='darwin'][data-window-fullscreen] .app-titlebar {
   padding-left: var(--cd-space-2);
+  padding-right: var(--cd-space-2);
 }
 html[data-platform='darwin'][data-window-fullscreen] .app-titlebar-lead {
   left: var(--cd-space-2);

@@ -1,5 +1,7 @@
 // Plain data models for mobilecp.v1 (mirrors sessions.go / protocol.go on the desktop).
 
+import 'dart:io';
+
 import 'b64.dart';
 
 final _pinRe = RegExp(r'^[0-9a-f]{64}$');
@@ -25,6 +27,61 @@ bool isRelayUrl(Object? raw) {
   if (u.scheme != 'ws') return false;
   final h = u.host.toLowerCase();
   return h == 'localhost' || h == '::1' || RegExp(r'^127\.\d+\.\d+\.\d+$').hasMatch(h);
+}
+
+/// A host that can be dialed directly: host[:port] plus the control port.
+class Endpoint {
+  const Endpoint(this.host, this.port);
+  final String host;
+  final int port;
+
+  String get key => '${host.toLowerCase()}:$port';
+
+  static Endpoint? parse(Object? host, Object? port) {
+    if (host is! String || port is! int) return null;
+    return normalize(host, port);
+  }
+
+  /// Same rule as the desktop's CleanAdvertisedHost: an IP literal (IPv6 without brackets), or a
+  /// hostname of 1-63 character labels of ASCII letters / digits / hyphens joined by dots (no
+  /// leading / trailing hyphen, no trailing dot, total <= 253, not an all-numeric dotted string).
+  /// Anything else (scheme, port, path, user info, wildcard, spaces, ...) is refused.
+  static Endpoint? normalize(String raw, int port) {
+    var h = raw.trim();
+    if (h.isEmpty || h.length > 260 || port < 1 || port > 65535) return null;
+    if (h.startsWith('[') && h.endsWith(']')) h = h.substring(1, h.length - 1);
+    final ip = InternetAddress.tryParse(h);
+    if (ip != null) {
+      // Only 127.0.0.1 / ::1 are refused (the computer itself, not reachable from a phone); unlike
+      // InternetAddress.isLoopback, other 127.0.0.0/8 addresses are accepted (a test computer may
+      // advertise 127.0.0.2). A wildcard is not an address to dial, either.
+      if (ip.isLoopback && RegExp(r'^(127\.0\.0\.1|::1)$').hasMatch(ip.address)) return null;
+      if (ip.address == '0.0.0.0' || ip.address == '::') return null;
+      // IPv6 is kept as the parsed, canonical form (dialed with brackets, see transport)
+      return Endpoint(ip.address.toLowerCase(), port);
+    }
+    if (h.contains(':') || h.contains('[') || h.contains(']')) return null;
+    if (_validHostname(h)) return Endpoint(h.toLowerCase(), port);
+    return null;
+  }
+
+  @override
+  String toString() => '$host:$port';
+}
+
+final _labelRe = RegExp(r'^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$');
+
+/// The desktop's validHostname: 1-63 character labels of ASCII letters / digits / hyphens joined by
+/// dots, no leading / trailing hyphen in a label, no trailing dot, total <= 253; a single label is
+/// fine, an all-numeric dotted string (a broken IP) is not a hostname.
+bool _validHostname(String s) {
+  if (s.isEmpty || s.length > 253 || s.endsWith('.')) return false;
+  var allDigitsAndDots = true;
+  for (final label in s.split('.')) {
+    if (label.length > 63 || !_labelRe.hasMatch(label)) return false;
+    if (label.codeUnits.any((u) => u < 0x30 || u > 0x39)) allDigitsAndDots = false;
+  }
+  return !allDigitsAndDots;
 }
 
 /// Optional relay credentials: key + mailbox from pairing, url + access secret from relay.info.
@@ -67,6 +124,7 @@ class ConnInfo {
     this.hostname = '',
     this.pairedAt = 0,
     this.relay,
+    this.tunnel,
   });
   final String host;
   final int port;
@@ -77,6 +135,12 @@ class ConnInfo {
   final String hostname;
   final int pairedAt;
   final RelayCreds? relay;
+
+  /// The computer's advertised address (a tunnel of the user's own) and its control port, learned from
+  /// an authenticated hello or a later hello.advertised push. Kept apart from [host] / [port] (the
+  /// LAN address used for pairing and mDNS): the phone tries it after the saved address and mDNS,
+  /// before the relay.
+  final Endpoint? tunnel;
 
   static ConnInfo? fromJson(Object? j) {
     if (j is! Map) return null;
@@ -96,6 +160,7 @@ class ConnInfo {
       hostname: '${j['hostname'] ?? ''}',
       pairedAt: j['pairedAt'] is int ? j['pairedAt'] as int : 0,
       relay: RelayCreds.fromJson(j['relay']),
+      tunnel: Endpoint.parse(j['tunnelHost'], j['tunnelPort']),
     );
   }
 
@@ -109,9 +174,19 @@ class ConnInfo {
         'hostname': hostname,
         'pairedAt': pairedAt,
         'relay': relay?.toJson(),
+        if (tunnel != null) 'tunnelHost': tunnel!.host,
+        if (tunnel != null) 'tunnelPort': tunnel!.port,
       };
 
-  ConnInfo copyWith({String? host, int? port, RelayCreds? relay, bool clearRelay = false}) => ConnInfo(
+  ConnInfo copyWith({
+    String? host,
+    int? port,
+    RelayCreds? relay,
+    bool clearRelay = false,
+    Endpoint? tunnel,
+    bool clearTunnel = false,
+  }) =>
+      ConnInfo(
         host: host ?? this.host,
         port: port ?? this.port,
         token: token,
@@ -121,6 +196,7 @@ class ConnInfo {
         hostname: hostname,
         pairedAt: pairedAt,
         relay: clearRelay ? null : (relay ?? this.relay),
+        tunnel: clearTunnel ? null : (tunnel ?? this.tunnel),
       );
 }
 

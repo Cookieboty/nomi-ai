@@ -30,6 +30,7 @@ import { EndpointIcon } from '../EndpointIcon';
 import ppStyles from '../ProviderPanel/index.module.css';
 
 import styles from './index.module.css';
+import { InlineAccountQuota } from './InlineAccountQuota';
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
@@ -403,6 +404,7 @@ export const CliLocalAuthCard: React.FC<{ kind: CliKind }> = ({ kind }) => {
           </Button>
         )}
       </SettingRow>
+      {loggedIn && <InlineAccountQuota kind={kind} />}
       {login && (
         <ModalHostContext.Provider value={null}>
           <LocalAuthLoginDialog

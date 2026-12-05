@@ -708,6 +708,11 @@ export const harnessClient = {
   slashExpand: (backend: string, cwd: string, id: string, args: string) =>
     call<SlashExpansion | null>(() => api.harness.slashExpand({ backend, cwd, id, args })),
   gitDiff: (cwd: string) => call<GitDiffResult>(() => api.harness.gitDiff({ cwd })),
+  /** 一个文件夹下直接子目录各自是 git 仓库（一个目录放了多个项目）时列出来：右栏按这些子仓库分段 */
+  gitRepos: (cwd: string) =>
+    call<unknown>(() => api.harness.gitRepos({ cwd })).then((r) =>
+      Array.isArray(r) ? r.filter((x): x is string => typeof x === 'string' && !!x) : [],
+    ),
   /** 只取文件数与增删行（两条 git 命令），不取整份 diff */
   gitSummary: (cwd: string) => call<GitSummaryResult>(() => api.harness.gitSummary({ cwd })),
   /** 当前分支（只读，对话顶栏用）；不是 git 仓库时 null */

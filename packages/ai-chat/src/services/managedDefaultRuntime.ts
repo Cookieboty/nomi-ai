@@ -102,11 +102,11 @@ export async function applyManagedDefaultToConversation(
     if (store?.hasMessages?.(convoId)) {
       return false;
     }
+    await store?.flush?.();
     const pref = getManagedDefaultRuntime();
     if (!pref) {
       return false;
     }
-    await store?.flush?.();
     const caps = await api.conversations.runtimeCapabilities({ id: convoId });
     if (!caps.supported) {
       return false;

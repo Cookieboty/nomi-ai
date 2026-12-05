@@ -85,7 +85,7 @@ type Service struct {
 	enabled bool
 	// advertised：用户自己填的「配对链接对外公布的地址」（settings.json 的 mobileCp.advertisedHost）；
 	// 空 = 用本机第一个局域网 IPv4。见 host.go 与 docs/features/mobile-control-reachability.md。
-	advertised string
+	advertised    string
 	stopped       bool // Stop 过：不再绑定新的监听（Stop 可重复调用）
 	ln            net.Listener
 	srv           *http.Server
@@ -108,18 +108,18 @@ func New(o Options) *Service {
 	dir := filepath.Join(o.UserData, "mobile-control")
 	d := newDiscovery(dir)
 	s := &Service{
-		dir:       dir,
-		discovery: d,
-		settings:  NewSettingsStore(o.SettingsFile),
-		want:      o.Port,
-		now:       now,
-		lan:       lan,
-		pairing:   &pairingStore{},
-		short:     &shortCodeStore{},
-		devices:   newDeviceStore(filepath.Join(dir, deviceStoreFile), now),
-		certs:     newCertStore(filepath.Join(dir, TLSDir), Hostname(), now),
-		conns:     map[*conn]struct{}{},
-		port:      o.Port,
+		dir:        dir,
+		discovery:  d,
+		settings:   NewSettingsStore(o.SettingsFile),
+		want:       o.Port,
+		now:        now,
+		lan:        lan,
+		pairing:    &pairingStore{},
+		short:      &shortCodeStore{},
+		devices:    newDeviceStore(filepath.Join(dir, deviceStoreFile), now),
+		certs:      newCertStore(filepath.Join(dir, TLSDir), Hostname(), now),
+		conns:      map[*conn]struct{}{},
+		port:       o.Port,
 		sessions:   &sessionFacade{src: o.Sessions, hub: newLiveHub()},
 		files:      newFileStore(o.FileRoot, nil),
 		imgUploads: newImageUploadStore(),
@@ -187,6 +187,42 @@ func (s *Service) broadcastOtherSessions(exceptSessionID, event string, data map
 	s.mu.Unlock()
 	for _, c := range targets {
 		c.push(serverFrame{Event: event, Data: data})
+	}
+}
+
+// advertisedEventData：hello.advertised 与 hello 共用的对外公布地址字段。
+// 没填地址，或控制服务没在监听（没有可连的端口）时，不带 advertisedHost / port（手机据此丢掉已记的通道地址）。
+func (s *Service) advertisedEventData() map[string]any {
+	d := map[string]any{"type": EventAdvertised}
+	host := s.AdvertisedHost()
+	if host == "" {
+		return d
+	}
+	if port := s.listenPort(); port > 0 {
+		d["advertisedHost"] = host
+		d["port"] = port
+	}
+	return d
+}
+
+// pushAdvertised：把当前对外公布地址推给所有已认证的在线手机（含经中继的连接）。
+// 未认证的配对连接收不到（conn.device 为空），地址也不进未认证广播。
+func (s *Service) pushAdvertised() {
+	data := s.advertisedEventData()
+	s.mu.Lock()
+	if !s.enabled || s.stopped {
+		s.mu.Unlock()
+		return
+	}
+	targets := make([]*conn, 0, len(s.conns))
+	for c := range s.conns {
+		if c.device() != nil {
+			targets = append(targets, c)
+		}
+	}
+	s.mu.Unlock()
+	for _, c := range targets {
+		c.push(serverFrame{Event: EventAdvertised, Data: data})
 	}
 }
 
@@ -477,6 +513,17 @@ func (s *Service) Addr() string {
 func (s *Service) Port() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.port
+}
+
+// listenPort：正在监听的控制端口；没在监听（或还没绑上）时为 0。与 Port 不同，它不会在 Stop 之后
+// 还报一个手机根本连不上的端口（hello.port 用它）。
+func (s *Service) listenPort() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ln == nil || s.port <= 0 || s.port > 65535 {
+		return 0
+	}
 	return s.port
 }
 
@@ -869,16 +916,26 @@ func (s *Service) reachabilityForRequest(r *http.Request) string {
 	return s.reachabilityOf(trimBrackets(host))
 }
 
-// hello：自称的身份（hello 的返回）。reachability 是这条连接走的路（lan / tunnel / loopback），
-// 不是新的认证模型：同一个 token、同一份协议、同一个公钥固定。
+// hello：自称的身份（hello 的返回）。reachability 是这条连接走的路（lan / tunnel / loopback / relay），
+// 不是新的认证模型：同一个 token、同一份协议、同一个公钥固定。只有已认证的连接才调得到它
+// （conn.loop 里 hello 不在配对方法里），所以这里也带上「对外公布的地址」（手机在已鉴权的直连 / 中继上
+// 记下它，离开局域网后按它连回来，见 docs/features/mobile-control-reachability.md）。
 func (s *Service) hello(dev Device, reachability string) Hello {
+	advertised := s.AdvertisedHost()
+	port := 0
+	if advertised != "" {
+		// 端口只在有地址时才有意义：没填地址 / 手机那边就该忘掉通道地址，给 0
+		port = s.listenPort()
+	}
 	return Hello{
-		Protocol:     ProtocolVersion,
-		Server:       hostports.GoProductName,
-		DeviceID:     dev.ID,
-		DeviceName:   dev.Name,
-		Hostname:     Hostname(),
-		Reachability: reachability,
+		Protocol:       ProtocolVersion,
+		Server:         hostports.GoProductName,
+		DeviceID:       dev.ID,
+		DeviceName:     dev.Name,
+		Hostname:       Hostname(),
+		Reachability:   reachability,
+		AdvertisedHost: advertised,
+		Port:           port,
 		// TLS：这一版只走局域网 + 固定公钥；手机 App 在第一次握手后也核对 hello.tlsPin 与配对链接里的一致
 		TLS:     TLSInfo{SPKISHA256: s.TLSPin()},
 		Methods: methodPlan(),

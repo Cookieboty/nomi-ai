@@ -1,5 +1,11 @@
 # @nomi-ai/i18n
 
+## 0.3.13
+
+### Patch Changes
+
+- 33a45a1: feat(usage): 用量分析总览、顶栏今日消耗与账号订阅额度文案
+
 ## 0.3.12
 
 ### Patch Changes
