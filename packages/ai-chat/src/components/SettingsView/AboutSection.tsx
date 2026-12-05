@@ -24,6 +24,7 @@ import { openReleaseNotes } from '../../services/releaseNotesPrefs';
 import { confirmDialog } from '../ConfirmDialog';
 
 import styles from './AboutSection.module.css';
+import { ContributorCards } from './ContributorCards';
 import { NomiMark } from './NomiMark';
 import {
   statusLabel,
@@ -241,6 +242,7 @@ export const AboutSection: React.FC = () => {
           </div>
         )}
       </section>
+      <ContributorCards />
       <UpdatePrefsModal
         open={prefsOpen}
         onClose={() => setPrefsOpen(false)}
