@@ -206,7 +206,7 @@ describe('SettingsView 合并后的标签页分区', () => {
     }
   });
 
-  it('深链接标签：desktop / export / memory / schedule / providers / assistants / requests 分别落在对应标签，并兼容旧 models/coding 与 privacy+phone', () => {
+  it('深链接标签：desktop / export / memory / schedule / providers / assistants / quality 分别落在对应标签，并兼容旧 models/coding/usage 与 privacy+phone', () => {
     const cases: Array<[SettingsSection, SettingsTab, string]> = [
       ['nomi', 'tools', 'settings-nomi'],
       ['nomi', 'archived', 'settings-nomi'],
@@ -218,7 +218,7 @@ describe('SettingsView 合并后的标签页分区', () => {
       ['ai', 'providers', 'settings-ai-page'],
       ['ai', 'local', 'settings-ai-page'],
       ['ai', 'assistants', 'settings-ai-page'],
-      ['usage', 'requests', 'settings-usage-page'],
+      ['usage', 'quality', 'settings-usage-page'],
     ];
     for (const [section, tab, page] of cases) {
       const r = render(<Harness onClose={() => undefined} start={section} deepLink={{ tab }} />);
@@ -264,6 +264,20 @@ describe('SettingsView 合并后的标签页分区', () => {
       </AiChatContextProvider>,
     );
     expect(legacyPhone.getByTestId('settings-experimental')).toBeTruthy();
+    cleanup();
+    const legacyUsageReq = render(
+      <AiChatContextProvider>
+        <SettingsView
+          section="usage"
+          onSection={() => undefined}
+          onClose={() => undefined}
+          deepLink={{ tab: 'requests' as SettingsTab }}
+        />
+      </AiChatContextProvider>,
+    );
+    expect(legacyUsageReq.getByTestId('settings-usage-page').getAttribute('data-tab')).toBe(
+      'quality',
+    );
     cleanup();
   });
 
@@ -370,16 +384,21 @@ describe('SettingsView 合并后的标签页分区', () => {
     expect(r.getByTestId('settings-about')).toBeTruthy();
   });
 
-  it('「用量与分析」：默认用量与费用，切到「对比」懒加载质量面板（不再有自己的标签条）', async () => {
+  it('「用量与分析」：默认概览，切到「模型质量」懒加载质量面板（自带对比/趋势/请求明细子标签）', async () => {
+    installFakeApi({
+      'updates.get': () => ({ status: 'idle', currentVersion: '1.1.1', autoCheck: true }),
+      'quality.facets': () => ({ models: [], providers: [], keys: [], sources: [], outcomes: [] }),
+      'quality.query': () => ({ groups: [], totals: null }),
+    });
     const r = render(<Harness onClose={() => undefined} start="ai" />);
     fireEvent.click(r.getByTestId('settings-nav-usage'));
     expect(r.getByTestId('settings-nav-usage').getAttribute('aria-current')).toBe('page');
     expect(r.getByTestId('settings-section-title').textContent).toBe('用量与分析');
-    expect(r.getByTestId('settings-usage-page').getAttribute('data-tab')).toBe('cost');
-    fireEvent.click(r.getByTestId('settings-usage-page-tab-compare'));
+    expect(r.getByTestId('settings-usage-page').getAttribute('data-tab')).toBe('overview');
+    fireEvent.click(r.getByTestId('settings-usage-page-tab-quality'));
     // 懒加载 chunk 在 Windows CI 上冷启动可能超过默认 1s
     const q = await r.findByTestId('settings-quality', {}, { timeout: 10_000 });
-    expect(q.querySelector('[role="tablist"]')).toBeNull();
+    expect(within(q).getByRole('tablist')).toBeTruthy();
   }, 20_000);
 
   it('宽分区（模型质量）不显示右侧说明栏，页头「说明」按钮在页头下展开同一组说明', async () => {

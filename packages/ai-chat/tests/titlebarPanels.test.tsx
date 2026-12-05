@@ -14,6 +14,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   delete document.documentElement.dataset.platform;
+  delete document.documentElement.dataset.windowFullscreen;
 });
 
 it('keeps panel controls interactive after moving them into the desktop titlebar', () => {
@@ -648,4 +649,79 @@ it('measures split session panes across the whole session-panes container and ig
     await new Promise((resolve) => setTimeout(resolve, 20));
   });
   expect(rectSpy).not.toHaveBeenCalled();
+});
+
+it('falls back to workspace-card bounds when session-panes is covered in bottom-right corner and restores on exit', async () => {
+  vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return [this.getBoundingClientRect()] as unknown as DOMRectList;
+  });
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    const id = this.dataset.testid;
+    const isCovered = Boolean(this.closest('[data-chat-covered]'));
+    const left =
+      id === 'sidebar-panel'
+        ? 0
+        : id === 'workspace-card'
+          ? 260
+          : id === 'session-panes'
+            ? isCovered
+              ? window.innerWidth - 72
+              : 260
+            : 0;
+    const right =
+      id === 'sidebar-panel'
+        ? 260
+        : id === 'workspace-card'
+          ? window.innerWidth
+          : id === 'session-panes'
+            ? isCovered
+              ? window.innerWidth - 20
+              : 760
+            : window.innerWidth;
+    return {
+      x: left,
+      y: 44,
+      left,
+      right,
+      top: 44,
+      bottom: 800,
+      width: right - left,
+      height: 756,
+      toJSON: () => ({}),
+    };
+  });
+
+  const Scene = ({ covered }: { covered: boolean }) => (
+    <div className="ai-chat-app">
+      <AppTitleBar sidebarCollapsed={false} layoutKey={String(covered)} />
+      <div data-testid="sidebar-panel" />
+      <div data-testid="workspace-card">
+        <div
+          className="main-content"
+          data-testid="main-content"
+          data-chat-covered={covered ? 'true' : undefined}
+        >
+          <div data-testid="session-panes" data-preview-chat-min={covered ? 'true' : undefined} />
+        </div>
+      </div>
+    </div>
+  );
+
+  const r = render(<Scene covered />);
+  const bar = r.getByTestId('app-titlebar');
+  expect(bar.style.getPropertyValue('--titlebar-main-left')).toBe('260px');
+  expect(bar.style.getPropertyValue('--titlebar-main-right')).toBe('0px');
+
+  r.rerender(<Scene covered={false} />);
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+  expect(bar.style.getPropertyValue('--titlebar-main-left')).toBe('260px');
+  expect(bar.style.getPropertyValue('--titlebar-main-right')).toBe(
+    `${Math.max(0, window.innerWidth - 760)}px`,
+  );
 });

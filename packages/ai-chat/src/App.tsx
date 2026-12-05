@@ -475,6 +475,7 @@ const AiChatContent: React.FC = () => {
         nav={mainPages.topNav}
         settingsActive={!!panels.settings}
         onSettings={panels.openSettings}
+        onOpenUsage={(tab) => panels.openSettings('usage', tab)}
       />
       <ModeSwitch />
       {mainPages.fleetIndicator}
@@ -590,7 +591,7 @@ const AiChatContent: React.FC = () => {
             centerOpen={false}
             lead={titleBar ? sidebarLead : undefined}
             /* layoutKey 带上模式：切 Agents / CLI 时顶栏重挂一次（main 新增的模式语义） */
-            layoutKey={`${panels.settings}:${openPage}:${sideMax}:${sideSplit}:${details?.visible}:${paneLayout.split}:${hasAgents}:${uiMode}`}
+            layoutKey={`${panels.settings}:${openPage}:${sideMax}:${sideSplit}:${centerCovered}:${details?.visible}:${paneLayout.split}:${hasAgents}:${uiMode}`}
             onToggleSidebar={panels.toggleSidebar}
             title={
               panels.settings ? null : (

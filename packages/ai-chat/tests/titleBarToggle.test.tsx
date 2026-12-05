@@ -4,6 +4,7 @@ import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { AppTitleBar, hasAppTitleBar } from '../src/components/TitleBar';
+import { LAYOUT_SETTLED_EVENT } from '../src/components/TitleBar/usePanelColumns';
 
 const host = vi.hoisted(() => ({ go: false }));
 vi.mock('../src/services/api', () => ({ isGoHost: () => host.go }));
@@ -12,6 +13,7 @@ afterEach(() => {
   cleanup();
   host.go = false;
   delete document.documentElement.dataset.platform;
+  delete document.documentElement.dataset.windowFullscreen;
   delete (window as unknown as { wails?: unknown }).wails;
 });
 
@@ -107,5 +109,48 @@ describe('macOS 全屏：红绿灯留白的判定', () => {
     cleanup();
     render(<AppTitleBar sidebarCollapsed={false} />);
     expect(document.documentElement.dataset.windowFullscreen).toBe('true');
+  });
+
+  it('异步 IsFullscreen() 切换状态时派发 nomi:layout-settled，幂等写入不重复派发', async () => {
+    document.documentElement.dataset.platform = 'darwin';
+    setScreen(1117, 1092, 900);
+    let fullscreen = false;
+    (window as unknown as { wails: unknown }).wails = {
+      Window: {
+        Minimise: vi.fn(async () => {}),
+        ToggleMaximise: vi.fn(async () => {}),
+        IsMaximised: vi.fn(async () => false),
+        IsFullscreen: vi.fn(async () => fullscreen),
+        Close: vi.fn(async () => {}),
+      },
+    };
+    const settled = vi.fn();
+    window.addEventListener(LAYOUT_SETTLED_EVENT, settled);
+    try {
+      render(<AppTitleBar sidebarCollapsed={false} />);
+      await waitFor(() => expect(settled).toHaveBeenCalledTimes(0));
+
+      // 切到全屏：触发一次 LAYOUT_SETTLED_EVENT
+      fullscreen = true;
+      window.dispatchEvent(new Event('resize'));
+      await waitFor(() => expect(document.documentElement.dataset.windowFullscreen).toBe('true'));
+      expect(settled).toHaveBeenCalledTimes(1);
+
+      // 状态不变的 resize（仍为全屏）：不重复派发
+      window.dispatchEvent(new Event('resize'));
+      await Promise.resolve();
+      expect(settled).toHaveBeenCalledTimes(1);
+
+      // 退出全屏：再次触发
+      fullscreen = false;
+      window.dispatchEvent(new Event('resize'));
+      await waitFor(() =>
+        expect(document.documentElement.dataset.windowFullscreen).toBeUndefined(),
+      );
+      expect(settled).toHaveBeenCalledTimes(2);
+    } finally {
+      window.removeEventListener(LAYOUT_SETTLED_EVENT, settled);
+      delete document.documentElement.dataset.windowFullscreen;
+    }
   });
 });

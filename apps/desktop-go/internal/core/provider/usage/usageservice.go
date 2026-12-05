@@ -223,7 +223,7 @@ func NewUsageService(d ServiceDeps) *UsageService {
 			case "claude":
 				return ReadStatuslineSnapshot(d.Root) != nil
 			case "grok":
-				g := s.grokCache.Get()
+				g := s.grokReading()
 				return g != nil && len(g.Windows) > 0
 			case "antigravity":
 				a := s.antigravityCache.Get()
@@ -276,7 +276,7 @@ func NewUsageService(d ServiceDeps) *UsageService {
 		if !s.snapshot().Enabled {
 			return nil
 		}
-		return s.grokCache.Get()
+		return s.grokReading()
 	}})
 	s.QuotaSources.Register(QuotaSource{ID: "antigravity", Label: "Antigravity CLI", Read: func(float64) *QuotaReading {
 		if !s.snapshot().Enabled {

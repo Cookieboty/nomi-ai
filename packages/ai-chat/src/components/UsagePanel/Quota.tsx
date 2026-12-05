@@ -1,10 +1,9 @@
 /**
  * 订阅额度 · 工具卡片（尽力而为）。
- * 每个编程工具一张独立卡片（纵向 / 网格排列，不再用 Tabs），样式与「概览」的摘要卡片、明细行一致：
- * 头部（图标 + 名称 + 套餐 / 登录方式徽标 + 本卡刷新按钮）→ 额度窗口行（多窗口进度条 + 重置倒计时）
- * → 近 7 天用量 → 状态行（加载中 / 失败 / 最后更新时间）。
- * 每张卡片可独立刷新（主进程只拉起该工具的官方 CLI，互不阻塞）；页头保留一个次要的「全部刷新」。
- * 额度只来自本机已有数据与用户点「刷新」时官方 CLI 自己取到的结果；Nomi 不读取、不上传任何登录凭据。
+ * 主次分组：
+ * - 上半区「订阅账号（N）」：完整卡片网格，展示窗口进度条、重置倒计时与本期用量；
+ * - 下半区「API 计费工具（N）」：紧凑单行列表，保留单条重新探测与用量摘要。
+ * 头部操作固定右对齐不掉行；底部去除每张卡重复提示，统一收敛到页尾说明。
  */
 import { Badge, Button, t } from '@nomi-ai/ui';
 import {
@@ -17,19 +16,24 @@ import {
 } from '@tabler/icons-react';
 import React, { useMemo, useState } from 'react';
 
+import { useActiveCliAccounts, type ActiveCliAccountInfo } from '../../hooks/useActiveCliAccounts';
 import { isQuotaTool, useToolQuota, type ToolCardState } from '../../hooks/useToolQuota';
+import { isCliKind } from '../../services/cliSource';
 import {
   USAGE_SOURCE_LABEL,
   usageClient,
   type UsageBreakdownRow,
   type UsageQuotaEntry,
   type UsageQuotaHook,
+  type UsageRangeId,
 } from '../../services/usageClient';
+import { localOnly } from '../../utils/cliCaps';
 import { AppIcon } from '../AppIcons';
 import { relTime } from '../CodingMonitor';
 
 import { formatTokens } from './format';
 import styles from './index.module.css';
+import { isSubscriptionEntry, rangeLabel } from './quotaHelpers';
 import { authLabel, ORIGIN_LABEL, refreshNote } from './quotaNote';
 import { QuotaWindowList } from './QuotaWindows';
 import { moneyOf, SourceIcon, type Fx } from './shared';
@@ -101,16 +105,33 @@ const ClaudeHook: React.FC<{
 
 const ToolCard: React.FC<{
   entry: UsageQuotaEntry;
+  account?: ActiveCliAccountInfo;
   usage: UsageBreakdownRow | null;
+  rangeText: string;
   fx: Fx;
   now: number;
   state: ToolCardState;
   onRefresh: () => void;
+  onManageAccount?: () => void;
   hook: UsageQuotaHook | null;
   hookBusy: boolean;
   hookErr: string | null;
   onToggleHook: (on: boolean) => void;
-}> = ({ entry: e, usage, fx, now, state, onRefresh, hook, hookBusy, hookErr, onToggleHook }) => {
+}> = ({
+  entry: e,
+  account,
+  usage,
+  rangeText,
+  fx,
+  now,
+  state,
+  onRefresh,
+  onManageAccount,
+  hook,
+  hookBusy,
+  hookErr,
+  onToggleHook,
+}) => {
   const auth = authLabel(e);
   const money = moneyOf(fx);
   const isApi = e.status === 'api' || e.auth === 'api';
@@ -118,6 +139,10 @@ const ToolCard: React.FC<{
   const loading = state.phase === 'loading';
   const name = nameOf(e);
   const refreshable = isQuotaTool(e.id);
+  const plan = e.plan || account?.plan;
+  const showLocalBadge = !plan && isCliKind(e.id) && localOnly(e.id);
+  const showAccount =
+    account?.label && account.label.trim().toLowerCase() !== name.trim().toLowerCase();
 
   return (
     <article
@@ -128,32 +153,61 @@ const ToolCard: React.FC<{
       aria-busy={loading}
     >
       <header className={styles.toolHead}>
-        <SourceIcon source={e.id} size={18} />
-        <b className={styles.toolName}>{name}</b>
-        {e.plan ? <Badge tone="neutral">{e.plan}</Badge> : null}
-        <Badge tone={auth.tone}>
-          <AppIcon icon={isApi ? KeyRound : UserRound} size={12} /> {auth.text}
-        </Badge>
-        {e.stale ? <Badge tone="warning">{t('ui.usage-tools.last-read')}</Badge> : null}
-        <span className={styles.grow} />
-        {refreshable && (
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={loading}
-            onClick={onRefresh}
-            aria-label={t('ui.usage-tools.refresh-quota', name)}
-            title={t('ui.usage-tools.refresh-only-other-tools-are-unaffected', name)}
-            data-testid={`usage-quota-refresh-${e.id}`}
-          >
-            <AppIcon
-              icon={loading ? LoaderCircle : RefreshCw}
-              className={loading ? styles.spin : undefined}
-            />
-            {loading ? t('ui.chat-settings.refreshing') : t('ui.knowledge-local.refresh')}
-          </Button>
-        )}
+        <div className={styles.toolHeadInfo}>
+          <SourceIcon source={e.id} size={18} />
+          <b className={styles.toolName}>{name}</b>
+          {plan ? (
+            <Badge tone="neutral">{plan}</Badge>
+          ) : showLocalBadge ? (
+            <Badge tone="neutral" data-testid={`usage-quota-local-${e.id}`}>
+              {t('ui.models.runner-picker-local-label')}
+            </Badge>
+          ) : null}
+          <Badge tone={auth.tone}>
+            <AppIcon icon={isApi ? KeyRound : UserRound} size={12} /> {auth.text}
+          </Badge>
+          {e.stale ? <Badge tone="warning">{t('ui.usage-tools.last-read')}</Badge> : null}
+        </div>
+        <div className={styles.toolHeadActions}>
+          {onManageAccount && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={onManageAccount}
+              aria-label={t('ui.usage-tools.manage-account-for', name)}
+              data-testid={`usage-quota-manage-${e.id}`}
+            >
+              {t('ui.usage-tools.account-settings')}
+            </Button>
+          )}
+          {refreshable && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className={styles.toolRefresh}
+              disabled={loading}
+              onClick={onRefresh}
+              aria-label={t('ui.usage-tools.refresh-quota', name)}
+              data-testid={`usage-quota-refresh-${e.id}`}
+            >
+              <AppIcon
+                icon={loading ? LoaderCircle : RefreshCw}
+                className={loading ? styles.spin : undefined}
+              />
+              {loading ? t('ui.chat-settings.refreshing') : t('ui.knowledge-local.refresh')}
+            </Button>
+          )}
+        </div>
       </header>
+      {showAccount && (
+        <div className={styles.toolAccount} data-testid={`usage-quota-account-name-${e.id}`}>
+          <AppIcon icon={UserRound} size={12} />
+          <span>{account.label}</span>
+          {account.email && account.email.toLowerCase() !== account.label.toLowerCase() && (
+            <span className={styles.dim}>· {account.email}</span>
+          )}
+        </div>
+      )}
 
       <section className={styles.toolBody} data-testid={`usage-tool-quota-${e.id}`}>
         <div className={styles.cardLabel}>
@@ -187,9 +241,7 @@ const ToolCard: React.FC<{
       </section>
 
       <section className={styles.toolBody} data-testid={`usage-tool-usage-${e.id}`}>
-        <div className={styles.cardLabel}>
-          {t('ui.usage-tools.usage-cost')} · {t('ui.usage-tools.last-7-days')}
-        </div>
+        <div className={styles.cardLabel}>{t('ui.usage-tools.usage-for-range', rangeText)}</div>
         {usage && usage.calls > 0 ? (
           <div className={styles.toolUsageRow}>
             <span>
@@ -201,9 +253,7 @@ const ToolCard: React.FC<{
             <span className={styles.dim}>{t('ui.usage-tools.call-s', usage.calls)}</span>
           </div>
         ) : (
-          <span className={styles.dim}>
-            {t('ui.usage-tools.no-usage-from-this-tool-in-the-last')}
-          </span>
+          <span className={styles.dim}>{t('ui.usage-tools.no-usage-in-range', rangeText)}</span>
         )}
       </section>
 
@@ -224,11 +274,9 @@ const ToolCard: React.FC<{
             {state.note.tone === 'err' && <AppIcon icon={TriangleAlert} size={12} />}{' '}
             {state.note.text}
           </span>
-        ) : refreshable ? (
-          <span className={styles.dim}>
-            {t('ui.usage-tools.the-official-cli-only-fetches-quota-when-you')}
-          </span>
-        ) : null}
+        ) : (
+          <span />
+        )}
         <span className={styles.dim} data-testid={`usage-tool-updated-${e.id}`}>
           {e.updatedAt
             ? t('ui.usage-tools.updated', relTime(e.updatedAt, now))
@@ -239,17 +287,123 @@ const ToolCard: React.FC<{
   );
 };
 
+/** API 计费工具紧凑行：次要信息收敛，不占用主卡片网格空间 */
+const ApiToolRow: React.FC<{
+  entry: UsageQuotaEntry;
+  usage: UsageBreakdownRow | null;
+  fx: Fx;
+  now: number;
+  state: ToolCardState;
+  onRefresh: () => void;
+  onManageAccount?: () => void;
+}> = ({ entry: e, usage, fx, now, state, onRefresh, onManageAccount }) => {
+  const auth = authLabel(e);
+  const money = moneyOf(fx);
+  const loading = state.phase === 'loading';
+  const name = nameOf(e);
+  const refreshable = isQuotaTool(e.id);
+
+  return (
+    <article
+      className={styles.apiRow}
+      data-testid={`usage-quota-${e.id}`}
+      data-status="api"
+      data-phase={state.phase}
+      aria-busy={loading}
+    >
+      <div className={styles.apiRowMain}>
+        <SourceIcon source={e.id} size={16} />
+        <b className={styles.toolName}>{name}</b>
+        {e.plan ? <Badge tone="neutral">{e.plan}</Badge> : null}
+        <Badge tone={auth.tone}>
+          <AppIcon icon={KeyRound} size={12} /> {auth.text}
+        </Badge>
+        <span className={styles.dim}>{t('ui.usage-tools.api-billing-no-subscription-quota')}</span>
+      </div>
+
+      <div className={styles.apiRowMeta}>
+        {usage && usage.calls > 0 ? (
+          <span className={styles.apiRowUsage} data-testid={`usage-tool-usage-${e.id}`}>
+            <span>{formatTokens(usage.tokens)}</span>
+            <b>{money(usage.costUsd)}</b>
+            <span className={styles.dim}>{t('ui.usage-tools.call-s', usage.calls)}</span>
+          </span>
+        ) : (
+          <span className={styles.dim} data-testid={`usage-tool-usage-${e.id}`}>
+            {t('ui.usage-tools.call-s', 0)}
+          </span>
+        )}
+        <span className={styles.dim} data-testid={`usage-tool-updated-${e.id}`}>
+          {e.updatedAt
+            ? t('ui.usage-tools.updated', relTime(e.updatedAt, now))
+            : t('ui.usage-tools.no-quota-data-yet')}
+        </span>
+        {onManageAccount && (
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={onManageAccount}
+            aria-label={t('ui.usage-tools.manage-account-for', name)}
+            data-testid={`usage-quota-manage-${e.id}`}
+          >
+            {t('ui.usage-tools.account-settings')}
+          </Button>
+        )}
+        {refreshable && (
+          <Button
+            size="sm"
+            variant="ghost"
+            className={styles.toolRefresh}
+            disabled={loading}
+            onClick={onRefresh}
+            aria-label={t('ui.usage-tools.refresh-quota', name)}
+            data-testid={`usage-quota-refresh-${e.id}`}
+          >
+            <AppIcon
+              icon={loading ? LoaderCircle : RefreshCw}
+              className={loading ? styles.spin : undefined}
+            />
+            {loading ? t('ui.chat-settings.refreshing') : t('ui.knowledge-local.refresh')}
+          </Button>
+        )}
+      </div>
+
+      {(loading || state.note) && (
+        <div
+          className={styles.apiRowStatus}
+          data-testid={`usage-tool-status-${e.id}`}
+          role="status"
+        >
+          {loading ? (
+            <span className={styles.dim}>{t('ui.usage-tools.refreshing')}</span>
+          ) : state.note ? (
+            <span className={state.note.tone === 'err' ? styles.err : styles.dim}>
+              {state.note.tone === 'err' && <AppIcon icon={TriangleAlert} size={12} />}{' '}
+              {state.note.text}
+            </span>
+          ) : null}
+        </div>
+      )}
+    </article>
+  );
+};
+
 export interface QuotaCardProps {
   /** 概览已查询的 bySource；传入后不再单独 query，避免重复 IPC */
   usageBySource?: UsageBreakdownRow[];
+  rangeId?: UsageRangeId;
   fx?: Fx;
+  onOpenAgentAccount?: (kind: string) => void;
 }
 
 export const QuotaCard: React.FC<QuotaCardProps> = ({
   usageBySource,
+  rangeId = '7d',
   fx = { currency: 'USD', rate: 7.2 },
+  onOpenAgentAccount,
 }) => {
   const { rows, cards, active, now, load, refreshTool, refreshAll, anyLoading } = useToolQuota();
+  const activeAccounts = useActiveCliAccounts();
   const [hook, setHook] = useState<UsageQuotaHook | null>(null);
   const [hookBusy, setHookBusy] = useState(false);
   const [hookErr, setHookErr] = useState<string | null>(null);
@@ -261,9 +415,10 @@ export const QuotaCard: React.FC<QuotaCardProps> = ({
   }, [usageBySource]);
 
   const tools = useMemo(() => rows ?? [], [rows]);
-  const hasClaude = tools.some(
-    (e) => e.id === 'claude' && (e.auth ?? 'subscription') === 'subscription',
-  );
+  const subTools = useMemo(() => tools.filter(isSubscriptionEntry), [tools]);
+  const apiTools = useMemo(() => tools.filter((e) => !isSubscriptionEntry(e)), [tools]);
+  const hasClaude = subTools.some((e) => e.id === 'claude');
+  const rangeText = rangeLabel(rangeId);
 
   React.useEffect(() => {
     if (!usageClient.available()) return;
@@ -320,26 +475,69 @@ export const QuotaCard: React.FC<QuotaCardProps> = ({
           {t('ui.usage-tools.no-coding-tool-signed-in-with-an-account')}
         </p>
       ) : (
-        <div className={styles.toolGrid} data-testid="usage-quota-grid">
-          {tools.map((e) => (
-            <ToolCard
-              key={e.id}
-              entry={e}
-              usage={usageById[e.id] ?? null}
-              fx={fx}
-              now={now}
-              state={cards[e.id] ?? { phase: 'idle', note: null, refreshedAt: null }}
-              onRefresh={() => isQuotaTool(e.id) && void refreshTool(e.id)}
-              hook={hook}
-              hookBusy={hookBusy}
-              hookErr={hookErr}
-              onToggleHook={toggle}
-            />
-          ))}
-        </div>
+        <>
+          {subTools.length > 0 && (
+            <div className={styles.quotaGroup}>
+              <div className={styles.quotaGroupTitle}>
+                {t('ui.usage-tools.subscription-accounts-count', subTools.length)}
+              </div>
+              <div className={styles.toolGrid} data-testid="usage-quota-grid">
+                {subTools.map((e) => (
+                  <ToolCard
+                    key={e.id}
+                    entry={e}
+                    account={activeAccounts[e.id]}
+                    usage={usageById[e.id] ?? null}
+                    rangeText={rangeText}
+                    fx={fx}
+                    now={now}
+                    state={cards[e.id] ?? { phase: 'idle', note: null, refreshedAt: null }}
+                    onRefresh={() => isQuotaTool(e.id) && void refreshTool(e.id)}
+                    onManageAccount={
+                      onOpenAgentAccount && isCliKind(e.id)
+                        ? () => onOpenAgentAccount(e.id)
+                        : undefined
+                    }
+                    hook={hook}
+                    hookBusy={hookBusy}
+                    hookErr={hookErr}
+                    onToggleHook={toggle}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+
+          {apiTools.length > 0 && (
+            <div className={styles.quotaGroup}>
+              <div className={styles.quotaGroupTitle}>
+                {t('ui.usage-tools.api-billed-tools', apiTools.length)}
+              </div>
+              <div className={styles.apiList} data-testid="usage-quota-api-list">
+                {apiTools.map((e) => (
+                  <ApiToolRow
+                    key={e.id}
+                    entry={e}
+                    usage={usageById[e.id] ?? null}
+                    fx={fx}
+                    now={now}
+                    state={cards[e.id] ?? { phase: 'idle', note: null, refreshedAt: null }}
+                    onRefresh={() => isQuotaTool(e.id) && void refreshTool(e.id)}
+                    onManageAccount={
+                      onOpenAgentAccount && isCliKind(e.id)
+                        ? () => onOpenAgentAccount(e.id)
+                        : undefined
+                    }
+                  />
+                ))}
+              </div>
+            </div>
+          )}
+        </>
       )}
 
       <p className={styles.dim}>
+        {t('ui.usage-tools.quota-refresh-manual-hint')}{' '}
         {t('ui.usage-tools.only-tools-signed-in-with-an-account-subscription')}
       </p>
       <p className={styles.dim} data-testid="usage-quota-privacy">

@@ -7,6 +7,8 @@ import { ModalHostContext } from '@nomi-ai/ui';
 import { IconBulb as Lightbulb } from '@tabler/icons-react';
 import React, { Suspense, useEffect, useMemo, useState } from 'react';
 
+import { setProviderEndpoint } from '../../services/chatPrefs';
+import { isCliKind } from '../../services/cliSource';
 import { AiSettingsSection } from '../AiSettingsSection';
 import { AppIcon } from '../AppIcons';
 import { ConnectionsPanel, ExtensionsPanel, QualityPanel, UsagePanel } from '../lazyPanels';
@@ -32,6 +34,7 @@ import { SectionPage } from './SectionPage';
 import {
   DEV_SECTIONS,
   normalizeSettingsTarget,
+  resolveUsageSubTab,
   SECTION_TABS,
   SETTINGS_NAV_GROUPS,
   SETTINGS_SECTIONS,
@@ -88,6 +91,13 @@ export const SettingsView: React.FC<Props> = ({
   const [tabs, setTabs] = useState<TabState>(() =>
     linkTab && section in SECTION_TABS ? { [section]: linkTab } : {},
   );
+  const initialUsageSub = resolveUsageSubTab(deepLink?.tab);
+  const [qualitySubTab, setQualitySubTab] = useState<'compare' | 'trend' | 'requests'>(
+    initialUsageSub.qualityTab ?? 'compare',
+  );
+  const [configSubTab, setConfigSubTab] = useState<'budget' | 'pricing'>(
+    initialUsageSub.configTab ?? 'budget',
+  );
   // 新的深链接或旧分区重定向：在渲染期同步到对应分区的标签
   const [seenLink, setSeenLink] = useState(deepLink);
   const [seenRawSection, setSeenRawSection] = useState(rawSection);
@@ -95,6 +105,11 @@ export const SettingsView: React.FC<Props> = ({
     setSeenLink(deepLink);
     setSeenRawSection(rawSection);
     if (linkTab && section in SECTION_TABS) setTabs((p) => ({ ...p, [section]: linkTab }));
+    if (section === 'usage') {
+      const sub = resolveUsageSubTab(deepLink?.tab);
+      if (sub.qualityTab) setQualitySubTab(sub.qualityTab);
+      if (sub.configTab) setConfigSubTab(sub.configTab);
+    }
   }
   const tabOf = <S extends keyof typeof SECTION_TABS>(s: S) =>
     pickTab(s, tabs[s]) ?? (SECTION_TABS[s][0].id as (typeof SECTION_TABS)[S][number]['id']);
@@ -217,14 +232,26 @@ export const SettingsView: React.FC<Props> = ({
             value={u}
             onChange={(x) => setTab('usage', x)}
           >
-            {u === 'cost' ? (
-              <UsagePanel onOpenRequests={() => setTab('usage', 'requests')} />
-            ) : (
+            {u === 'quality' ? (
               <QualityPanel
-                tab={u}
-                onTab={(x) => setTab('usage', x)}
+                tab={qualitySubTab}
+                onTab={setQualitySubTab}
                 onOpenPrivacy={() => go('privacy', 'data')}
-                hideTabs
+              />
+            ) : (
+              <UsagePanel
+                activeTab={u}
+                configSubTab={configSubTab}
+                onConfigSubTab={setConfigSubTab}
+                onTabChange={(next) => setTab('usage', next)}
+                onOpenRequests={() => {
+                  setQualitySubTab('requests');
+                  setTab('usage', 'quality');
+                }}
+                onOpenAgentAccount={(kind) => {
+                  if (isCliKind(kind)) setProviderEndpoint(kind);
+                  go('ai', 'assistants');
+                }}
               />
             )}
           </SectionPage>

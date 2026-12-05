@@ -1,6 +1,7 @@
-/* 顶栏的「用户」入口：触发器 + 下拉菜单（任务 / Agent 看板 / 素材库 / 设置） */
+/* 顶栏的「用户」入口：触发器 + 个人面板下拉菜单（今日消耗 / 账号订阅额度 / 任务 / Agent 看板 / 素材库 / 设置） */
 
 .trigger {
+  position: relative;
   flex: none;
   display: inline-flex;
   align-items: center;
@@ -32,17 +33,31 @@
   outline-offset: 2px;
 }
 
+.warnDot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--cd-color-warning);
+  box-shadow: 0 0 0 1.5px var(--cd-chat-popover-bg);
+}
+.warnDot[data-level='high'] {
+  background: var(--cd-color-danger);
+}
+
 .menu {
   position: fixed;
   z-index: var(--cd-z-tooltip);
-  min-width: 200px;
-  max-width: 280px;
-  padding: var(--cd-space-1-5);
+  min-width: 280px;
+  width: 316px;
+  max-width: min(340px, calc(100vw - 16px));
+  padding: var(--cd-space-2);
   border: 1px solid var(--cd-panel-border);
   border-radius: var(--cd-radius-lg);
   background: var(--cd-chat-popover-bg);
-  /* 与其它浮层同一套：图片主题下 45% 底 + 3px 毛玻璃 + 半透明描边 + 投影。
-     之前只换了底色、漏了模糊，所以和模型列表 / 会话菜单的质感对不上。 */
+  /* 与其它浮层同一套：图片主题下 45% 底 + 3px 毛玻璃 + 半透明描边 + 投影 */
   backdrop-filter: var(--cd-overlay-blur, none);
   -webkit-backdrop-filter: var(--cd-overlay-blur, none);
   box-shadow: var(--cd-embed-shadow, var(--cd-shadow-popover));
@@ -50,6 +65,301 @@
   display: flex;
   flex-direction: column;
   gap: var(--cd-space-0-5);
+}
+
+.grow {
+  flex: 1;
+}
+
+/* 今日消耗卡片 */
+.todayCard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cd-space-1-5);
+  width: 100%;
+  padding: var(--cd-space-2) var(--cd-space-3);
+  border: 1px solid var(--cd-panel-border);
+  border-radius: var(--cd-radius-md);
+  background: var(--cd-panel-surface-raised);
+  color: var(--cd-color-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--cd-duration-fast) var(--cd-ease),
+    border-color var(--cd-duration-fast) var(--cd-ease);
+}
+.todayCard:hover {
+  background: var(--cd-color-hover);
+  border-color: var(--cd-color-border-strong);
+}
+.todayCard:focus-visible {
+  outline: 2px solid var(--cd-color-accent-strong);
+  outline-offset: 2px;
+}
+.todayHead {
+  display: flex;
+  align-items: center;
+  gap: var(--cd-space-1-5);
+  font-size: var(--cd-font-size-xs);
+}
+.todayTitle {
+  color: var(--cd-color-text-muted);
+  font-weight: var(--cd-font-weight-medium);
+}
+.todayArrow {
+  color: var(--cd-color-text-subtle);
+}
+.todayMetrics {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--cd-space-2);
+}
+.todayMoney {
+  font-family: var(--cd-font-mono);
+  font-size: var(--cd-font-size-xl);
+  font-weight: var(--cd-font-weight-bold);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+.todayTokens {
+  font-family: var(--cd-font-mono);
+  font-size: var(--cd-font-size-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--cd-color-text-muted);
+}
+.todayBudget {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.deltaUp {
+  color: var(--cd-color-warning);
+  font-variant-numeric: tabular-nums;
+}
+.deltaDown {
+  color: var(--cd-color-success);
+  font-variant-numeric: tabular-nums;
+}
+.dimText {
+  color: var(--cd-color-text-subtle);
+  font-size: var(--cd-font-size-xs);
+}
+
+/* 账号订阅额度区块 */
+.quotaSection {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cd-space-1-5);
+  padding: var(--cd-space-1-5) var(--cd-space-1) var(--cd-space-0-5);
+}
+.quotaSectionHead {
+  display: flex;
+  align-items: center;
+  gap: var(--cd-space-1-5);
+  padding: 0 var(--cd-space-1);
+}
+.quotaSectionTitle {
+  font-size: var(--cd-font-size-xs);
+  font-weight: var(--cd-font-weight-medium);
+  color: var(--cd-color-text-muted);
+}
+.manageLink {
+  border: none;
+  background: none;
+  padding: 2px var(--cd-space-1);
+  border-radius: var(--cd-radius-sm);
+  font: inherit;
+  font-size: var(--cd-font-size-xs);
+  color: var(--cd-color-accent-strong);
+  cursor: pointer;
+}
+.manageLink:hover {
+  background: var(--cd-color-hover);
+}
+.manageLink:focus-visible {
+  outline: 2px solid var(--cd-color-accent-strong);
+  outline-offset: 2px;
+}
+.iconActionBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--cd-control-h-2xs);
+  height: var(--cd-control-h-2xs);
+  padding: 0;
+  border: none;
+  border-radius: var(--cd-radius-sm);
+  background: transparent;
+  color: var(--cd-color-text-muted);
+  cursor: pointer;
+}
+.iconActionBtn:hover:not(:disabled) {
+  background: var(--cd-color-hover);
+  color: var(--cd-color-text);
+}
+.iconActionBtn:focus-visible {
+  outline: 2px solid var(--cd-color-accent-strong);
+  outline-offset: 2px;
+}
+.quotaScroll {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cd-space-1-5);
+  max-height: min(340px, 46vh);
+  overflow-y: auto;
+}
+.quotaCard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cd-space-1);
+  padding: var(--cd-space-1-5) var(--cd-space-2);
+  border-radius: var(--cd-radius-md);
+  border: 1px solid var(--cd-panel-border);
+  background: var(--cd-panel-bg-subtle);
+}
+.quotaCardHead {
+  display: flex;
+  align-items: center;
+  gap: var(--cd-space-1-5);
+  min-width: 0;
+}
+.quotaCardTitle {
+  display: flex;
+  align-items: center;
+  gap: var(--cd-space-1-5);
+  flex: 1;
+  min-width: 0;
+}
+.quotaCompactToggle {
+  display: flex;
+  align-items: center;
+  gap: var(--cd-space-1-5);
+  flex: 1;
+  min-width: 0;
+  padding: 2px 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  border-radius: var(--cd-radius-sm);
+}
+.quotaCompactToggle:hover {
+  color: var(--cd-color-text);
+}
+.quotaCompactToggle:focus-visible {
+  outline: 2px solid var(--cd-color-accent-strong);
+  outline-offset: 2px;
+}
+.quotaMiniSummary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--cd-space-1-5);
+  flex: none;
+}
+.quotaMiniBar {
+  width: 36px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--cd-control-hover-bg);
+  overflow: hidden;
+}
+.quotaMiniBar i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--cd-chart-1);
+}
+.quotaMiniBar[data-tone='mid'] i {
+  background: var(--cd-color-warning);
+}
+.quotaMiniBar[data-tone='high'] i {
+  background: var(--cd-color-danger);
+}
+.quotaChevron {
+  flex: none;
+  color: var(--cd-color-text-subtle);
+}
+.quotaCardName {
+  font-size: var(--cd-font-size-xs);
+  font-weight: var(--cd-font-weight-medium);
+  color: var(--cd-color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.quotaAccount {
+  font-size: var(--cd-font-size-xs);
+  color: var(--cd-color-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.quotaWinList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.quotaWinRow {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.quotaWinMeta {
+  display: flex;
+  align-items: center;
+  gap: var(--cd-space-1-5);
+  font-size: var(--cd-font-size-xs);
+}
+.quotaWinLabel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--cd-color-text-muted);
+}
+.quotaWinPct {
+  font-variant-numeric: tabular-nums;
+  color: var(--cd-color-text);
+  white-space: nowrap;
+}
+.quotaWinPct[data-tone='mid'] {
+  color: var(--cd-color-warning);
+}
+.quotaWinPct[data-tone='high'] {
+  color: var(--cd-color-danger);
+}
+.quotaBar {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--cd-control-hover-bg);
+  overflow: hidden;
+}
+.quotaBar i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--cd-chart-1);
+}
+.quotaBar[data-tone='mid'] i {
+  background: var(--cd-color-warning);
+}
+.quotaBar[data-tone='high'] i {
+  background: var(--cd-color-danger);
+}
+.quotaEmpty {
+  margin: 0;
+  padding: var(--cd-space-1) var(--cd-space-1-5);
+  font-size: var(--cd-font-size-xs);
+  color: var(--cd-color-text-subtle);
 }
 
 /* 菜单里的整页入口（任务 / Agent 看板 / 素材库）由 SideNavItem 以 plain 形态渲染，
@@ -109,9 +419,22 @@
   white-space: nowrap;
 }
 
+.spin {
+  animation: user-menu-spin 1s linear infinite;
+}
+@keyframes user-menu-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .trigger,
+  .todayCard,
   .row {
     transition: none;
+  }
+  .spin {
+    animation: none;
   }
 }

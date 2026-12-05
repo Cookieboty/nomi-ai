@@ -468,7 +468,7 @@ func (s *UsageService) refreshGrok(active bool) *ToolRefresh {
 	}
 	gx := s.detectFull("grok")
 	if gx != nil && gx.Mode == "subscription" {
-		if s.fresh(s.grokCache.Get()) {
+		if s.fresh(s.grokReading()) {
 			return &ToolRefresh{State: "fresh-local"}
 		}
 		r, _ := s.grokCache.Refresh(strOrNil(s.currentGrokFp()), s.grokFetcher.Fetch)

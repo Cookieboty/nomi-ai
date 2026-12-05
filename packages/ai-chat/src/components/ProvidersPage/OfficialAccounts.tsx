@@ -42,6 +42,7 @@ import { EndpointIcon } from '../EndpointIcon';
 import ppStyles from '../ProviderPanel/index.module.css';
 
 import styles from './index.module.css';
+import { InlineAccountQuota } from './InlineAccountQuota';
 
 const NAME: Record<AccountKind, string> = byCli(cliName);
 
@@ -381,194 +382,197 @@ export const OfficialAccounts: React.FC<{ kind: AccountKind }> = ({ kind }) => {
       {accounts.map((a) => {
         const display = accountDisplayLabel(a);
         const desc = accountSubtitle(a, { includePlan: false });
+        const showInlineQuota = a.active && a.loggedIn && !a.needsLogin;
         return (
-          <SettingRow
-            key={a.id}
-            data-testid="cli-account-card"
-            data-active={a.active ? '1' : undefined}
-            title={
-              <span className={styles.accountTitle}>
-                <EndpointIcon backend={kind} size={18} decorative />
-                <span>{display}</span>
-                {a.identity?.plan && <Badge tone="neutral">{a.identity.plan}</Badge>}
-                {a.active && (
-                  <Badge tone="success" data-testid="cli-account-current">
-                    {t('ui.providers-schedule.default')}
-                  </Badge>
-                )}
-                {a.needsLogin ? (
-                  <Badge tone="warning" data-testid="cli-account-needs-login">
-                    {t('ui.providers-schedule.sign-in-again')}
-                  </Badge>
-                ) : (
-                  !a.loggedIn && <Badge tone="warning">{t('ui.models.not-signed-in')}</Badge>
-                )}
-                {a.inUse > 0 && (
-                  <Badge tone="neutral">
-                    {t('ui.providers-schedule.used-by-tab-s', String(a.inUse))}
-                  </Badge>
-                )}
-              </span>
-            }
-            description={
-              <>
-                {desc || undefined}
-                {a.duplicateOf && (
-                  <Notice tone="warning" data-testid="cli-account-duplicate">
-                    {t(
-                      'ui.providers-schedule.this-identity-is-also-signed-in-under-when',
-                      a.duplicateOf,
-                    )}
-                  </Notice>
-                )}
-              </>
-            }
-          >
-            {!a.active && (
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={!!busy}
-                data-testid="cli-account-activate"
-                onClick={() =>
-                  void run(
-                    `a:${a.id}`,
-                    () => cliAccountClient.setDefault(kind, a.id),
-                    t(
-                      'ui.providers-schedule.default-account-changed-to-tabs-that-follow-the',
-                      display,
-                    ),
-                  )
-                }
-              >
-                {busy === `a:${a.id}`
-                  ? t('ui.providers-schedule.setting')
-                  : t('ui.providers-schedule.make-default')}
-              </Button>
-            )}
-            {(!a.loggedIn || a.needsLogin) && (
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={!!busy || loginBusy}
-                data-testid="cli-account-login"
-                onClick={() => startLogin(a.id)}
-              >
-                {a.needsLogin
-                  ? t('ui.providers-schedule.sign-in-again-action')
-                  : t('ui.providers-schedule.sign-in')}
-              </Button>
-            )}
-            {a.terminalCommand && (
+          <React.Fragment key={a.id}>
+            <SettingRow
+              data-testid="cli-account-card"
+              data-active={a.active ? '1' : undefined}
+              title={
+                <span className={styles.accountTitle}>
+                  <EndpointIcon backend={kind} size={18} decorative />
+                  <span>{display}</span>
+                  {a.identity?.plan && <Badge tone="neutral">{a.identity.plan}</Badge>}
+                  {a.active && (
+                    <Badge tone="success" data-testid="cli-account-current">
+                      {t('ui.providers-schedule.default')}
+                    </Badge>
+                  )}
+                  {a.needsLogin ? (
+                    <Badge tone="warning" data-testid="cli-account-needs-login">
+                      {t('ui.providers-schedule.sign-in-again')}
+                    </Badge>
+                  ) : (
+                    !a.loggedIn && <Badge tone="warning">{t('ui.models.not-signed-in')}</Badge>
+                  )}
+                  {a.inUse > 0 && (
+                    <Badge tone="neutral">
+                      {t('ui.providers-schedule.used-by-tab-s', String(a.inUse))}
+                    </Badge>
+                  )}
+                </span>
+              }
+              description={
+                <>
+                  {desc || undefined}
+                  {a.duplicateOf && (
+                    <Notice tone="warning" data-testid="cli-account-duplicate">
+                      {t(
+                        'ui.providers-schedule.this-identity-is-also-signed-in-under-when',
+                        a.duplicateOf,
+                      )}
+                    </Notice>
+                  )}
+                </>
+              }
+            >
+              {!a.active && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={!!busy}
+                  data-testid="cli-account-activate"
+                  onClick={() =>
+                    void run(
+                      `a:${a.id}`,
+                      () => cliAccountClient.setDefault(kind, a.id),
+                      t(
+                        'ui.providers-schedule.default-account-changed-to-tabs-that-follow-the',
+                        display,
+                      ),
+                    )
+                  }
+                >
+                  {busy === `a:${a.id}`
+                    ? t('ui.providers-schedule.setting')
+                    : t('ui.providers-schedule.make-default')}
+                </Button>
+              )}
+              {(!a.loggedIn || a.needsLogin) && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={!!busy || loginBusy}
+                  data-testid="cli-account-login"
+                  onClick={() => startLogin(a.id)}
+                >
+                  {a.needsLogin
+                    ? t('ui.providers-schedule.sign-in-again-action')
+                    : t('ui.providers-schedule.sign-in')}
+                </Button>
+              )}
+              {a.terminalCommand && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  data-testid="cli-account-terminal"
+                  title={a.terminalCommand}
+                  onClick={() =>
+                    void navigator.clipboard?.writeText(a.terminalCommand!).then(() =>
+                      setMsg({
+                        tone: 'success',
+                        text: t(
+                          'ui.providers-schedule.copied-the-terminal-command',
+                          a.terminalCommand!,
+                        ),
+                      }),
+                    )
+                  }
+                >
+                  <Icon icon={Copy} size={13} />
+                  {t('ui.providers-schedule.terminal-command')}
+                </Button>
+              )}
               <Button
                 size="sm"
                 variant="ghost"
-                data-testid="cli-account-terminal"
-                title={a.terminalCommand}
-                onClick={() =>
-                  void navigator.clipboard?.writeText(a.terminalCommand!).then(() =>
-                    setMsg({
-                      tone: 'success',
-                      text: t(
-                        'ui.providers-schedule.copied-the-terminal-command',
-                        a.terminalCommand!,
-                      ),
-                    }),
-                  )
-                }
+                disabled={!!busy}
+                onClick={async () => {
+                  const next = await promptDialog({
+                    title: t('ui.chat-settings.account-name'),
+                    defaultValue: a.label,
+                  });
+                  if (next && next.trim() && next.trim() !== a.label)
+                    void run(`r:${a.id}`, () => cliAccountClient.rename(a.id, next.trim()));
+                }}
               >
-                <Icon icon={Copy} size={13} />
-                {t('ui.providers-schedule.terminal-command')}
+                {t('ui.cli-monitor.rename')}
               </Button>
-            )}
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={!!busy}
-              onClick={async () => {
-                const next = await promptDialog({
-                  title: t('ui.chat-settings.account-name'),
-                  defaultValue: a.label,
-                });
-                if (next && next.trim() && next.trim() !== a.label)
-                  void run(`r:${a.id}`, () => cliAccountClient.rename(a.id, next.trim()));
-              }}
-            >
-              {t('ui.cli-monitor.rename')}
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={!!busy}
-              data-testid="cli-account-remove"
-              onClick={async () => {
-                if (
-                  !(await confirmDialog({
-                    message: t(
-                      'ui.providers-schedule.remove-the-account-will-be-signed-out-in',
-                      display,
-                      NAME[kind],
-                    ),
-                    danger: true,
-                  }))
-                )
-                  return;
-                void run(`d:${a.id}`, async () => {
-                  try {
-                    await cliAccountClient.remove(a.id);
-                  } catch (e) {
-                    // Nomi 之外还有 CLI 进程在用这个账号：说明是哪些进程，用户确认后由 Nomi 结束它们再删除。
-                    // 确认的是弹窗列出的这批进程（#426）：内核只结束它们，范围变了会再报 external-busy，再确认一次；
-                    // 取消就什么都不结束，也不报成功
-                    if ((e as { code?: unknown }).code === 'external-busy') {
-                      const failed = await stopConfirmedProcesses(
-                        a.id,
-                        confirmedPids(e, busySnapshot(e) ?? []),
-                        e,
-                        (list, retry) =>
-                          confirmDialog({
-                            // 第一次用内核给的文案（和弹窗里列出的进程一致）；范围变了就明说没结束任何进程、重新确认
-                            message: retry
-                              ? t(
-                                  'ui.chat-settings.stop-processes-range-changed',
-                                  display,
-                                  list.join(', '),
-                                )
-                              : t(
-                                  'ui.chat-settings.stop-these-cli-processes-and-remove-the-account',
-                                  (e as Error).message,
-                                  display,
-                                ),
-                            confirmLabel: t('ui.chat-settings.stop-processes-and-remove'),
-                            danger: true,
-                          }),
-                        (rid, opts) => cliAccountClient.remove(rid, opts),
-                      );
-                      if (failed) throw failed;
-                      return;
+              <Button
+                size="sm"
+                variant="ghost"
+                disabled={!!busy}
+                data-testid="cli-account-remove"
+                onClick={async () => {
+                  if (
+                    !(await confirmDialog({
+                      message: t(
+                        'ui.providers-schedule.remove-the-account-will-be-signed-out-in',
+                        display,
+                        NAME[kind],
+                      ),
+                      danger: true,
+                    }))
+                  )
+                    return;
+                  void run(`d:${a.id}`, async () => {
+                    try {
+                      await cliAccountClient.remove(a.id);
+                    } catch (e) {
+                      // Nomi 之外还有 CLI 进程在用这个账号：说明是哪些进程，用户确认后由 Nomi 结束它们再删除。
+                      // 确认的是弹窗列出的这批进程（#426）：内核只结束它们，范围变了会再报 external-busy，再确认一次；
+                      // 取消就什么都不结束，也不报成功
+                      if ((e as { code?: unknown }).code === 'external-busy') {
+                        const failed = await stopConfirmedProcesses(
+                          a.id,
+                          confirmedPids(e, busySnapshot(e) ?? []),
+                          e,
+                          (list, retry) =>
+                            confirmDialog({
+                              // 第一次用内核给的文案（和弹窗里列出的进程一致）；范围变了就明说没结束任何进程、重新确认
+                              message: retry
+                                ? t(
+                                    'ui.chat-settings.stop-processes-range-changed',
+                                    display,
+                                    list.join(', '),
+                                  )
+                                : t(
+                                    'ui.chat-settings.stop-these-cli-processes-and-remove-the-account',
+                                    (e as Error).message,
+                                    display,
+                                  ),
+                              confirmLabel: t('ui.chat-settings.stop-processes-and-remove'),
+                              danger: true,
+                            }),
+                          (rid, opts) => cliAccountClient.remove(rid, opts),
+                        );
+                        if (failed) throw failed;
+                        return;
+                      }
+                      // 按错误码判断（文案随语言变）：无法确认 Nomi 之外的 CLI 进程是否在用 → 让用户再确认一次后强制删除
+                      if (
+                        (e as { code?: unknown }).code === 'unknown-live' &&
+                        (await confirmDialog({
+                          message: t(
+                            'ui.chat-settings.nomi-could-not-confirm-whether-a-cli-is',
+                            display,
+                          ),
+                          danger: true,
+                        }))
+                      ) {
+                        await cliAccountClient.remove(a.id, { force: true });
+                        return;
+                      }
+                      throw e;
                     }
-                    // 按错误码判断（文案随语言变）：无法确认 Nomi 之外的 CLI 进程是否在用 → 让用户再确认一次后强制删除
-                    if (
-                      (e as { code?: unknown }).code === 'unknown-live' &&
-                      (await confirmDialog({
-                        message: t(
-                          'ui.chat-settings.nomi-could-not-confirm-whether-a-cli-is',
-                          display,
-                        ),
-                        danger: true,
-                      }))
-                    ) {
-                      await cliAccountClient.remove(a.id, { force: true });
-                      return;
-                    }
-                    throw e;
-                  }
-                });
-              }}
-            >
-              {t('ui.foundation.delete')}
-            </Button>
-          </SettingRow>
+                  });
+                }}
+              >
+                {t('ui.foundation.delete')}
+              </Button>
+            </SettingRow>
+            {showInlineQuota && <InlineAccountQuota kind={kind} />}
+          </React.Fragment>
         );
       })}
       {accounts.length === 0 && (

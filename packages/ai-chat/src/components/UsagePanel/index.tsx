@@ -1,12 +1,16 @@
 /**
- * 设置 → 用量与费用：Token 用量、预估费用、分布 / 排行 / 趋势 / 全年热力图、明细与 CSV、订阅额度、价格表。
- * 数据来自主进程 UsageService（ai:usage:*）；全部只存本机。
+ * 用量与分析 · 主面板：
+ * - 支持受控（由外层 SettingsView 的一级 Tab 驱动：概览 / 订阅额度 / 用量明细 / 定价与预算）
+ *   和非受控（独立渲染测试时自管理标签）；
+ * - 顶部单行紧凑工具条：已检测工具提示 + 时间范围 + 币种切换 + 刷新。
+ * - 「定价与预算」内用轻量下划线子标签切换「预算与隐私 / 价格与模型数据」。
  */
-import { Button, EmptyState, ErrorState, Notice, Skeleton, Tabs, t } from '@nomi-ai/ui';
+import { Button, EmptyState, ErrorState, Notice, Skeleton, Tabs, Tooltip, t } from '@nomi-ai/ui';
 import {
   IconActivity as Activity,
   IconCoins as Coins,
   IconRefresh as RefreshCw,
+  IconTerminal2 as Terminal2,
 } from '@tabler/icons-react';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 
@@ -30,13 +34,41 @@ import { Pricing } from './Pricing';
 import { QuotaCard } from './Quota';
 import type { Fx } from './shared';
 
-type Tab = 'overview' | 'details' | 'quota' | 'pricing' | 'budget';
+export type UsagePanelTab = 'overview' | 'quota' | 'details' | 'config';
+export type ConfigSubTab = 'budget' | 'pricing';
 
 export const UsagePanel: React.FC<{
-  /** 跳到「设置 → 模型质量 → 请求明细」（原「最近请求」） */
+  /** 受控一级标签（传入时由外层 SectionPage 负责切换，不再渲染内层第二排胶囊标签） */
+  activeTab?: UsagePanelTab;
+  onTabChange?: (tab: UsagePanelTab) => void;
+  configSubTab?: ConfigSubTab;
+  onConfigSubTab?: (sub: ConfigSubTab) => void;
+  /** 跳到「模型质量 → 请求明细」 */
   onOpenRequests?: () => void;
-}> = ({ onOpenRequests }) => {
-  const [tab, setTab] = useState<Tab>('overview');
+  /** 跳到「模型与 Agents → Agents 与账号」并选中对应 Agent */
+  onOpenAgentAccount?: (kind: string) => void;
+}> = ({
+  activeTab,
+  onTabChange,
+  configSubTab,
+  onConfigSubTab,
+  onOpenRequests,
+  onOpenAgentAccount,
+}) => {
+  const controlled = activeTab !== undefined;
+  const [innerTab, setInnerTab] = useState<UsagePanelTab>('overview');
+  const [innerConfigSub, setInnerConfigSub] = useState<ConfigSubTab>('budget');
+  const tab = activeTab ?? innerTab;
+  const setTab = (next: UsagePanelTab) => {
+    if (onTabChange) onTabChange(next);
+    if (!controlled) setInnerTab(next);
+  };
+  const cfgSub = configSubTab ?? innerConfigSub;
+  const setCfgSub = (next: ConfigSubTab) => {
+    if (onConfigSubTab) onConfigSubTab(next);
+    if (configSubTab === undefined) setInnerConfigSub(next);
+  };
+
   const [range, setRange] = useState<UsageRangeId>('7d');
   const [state, setState] = useState<UsageState | null>(null);
   const [data, setData] = useState<UsageQueryResult | null>(null);
@@ -102,12 +134,39 @@ export const UsagePanel: React.FC<{
       .then(setSettings)
       .catch((e: unknown) => setErr(e instanceof Error ? e.message : String(e)));
 
+  const detectedNames = state?.detected.map((s) => t(USAGE_SOURCE_LABEL[s] ?? s)) ?? [];
+
   return (
     <section className={styles.root} data-testid="settings-usage">
-      <header className={styles.head}>
-        <h2 className={styles.h2}>{t('ui.usage-tools.usage-cost')}</h2>
+      {!controlled && (
+        <div className={styles.head}>
+          <Tabs<UsagePanelTab>
+            aria-label={t('ui.usage-tools.usage-sections')}
+            value={tab}
+            onChange={setTab}
+            items={[
+              { value: 'overview', label: t('ui.usage-tools.overview') },
+              { value: 'quota', label: t('ui.usage-tools.subscription-quota') },
+              { value: 'details', label: t('ui.usage-tools.usage-details') },
+              { value: 'config', label: t('ui.usage-tools.pricing-and-budget') },
+            ]}
+          />
+        </div>
+      )}
+
+      <header className={styles.toolbar}>
+        {detectedNames.length > 0 && (
+          <Tooltip
+            content={t('ui.usage-tools.detected-local-tools', detectedNames.join(listSep()))}
+          >
+            <span className={styles.detectedChip} data-testid="usage-detected">
+              <AppIcon icon={Terminal2} size={13} />
+              <span>{t('ui.usage-tools.detected-tools-count', detectedNames.length)}</span>
+              <span className={styles.detectedNames}>{detectedNames.join(listSep())}</span>
+            </span>
+          </Tooltip>
+        )}
         <span className={styles.grow} />
-        {/* 订阅额度卡片里的「本期用量」也按这个范围统计 */}
         {(tab === 'overview' || tab === 'quota') && (
           <Tabs<UsageRangeId>
             aria-label={t('ui.usage-tools.statistics-time-range')}
@@ -130,52 +189,6 @@ export const UsagePanel: React.FC<{
             { value: 'CNY', label: 'CNY' },
           ]}
         />
-        <Button
-          size="sm"
-          onClick={() => void scan()}
-          disabled={scanning}
-          data-testid="usage-scan"
-          aria-label={t('ui.usage-tools.rescan-local-logs')}
-          title={t('ui.usage-tools.rescan-local-logs')}
-        >
-          <AppIcon icon={RefreshCw} />
-          {t('ui.knowledge-local.refresh')}
-        </Button>
-      </header>
-      <p className={styles.sub}>
-        {t('ui.usage-tools.token-usage-and-estimated-cost-of-nomi-chats')}
-        {state && state.detected.length > 0 && (
-          <>
-            {' '}
-            {t(
-              'ui.usage-tools.detected-local-tools',
-              state.detected.map((s) => t(USAGE_SOURCE_LABEL[s] ?? s)).join(listSep()),
-            )}
-          </>
-        )}
-      </p>
-      {state?.persist?.degraded && (
-        <Notice tone="warning" data-testid="usage-persist-degraded">
-          {t(
-            'ui.usage-tools.usage-records-can-t-be-written-to-disk',
-            String(state.persist.pendingRecords),
-          )}
-        </Notice>
-      )}
-
-      <div className={styles.head}>
-        <Tabs<Tab>
-          aria-label={t('ui.usage-tools.usage-sections')}
-          value={tab}
-          onChange={setTab}
-          items={[
-            { value: 'overview', label: t('ui.usage-tools.overview') },
-            { value: 'details', label: t('ui.usage-tools.details') },
-            { value: 'quota', label: t('ui.usage-tools.subscription-quota') },
-            { value: 'pricing', label: t('ui.usage-tools.pricing') },
-            { value: 'budget', label: t('ui.usage-tools.budget-and-privacy') },
-          ]}
-        />
         {onOpenRequests && (
           <Button
             size="sm"
@@ -188,7 +201,26 @@ export const UsagePanel: React.FC<{
             {t('ui.model-quality.recent-requests-model-quality')}
           </Button>
         )}
-      </div>
+        <Button
+          size="sm"
+          onClick={() => void scan()}
+          disabled={scanning}
+          data-testid="usage-scan"
+          aria-label={t('ui.usage-tools.rescan-local-logs')}
+        >
+          <AppIcon icon={RefreshCw} />
+          {t('ui.knowledge-local.refresh')}
+        </Button>
+      </header>
+
+      {state?.persist?.degraded && (
+        <Notice tone="warning" data-testid="usage-persist-degraded">
+          {t(
+            'ui.usage-tools.usage-records-can-t-be-written-to-disk',
+            String(state.persist.pendingRecords),
+          )}
+        </Notice>
+      )}
 
       {err && !state ? (
         <ErrorState detail={err} onRetry={() => void refresh()} />
@@ -211,7 +243,11 @@ export const UsagePanel: React.FC<{
               data={data}
               heat={heat}
               fx={fx}
-              onPricing={() => setTab('pricing')}
+              onPricing={() => {
+                setCfgSub('pricing');
+                setTab('config');
+              }}
+              onOpenQuota={() => setTab('quota')}
               onScan={() => void scan()}
               onDay={(date) => {
                 setDetailRange({ kind: 'day', date });
@@ -219,28 +255,48 @@ export const UsagePanel: React.FC<{
               }}
             />
           )}
-          {tab === 'quota' && <QuotaCard usageBySource={data.bySource} fx={fx} />}
-          {tab === 'details' && <Details fx={fx} range={detailRange} onRange={setDetailRange} />}
-          {tab === 'pricing' && (
-            <Pricing
-              state={state}
-              unpriced={data.summary.unpriced}
-              onSettings={setSettings}
-              onState={(s) => {
-                setState(s);
-                void refresh();
-              }}
+          {tab === 'quota' && (
+            <QuotaCard
+              usageBySource={data.bySource}
+              rangeId={range}
+              fx={fx}
+              onOpenAgentAccount={onOpenAgentAccount}
             />
           )}
-          {tab === 'budget' && (
-            <Budget
-              state={state}
-              onSettings={setSettings}
-              onCleared={(s) => {
-                setState(s);
-                void refresh();
-              }}
-            />
+          {tab === 'details' && <Details fx={fx} range={detailRange} onRange={setDetailRange} />}
+          {tab === 'config' && (
+            <div className={styles.stack} data-testid="usage-config">
+              <Tabs<ConfigSubTab>
+                variant="underline"
+                aria-label={t('ui.usage-tools.pricing-and-budget')}
+                value={cfgSub}
+                onChange={setCfgSub}
+                items={[
+                  { value: 'budget', label: t('ui.usage-tools.budget-and-privacy') },
+                  { value: 'pricing', label: t('ui.usage-tools.pricing') },
+                ]}
+              />
+              {cfgSub === 'budget' ? (
+                <Budget
+                  state={state}
+                  onSettings={setSettings}
+                  onCleared={(s) => {
+                    setState(s);
+                    void refresh();
+                  }}
+                />
+              ) : (
+                <Pricing
+                  state={state}
+                  unpriced={data.summary.unpriced}
+                  onSettings={setSettings}
+                  onState={(s) => {
+                    setState(s);
+                    void refresh();
+                  }}
+                />
+              )}
+            </div>
           )}
         </>
       )}
