@@ -2,6 +2,7 @@ package mobilecp
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -9,6 +10,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/core/app/mobilecp/relaycrypto"
 )
 
 func TestNormalizeAndFormatShortCode(t *testing.T) {
@@ -168,6 +171,15 @@ func TestShortCodeRequiresDesktopConfirm(t *testing.T) {
 	}
 	if out.Device.Name != "Pixel 9" {
 		t.Fatalf("device name = %q", out.Device.Name)
+	}
+	// 短码配对与配对链接一样，短码确认后这台设备也拿到自己的 relay {key, mailbox}（手机把 key 与 token
+	// 一起存进钥匙串；没有它就只能直连）
+	key, err := base64.RawURLEncoding.DecodeString(out.Relay.Key)
+	if err != nil || len(key) != relaycrypto.KeySize {
+		t.Fatalf("short-code pairing relay key = %q (%v), want %d base64url bytes", out.Relay.Key, err, relaycrypto.KeySize)
+	}
+	if mailbox, _, err := relaycrypto.Derive(key); err != nil || mailbox != out.Relay.Mailbox || mailbox != out.Device.RelayMailbox {
+		t.Fatalf("short-code pairing relay = %+v (derive %q, %v), device mailbox %q", out.Relay, mailbox, err, out.Device.RelayMailbox)
 	}
 	st = s.State()
 	if st.ShortCodeOpen || st.PendingPair != nil || len(st.Devices) != 1 {

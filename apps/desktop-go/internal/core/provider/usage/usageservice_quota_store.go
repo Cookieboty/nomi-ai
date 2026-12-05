@@ -178,7 +178,8 @@ func (s *UsageService) loadQuota() {
 		return
 	}
 	savedGrokFp := fpOf(o.Get("grokFp"))
-	if grok != nil && savedGrokFp != "" && savedGrokFp == s.currentGrokFp() {
+	curGrokFp := s.currentGrokFp()
+	if grok != nil && savedGrokFp != "" && (curGrokFp == "" || savedGrokFp == curGrokFp) {
 		s.grokCache.Restore(&savedGrokFp, grok)
 	}
 	agy, ok := s.savedReading(o.Get("antigravity"))
@@ -291,6 +292,14 @@ func (s *UsageService) currentGrokFp() string {
 		return ""
 	}
 	return fp
+}
+
+// grokReading 在账号服务就绪后校验当前 Grok 账号指纹；切号自动清空，启动阶段未就绪则先保留恢复值。
+func (s *UsageService) grokReading() *QuotaReading {
+	if fp := s.currentGrokFp(); fp != "" {
+		s.grokCache.ObserveIdentity(&fp)
+	}
+	return s.grokCache.Get()
 }
 
 // savedReading：(nil, true) = null；ok=false = 抛错

@@ -46,6 +46,7 @@ exports[`appContract · D3 coding > 过程表快照：名字、kind、surfaces�
   "harness.slashExpand query [chat]",
   "harness.gitDiff query [chat]",
   "harness.gitSummary query [chat]",
+  "harness.gitRepos query [chat]",
   "harness.gitBranch query [chat]",
   "harness.gitBranches query [chat]",
   "harness.gitCheckout mutation [chat] dangerous",

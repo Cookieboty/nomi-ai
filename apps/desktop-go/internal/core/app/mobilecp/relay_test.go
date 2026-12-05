@@ -196,6 +196,38 @@ func (p *fakePhone) call(id, method string, params any) (json.RawMessage, string
 	return p.resp(id)
 }
 
+// event：等一条指定名字的事件帧（跳过其他事件；遇到响应则失败）。
+func (p *fakePhone) event(name string) map[string]any {
+	p.t.Helper()
+	for {
+		typ, frame, err := p.read()
+		if err != nil {
+			p.t.Fatalf("phone read (waiting for event %q): %v", name, err)
+		}
+		if typ != websocket.MessageBinary {
+			continue
+		}
+		plain, err := p.sess.Open(frame)
+		if err != nil {
+			p.t.Fatalf("open: %v", err)
+		}
+		var f struct {
+			ID    string         `json:"id"`
+			Event string         `json:"event"`
+			Data  map[string]any `json:"data"`
+		}
+		if err := json.Unmarshal(plain, &f); err != nil {
+			p.t.Fatalf("bad frame %s: %v", plain, err)
+		}
+		if f.ID != "" {
+			p.t.Fatalf("got response %q while waiting for event %s (%s)", f.ID, name, plain)
+		}
+		if f.Event == name {
+			return f.Data
+		}
+	}
+}
+
 func (p *fakePhone) hello() Hello {
 	p.t.Helper()
 	raw, code := p.call("hello", "hello", nil)
@@ -627,5 +659,52 @@ func TestRelayInfo(t *testing.T) {
 	anon, _ := dial(t, s, "", "")
 	if _, code := call(t, anon, "3", "relay.info", nil); code != CodeUnauthorized {
 		t.Fatalf("anonymous relay.info = %q, want UNAUTHORIZED", code)
+	}
+}
+
+// 离开局域网后重连：手机在局域网里配对，之后电脑才填了自建通道地址——已经在中继上的已鉴权
+// 会话会立刻收到 hello.advertised；之后再调 hello 也能拿到同一份地址。清空时事件和 hello 都不再带它。
+func TestRelayAuthenticatedHelloCarriesAdvertisedHost(t *testing.T) {
+	shortRelayBackoff(t)
+	hs, rs := startTestRelay(t)
+	s, dev := relayDevice(t, hs)
+	waitFor(t, "desktop mailbox", func() bool { d, _ := rs.Presence(dev.Relay.Mailbox); return d })
+
+	ph := dialPhone(t, relayWSURL(hs), dev.Relay)
+	if _, code := ph.call("auth", relayAuthMethod, map[string]any{"token": dev.Token}); code != "" {
+		t.Fatalf("relay.auth: %s", code)
+	}
+	h := ph.hello()
+	if h.Reachability != ReachabilityRelayForTest {
+		t.Fatalf("hello.reachability = %q, want relay", h.Reachability)
+	}
+	if h.AdvertisedHost != "" || h.Port != 0 {
+		t.Fatalf("hello over relay before advertised host = advertised %q port %d, want none", h.AdvertisedHost, h.Port)
+	}
+
+	if err := s.SetAdvertisedHost("nomi-laptop.tailnet-name.ts.net"); err != nil {
+		t.Fatal(err)
+	}
+	ev := ph.event(EventAdvertised)
+	host, _ := ev["advertisedHost"].(string)
+	port, _ := ev["port"].(float64)
+	if host != "nomi-laptop.tailnet-name.ts.net" || int(port) != s.Port() || port <= 0 {
+		t.Fatalf("live advertised event over relay = %v, want cleaned host and listening port %d", ev, s.Port())
+	}
+	h = ph.hello()
+	if h.AdvertisedHost != "nomi-laptop.tailnet-name.ts.net" || h.Port != s.Port() || h.Port <= 0 {
+		t.Fatalf("hello over relay = advertised %q port %d, want %q port %d", h.AdvertisedHost, h.Port, "nomi-laptop.tailnet-name.ts.net", s.Port())
+	}
+
+	// 电脑清空地址：同一条中继会话立刻收到事件，再调 hello 也不再带它（桌面 worker 不受影响）
+	if err := s.SetAdvertisedHost(""); err != nil {
+		t.Fatal(err)
+	}
+	ev = ph.event(EventAdvertised)
+	if ev["advertisedHost"] != nil || ev["port"] != nil {
+		t.Fatalf("cleared advertised event over relay = %v, want no host/port", ev)
+	}
+	if h := ph.hello(); h.AdvertisedHost != "" || h.Port != 0 {
+		t.Fatalf("hello.advertisedHost after clearing = %q port %d, want none", h.AdvertisedHost, h.Port)
 	}
 }

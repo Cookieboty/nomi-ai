@@ -98,10 +98,21 @@ type Hello struct {
 	Hostname     string `json:"hostname"`
 	Reachability string `json:"reachability"`
 	// TLS：控制服务证书公钥的固定值（与配对链接里的 tls 相同），手机 App 每次连上都核对
-	TLS          TLSInfo        `json:"tls"`
-	Methods      map[string]any `json:"methods"` // method → {"status":"ready"} | {"status":"planned"}
-	Capabilities []string       `json:"capabilities"`
+	TLS TLSInfo `json:"tls"`
+	// AdvertisedHost / Port：自己在设置里填的「对外公布的地址」与当前控制服务端口（见 host.go）。
+	// 已配对手机在已鉴权的连接上（直连或经中继）记下它们，离开局域网后按「保存地址 → mDNS →
+	// 这个地址 → 用户自己的中继」重连。空 = 没填（手机那边要丢掉之前记下的通道地址）；
+	// 只有已认证的连接才调得到 hello（见 conn.loop），地址本身只是主机名 / IP，不是凭据。
+	// 电脑后来改了这个地址时，还会用 hello.advertised 事件推给已经在线的手机（直连或经中继）。
+	AdvertisedHost string         `json:"advertisedHost,omitempty"`
+	Port           int            `json:"port,omitempty"`
+	Methods        map[string]any `json:"methods"` // method → {"status":"ready"} | {"status":"planned"}
+	Capabilities   []string       `json:"capabilities"`
 }
+
+// EventAdvertised：电脑改了「对外公布的地址」时，推给所有已认证的在线手机（直连或经中继）。
+// data 与 hello 的 advertisedHost / port 相同（清空时两者都省略）；type 与事件名一致。
+const EventAdvertised = "hello.advertised"
 
 // Status：方法状态
 const (

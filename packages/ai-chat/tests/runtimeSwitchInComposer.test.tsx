@@ -2121,4 +2121,109 @@ describe('Composer runtime switching (scheme 1)', () => {
     expect(screen.queryByTestId('model-claude-sonnet-4-6')).toBeNull();
     clearModelCatalogCache();
   });
+
+  it('waits for pending store flush before querying runtimeCapabilities when managedDefaultRuntime is empty and drops stale refresh', async () => {
+    expect(localStorage.getItem('ai-chat:managedDefaultRuntime')).toBeNull();
+    let persistedProjectId: string | undefined;
+    const flushResolvers: Array<() => void> = [];
+
+    harness.convo.projectId = undefined;
+    const origFlush = harness.store.flush;
+    harness.store.flush = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          flushResolvers.push(() => {
+            persistedProjectId = harness.convo.projectId;
+            resolve();
+          });
+        }),
+    );
+
+    const fake = installFakeApi((name) => {
+      if (name === 'harness.tabs') {
+        return {
+          tabs: [{ id: 'main', backend: 'nomi', cwd: '/w', title: '', permissionMode: 'auto' }],
+          activeTabId: 'main',
+          running: 0,
+          queued: 0,
+        };
+      }
+      if (name === 'harness.state') {
+        return { backend: 'nomi', cwd: '/w', permissionMode: 'auto', bins: {} };
+      }
+      if (name === 'project.list') {
+        return [
+          { id: 'p1', name: 'nomi-ai', primary: '/w', folders: ['/w'], createdAt: 1, updatedAt: 1 },
+        ];
+      }
+      if (name === 'gateway.state') return gatewayWithoutProviders;
+      if (name === 'conversations.state') return { managed: [] };
+      if (name === 'conversations.runtimeCapabilities') {
+        const hasProject = Boolean(persistedProjectId);
+        return {
+          supported: true,
+          backends: ['api', 'claude'],
+          detail: '',
+          choices: [
+            {
+              id: 'api',
+              available: true,
+              status: 'requires-provider',
+              detail: '',
+              login: 'not-applicable',
+              requiresProject: false,
+              degraded: [],
+            },
+            {
+              id: 'claude',
+              available: hasProject,
+              status: hasProject ? 'ready' : 'no-project',
+              detail: '',
+              login: 'unverified',
+              requiresProject: true,
+              degraded: [],
+              permissionModes: ['deny', 'ask', 'acceptEdits', 'auto', 'bypass'],
+              bridges,
+            },
+          ],
+        };
+      }
+      return {};
+    });
+
+    try {
+      mountComposer();
+
+      // 首次挂载时 flush 尚未 resolve，不能抢跑发出 runtimeCapabilities
+      await waitFor(() => expect(flushResolvers).toHaveLength(1));
+      expect(fake.inputs('conversations.runtimeCapabilities')).toHaveLength(0);
+
+      // 在第一次 flush 等待期间模拟用户选择了项目并触发 CONVERSATIONS_CHANGED_EVENT
+      harness.convo.projectId = 'p1';
+      window.dispatchEvent(new CustomEvent(CONVERSATIONS_CHANGED_EVENT));
+      await waitFor(() => expect(flushResolvers).toHaveLength(2));
+      expect(fake.inputs('conversations.runtimeCapabilities')).toHaveLength(0);
+
+      // 放行第一次 flush：由于 seqRef 已递增，旧的 refresh 应被作废，不发出陈旧查询
+      flushResolvers[0]!();
+      await Promise.resolve();
+      expect(fake.inputs('conversations.runtimeCapabilities')).toHaveLength(0);
+
+      // 放行第二次 flush：最新一次 refresh 才发出 runtimeCapabilities，且此时内核已可见 projectId
+      flushResolvers[1]!();
+
+      await waitFor(() => {
+        expect(fake.inputs('conversations.runtimeCapabilities')).toHaveLength(1);
+      });
+
+      fireEvent.click(screen.getByTestId('nomi-model-chip'));
+      await waitFor(() => {
+        expect(screen.getByTestId('runtime-option-claude').getAttribute('aria-disabled')).not.toBe(
+          'true',
+        );
+      });
+    } finally {
+      harness.store.flush = origFlush;
+    }
+  });
 });

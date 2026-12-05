@@ -13,7 +13,7 @@ type Procedure struct {
 	Surfaces  []string
 }
 
-// 合计 538：mutation 387 / query 146 / stream 5
+// 合计 539：mutation 387 / query 147 / stream 5
 var Procedures = []Procedure{
 	{Name: "agents.scan", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat", "settings"}},
 	{Name: "agents.setSettings", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat", "settings"}},
@@ -251,6 +251,7 @@ var Procedures = []Procedure{
 	{Name: "harness.gitFetch", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
 	{Name: "harness.gitPull", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
 	{Name: "harness.gitPush", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
+	{Name: "harness.gitRepos", Kind: "query", Dangerous: false, Surfaces: []string{"chat"}},
 	{Name: "harness.gitStage", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
 	{Name: "harness.gitSuggestMessage", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat"}},
 	{Name: "harness.gitSummary", Kind: "query", Dangerous: false, Surfaces: []string{"chat"}},
@@ -900,6 +901,7 @@ var ProcHarnessGitDiscardUndo = CallSpec[HarnessGitDiscardUndoInputT, HarnessGit
 var ProcHarnessGitFetch = CallSpec[HarnessGitFetchInputT, HarnessGitFetchOutputT]{Name: "harness.gitFetch"}
 var ProcHarnessGitPull = CallSpec[HarnessGitPullInputT, HarnessGitPullOutputT]{Name: "harness.gitPull"}
 var ProcHarnessGitPush = CallSpec[HarnessGitPushInputT, HarnessGitPushOutputT]{Name: "harness.gitPush"}
+var ProcHarnessGitRepos = CallSpec[HarnessGitReposInputT, HarnessGitReposOutputT]{Name: "harness.gitRepos"}
 var ProcHarnessGitStage = CallSpec[HarnessGitStageInputT, HarnessGitStageOutputT]{Name: "harness.gitStage"}
 var ProcHarnessGitSuggestMessage = CallSpec[HarnessGitSuggestMessageInputT, HarnessGitSuggestMessageOutputT]{Name: "harness.gitSuggestMessage"}
 var ProcHarnessGitSummary = CallSpec[HarnessGitSummaryInputT, HarnessGitSummaryOutputT]{Name: "harness.gitSummary"}
@@ -1441,6 +1443,7 @@ var SpecNames = map[string]string{
 	"ProcHarnessGitFetch":                  "harness.gitFetch",
 	"ProcHarnessGitPull":                   "harness.gitPull",
 	"ProcHarnessGitPush":                   "harness.gitPush",
+	"ProcHarnessGitRepos":                  "harness.gitRepos",
 	"ProcHarnessGitStage":                  "harness.gitStage",
 	"ProcHarnessGitSuggestMessage":         "harness.gitSuggestMessage",
 	"ProcHarnessGitSummary":                "harness.gitSummary",

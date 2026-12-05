@@ -531,27 +531,52 @@
   flex-direction: column;
   overflow: hidden;
 }
-/* 多个文件夹：仓库段自身分配高度，文件列表独立滚动 */
+/*
+ * 多个仓库段（项目多个文件夹 / 一个目录里多个项目）：段整体滚动、各自按内容占高，
+ * 不给各段均分剩余高度——那样段里的文件列表会被压成 0，只剩标题和提交框。
+ * 展开的段至少留出分支栏 + 几行文件 + 提交框。
+ */
 .repoStack {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
   min-height: 0;
   min-width: 0;
-  overflow: hidden;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
 }
 .repoSection {
   display: flex;
-  flex: 1 1 0;
+  flex: none;
   min-height: 0;
   flex-direction: column;
-  overflow: hidden;
   border-bottom: 1px solid var(--cd-color-border);
 }
-.repoSection .repoBody {
-  flex: 1 1 auto;
+/* 段头收起：只有标题一行，不留空白 */
+.repoSection[data-collapsed] {
+  flex: none;
   min-height: 0;
+}
+.repoSection .repoBody {
+  flex: 0 1 auto;
+  /* 文件多时列表自己滚，段里的提交框始终看得见 */
+  max-height: 45vh;
+  /* 至少留出几行文件（一行约一个 2xs 控件高） */
+  min-height: calc(4 * var(--cd-control-h-2xs) + var(--cd-space-2));
   overflow: auto;
+}
+.repoSection .repoHead {
+  flex: none;
+}
+/* 收起段头的标题行：分支名 / 干净，一行说明 */
+.repoMeta {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--cd-color-text-subtle);
+  font-weight: normal;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .repoHead {
   display: flex;

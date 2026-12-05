@@ -917,4 +917,26 @@ describe('managed default runtime preference and new conversation adoption', () 
       { id: 'c_concurrent', reasoningEffort: 'medium' },
     ]);
   });
+
+  it('still flushes conversation store before returning false when managed default pref is empty', async () => {
+    installFakeApi((name) => {
+      if (name === 'conversations.runtimeCapabilities') {
+        return { supported: true, backends: ['api', TEST_ACP_BACKEND], detail: '', choices: [] };
+      }
+      return {};
+    });
+    expect(getManagedDefaultRuntime()).toBeNull();
+    const order: string[] = [];
+    const flush = vi.fn(async () => {
+      await Promise.resolve();
+      order.push('flush');
+    });
+    const ok = await applyManagedDefaultToConversation('c_fresh', {
+      flush,
+      hasMessages: () => false,
+    });
+    expect(ok).toBe(false);
+    expect(flush).toHaveBeenCalledTimes(1);
+    expect(order).toEqual(['flush']);
+  });
 });

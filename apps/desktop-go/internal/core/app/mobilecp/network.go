@@ -10,8 +10,9 @@ import (
 // 先经 CleanAdvertisedHost 校验：带协议、端口、路径、用户信息、通配符的一律 BAD_INPUT。
 //
 // 生效范围：之后生成的配对链接改用这个地址；它同时进 Host 白名单（只认这一个名字）
-// 与证书的 SAN（用同一把密钥重签，公钥不变，已配对手机的固定值不变）。认证模型不变：
-// 设备 token、一次性配对密钥、Origin / Host 校验、TLS 全部照旧。
+// 与证书的 SAN（用同一把密钥重签，公钥不变，已配对手机的固定值不变）。已经在线的已配对手机
+// （直连或经中继）会马上收到 hello.advertised，把通道地址记在配对时的局域网地址旁边，不必重连。
+// 认证模型不变：设备 token、一次性配对密钥、Origin / Host 校验、TLS 全部照旧。
 func (s *Service) SetAdvertisedHost(host string) error {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
@@ -41,7 +42,7 @@ func (s *Service) SetAdvertisedHost(host string) error {
 	if prev == clean {
 		return nil
 	}
-	// 广告里的 host 提示跟着变（端口没变，手机那边的地址通常也不变：TXT 只是提示）
+	// 广告里的 host 提示跟着变（端口没变，TXT 只是提示，也不广播这个对外地址）
 	s.refreshDiscovery()
 	// 换地址本身不改认证：已经连着的手机照常在线（它们用的是 token，不是链接里的地址）。
 	// 进行中的配对链接作废：它广告的是旧地址，扫了也连不上新名字（只有在监听时才会有配对链接）。
@@ -49,6 +50,8 @@ func (s *Service) SetAdvertisedHost(host string) error {
 		s.pairing.cancel()
 	}
 	s.changed()
+	// 通知已经在线的已配对手机记下（或丢掉）通道地址，不必等它们下一次重连再调 hello。
+	s.pushAdvertised()
 	return nil
 }
 

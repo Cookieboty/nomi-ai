@@ -48,7 +48,8 @@ func dartForE2E(t *testing.T) (string, string) {
 }
 
 // Flutter App 的 Dart 客户端（apps/mobile/lib/core）+ 真实控制服务（自签 TLS，按 SPKI 固定）+ 真实中继
-// （要求运营方口令、端到端加密）：配对 → 直连（批准一张卡、发一句话）→ 离开局域网后经中继连回
+// （要求运营方口令、端到端加密）：配对 → 直连（批准一张卡、发一句话）→ 离开局域网后经自建通道地址连回
+// （在线时经 hello.advertised 记下对外公布地址；电脑随后清空它，在线手机立刻丢掉）→ 再离开后经中继连回
 // （实时事件、拒绝一张卡、发一句话）。
 func TestDartClientEndToEnd(t *testing.T) {
 	dart, app := dartForE2E(t)
@@ -59,8 +60,11 @@ func TestDartClientEndToEnd(t *testing.T) {
 	t.Cleanup(func() { rs.CloseAll(); hs.Close() })
 
 	s, _ := newTestService(t, true)
-	// 「局域网」就是本机回环：配对链接里的地址手机（这里是同一台机器上的 Dart）真的连得上
+	// 开局不要对外公布地址（这样配对链接里是「局域网」地址）。自建通道地址是 127.0.0.2（回环网段的
+	// 另一个地址）：电脑在它上面也听（by-IP 的 Host 照旧放行），手机「离开局域网」后只能经它连回来。
 	s.lan = func() []string { return []string{"127.0.0.1"} }
+	s.advertised = ""
+	s.settings.SaveAdvertisedHost("")
 	f := newFakeSource()
 	f.sessions = []SessionSummary{
 		{ID: convID("chat1"), Kind: KindConversation, Title: "计划", Status: StatusIdle, UpdatedAt: 1},
@@ -92,6 +96,7 @@ func TestDartClientEndToEnd(t *testing.T) {
 	cmd.Env = append(os.Environ(),
 		"E2E_PORT="+itoa(s.Port()),
 		"E2E_DEAD_PORT="+itoa(deadPort(t)),
+		"E2E_TUNNEL_PORT="+itoa(s.Port()),
 		"E2E_LINK="+link,
 		"E2E_PIN="+s.TLSPin(),
 	)
@@ -121,6 +126,21 @@ loop:
 			if !ok {
 				break loop
 			}
+			if l == "paired" {
+				// 配对之后（进行中的配对链接已作废），电脑才填自建通道地址：已经在线的手机
+				// 在这条已鉴权连接上收到 hello.advertised，记下通道地址，配对时的局域网地址不变。
+				if err := s.SetAdvertisedHost("127.0.0.2"); err != nil {
+					t.Fatal(err)
+				}
+				continue
+			}
+			if l == "tunnel" {
+				// 手机现在经自建通道地址连着：电脑清空对外公布地址，在线手机会立刻丢掉已记的通道地址。
+				if err := s.SetAdvertisedHost(""); err != nil {
+					t.Fatal(err)
+				}
+				continue
+			}
 			if l == "watching" {
 				// 手机经中继订阅着 t:tab1：电脑上来一条新消息，必须实时到手机
 				waitFor(t, "the relayed phone to watch t:tab1", func() bool { return s.phoneWatching(tabID("tab1")) })
@@ -149,6 +169,10 @@ loop:
 		Sessions          []string `json:"sessions"`
 		HistoryDirect     []string `json:"historyDirect"`
 		ApprovalsDirect   []string `json:"approvalsDirect"`
+		TunnelRecorded    bool     `json:"tunnelRecorded"`
+		TunnelRoute       string   `json:"tunnelRoute"`
+		TunnelReach       string   `json:"tunnelReachability"`
+		TunnelForgotten   bool     `json:"tunnelForgotten"`
 		RelayRoute        string   `json:"relayRoute"`
 		RelayReachability string   `json:"relayReachability"`
 		LiveOverRelay     bool     `json:"liveOverRelay"`
@@ -158,12 +182,25 @@ loop:
 		WrongPin          string   `json:"wrongPin"`
 		LinkHost          string   `json:"linkHost"`
 		LinkPinMatches    bool     `json:"linkPinMatches"`
+		RecordedHost      string   `json:"recordedHost"`
+		RecordedTunnel    string   `json:"recordedTunnel"`
 	}
 	if err := json.Unmarshal([]byte(last), &out); err != nil {
 		t.Fatalf("output %q: %v", last, err)
 	}
-	if out.Error != "" || strings.Join(out.Steps, ",") != "paired,direct,relay" {
+	if out.Error != "" || strings.Join(out.Steps, ",") != "paired,direct,tunnel,relay" {
 		t.Fatalf("dart client flow: %s", last)
+	}
+	// 自建通道地址：已在线时从 hello.advertised 记下（配对地址仍是局域网），离开后经它连回来，电脑清空后丢掉。
+	// 测试里用 127.0.0.2（本机回环网段里另一个地址）以便真的拨得通；hello.reachability 因此是 loopback，不是 tunnel。
+	if !out.TunnelRecorded || out.TunnelRoute != "direct" || !out.TunnelForgotten || out.RecordedTunnel != "127.0.0.2:"+itoa(s.Port()) {
+		t.Fatalf("tunnel address: %s", last)
+	}
+	if out.TunnelReach != ReachabilityLoopback && out.TunnelReach != ReachabilityTunnel {
+		t.Fatalf("tunnel reachability: %s", last)
+	}
+	if out.RecordedHost != "127.0.0.1" {
+		t.Fatalf("the advertised address must not replace the pairing address: %s", last)
 	}
 	if out.LinkHost != "127.0.0.1" || !out.LinkPinMatches {
 		t.Fatalf("pairing link as parsed by the app: %s", last)

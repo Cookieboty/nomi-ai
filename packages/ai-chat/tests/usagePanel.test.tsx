@@ -338,9 +338,9 @@ describe('UsagePanel 概览', () => {
   it('检测到的工具显示友好名称（含 Qwen Code / OpenCode / Copilot CLI / Kimi）', async () => {
     install();
     (state as { detected: string[] }).detected = ['claude', 'qwen', 'opencode', 'copilot', 'kimi'];
-    const { findByTestId, container } = render(<UsagePanel />);
+    const { findByTestId, getByTestId } = render(<UsagePanel />);
     await findByTestId('usage-card-cost');
-    const sub = container.querySelector('p')?.textContent ?? '';
+    const sub = getByTestId('usage-detected').textContent ?? '';
     for (const n of ['Claude Code', 'Qwen Code', 'OpenCode', 'GitHub Copilot CLI', 'Kimi'])
       expect(sub).toContain(n);
     expect(sub).not.toContain('copilot,');
@@ -411,7 +411,7 @@ describe('UsagePanel 明细 / 价格', () => {
     (URL as unknown as { revokeObjectURL: () => void }).revokeObjectURL = () => undefined;
     const { findByTestId, getByRole, getAllByTestId, getByTestId } = render(<UsagePanel />);
     await findByTestId('usage-card-cost');
-    fireEvent.click(getByRole('tab', { name: '明细' }));
+    fireEvent.click(getByRole('tab', { name: '用量明细' }));
     await findByTestId('usage-details');
     await waitFor(() => expect(getAllByTestId('usage-row')).toHaveLength(2));
     const rows = getAllByTestId('usage-row');
@@ -449,6 +449,7 @@ describe('UsagePanel 明细 / 价格', () => {
   it('价格：展示内置价格表；为未定价模型一键加行并保存', async () => {
     const { findByTestId, getByRole, getByTestId, getByText } = render(<UsagePanel />);
     await findByTestId('usage-card-cost');
+    fireEvent.click(getByRole('tab', { name: '定价与预算' }));
     fireEvent.click(getByRole('tab', { name: '价格与模型数据' }));
     await findByTestId('usage-pricing');
     expect(getByTestId('usage-builtin-table').textContent).toContain('Claude Sonnet 4.5');
@@ -473,6 +474,7 @@ describe('UsagePanel 明细 / 价格', () => {
   it('价格与模型数据：打开面板不联网；点「立即同步」才调用，并显示价格表日期 / 上次同步 / 隐私说明', async () => {
     const { findByTestId, getByRole, getByTestId } = render(<UsagePanel />);
     await findByTestId('usage-card-cost');
+    fireEvent.click(getByRole('tab', { name: '定价与预算' }));
     fireEvent.click(getByRole('tab', { name: '价格与模型数据' }));
     await findByTestId('usage-pricing');
     expect(getByTestId('usage-price-sync').textContent).toContain('不上传任何用量');
@@ -506,6 +508,7 @@ describe('UsagePanel 明细 / 价格', () => {
   it('价格：缺少输入 / 输出价时拒绝保存并提示', async () => {
     const { findByTestId, getByRole, getByTestId, findByText } = render(<UsagePanel />);
     await findByTestId('usage-card-cost');
+    fireEvent.click(getByRole('tab', { name: '定价与预算' }));
     fireEvent.click(getByRole('tab', { name: '价格与模型数据' }));
     await findByTestId('usage-pricing');
     fireEvent.click(getByTestId('usage-add-price'));
@@ -526,6 +529,7 @@ describe('UsagePanel 预算与隐私', () => {
   const open = async () => {
     const r = render(<UsagePanel />);
     await r.findByTestId('usage-card-cost');
+    fireEvent.click(r.getByRole('tab', { name: '定价与预算' }));
     fireEvent.click(r.getByRole('tab', { name: '预算与隐私' }));
     await r.findByTestId('usage-budget');
     return r;
@@ -601,19 +605,31 @@ function renderQuota() {
   return r;
 }
 
-describe('UsagePanel 订阅额度标签', () => {
-  it('概览里不再有订阅额度卡片；与概览、明细同一排标签，且保留时间范围', async () => {
+describe('UsagePanel 订阅额度标签与概览速览带', () => {
+  it('概览首屏展示已登录订阅账号速览带；与订阅额度、用量明细、定价与预算同一排标签，且保留时间范围', async () => {
+    quota = [
+      {
+        id: 'claude',
+        label: 'Claude Code',
+        status: 'ok',
+        auth: 'subscription',
+        plan: 'Max',
+        windows: [{ id: 'five_hour', usedPercent: 25, windowMinutes: 300 }],
+      },
+      { id: 'codex', label: 'Codex', status: 'api', auth: 'api', windows: [] },
+    ];
     const r = render(<UsagePanel />);
-    // 数据加载完（骨架屏消失）后，概览里也不应出现订阅额度卡片
-    await waitFor(() => expect(r.container.querySelector('[role="status"]')).toBeNull());
+    await r.findByTestId('usage-overview-quota');
     expect(r.queryByTestId('usage-quota-card')).toBeNull();
+    // 速览带仅展示订阅账号，不展示 API 计费工具
+    expect(r.getByTestId('usage-overview-quota-claude')).toBeTruthy();
+    expect(r.queryByTestId('usage-overview-quota-codex')).toBeNull();
     const tabs = r.getByRole('tablist', { name: '用量分区' }).querySelectorAll('[role="tab"]');
     expect([...tabs].map((x) => x.textContent)).toEqual([
       '概览',
-      '明细',
       '订阅额度',
-      '价格与模型数据',
-      '预算与隐私',
+      '用量明细',
+      '定价与预算',
     ]);
     fireEvent.click(r.getByRole('tab', { name: '订阅额度' }));
     await r.findByTestId('usage-quota-card');
@@ -722,6 +738,7 @@ describe('UsagePanel 订阅额度 · 安全刷新', () => {
   it('设置里的「主动刷新额度」开关写入设置', async () => {
     const { getByRole, findByTestId } = renderQuota();
     await findByTestId('usage-quota-card');
+    fireEvent.click(getByRole('tab', { name: '定价与预算' }));
     fireEvent.click(getByRole('tab', { name: '预算与隐私' }));
     const sw = await findByTestId('usage-active-quota');
     expect(sw.getAttribute('aria-checked')).toBe('true');
@@ -1040,13 +1057,13 @@ describe('UsagePanel 订阅额度：卡片（非 Tabs）与单卡刷新', () => 
     );
   });
 
-  it('API 计费的工具卡片仍可单独刷新（重新探测登录方式），dsh 没有刷新按钮', async () => {
+  it('API 计费的工具行仍可单独刷新（重新探测登录方式），dsh 没有刷新按钮', async () => {
     quota = [
       { id: 'claude', label: 'Claude Code', status: 'api', auth: 'api', windows: [] },
       { id: 'dsh', label: 'dsh', status: 'api', auth: 'api', windows: [] },
     ];
     const { findByTestId, getByTestId, queryByTestId } = renderQuota();
-    await findByTestId('usage-quota-grid');
+    await findByTestId('usage-quota-api-list');
     expect(getByTestId('usage-quota-refresh-claude')).toBeTruthy();
     expect(queryByTestId('usage-quota-refresh-dsh')).toBeNull();
   });
@@ -1103,6 +1120,7 @@ describe('UsagePanel 订阅额度：再次打开先显示上一次的结果', ()
     const { findByTestId, getByTestId } = renderQuota();
     const card = await findByTestId('usage-quota-antigravity');
     expect(card.textContent).toContain('Antigravity CLI');
+    expect(card.textContent).toContain('本机登录');
     expect(getByTestId('usage-quota-origin-antigravity').textContent).toContain('agy /usage');
     const wins = card.querySelectorAll('[data-testid="usage-quota-window"]');
     expect(wins).toHaveLength(4);

@@ -58,6 +58,8 @@ vi.mock('../src/services/harnessClient', () => ({
     gitSyncStatus: vi.fn(async () => null),
     gitWorktrees: vi.fn(async () => null),
     gitDiff: vi.fn(async (cwd: string) => diffs[cwd]),
+    // 这些文件夹上没有「一个目录里放多个项目」
+    gitRepos: vi.fn(async () => []),
   },
 }));
 
@@ -80,12 +82,19 @@ describe('rail · multi-folder project', () => {
     expect(within(sections[0]!).getByTestId('repo-section-toggle').textContent).toContain(
       '主文件夹',
     );
+    // 展开的段直接看得到改动文件（通知都不收起）
+    expect(within(sections[0]!).getAllByTestId('git-row')).toHaveLength(1);
+    expect(within(sections[0]!).getByTestId('git-list')).toBeTruthy();
     expect(within(sections[1]!).getAllByTestId('git-row')).toHaveLength(2);
-    // 顶部的改动数是各段之和（重复的仓库不算两次）
-    expect(r.getByTestId('rail-tab-changes').textContent).toContain('3');
-    // 段可以收起
+    // 顶部的改动数是各段之和（重复的仓库不算两次）；等各段 reports 汇总完成
+    await waitFor(() => expect(r.getByTestId('rail-tab-changes').textContent).toContain('3'));
+    // 段可以收起：只剩标题一行，没有文件列表
     fireEvent.click(within(sections[1]!).getByTestId('repo-section-toggle'));
     expect(within(sections[1]!).queryByTestId('git-row')).toBeNull();
+    expect(within(sections[1]!).queryByTestId('git-list')).toBeNull();
+    expect(sections[1]!.getAttribute('data-collapsed')).toBe('true');
+    fireEvent.click(within(sections[1]!).getByTestId('repo-section-toggle'));
+    expect(within(sections[1]!).getAllByTestId('git-row')).toHaveLength(2);
   });
 
   it('files view: one top-level node per folder, primary expanded', async () => {

@@ -10,7 +10,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { isGoHost } from '../../services/api';
 
 import { TitlebarSlot } from './panels';
-import { usePanelColumns } from './usePanelColumns';
+import { LAYOUT_SETTLED_EVENT, usePanelColumns } from './usePanelColumns';
 
 /** 是否运行在桌面应用里（有一体化标题栏）：main.tsx 按平台设置 html[data-platform] */
 export const hasAppTitleBar = (): boolean =>
@@ -54,11 +54,19 @@ export const wailsWindow = (): WailsWindow | null =>
 function useMacFullscreen(): void {
   useEffect(() => {
     const root = document.documentElement;
+    if (root.dataset.platform !== 'darwin') {
+      delete root.dataset.windowFullscreen;
+      return;
+    }
     let disposed = false;
     const write = (full: boolean) => {
       if (disposed) return;
+      const prev = root.dataset.windowFullscreen === 'true';
       if (full) root.dataset.windowFullscreen = 'true';
       else delete root.dataset.windowFullscreen;
+      if (prev !== full) {
+        window.dispatchEvent(new CustomEvent(LAYOUT_SETTLED_EVENT));
+      }
     };
     /** 屏幕尺寸启发式：先同步写一次，保证首帧不留空 / 不压红绿灯 */
     const guess = (): boolean => {
@@ -76,16 +84,23 @@ function useMacFullscreen(): void {
         return false;
       }
     };
+    let nativeResolved = false;
     const apply = () => {
       const heuristic = guess();
-      write(heuristic);
+      if (!nativeResolved) write(heuristic);
       // 宿主能直接答（Wails v3 有 Win.IsFullscreen）就以它为准：比屏幕尺寸猜准得多
       try {
         const win = wailsWindow();
         if (!win?.IsFullscreen) return;
         void win.IsFullscreen().then(
-          (full) => write(Boolean(full)),
-          () => write(heuristic),
+          (full) => {
+            nativeResolved = true;
+            write(Boolean(full));
+          },
+          () => {
+            nativeResolved = false;
+            write(heuristic);
+          },
         );
       } catch {
         /* 旧运行时不支持：用启发式结果 */

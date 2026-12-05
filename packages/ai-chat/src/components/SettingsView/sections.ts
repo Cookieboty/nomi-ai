@@ -151,10 +151,11 @@ export const SECTION_TABS = {
     { id: 'monitor', label: 'ui.cli-monitor.monitor-sessions' },
   ],
   usage: [
-    { id: 'cost', label: 'ui.usage-tools.usage-cost' },
-    { id: 'compare', label: 'ui.model-quality.compare' },
-    { id: 'trend', label: 'ui.usage-tools.trend' },
-    { id: 'requests', label: 'ui.model-quality.request-details' },
+    { id: 'overview', label: 'ui.usage-tools.overview' },
+    { id: 'quota', label: 'ui.usage-tools.subscription-quota' },
+    { id: 'details', label: 'ui.usage-tools.usage-details' },
+    { id: 'quality', label: 'ui.usage-tools.model-quality' },
+    { id: 'config', label: 'ui.usage-tools.pricing-and-budget' },
   ],
   knowledge: [
     { id: 'kb', label: 'ui.foundation.knowledge-base' },
@@ -187,7 +188,7 @@ export type ComputerTab = TabsOf<'computer'>;
 export type SettingsTab =
   GeneralTab | NomiTab | AiTab | UsageTab | KnowledgeTab | PrivacyTab | ComputerTab;
 
-/** 将旧设置分区名（models / coding）归一化到合并后的 ai 分区对应标签。 */
+/** 将旧设置分区名（models / coding）及旧 usage 标签归一化。 */
 export function normalizeSettingsTarget(
   section: SettingsSectionInput,
   tab?: string,
@@ -204,7 +205,30 @@ export function normalizeSettingsTarget(
       tab: tab === 'routing' || tab === 'assistants' || tab === 'local' ? tab : 'providers',
     };
   }
+  if (section === 'usage') {
+    if (tab === 'cost') return { section: 'usage', tab: 'overview' };
+    if (tab === 'compare' || tab === 'trend' || tab === 'requests') {
+      return { section: 'usage', tab: 'quality' };
+    }
+    if (tab === 'pricing' || tab === 'budget') {
+      return { section: 'usage', tab: 'config' };
+    }
+  }
   return { section, tab: tab as SettingsTab | undefined };
+}
+
+/** 解析旧 usage 深链接对应的内层子标签（模型质量 / 定价与预算） */
+export function resolveUsageSubTab(rawTab?: string): {
+  qualityTab?: 'compare' | 'trend' | 'requests';
+  configTab?: 'budget' | 'pricing';
+} {
+  if (rawTab === 'compare' || rawTab === 'trend' || rawTab === 'requests') {
+    return { qualityTab: rawTab };
+  }
+  if (rawTab === 'pricing' || rawTab === 'budget') {
+    return { configTab: rawTab };
+  }
+  return {};
 }
 
 /** 某分区下 `tab` 是否是它自己的标签（用于忽略错配的深链接标签）。 */

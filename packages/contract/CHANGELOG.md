@@ -1,5 +1,11 @@
 # @nomi-ai/contract
 
+## 0.4.1
+
+### Patch Changes
+
+- 888a5aa: fix(workspace): 同一目录下多个 Git 仓库时，右栏按仓库分段显示，并避免恢复检查点时误删嵌套仓库
+
 ## 0.4.0
 
 ### Minor Changes
