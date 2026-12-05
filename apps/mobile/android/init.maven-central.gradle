@@ -1,6 +1,7 @@
 // Flutter includeBuild(:gradle) 的 buildscript 默认只查 gradlePluginPortal；
-// portal 对 kotlin-* POM 常 303/缺元数据，CI 冷缓存就会解析失败。
-// 给所有项目的 buildscript / repositories 补上 google + mavenCentral。
+// portal 对 kotlin-* POM 常缺元数据，CI 冷缓存就会解析失败。
+// 只补 buildscript 仓库，不动 project repositories（避免与
+// dependencyResolutionManagement/FAIL_ON_PROJECT_REPOS 冲突）。
 allprojects {
     buildscript {
         repositories {
@@ -9,8 +10,9 @@ allprojects {
             gradlePluginPortal()
         }
     }
-    repositories {
-        google()
-        mavenCentral()
-    }
+}
+
+settingsEvaluated { settings ->
+    settings.pluginManagement.repositories.mavenCentral()
+    settings.pluginManagement.repositories.google()
 }
