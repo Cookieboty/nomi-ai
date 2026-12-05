@@ -7,7 +7,7 @@ section: utils
 priority: optional
 maintainer: Cookieboty <noreply@github.com>
 vendor: Cookieboty
-homepage: https://github.com/Cookieboty/nomi-ai
+homepage: https://github.com/Cookieboty/nomi
 license: MIT
 description: Nomi desktop AI assistant
 depends:

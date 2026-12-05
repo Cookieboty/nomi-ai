@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """生成 Go 版更新元数据（替代 electron-builder 的 latest*.yml + blockmap）。
 
-  python3 update-manifest.py <version> <artifact-dir> [--tag v2.0.5] [--repo Cookieboty/nomi-ai]
+  python3 update-manifest.py <version> <artifact-dir> [--tag v2.0.5] [--repo Cookieboty/nomi]
                              [--notes docs/releases/v2.0.5.md]
 
 写出 <artifact-dir>/latest-go.json、SHA256SUMS，以及给 2.0.4（Electron，electron-updater 6.8.9）用的
@@ -47,7 +47,7 @@ def write_yml(path, version, names, d, release_date):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("version"); ap.add_argument("dir")
-    ap.add_argument("--tag"); ap.add_argument("--repo", default="Cookieboty/nomi-ai")
+    ap.add_argument("--tag"); ap.add_argument("--repo", default="Cookieboty/nomi")
     ap.add_argument("--notes", help="更新说明 markdown（docs/releases/v<version>.md）；给了但文件不存在就失败")
     a = ap.parse_args()
     v, tag = a.version, a.tag or f"v{a.version}"

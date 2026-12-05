@@ -8,6 +8,7 @@ All notable changes to Nomi. Generated from [changesets](.changeset/) by
 ### Maintenance
 
 - **release:** empty changeset after archiving 2.5.13
+- 仓库地址改为 Cookieboty/nomi（无需发版）
 
 ## 2.5.13 — 2026-12-05
 

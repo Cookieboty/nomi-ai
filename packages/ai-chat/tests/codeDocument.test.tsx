@@ -86,6 +86,34 @@ it.each([
   },
 );
 
+it('still paints Go string tokens when the init parse budget expires mid-tree', () => {
+  const realNow = Date.now.bind(Date);
+  const start = realNow();
+  let calls = 0;
+  vi.spyOn(Date, 'now').mockImplementation(() => {
+    calls += 1;
+    // LanguageState.init 的 Work.Apply 只有 20ms：前几次读时钟就把它耗尽，
+    // 复现「只有 package keyword、没有 "hello" string」的首屏半截树。
+    if (calls <= 8) return start + calls * 25;
+    return realNow();
+  });
+  try {
+    const { container } = render(
+      <CodeDocument
+        text={'package main\nfunc main() { println("hello") }'}
+        language="go"
+        viewportRef={vi.fn()}
+        onRendered={vi.fn()}
+        onScroll={vi.fn()}
+      />,
+    );
+    expect(container.querySelector('.token.keyword')?.textContent).toBe('package');
+    expect(container.querySelector('.token.string')?.textContent).toBe('"hello"');
+  } finally {
+    vi.restoreAllMocks();
+  }
+});
+
 it('highlights YAML keys and unquoted values like markdown code blocks do', () => {
   const text = 'name: demo\nruns:\n  using: node20\n  main: dist/index.js\n# note';
   const { container } = render(

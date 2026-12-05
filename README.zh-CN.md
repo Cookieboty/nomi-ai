@@ -15,15 +15,15 @@
 <p align="center">macOS · Windows · Linux　|　Go 内核，安装包约 25 MB　|　MIT</p>
 
 <p align="center">
-  <a href="https://github.com/Cookieboty/nomi-ai/stargazers"><img src="https://img.shields.io/github/stars/Cookieboty/nomi-ai?style=flat&logo=github" alt="GitHub stars"></a>
-  <a href="https://github.com/Cookieboty/nomi-ai/releases"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FCookieboty%2Fnomi-ai%2Fbadges%2Fdownloads.json&style=flat" alt="下载次数"></a>
-  <a href="https://github.com/Cookieboty/nomi-ai/releases/latest"><img src="https://img.shields.io/github/v/release/Cookieboty/nomi-ai?style=flat" alt="Latest release"></a>
-  <a href="https://github.com/Cookieboty/nomi-ai/commits/main"><img src="https://img.shields.io/github/last-commit/Cookieboty/nomi-ai?style=flat" alt="Last commit"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/Cookieboty/nomi-ai?style=flat" alt="License: MIT"></a>
+  <a href="https://github.com/Cookieboty/nomi/stargazers"><img src="https://img.shields.io/github/stars/Cookieboty/nomi?style=flat&logo=github" alt="GitHub stars"></a>
+  <a href="https://github.com/Cookieboty/nomi/releases"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FCookieboty%2Fnomi%2Fbadges%2Fdownloads.json&style=flat" alt="下载次数"></a>
+  <a href="https://github.com/Cookieboty/nomi/releases/latest"><img src="https://img.shields.io/github/v/release/Cookieboty/nomi?style=flat" alt="Latest release"></a>
+  <a href="https://github.com/Cookieboty/nomi/commits/main"><img src="https://img.shields.io/github/last-commit/Cookieboty/nomi?style=flat" alt="Last commit"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/Cookieboty/nomi?style=flat" alt="License: MIT"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Cookieboty/nomi-ai/releases/latest">下载</a> ·
+  <a href="https://github.com/Cookieboty/nomi/releases/latest">下载</a> ·
   <a href="https://withnomi.app/zh/">官网</a> ·
   <a href="docs/README.md">文档</a> ·
   <a href="docs/development/architecture.md">架构</a> ·
@@ -168,7 +168,7 @@ flowchart LR
 
 ## 下载安装
 
-前往 [GitHub Releases](https://github.com/Cookieboty/nomi-ai/releases/latest)：
+前往 [GitHub Releases](https://github.com/Cookieboty/nomi/releases/latest)：
 
 | 系统               | 安装包                                           | 说明                                    |
 | ------------------ | ------------------------------------------------ | --------------------------------------- |
@@ -201,7 +201,7 @@ flowchart LR
 需要 Node.js ≥ 22.12、pnpm 9（`corepack enable`）、Go（版本见 `apps/desktop-go/go.mod`）与 cgo 工具链（Linux 还要 GTK3 与 WebKitGTK 4.1 开发包）。
 
 ```bash
-git clone https://github.com/Cookieboty/nomi-ai.git && cd nomi-ai
+git clone https://github.com/Cookieboty/nomi.git && cd nomi
 corepack enable && pnpm install
 pnpm dev          # 界面热更新，改 Go 代码自动重编译
 pnpm test         # 视图与共享包的单元测试
@@ -221,7 +221,7 @@ pnpm test         # 视图与共享包的单元测试
 
 ## 联系与交流
 
-问题与建议请提 [GitHub Issues](https://github.com/Cookieboty/nomi-ai/issues)。微信扫码添加作者，或加入 Nomi·诺米用户体验群：
+问题与建议请提 [GitHub Issues](https://github.com/Cookieboty/nomi/issues)。微信扫码添加作者，或加入 Nomi·诺米用户体验群：
 
 <table>
   <tr>

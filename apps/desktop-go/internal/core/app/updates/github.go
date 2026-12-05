@@ -19,7 +19,7 @@ import (
 )
 
 // ManifestURL：packaging/update-manifest.py 产出的 latest-go.json（D-B11-3）
-const ManifestURL = "https://github.com/Cookieboty/nomi-ai/releases/latest/download/latest-go.json"
+const ManifestURL = "https://github.com/Cookieboty/nomi/releases/latest/download/latest-go.json"
 
 type manifestEntry struct {
 	File   string `json:"file"`

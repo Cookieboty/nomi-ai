@@ -32,7 +32,7 @@ import { loadPack, remoteFilesOf } from './pack.mjs';
 import { CHARACTERS_DIR } from './paths.mjs';
 
 export const DEFAULT_BASE_URL =
-  'https://github.com/Cookieboty/nomi-ai/releases/download/characters';
+  'https://github.com/Cookieboty/nomi/releases/download/characters';
 
 /** @returns {Promise<{ catalog: object, files: Array<{ src: string, name: string }> }>} */
 export async function buildCatalog({

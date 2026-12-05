@@ -29,7 +29,7 @@ import (
 	"time"
 )
 
-const CatalogURL = "https://github.com/Cookieboty/nomi-ai/releases/download/characters/catalog.json"
+const CatalogURL = "https://github.com/Cookieboty/nomi/releases/download/characters/catalog.json"
 
 const (
 	catalogTimeout  = 15 * time.Second

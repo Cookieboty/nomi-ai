@@ -195,7 +195,7 @@
   "ui.mascot-theme.update-install-failed-detail": "Update install failed: {0}",
   "ui.mascot-theme.update-is-available": "Update {0} is available",
   "ui.mascot-theme.updates-are-only-available-in-the-desktop-app": "Updates are only available in the desktop app.",
-  "ui.mascot-theme.updates-come-from-github-releases-cookieboty-nomi-ai": "Updates come from GitHub Releases (Cookieboty/nomi-ai). Download is automatic; install waits for your confirmation.",
+  "ui.mascot-theme.updates-come-from-github-releases-cookieboty-nomi-ai": "Updates come from GitHub Releases (Cookieboty/nomi). Download is automatic; install waits for your confirmation.",
   "ui.mascot-theme.updates-the-dock-icon-right-away-for-this": "Updates the Dock icon right away (for this session only; Finder and Launchpad keep the default ink icon after you quit). The menu-bar icon stays a monochrome template.",
   "ui.mascot-theme.updates-the-window-the-running-taskbar-button-and": "Updates the window, the running taskbar button and the tray icon right away. A taskbar pin is cached by Windows and may only change after you restart the app (sometimes you need to unpin and pin it again). The installer, executable and Start-menu / desktop shortcuts always keep the default ink icon.",
   "ui.mascot-theme.wait-for-command-after-wake-seconds": "Wait for command after wake (seconds)",

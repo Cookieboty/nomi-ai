@@ -5,7 +5,7 @@
  * 新说明（docs/development/release-notes.md）：先写中文，用二级标题 `## English` 另开英文。
  * 旧说明仍是每行「中文 / English」，按界面语言取一半。
  */
-export const RELEASE_HISTORY_URL = 'https://github.com/Cookieboty/nomi-ai/releases';
+export const RELEASE_HISTORY_URL = 'https://github.com/Cookieboty/nomi/releases';
 
 const CJK = /[\u3400-\u9fff\u3000-\u303f\uff00-\uffef]/;
 

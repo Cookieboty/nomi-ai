@@ -10,7 +10,7 @@ Nomi·诺米：让每一种 AI 能力，都为你所用。把 Claude Code、Code
 
 ### 安装
 
-从 [GitHub Releases](https://github.com/Cookieboty/nomi-ai/releases/latest) 下载对应系统的安装包（`<版本号>` 即 Release 的版本号）：
+从 [GitHub Releases](https://github.com/Cookieboty/nomi/releases/latest) 下载对应系统的安装包（`<版本号>` 即 Release 的版本号）：
 
 | 系统                          | 安装包                    |
 | ----------------------------- | ------------------------- |
@@ -70,7 +70,7 @@ Nomi: One place. Every AI capability. Run Claude Code and Codex in parallel on o
 
 ### Install
 
-Download the installer for your system from [GitHub Releases](https://github.com/Cookieboty/nomi-ai/releases/latest) (`<version>` is the Release version):
+Download the installer for your system from [GitHub Releases](https://github.com/Cookieboty/nomi/releases/latest) (`<version>` is the Release version):
 
 | System                           | Installer                  |
 | -------------------------------- | -------------------------- |
