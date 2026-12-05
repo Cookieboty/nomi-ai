@@ -86,8 +86,8 @@ describe('rail · multi-folder project', () => {
     expect(within(sections[0]!).getAllByTestId('git-row')).toHaveLength(1);
     expect(within(sections[0]!).getByTestId('git-list')).toBeTruthy();
     expect(within(sections[1]!).getAllByTestId('git-row')).toHaveLength(2);
-    // 顶部的改动数是各段之和（重复的仓库不算两次）
-    expect(r.getByTestId('rail-tab-changes').textContent).toContain('3');
+    // 顶部的改动数是各段之和（重复的仓库不算两次）；等各段 reports 汇总完成
+    await waitFor(() => expect(r.getByTestId('rail-tab-changes').textContent).toContain('3'));
     // 段可以收起：只剩标题一行，没有文件列表
     fireEvent.click(within(sections[1]!).getByTestId('repo-section-toggle'));
     expect(within(sections[1]!).queryByTestId('git-row')).toBeNull();

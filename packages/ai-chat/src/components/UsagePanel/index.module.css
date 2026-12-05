@@ -296,7 +296,7 @@ p.dim {
   cursor: pointer;
 }
 .miniRefreshBtn:hover:not(:disabled) {
-  background: var(--cd-color-hover);
+  background: var(--cd-control-hover-bg);
   color: var(--cd-color-text);
 }
 .miniRefreshBtn:focus-visible {

@@ -87,6 +87,8 @@ jobs:
         working-directory: apps/mobile
         run: |
           flutter pub get
+          # Flutter includeBuild 的 :gradle buildscript 默认只查 plugin portal；补 init 让 Kotlin 走 Maven Central
+          export GRADLE_OPTS="${GRADLE_OPTS:-} -I $PWD/android/init.maven-central.gradle"
           flutter build apk --release --target-platform android-arm64 \
             --split-debug-info=build/symbols-release-arm64
           test -f build/app/outputs/flutter-apk/app-release.apk
@@ -189,4 +191,3 @@ jobs:
             echo '```'
             echo 'Android 在没有正式密钥时是 debug 签名；iOS 是无签名 IPA。不要把它们称为已签名。'
           } >> "$GITHUB_STEP_SUMMARY"
-
