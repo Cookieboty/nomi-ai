@@ -1541,7 +1541,14 @@ func (o *Orchestrator) SlashDiscoverIn(backend, cwd any) *util.Obj {
 func (o *Orchestrator) SlashExpandIn(backend, cwd, id, args any) *util.Obj {
 	return cli.ExpandSlash(asSlashBackend(backend), o.KnownDir(cwd), jsStr(id), clisdk.Slice0(jsStr(args), 4000), nodeHomedir())
 }
-func (o *Orchestrator) GitDiffIn(cwd any) *util.Obj       { return cli.GitDiff(o.KnownDir(cwd)) }
+func (o *Orchestrator) GitDiffIn(cwd any) *util.Obj { return cli.GitDiff(o.KnownDir(cwd)) }
+func (o *Orchestrator) GitReposIn(cwd any) []any {
+	var out []any
+	for _, r := range cli.GitRepos(o.KnownDir(cwd)) {
+		out = append(out, r)
+	}
+	return out
+}
 func (o *Orchestrator) GitSummaryIn(cwd any) *util.Obj    { return cli.GitSummary(o.KnownDir(cwd)) }
 func (o *Orchestrator) GitBranchIn(cwd any) *util.Obj     { return cli.GitBranch(o.KnownDir(cwd)) }
 func (o *Orchestrator) GitSyncStatusIn(cwd any) *util.Obj { return cli.GitSyncStatus(o.KnownDir(cwd)) }

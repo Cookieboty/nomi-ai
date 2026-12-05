@@ -5,6 +5,10 @@ All notable changes to Nomi. Generated from [changesets](.changeset/) by
 
 ## Unreleased
 
+### Fixes
+
+- **workspace:** 同一目录下多个 Git 仓库时，右栏按仓库分段显示，并避免恢复检查点时误删嵌套仓库 (`@nomi-ai/contract` patch)
+
 ### Maintenance
 
 - **release:** empty changeset after archiving 2.5.12

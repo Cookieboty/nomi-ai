@@ -248,6 +248,14 @@ func RegisterHarness(r *contract.Router, get func() *harness.Orchestrator) {
 	contract.CallTyped(r, gen.ProcHarnessGitDiff, plainFn(func(in gen.HarnessGitDiffInputT) (gen.HarnessGitDiffOutputT, error) {
 		return contract.Transcode[gen.HarnessGitDiffOutputT](h().GitDiffIn(in.Cwd))
 	}))
+	// 一个文件夹下直接子目录各自是 git 仓库：右栏按这些子仓库分段（空 = 照常显示 cwd 自己）
+	contract.CallTyped(r, gen.ProcHarnessGitRepos, plainFn(func(in gen.HarnessGitReposInputT) (gen.HarnessGitReposOutputT, error) {
+		repos := make(gen.HarnessGitReposOutputT, 0, 4)
+		for _, r := range h().GitReposIn(in.Cwd) {
+			repos = append(repos, util.JSString(r))
+		}
+		return repos, nil
+	}))
 	contract.CallTyped(r, gen.ProcHarnessGitSummary, plainFn(func(in gen.HarnessGitSummaryInputT) (gen.HarnessGitSummaryOutputT, error) {
 		return contract.Transcode[gen.HarnessGitSummaryOutputT](h().GitSummaryIn(in.Cwd))
 	}))

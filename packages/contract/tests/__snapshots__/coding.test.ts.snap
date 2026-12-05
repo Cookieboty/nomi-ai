@@ -55,6 +55,7 @@ exports[`appContract · D3 coding > 过程表快照：名字、kind、surfaces�
   "harness.gitCommit mutation [chat] dangerous",
   "harness.gitCommitUndo mutation [chat] dangerous",
   "harness.gitFetch mutation [chat] dangerous",
+  "harness.gitRepos query [chat]",
   "harness.gitPull mutation [chat] dangerous",
   "harness.gitPush mutation [chat] dangerous",
   "harness.gitDiscard mutation [chat] dangerous",

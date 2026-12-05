@@ -75,6 +75,8 @@ export interface RepoReport {
   removed: number;
   /** 本会话助手改过、且在这个仓库的未提交改动里的文件数 */
   sessionInGit: number;
+  /** 这个仓库 git status 里的路径（相对仓库根）。右栏用来判断父目录的改动是不是只有嵌套仓库目录 */
+  paths: string[];
 }
 
 const GitRow: React.FC<{
@@ -216,6 +218,11 @@ export const RepoGitSection: React.FC<{
   label?: string;
   /** 主文件夹（段头带星标） */
   primary?: boolean;
+  /** 段已收起（由右栏持有，默认展开）：只留段头一行 */
+  collapsed?: boolean;
+  onToggle?: () => void;
+  /** 这一段在右栏的位置：排在前面的段还没读到 git 时先不读（几十个子仓库不一起打满），读到后右栏把它放出来再读 */
+  firstPending?: boolean;
   /** all：整段；branch：只画分支栏（只有一个文件夹、在看「文件」时）；none：不画（仍挂着报告状态） */
   show: 'all' | 'branch' | 'none';
   /** 当前标签正在跑：跑完后自动刷新 git 状态 */
@@ -232,12 +239,17 @@ export const RepoGitSection: React.FC<{
   setSelectedFile: (f: string | null) => void;
   /** 右栏标题的「刷新」：每次加一就重读 git 与分支 */
   nonce: number;
+  /** 父目录这一段里不要列出的嵌套仓库目录（绝对路径）。报告仍用完整 status */
+  hideNestedDirs?: readonly string[];
   onReport: (cwd: string, r: RepoReport) => void;
 }> = ({
   cwd,
   keyPrefix,
   label,
   primary,
+  collapsed: collapsedProp,
+  onToggle,
+  firstPending,
   show,
   busy,
   changes,
@@ -249,12 +261,16 @@ export const RepoGitSection: React.FC<{
   selectedFile,
   setSelectedFile,
   nonce,
+  hideNestedDirs,
   onReport,
 }) => {
   const { closeWorkbench, previewSlot, fillComposer } = useChangesUi();
   const resource = useResourceContext();
   const [git, setGit] = useState<GitDiffResult | null>(null);
-  const [collapsed, setCollapsed] = useState(false);
+  /** 段头收起：由右栏持有；段头「收起的仓库还开着」时至少读一次（合段前主文件夹的那段） */
+  const [collapsedOwn, setCollapsedOwn] = useState(false);
+  const collapsed = collapsedProp ?? collapsedOwn;
+  const setCollapsed = onToggle ?? ((updater: (v: boolean) => boolean) => setCollapsedOwn(updater));
   /** 手动刷新 / 切分支后连同分支一起重读 */
   const [branchNonce, setBranchNonce] = useState(0);
   /** 切到同一仓库的另一个 worktree 看改动（null = 这个文件夹自己）；换文件夹时回到它 */
@@ -279,8 +295,12 @@ export const RepoGitSection: React.FC<{
 
   // 只认最后一次请求的结果（换目录时旧请求晚到不覆盖）
   const gitReq = useRef(0);
+  /** 不画出来的段也照常刷新（躲在后面的段报状态，右栏才看得到有改动的仓库）；只有完全不在「改动」视图时才停 */
+  const hiddenInView = show === 'none';
+  /** 换目录时先报「在读」（右栏据此放行后面的段） */
   const refreshGit = useCallback(async () => {
     const id = ++gitReq.current;
+    setGit(null);
     let next: GitDiffResult;
     try {
       next = await harnessClient.gitDiff(gitCwd);
@@ -303,16 +323,19 @@ export const RepoGitSection: React.FC<{
   }, [refreshGit]);
   const ops = useGitOps(gitCwd, refreshAll);
 
+  // 收起后段里的 Diff 标签不再更新（预览区里仍是最后一次的画面）
   // 换目录：立即刷新。助手又改了文件、一轮跑完、窗口重新拿到焦点：常在同一刻接连发生，合并成一次 git diff
   useEffect(() => setGit(null), [gitCwd]);
   useEffect(() => {
+    if (firstPending) return;
     void refreshGit();
-  }, [refreshGit, nonce]);
+  }, [refreshGit, nonce, firstPending]);
   const gitTimer = useRef(0);
   const scheduleGit = useCallback(() => {
+    if (hiddenInView) return;
     window.clearTimeout(gitTimer.current);
     gitTimer.current = window.setTimeout(() => void refreshGit(), GIT_REFRESH_DEBOUNCE_MS);
-  }, [refreshGit]);
+  }, [refreshGit, hiddenInView]);
   useEffect(() => () => window.clearTimeout(gitTimer.current), []);
   const prevChangeCount = useRef(changes.length);
   useEffect(() => {
@@ -329,6 +352,18 @@ export const RepoGitSection: React.FC<{
   useEffect(() => onWindowFocus(scheduleGit), [scheduleGit]);
 
   const gitFiles = useMemo(() => parseGitStatus(git?.status ?? ''), [git?.status]);
+  const shownGitFiles = useMemo(() => {
+    if (!hideNestedDirs?.length) return gitFiles;
+    const hidden = new Set(
+      hideNestedDirs.map((d) => relOf(cwd, d).replace(/\\/g, '/').replace(/\/+$/, '')),
+    );
+    return gitFiles.filter((g) => {
+      const rel = g.path.replace(/\\/g, '/').replace(/\/+$/, '');
+      if (hidden.has(rel)) return false;
+      for (const h of hidden) if (h && rel.startsWith(`${h}/`)) return false;
+      return true;
+    });
+  }, [gitFiles, hideNestedDirs, cwd]);
   const gitDiffs = useMemo(() => splitUnifiedDiff(git?.diff ?? ''), [git?.diff]);
   /** 每个区各自的 diff；老版本主进程没有分开给时退回相对 HEAD 的整份 */
   const gitItems = useMemo(() => {
@@ -343,7 +378,7 @@ export const RepoGitSection: React.FC<{
     const counts = (n: { added: number; removed: number } | undefined, d?: ParsedDiffFile) =>
       n ? { added: n.added, removed: n.removed } : { added: d?.added, removed: d?.removed };
     const out: GitItem[] = [];
-    for (const g of gitFiles) {
+    for (const g of shownGitFiles) {
       if (g.staged) {
         const diff = staged.get(g.path);
         out.push({
@@ -369,7 +404,7 @@ export const RepoGitSection: React.FC<{
       }
     }
     return out;
-  }, [gitFiles, gitDiffs, git?.staged, git?.unstaged, git?.numstat, keyPrefix]);
+  }, [shownGitFiles, gitDiffs, git?.staged, git?.unstaged, git?.numstat, keyPrefix]);
   const sessionInGit = useMemo(
     () => gitFiles.filter((g) => changeByRel.has(g.path)).length,
     [gitFiles, changeByRel],
@@ -387,7 +422,7 @@ export const RepoGitSection: React.FC<{
 
   // 报给右栏：数据源、合计（numstat 不受 diff 文本上限影响）、仓库根
   const report = useMemo<RepoReport>(() => {
-    if (!git) return { state: 'loading', files: 0, added: 0, removed: 0, sessionInGit: 0 };
+    if (!git) return { state: 'loading', files: 0, added: 0, removed: 0, sessionInGit: 0, paths: [] };
     if (!git.ok)
       return {
         state: isNotGitRepoError(git.error) ? 'not-git' : 'error',
@@ -396,6 +431,7 @@ export const RepoGitSection: React.FC<{
         added: 0,
         removed: 0,
         sessionInGit: 0,
+        paths: [],
       };
     let added = 0;
     let removed = 0;
@@ -410,9 +446,9 @@ export const RepoGitSection: React.FC<{
       added,
       removed,
       sessionInGit,
+      paths: gitFiles.map((g) => g.path),
     };
-  }, [git, gitDiffs, gitFiles.length, sessionInGit]);
-  useEffect(() => onReport(cwd, report), [cwd, report, onReport]);
+  }, [git, gitDiffs, gitFiles, sessionInGit]);
 
   const previewFiles: ReviewFile[] = useMemo(
     () =>
@@ -440,29 +476,34 @@ export const RepoGitSection: React.FC<{
   const updateDiff = resource?.updateDiff;
   const syncDiffs = resource?.syncDiffs;
   const gitOk = !!git?.ok;
+  // 右栏要先知道别的段读到了有改动的仓库（才切成按 git 显示、挂着隐藏的段报状态），
+  // 所以这一段的 git 一读到就先报，不必等下面的 Diff 标签同步
+  useEffect(() => onReport(cwd, report), [cwd, report, onReport]);
   useEffect(() => {
-    if (!gitOk) return;
+    // 不画出来的段（还没轮到 / 收起时别的视图中）不碰预览区的标签
+    if (!gitOk || show === 'none') return;
     if (syncDiffs) {
       syncDiffs(`git\u0000${gitCwd}\u0000${keyPrefix}`, previewFiles.map(diffTabOf));
       return;
     }
     if (!updateDiff) return;
     for (const f of previewFiles) updateDiff(diffTabOf(f));
-  }, [gitOk, gitCwd, keyPrefix, previewFiles, diffTabOf, syncDiffs, updateDiff]);
+  }, [gitOk, show, gitCwd, keyPrefix, previewFiles, diffTabOf, syncDiffs, updateDiff]);
 
   if (report.state !== 'git' || show === 'none') return null;
+  const headOnly = show !== 'all' || collapsed;
 
   const mine = !!previewKey?.startsWith(keyPrefix);
 
   /** 「提交」与「让助手提交」针对的文件：有过滤 / 只看本会话时是过滤后的 */
   const pickedRows = onlySession || q ? gitRows : gitItems;
-  const stagedCount = gitFiles.filter((g) => g.staged).length;
+  const stagedCount = shownGitFiles.filter((g) => g.staged).length;
   const commitPaths = [...new Set(pickedRows.map((r) => r.entry.path))];
 
   /** 交给当前助手提交：只填进输入框，用户看过再发。多个仓库时写明在哪个仓库 */
   const askCommit = () => {
     const paths = new Set(commitPaths);
-    const files = gitFiles
+    const files = shownGitFiles
       .filter((g) => paths.has(g.path))
       .map((g) => ({ path: g.path, staged: g.staged, unstaged: g.unstaged }));
     if (files.length) fillComposer(buildCommitPrompt(files, wtCwd ?? (label ? gitCwd : undefined)));
@@ -517,7 +558,17 @@ export const RepoGitSection: React.FC<{
         <span className={pane.repoPrimary}>{t('ui.cli-monitor.project-primary')}</span>
       ) : null}
       <span className={styles.wbSpacer} />
-      {gitFiles.length ? <span className={styles.count}>{gitFiles.length}</span> : null}
+      {collapsed && branch ? (
+        <span className={pane.repoMeta} data-testid="repo-section-branch">
+          {branch}
+        </span>
+      ) : null}
+      {collapsed && !shownGitFiles.length ? (
+        <span className={pane.repoMeta} data-testid="repo-section-clean">
+          {t('ui.session-workspace.working-tree-clean-nothing-to-commit')}
+        </span>
+      ) : null}
+      {shownGitFiles.length ? <span className={styles.count}>{shownGitFiles.length}</span> : null}
     </button>
   ) : null;
 
@@ -546,9 +597,10 @@ export const RepoGitSection: React.FC<{
       className={label ? pane.repoSection : pane.repoSingle}
       data-testid="repo-section"
       data-cwd={cwd}
+      data-collapsed={label ? collapsed || undefined : undefined}
     >
       {head}
-      {collapsed ? null : (
+      {headOnly ? null : (
         <>
           {/* 当前分支：改动说的都是这个分支上的工作区 */}
           {branchBar}
@@ -594,7 +646,7 @@ export const RepoGitSection: React.FC<{
             </p>
           ) : null}
           <div className={`${styles.body} ${pane.repoBody}`} data-testid="git-list">
-            {!gitFiles.length ? (
+            {!shownGitFiles.length ? (
               <p className={styles.empty} data-testid="git-clean">
                 {t('ui.session-workspace.working-tree-clean-nothing-to-commit')}
               </p>

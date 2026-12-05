@@ -13,7 +13,7 @@ type Procedure struct {
 	Surfaces  []string
 }
 
-// 合计 538：mutation 387 / query 146 / stream 5
+// 合计 539：mutation 387 / query 147 / stream 5
 var Procedures = []Procedure{
 	{Name: "agents.scan", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat", "settings"}},
 	{Name: "agents.setSettings", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat", "settings"}},
@@ -249,6 +249,7 @@ var Procedures = []Procedure{
 	{Name: "harness.gitDiscard", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
 	{Name: "harness.gitDiscardUndo", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
 	{Name: "harness.gitFetch", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
+	{Name: "harness.gitRepos", Kind: "query", Dangerous: false, Surfaces: []string{"chat"}},
 	{Name: "harness.gitPull", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
 	{Name: "harness.gitPush", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
 	{Name: "harness.gitStage", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
@@ -898,6 +899,7 @@ var ProcHarnessGitDiff = CallSpec[HarnessGitDiffInputT, HarnessGitDiffOutputT]{N
 var ProcHarnessGitDiscard = CallSpec[HarnessGitDiscardInputT, HarnessGitDiscardOutputT]{Name: "harness.gitDiscard"}
 var ProcHarnessGitDiscardUndo = CallSpec[HarnessGitDiscardUndoInputT, HarnessGitDiscardUndoOutputT]{Name: "harness.gitDiscardUndo"}
 var ProcHarnessGitFetch = CallSpec[HarnessGitFetchInputT, HarnessGitFetchOutputT]{Name: "harness.gitFetch"}
+var ProcHarnessGitRepos = CallSpec[HarnessGitReposInputT, HarnessGitReposOutputT]{Name: "harness.gitRepos"}
 var ProcHarnessGitPull = CallSpec[HarnessGitPullInputT, HarnessGitPullOutputT]{Name: "harness.gitPull"}
 var ProcHarnessGitPush = CallSpec[HarnessGitPushInputT, HarnessGitPushOutputT]{Name: "harness.gitPush"}
 var ProcHarnessGitStage = CallSpec[HarnessGitStageInputT, HarnessGitStageOutputT]{Name: "harness.gitStage"}
@@ -1439,6 +1441,7 @@ var SpecNames = map[string]string{
 	"ProcHarnessGitDiscard":                "harness.gitDiscard",
 	"ProcHarnessGitDiscardUndo":            "harness.gitDiscardUndo",
 	"ProcHarnessGitFetch":                  "harness.gitFetch",
+	"ProcHarnessGitRepos":                  "harness.gitRepos",
 	"ProcHarnessGitPull":                   "harness.gitPull",
 	"ProcHarnessGitPush":                   "harness.gitPush",
 	"ProcHarnessGitStage":                  "harness.gitStage",

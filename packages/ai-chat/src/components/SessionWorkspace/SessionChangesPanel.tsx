@@ -1,7 +1,9 @@
 /**
  * Codex 右栏：「改动 · 文件」两视图。
  * 改动：git 仓库里以 `git status` / `git diff` 为准，本会话助手改过的文件带标记；项目有多个文件夹时每个仓库一段
- * （RepoGitSection；同一个仓库的多个文件夹合成一段）。都不是 git 仓库（或读不到）时退回本会话变更树。
+ * （RepoGitSection；同一个仓库的多个文件夹合成一段）。一个文件夹下直接子目录各自是 git 仓库（一个目录放了多个项目）时，
+ * 按这些子仓库分段（各自的分支与改动），父文件夹自己也是仓库且有自身改动时再单独一段。
+ * 都不是 git 仓库（或读不到）时退回本会话变更树。
  * 文件：一个文件夹时就是它的目录树；多个时每个文件夹一个顶层节点（主文件夹默认展开）。中栏 Diff 见 CenterChangesHost。
  */
 import { t, useLocale, useTabIndicator } from '@nomi-ai/ui';
@@ -36,7 +38,7 @@ import { rootOf, workspaceKey } from '../../utils/workspacePath';
 import { ChangeFileTree } from './ChangeFileTree';
 import { useChangesUi } from './ChangesUiContext';
 import { FileReview, type ReviewFile } from './FileReview';
-import { RepoGitSection, type RepoReport } from './RepoGitSection';
+import { RepoGitSection, relOf, type RepoReport } from './RepoGitSection';
 import styles from './SessionWorkspace.module.css';
 import pane from './WorkspacePane.module.css';
 
@@ -44,6 +46,28 @@ type View = 'changes' | 'workspace';
 const sep = (root: string) => (root.includes('\\') && !root.includes('/') ? '\\' : '/');
 const joinPath = (root: string, rel: string) =>
   `${root.replace(/[\\/]+$/, '')}${sep(root)}${rel.replace(/^[\\/]+/, '')}`;
+/** 上一级目录（根目录时返回自己） */
+const parentDirOf = (p: string) => {
+  const norm = p.replace(/[\\/]+$/, '');
+  const i = Math.max(norm.lastIndexOf('/'), norm.lastIndexOf('\\'));
+  if (i > 0) return norm.slice(0, i);
+  return i === 0 ? sep(p) : norm || p;
+};
+/** 路径是否在 dir 里（相等或在它下面） */
+const inSub = (path: string, dir: string) => {
+  const f = path.replace(/\\/g, '/');
+  const k = dir.replace(/\\/g, '/').replace(/\/+$/, '');
+  return f === k || f.startsWith(`${k}/`);
+};
+/** 多个文件夹：本会话变更按所在文件夹分开（都不在的算主文件夹的） */
+const groupChanges = (changes: readonly ChangeEntry[], fds: readonly string[]) => {
+  const m = new Map<string, ChangeEntry[]>(fds.map((r) => [r, []]));
+  for (const c of changes) {
+    const r = rootOf(fds, c.file) ?? fds[0];
+    if (r) m.get(r)!.push(c);
+  }
+  return m;
+};
 
 /** 磁盘树（相对路径）的路径换成绝对路径：多个文件夹时节点要能区分是哪个文件夹的 */
 const absTree = (nodes: readonly ChangeTreeNode[], root: string): ChangeTreeNode[] =>
@@ -92,6 +116,11 @@ export const SessionChangesPanel: React.FC<{
   const [nonce, setNonce] = useState(0);
   /** 各仓库段报上来的状态 */
   const [reports, setReports] = useState<Record<string, RepoReport>>({});
+  /** 一个文件夹下直接子目录各自是 git 仓库：fd → 子仓库（空 = 不按子仓库分段） */
+  const [nested, setNested] = useState<Record<string, string[]>>({});
+  /** 各段的展开 / 收起：换文件夹不丢，默认展开 */
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [nestedScan, setNestedScan] = useState(0);
   const prevCount = useRef(0);
   const panelRef = useRef<HTMLElement>(null);
   const resource = useResourceContext();
@@ -103,6 +132,8 @@ export const SessionChangesPanel: React.FC<{
     return list.filter((r, i) => list.findIndex((x) => workspaceKey(x) === workspaceKey(r)) === i);
   }, [rootsProp, cwd]);
   const rootsKey = roots.join('\0');
+  /** 是否已经问过内核子仓库（wails 传输没有这个查询时，问完仍为空就不一直等） */
+  const [nestedAsked, setNestedAsked] = useState<Record<string, boolean>>({});
   const multi = roots.length > 1;
   const primary = roots[0] ?? null;
   // 文件夹变了：旧的状态不带过来
@@ -116,19 +147,132 @@ export const SessionChangesPanel: React.FC<{
     (root: string, r: RepoReport) => setReports((m) => (m[root] === r ? m : { ...m, [root]: r })),
     [],
   );
+  const prevNested = useRef<Record<string, string[]>>({});
+  if (prevNested.current !== nested) prevNested.current = nested;
+  // 一个目录里放了多个项目：问内核这些文件夹的直接子目录里各自是 git 仓库的有哪些（重启后、刷新时重扫）
+  const projectRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (lockedView === 'workspace' || !roots.length) return;
+    // 换了项目 / 文件夹：上一次的扫描结果不算（不让新文件夹等旧结果）
+    if (projectRef.current !== rootsKey) {
+      projectRef.current = rootsKey;
+      setNested({});
+      setNestedAsked({});
+    }
+    let alive = true;
+    const same = (a: readonly string[] | undefined, b: readonly string[]) =>
+      !!a && a.length === b.length && a.every((x, i) => x === b[i]);
+    void Promise.all(
+      roots.map(async (r) => {
+        try {
+          return [r, await harnessClient.gitRepos(r)] as const;
+        } catch {
+          // 读不到时沿用上一次的结果（别把已有的子仓库段撤掉）
+          return [r, prevNested.current[r] ?? []] as const;
+        }
+      }),
+    ).then((got) => {
+      if (!alive) return;
+      setNestedAsked((m) => {
+        const next = { ...m };
+        for (const [r] of got) next[r] = true;
+        return next;
+      });
+      setNested((prev) => {
+        const next: Record<string, string[]> = {};
+        let changed = false;
+        for (const [r, list] of got) {
+          next[r] = list;
+          if (!same(prev[r], list)) changed = true;
+        }
+        return changed ? next : prev;
+      });
+    });
+    return () => {
+      alive = false;
+    };
+  }, [rootsKey, nestedScan]); // eslint-disable-line react-hooks/exhaustive-deps -- roots 由 rootsKey 决定，lockedView 只决定是否扫
 
   const changes = useMemo(() => aggregateSessionChanges(messages), [messages]);
   const changeByFile = useMemo(() => new Map(changes.map((c) => [c.file, c])), [changes]);
-  /** 多个文件夹：本会话变更按所在文件夹分开（都不在的算主文件夹的） */
+  /** 本会话变更按所在文件夹分开（都不在的算主文件夹的）：父文件夹再把它的全部子仓库合进来 */
   const changesByRoot = useMemo(() => {
-    const m = new Map<string, ChangeEntry[]>(roots.map((r) => [r, []]));
-    for (const c of changes) {
-      const r = rootOf(roots, c.file) ?? primary;
-      if (r) m.get(r)!.push(c);
+    const m = groupChanges(changes, roots);
+    for (const r of roots) {
+      const subs = nested[r];
+      if (!subs?.length) continue;
+      m.set(
+        r,
+        changes.filter((c) => rootOf(roots, c.file) === r || subs.some((sub) => inSub(c.file, sub))),
+      );
     }
     return m;
-  }, [changes, roots, primary]);
+  }, [changes, roots, nested]);
+  /** 这个文件夹下已知的直接子 git 仓库（内核在不足两个时返回空） */
+  const subsOf = (r: string) => nested[r] ?? [];
+  const normPath = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '');
+  /** git status 里的这一项是不是某个嵌套仓库目录本身（或它里面的路径） */
+  const isNestedRepoEntry = (gitRoot: string, file: string, subs: readonly string[]) => {
+    const rel = normPath(relOf(gitRoot, file));
+    return subs.some((sub) => {
+      const subRel = normPath(relOf(gitRoot, sub));
+      return rel === subRel || (!!subRel && rel.startsWith(`${subRel}/`));
+    });
+  };
+  /**
+   * 画出来的分段。父文件夹始终挂着（好报告 git 状态），但不一定画出来：
+   * 父文件夹不是仓库、或它自己的改动全是子仓库目录时，只画子仓库。
+   * 没有多个子仓库时，照常画这个文件夹本身。
+   */
+  const visibleOf = (r: string): string[] => {
+    const subs = subsOf(r);
+    if (!subs.length) return [r];
+    const rep = reports[r];
+    const parentIsGit = rep?.state === 'git';
+    const root = rep?.gitRoot ?? r;
+    const paths = rep?.paths ?? [];
+    const own =
+      parentIsGit &&
+      (paths.length ? paths.some((p) => !isNestedRepoEntry(root, p, subs)) : !!rep?.files);
+    // 只有一个子仓库、父目录没有别的改动：不分段，照常显示这个文件夹
+    if (subs.length < 2 && !own) return [r];
+    if (!rep || rep.state === 'loading') return subs.length >= 2 ? subs : [r];
+    if (!parentIsGit) return subs.length >= 2 ? subs : [r];
+    return own ? [r, ...subs] : subs;
+  };
+  const collect = (pick: (r: string) => string[]) => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const r of roots) {
+      for (const d of pick(r)) {
+        const k = workspaceKey(d);
+        if (seen.has(k)) continue;
+        seen.add(k);
+        out.push(d);
+      }
+    }
+    return out;
+  };
+  /** 挂载的段：每个文件夹本身 + 它的子仓库。父文件夹即使不画，也挂着以便报告状态 */
+  const mounted = useMemo(() => {
+    if (lockedView === 'workspace') return [];
+    return collect((r) => [r, ...subsOf(r)]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- collect / subsOf 读的就是这些值
+  }, [rootsKey, nested, lockedView]);
+  const fds = useMemo(() => {
+    if (lockedView === 'workspace') return [];
+    return collect(visibleOf);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- visibleOf 读的就是这些值
+  }, [rootsKey, nested, reports, lockedView]);
   const label = (r: string) => projectNameFromCwd(r);
+  /** 段头：和别的文件夹同名时带上父文件夹名（一个目录里多个项目各叫 src / api 时也分得清） */
+  const sectionLabel = (fd: string) => {
+    const name = label(fd);
+    const parent = parentDirOf(fd);
+    return fds.some((x) => x !== fd && label(x) === name && parentDirOf(x) !== parent)
+      ? `${label(parent)}/${name}`
+      : name;
+  };
   const wrapRoots = (build: (root: string) => ChangeTreeNode[]): ChangeTreeNode[] =>
     roots.map((r, i) => ({
       kind: 'dir' as const,
@@ -226,9 +370,9 @@ export const SessionChangesPanel: React.FC<{
     prevCount.current = changes.length;
   }, [changes.length]);
 
-  // 各段的状态：有一个是 git 仓库就按 git 显示；同一个仓库（gitRoot 相同）只留第一段
-  const repoStates = roots.map((r) => reports[r]);
-  const gitRepos = roots.filter((r) => reports[r]?.state === 'git');
+  // 各段（每个文件夹和它的子仓库）的状态：有一个是 git 仓库就按 git 显示；同一个仓库（gitRoot 相同）只留第一段
+  const repoStates = fds.map((r) => reports[r]);
+  const gitRepos = fds.filter((r) => reports[r]?.state === 'git');
   const dupOf = (r: string) => {
     const root = reports[r]?.gitRoot;
     if (!root) return false;
@@ -239,9 +383,11 @@ export const SessionChangesPanel: React.FC<{
   const source: 'git' | 'session' | 'loading' =
     shownRepos.length > 0
       ? 'git'
-      : roots.length && repoStates.some((x) => !x || x.state === 'loading')
+      : fds.length && repoStates.some((x) => !x || x.state === 'loading')
         ? 'loading'
-        : 'session';
+        : roots.some((r) => !nestedAsked[r])
+          ? 'loading'
+          : 'session';
   const gitTotals = shownRepos.reduce(
     (a, r) => {
       const x = reports[r]!;
@@ -367,7 +513,7 @@ export const SessionChangesPanel: React.FC<{
 
   const gitNote = (() => {
     if (source === 'git') return null;
-    const bad = roots.map((r) => reports[r]).find((x) => x?.state === 'error');
+    const bad = fds.map((r) => reports[r]).find((x) => x?.state === 'error');
     return bad ? bad.error || t('ui.session-workspace.could-not-read-git-status') : null;
   })();
 
@@ -501,22 +647,33 @@ export const SessionChangesPanel: React.FC<{
   );
 
   // 各仓库段一直挂着（报状态、跟着助手的改动刷新）；不在「改动」视图或不是 git 时不画
+  // segmenting：一个目录里放了多个项目，按文件夹 + 子仓库分段；只有一个文件夹时就是整个「改动」视图，没有段头
+  const segmenting = fds.length > 1;
+  const visibleKeys = new Set(fds.map((r) => workspaceKey(r)));
+  /** 轮到读 git 的那一段：前面的段都读到了才轮到后面（它们读到了这里才知道有没有改动、显不显示） */
+  const pendingAt = mounted.findIndex((r) => !reports[r] || reports[r]?.state === 'loading');
   const q = filter.trim().toLowerCase();
-  const sections = roots.map((r, i) => (
+  const sections = mounted.map((r, i) => (
     <RepoGitSection
       key={r}
       cwd={r}
       keyPrefix={multi ? `g:${i}|` : 'g:'}
-      label={multi ? label(r) : undefined}
-      primary={multi && i === 0}
+      label={segmenting && visibleKeys.has(workspaceKey(r)) ? sectionLabel(r) : undefined}
+      primary={segmenting && r === roots[0] && visibleKeys.has(workspaceKey(r))}
+      collapsed={segmenting ? !!collapsed[workspaceKey(r)] : false}
+      onToggle={() =>
+        setCollapsed((m) => ({ ...m, [workspaceKey(r)]: !m[workspaceKey(r)] }))
+      }
+      firstPending={pendingAt >= 0 && i > pendingAt}
+      hideNestedDirs={subsOf(r)}
       show={
         lockedView === 'workspace'
           ? 'none'
-          : dupOf(r)
+          : dupOf(r) || !visibleKeys.has(workspaceKey(r))
             ? 'none'
             : changesActive
               ? 'all'
-              : multi
+              : segmenting
                 ? 'none'
                 : 'branch'
       }
@@ -616,6 +773,7 @@ export const SessionChangesPanel: React.FC<{
               className={styles.iconBtn}
               onClick={() => {
                 setNonce((n) => n + 1);
+                setNestedScan((n) => n + 1);
                 if (workspaceActive) void refreshDisk();
               }}
               disabled={refreshing}
@@ -654,8 +812,8 @@ export const SessionChangesPanel: React.FC<{
       {changesActive && source === 'git' ? filterBox : null}
       {lockedView === 'workspace' ? null : (
         <div
-          className={multi && changesActive && source === 'git' ? pane.repoStack : pane.repoSingle}
-          data-testid={multi ? 'repo-stack' : undefined}
+          className={segmenting && changesActive && source === 'git' ? pane.repoStack : pane.repoSingle}
+          data-testid={segmenting ? 'repo-stack' : undefined}
         >
           {sections}
         </div>

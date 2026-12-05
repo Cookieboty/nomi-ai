@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -254,6 +255,83 @@ func splitNullPaths(raw []byte) []string {
 	return out
 }
 
+// isNestedRepoDir：rel 是不是一个独立 git 仓库的根（.git 目录，或 worktree / submodule 的 gitfile）。
+// 工作区根目录下嵌套的仓库，影子 git 只会把目录本身列成未跟踪项；快照要按文件记下里面的工作区文件，
+// 恢复时只删本轮新增的文件，不能把整个仓库目录（连同 .git）删掉。
+func isNestedRepoDir(realRoot, rel string) bool {
+	abs := filepath.Join(realRoot, filepath.FromSlash(rel))
+	fi, err := os.Lstat(abs)
+	if err != nil || !fi.IsDir() {
+		return false
+	}
+	fi, err = os.Lstat(filepath.Join(abs, ".git"))
+	if err != nil {
+		return false
+	}
+	return fi.IsDir() || fi.Mode().IsRegular()
+}
+
+// expandNestedPaths：paths 里嵌套 git 仓库下的路径展开成工作区文件（不含仓库自己的 .git，含更深一层仓库的文件）；
+// 嵌套仓库的目录本身不进 index（git 会打印 Ignoring path）。positions 是路径在 paths 里的位置，展开项跟着原位置走。
+func expandNestedPaths(realRoot string, paths []string) (expanded []string, positions []int) {
+	for i, rel := range paths {
+		dir := strings.TrimSuffix(rel, "/")
+		for {
+			if isNestedRepoDir(realRoot, dir) {
+				for _, f := range workTreeFiles(realRoot, dir) {
+					expanded = append(expanded, f)
+					positions = append(positions, i)
+				}
+				break
+			}
+			next := filepath.ToSlash(filepath.Dir(dir))
+			if next == dir || next == "." || next == "/" {
+				break
+			}
+			dir = next
+		}
+	}
+	return expanded, positions
+}
+
+// workTreeFiles：嵌套仓库 root 下的工作区文件（相对工作区根的斜杠路径），排除该仓库自己的 .git 元数据与影子 git 的默认忽略项。
+func workTreeFiles(realRoot, root string) []string {
+	base := filepath.Join(realRoot, filepath.FromSlash(root))
+	var out []string
+	_ = filepath.WalkDir(base, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		rel, relErr := filepath.Rel(base, p)
+		if relErr != nil {
+			return nil
+		}
+		rel = filepath.ToSlash(rel)
+		if rel == "." {
+			return nil
+		}
+		ignored := rel == ".git" || strings.HasPrefix(rel, ".git/")
+		if d.IsDir() && !ignored {
+			// 嵌套仓库里可能还有更深一层仓库：它自己的工作区文件照样纳入快照
+			switch rel {
+			case "node_modules", ".nomi", ".venv", "venv", "target", ".pnpm-store", ".next", "dist", "build":
+				ignored = true
+			}
+		}
+		if ignored {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !d.IsDir() {
+			out = append(out, root+"/"+rel)
+		}
+		return nil
+	})
+	return out
+}
+
 // Capture creates an isolated workspace snapshot before an agent turn and binds it to turnID.
 func (s *Store) Capture(ctx context.Context, scopeID, turnID, workspaceRoot string) (string, error) {
 	if s == nil || scopeID == "" || turnID == "" {
@@ -287,7 +365,7 @@ func (s *Store) Capture(ctx context.Context, scopeID, turnID, workspaceRoot stri
 		return "", err
 	}
 	seen := map[string]bool{}
-	var pathsBuf bytes.Buffer
+	var listed []string
 	for _, rel := range splitNullPaths(lsRaw) {
 		if seen[rel] || rel == ".git" || strings.HasPrefix(rel, ".git/") {
 			continue
@@ -305,8 +383,41 @@ func (s *Store) Capture(ctx context.Context, scopeID, turnID, workspaceRoot stri
 		} else if !os.IsNotExist(statErr) {
 			continue
 		}
+		listed = append(listed, rel)
+	}
+	// 嵌套 git 仓库：ls-files 只给出仓库目录本身，展开成里面的工作区文件（不含仓库自己的 .git），
+	// 否则快照里没有这些文件，恢复时整个仓库目录会被当成新增项删掉。
+	// 普通目录（如本轮新建、里面没有嵌套仓库）照原样记下，恢复时整目录删掉。
+	nested := map[int]bool{}
+	extra, positions := expandNestedPaths(realRoot, listed)
+	for _, pos := range positions {
+		nested[pos] = true
+	}
+	after := make([][]string, len(listed))
+	for i, rel := range extra {
+		after[positions[i]] = append(after[positions[i]], rel)
+	}
+	var pathsBuf bytes.Buffer
+	put := func(rel string) {
+		if seen[rel] || rel == ".git" || strings.HasPrefix(rel, ".git/") || isSymlinkEscaping(realRoot, rel) {
+			return
+		}
+		if fi, statErr := os.Lstat(filepath.Join(realRoot, filepath.FromSlash(rel))); statErr != nil || fi.IsDir() {
+			return
+		}
+		seen[rel] = true
 		pathsBuf.WriteString(rel)
 		pathsBuf.WriteByte(0)
+	}
+	for i, rel := range listed {
+		if !nested[i] {
+			pathsBuf.WriteString(rel)
+			pathsBuf.WriteByte(0)
+			continue
+		}
+		for _, f := range after[i] {
+			put(f)
+		}
 	}
 
 	if pathsBuf.Len() > 0 {
@@ -448,8 +559,9 @@ func (s *Store) Restore(ctx context.Context, scopeID, turnID, workspaceRoot stri
 	}
 
 	// Remove newly added unignored files while leaving .gitignore / info/exclude files (e.g. .env, node_modules) untouched.
+	// 嵌套 git 仓库的目录本身永远不整目录删除：快照时已在里面的文件由 read-tree 恢复，本轮新增的按文件删。
 	for _, rel := range untrackedAdded {
-		if rel == "" || rel == ".git" || strings.HasPrefix(rel, ".git/") {
+		if rel == "" || rel == ".git" || strings.HasPrefix(rel, ".git/") || isNestedRepoDir(realRoot, rel) {
 			continue
 		}
 		abs := filepath.Join(realRoot, filepath.FromSlash(rel))

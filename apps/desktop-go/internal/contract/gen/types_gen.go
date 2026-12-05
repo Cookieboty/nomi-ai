@@ -24824,6 +24824,10 @@ func (x HarnessGitFetchOutput) MarshalJSON() ([]byte, error) {
 	return json.Marshal(m)
 }
 
+type HarnessGitReposInput struct {
+	Cwd string `json:"cwd"`
+}
+
 type HarnessGitPullInput struct {
 	Cwd string `json:"cwd"`
 }
@@ -58083,6 +58087,10 @@ type HarnessGitDiscardUndoOutputT = HarnessGitDiscardUndoOutput
 // HarnessGitFetchInputT 是 harness.gitFetch 的入参
 type HarnessGitFetchInputT = HarnessGitFetchInput
 type HarnessGitFetchOutputT = HarnessGitFetchOutput
+
+// HarnessGitReposInputT 是 harness.gitRepos 的入参
+type HarnessGitReposInputT = HarnessGitReposInput
+type HarnessGitReposOutputT = []string
 
 // HarnessGitPullInputT 是 harness.gitPull 的入参
 type HarnessGitPullInputT = HarnessGitPullInput

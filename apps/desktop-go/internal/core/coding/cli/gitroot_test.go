@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/Cookieboty/nomi-ai/apps/desktop-go/internal/jsutil"
@@ -87,5 +88,68 @@ func TestGitSummaryMatchesDiff(t *testing.T) {
 
 	if r := GitSummary(t.TempDir()); r.Get("ok") != false {
 		t.Fatal("not a repo: ok=false")
+	}
+}
+
+// gitRepos：一个目录下直接子目录各自是 git 仓库时按名字列出来；父目录自己的仓库、普通子目录、
+// 同一个仓库的普通子目录都不算（它们由 gitRoot 合成一段）。
+func TestGitReposFindsNestedProjects(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	root := t.TempDir()
+	gitIn := func(dir string, args ...string) {
+		t.Helper()
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@t"}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+filepath.Join(root, "no-gitconfig"))
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v in %s: %v\n%s", args, dir, err, out)
+		}
+	}
+	repos := func(dir string) []string {
+		t.Helper()
+		var names []string
+		for _, p := range GitRepos(dir) {
+			names = append(names, filepath.Base(p))
+		}
+		return names
+	}
+
+	// 父目录不是仓库：两个子目录各自是仓库，一个是普通目录
+	plainParent := filepath.Join(root, "plain")
+	for _, name := range []string{"b-repo", "a-repo"} {
+		gitIn(filepath.Join(plainParent, name), "init", "-q")
+	}
+	if err := os.MkdirAll(filepath.Join(plainParent, "docs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := repos(plainParent); !slices.Equal(got, []string{"a-repo", "b-repo"}) {
+		t.Fatalf("plain parent: %v", got)
+	}
+
+	// 只有一个子仓库：不分区，照常显示父目录
+	single := filepath.Join(root, "single")
+	gitIn(filepath.Join(single, "only"), "init", "-q")
+	if got := repos(single); got != nil {
+		t.Fatalf("single nested repo should not force sections: %v", got)
+	}
+
+	// 父目录也是仓库：子仓库和普通子目录都不算；父目录里只有一个子仓库时也不分区
+	parentRepo := filepath.Join(root, "parent")
+	gitIn(parentRepo, "init", "-q")
+	gitIn(filepath.Join(parentRepo, "sub"), "init", "-q")
+	if got := repos(parentRepo); got != nil {
+		t.Fatalf("parent repo with one nested repo should not force sections: %v", got)
+	}
+	gitIn(filepath.Join(parentRepo, "vendor"), "init", "-q")
+	if got := repos(parentRepo); !slices.Equal(got, []string{"sub", "vendor"}) {
+		t.Fatalf("parent repo: %v", got)
+	}
+
+	if got := GitRepos(t.TempDir()); got != nil {
+		t.Fatalf("empty dir: %v", got)
 	}
 }

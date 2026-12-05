@@ -7,6 +7,7 @@ import {
   GitBranchResult,
   GitDiffResult,
   GitOpResult,
+  GitRepoList,
   GitSummaryResult,
   GitSyncStatus,
   GitWorktreeList,
@@ -19,6 +20,8 @@ export const harnessWorkspaceProcedures = {
   // 右栏「改动」（cli/gitOps.ts）：cwd 必须是已知工作区，主进程核对
   'harness.gitDiff': { kind: 'query', surfaces: ['chat'], input: cwd, output: GitDiffResult },
   'harness.gitSummary': { kind: 'query', surfaces: ['chat'], input: cwd, output: GitSummaryResult },
+  /** 一个文件夹下直接子目录里各自是 git 仓库（一个目录放了多个项目）：右栏按这些子仓库分段；空数组 = 照常显示 cwd */
+  'harness.gitRepos': { kind: 'query', surfaces: ['chat'], input: cwd, output: GitRepoList },
   'harness.gitBranch': {
     kind: 'query',
     surfaces: ['chat'],
