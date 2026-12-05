@@ -10,7 +10,7 @@ import { buildDocs, docFile, syncDocs } from "./docs.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const origin = "https://withnomi.app";
-const pages = ["index", "features", "download", "changelog", "privacy"];
+const pages = ["index", "features", "download", "changelog", "privacy", "contributors"];
 const langs = ["en", "zh"];
 const hreflang = { zh: "zh-CN", en: "en" };
 const ogLocale = { zh: "zh_CN", en: "en_US" };
@@ -436,6 +436,7 @@ const redirectSpecs = [
   ["en/download.html", "../download.html", `${origin}/download.html`, "Nomi — Download", "en"],
   ["en/changelog.html", "../changelog.html", `${origin}/changelog.html`, "Nomi — Changelog", "en"],
   ["en/privacy.html", "../privacy.html", `${origin}/privacy.html`, "Nomi — Privacy", "en"],
+  ["en/contributors.html", "../contributors.html", `${origin}/contributors.html`, "Nomi — Contributors", "en"],
   ["en/docs.html", "../docs.html", `${origin}/docs.html`, "Nomi — Docs", "en"],
   ...docsByLang.en.pages
     .filter((p) => p.slug)
@@ -471,6 +472,7 @@ outputs["llms.txt"] = `# Nomi
 - Download (v${version}): ${origin}/download.html (${origin}/zh/download.html)
 - Changelog: ${origin}/changelog.html (${origin}/zh/changelog.html)
 - Privacy & Security: ${origin}/privacy.html (${origin}/zh/privacy.html)
+- Contributor cards: ${origin}/contributors.html (${origin}/zh/contributors.html)
 - Repository: https://github.com/Cookieboty/nomi
 
 ## Core Capabilities

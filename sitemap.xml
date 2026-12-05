@@ -71,6 +71,20 @@
     <xhtml:link rel="alternate" hreflang="x-default" href="https://withnomi.app/privacy.html" />
   </url>
   <url>
+    <loc>https://withnomi.app/contributors.html</loc>
+    <lastmod>2026-12-05</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://withnomi.app/contributors.html" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://withnomi.app/zh/contributors.html" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://withnomi.app/contributors.html" />
+  </url>
+  <url>
+    <loc>https://withnomi.app/zh/contributors.html</loc>
+    <lastmod>2026-12-05</lastmod>
+    <xhtml:link rel="alternate" hreflang="en" href="https://withnomi.app/contributors.html" />
+    <xhtml:link rel="alternate" hreflang="zh-CN" href="https://withnomi.app/zh/contributors.html" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://withnomi.app/contributors.html" />
+  </url>
+  <url>
     <loc>https://withnomi.app/docs.html</loc>
     <lastmod>2026-12-05</lastmod>
     <xhtml:link rel="alternate" hreflang="en" href="https://withnomi.app/docs.html" />

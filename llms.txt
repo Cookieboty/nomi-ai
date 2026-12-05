@@ -8,6 +8,7 @@
 - Download (v2.5.13): https://withnomi.app/download.html (https://withnomi.app/zh/download.html)
 - Changelog: https://withnomi.app/changelog.html (https://withnomi.app/zh/changelog.html)
 - Privacy & Security: https://withnomi.app/privacy.html (https://withnomi.app/zh/privacy.html)
+- Contributor cards: https://withnomi.app/contributors.html (https://withnomi.app/zh/contributors.html)
 - Repository: https://github.com/Cookieboty/nomi
 
 ## Core Capabilities
