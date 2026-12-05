@@ -27446,32 +27446,6 @@
     "additionalProperties": {}
    }
   },
-  "harness.gitRepos": {
-   "kind": "query",
-   "dangerous": false,
-   "surfaces": [
-    "chat"
-   ],
-   "input": {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "type": "object",
-    "properties": {
-     "cwd": {
-      "type": "string"
-     }
-    },
-    "required": [
-     "cwd"
-    ]
-   },
-   "output": {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "type": "array",
-    "items": {
-     "type": "string"
-    }
-   }
-  },
   "harness.gitPull": {
    "kind": "mutation",
    "dangerous": true,
@@ -27540,6 +27514,32 @@
      "ok"
     ],
     "additionalProperties": {}
+   }
+  },
+  "harness.gitRepos": {
+   "kind": "query",
+   "dangerous": false,
+   "surfaces": [
+    "chat"
+   ],
+   "input": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "cwd": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "cwd"
+    ]
+   },
+   "output": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "array",
+    "items": {
+     "type": "string"
+    }
    }
   },
   "harness.gitStage": {

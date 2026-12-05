@@ -5,6 +5,10 @@ All notable changes to Nomi. Generated from [changesets](.changeset/) by
 
 ## Unreleased
 
+### Features
+
+- **usage:** 用量分析总览、顶栏今日消耗与账号订阅额度文案 (`@nomi-ai/i18n` patch)
+
 ### Fixes
 
 - **workspace:** 同一目录下多个 Git 仓库时，右栏按仓库分段显示，并避免恢复检查点时误删嵌套仓库 (`@nomi-ai/contract` patch)

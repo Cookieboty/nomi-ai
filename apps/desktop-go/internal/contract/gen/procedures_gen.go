@@ -249,9 +249,9 @@ var Procedures = []Procedure{
 	{Name: "harness.gitDiscard", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
 	{Name: "harness.gitDiscardUndo", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
 	{Name: "harness.gitFetch", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
-	{Name: "harness.gitRepos", Kind: "query", Dangerous: false, Surfaces: []string{"chat"}},
 	{Name: "harness.gitPull", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
 	{Name: "harness.gitPush", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
+	{Name: "harness.gitRepos", Kind: "query", Dangerous: false, Surfaces: []string{"chat"}},
 	{Name: "harness.gitStage", Kind: "mutation", Dangerous: true, Surfaces: []string{"chat"}},
 	{Name: "harness.gitSuggestMessage", Kind: "mutation", Dangerous: false, Surfaces: []string{"chat"}},
 	{Name: "harness.gitSummary", Kind: "query", Dangerous: false, Surfaces: []string{"chat"}},
@@ -899,9 +899,9 @@ var ProcHarnessGitDiff = CallSpec[HarnessGitDiffInputT, HarnessGitDiffOutputT]{N
 var ProcHarnessGitDiscard = CallSpec[HarnessGitDiscardInputT, HarnessGitDiscardOutputT]{Name: "harness.gitDiscard"}
 var ProcHarnessGitDiscardUndo = CallSpec[HarnessGitDiscardUndoInputT, HarnessGitDiscardUndoOutputT]{Name: "harness.gitDiscardUndo"}
 var ProcHarnessGitFetch = CallSpec[HarnessGitFetchInputT, HarnessGitFetchOutputT]{Name: "harness.gitFetch"}
-var ProcHarnessGitRepos = CallSpec[HarnessGitReposInputT, HarnessGitReposOutputT]{Name: "harness.gitRepos"}
 var ProcHarnessGitPull = CallSpec[HarnessGitPullInputT, HarnessGitPullOutputT]{Name: "harness.gitPull"}
 var ProcHarnessGitPush = CallSpec[HarnessGitPushInputT, HarnessGitPushOutputT]{Name: "harness.gitPush"}
+var ProcHarnessGitRepos = CallSpec[HarnessGitReposInputT, HarnessGitReposOutputT]{Name: "harness.gitRepos"}
 var ProcHarnessGitStage = CallSpec[HarnessGitStageInputT, HarnessGitStageOutputT]{Name: "harness.gitStage"}
 var ProcHarnessGitSuggestMessage = CallSpec[HarnessGitSuggestMessageInputT, HarnessGitSuggestMessageOutputT]{Name: "harness.gitSuggestMessage"}
 var ProcHarnessGitSummary = CallSpec[HarnessGitSummaryInputT, HarnessGitSummaryOutputT]{Name: "harness.gitSummary"}
@@ -1441,9 +1441,9 @@ var SpecNames = map[string]string{
 	"ProcHarnessGitDiscard":                "harness.gitDiscard",
 	"ProcHarnessGitDiscardUndo":            "harness.gitDiscardUndo",
 	"ProcHarnessGitFetch":                  "harness.gitFetch",
-	"ProcHarnessGitRepos":                  "harness.gitRepos",
 	"ProcHarnessGitPull":                   "harness.gitPull",
 	"ProcHarnessGitPush":                   "harness.gitPush",
+	"ProcHarnessGitRepos":                  "harness.gitRepos",
 	"ProcHarnessGitStage":                  "harness.gitStage",
 	"ProcHarnessGitSuggestMessage":         "harness.gitSuggestMessage",
 	"ProcHarnessGitSummary":                "harness.gitSummary",
