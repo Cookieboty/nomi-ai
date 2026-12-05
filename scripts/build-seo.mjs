@@ -135,7 +135,7 @@ function schemas({ lang, title, description, pageUrl, crumbs, isHome, isDownload
       alternateName: ["Nomi", "Nomi·诺米"],
       url: `${origin}/`,
       logo: `${origin}/assets/brand/favicon-96.png`,
-      sameAs: ["https://github.com/Cookieboty/nomi-ai"],
+      sameAs: ["https://github.com/Cookieboty/nomi"],
     },
     {
       "@type": "WebSite",
@@ -175,7 +175,7 @@ function schemas({ lang, title, description, pageUrl, crumbs, isHome, isDownload
       fileSize: "25MB",
       isAccessibleForFree: true,
       license: "https://opensource.org/license/mit",
-      codeRepository: "https://github.com/Cookieboty/nomi-ai",
+      codeRepository: "https://github.com/Cookieboty/nomi",
       downloadUrl: url("download", lang),
       releaseNotes: url("changelog", lang),
       inLanguage: ["en", "zh-CN"],
@@ -471,7 +471,7 @@ outputs["llms.txt"] = `# Nomi
 - Download (v${version}): ${origin}/download.html (${origin}/zh/download.html)
 - Changelog: ${origin}/changelog.html (${origin}/zh/changelog.html)
 - Privacy & Security: ${origin}/privacy.html (${origin}/zh/privacy.html)
-- Repository: https://github.com/Cookieboty/nomi-ai
+- Repository: https://github.com/Cookieboty/nomi
 
 ## Core Capabilities
 - **Parallel Agent Board**: Monitor Nomi chats, background sub-tasks, dispatched agents, and external terminal/IDE sessions (read-only) in one place, with automatic memory-pressure pause & resume.
@@ -482,11 +482,11 @@ outputs["llms.txt"] = `# Nomi
 - **Optional Desktop Character**: Off by default on fresh installs; every workbench capability works identically with it off.
 
 ## Installers (v${version})
-- Windows (64-bit): https://github.com/Cookieboty/nomi-ai/releases/download/v${version}/Nomi-Setup-${version}.exe
-- macOS (Apple silicon): https://github.com/Cookieboty/nomi-ai/releases/download/v${version}/Nomi-${version}-arm64.dmg
-- macOS (Intel): https://github.com/Cookieboty/nomi-ai/releases/download/v${version}/Nomi-${version}.dmg
-- Linux (AppImage): https://github.com/Cookieboty/nomi-ai/releases/download/v${version}/Nomi-${version}.AppImage
-- Linux (Debian/Ubuntu .deb): https://github.com/Cookieboty/nomi-ai/releases/download/v${version}/nomi_${version}_amd64.deb
+- Windows (64-bit): https://github.com/Cookieboty/nomi/releases/download/v${version}/Nomi-Setup-${version}.exe
+- macOS (Apple silicon): https://github.com/Cookieboty/nomi/releases/download/v${version}/Nomi-${version}-arm64.dmg
+- macOS (Intel): https://github.com/Cookieboty/nomi/releases/download/v${version}/Nomi-${version}.dmg
+- Linux (AppImage): https://github.com/Cookieboty/nomi/releases/download/v${version}/Nomi-${version}.AppImage
+- Linux (Debian/Ubuntu .deb): https://github.com/Cookieboty/nomi/releases/download/v${version}/nomi_${version}_amd64.deb
 
 ## Documentation Index
 - [Docs Home (EN)](${origin}/docs.html) / [Docs Home (ZH)](${origin}/zh/docs.html)

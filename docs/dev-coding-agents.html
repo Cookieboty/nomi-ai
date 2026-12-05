@@ -41,7 +41,7 @@
       "url": "https://withnomi.app/",
       "logo": "https://withnomi.app/assets/brand/favicon-96.png",
       "sameAs": [
-        "https://github.com/Cookieboty/nomi-ai"
+        "https://github.com/Cookieboty/nomi"
       ]
     },
     {
@@ -136,7 +136,7 @@
         <a href="../docs.html" aria-current="page" data-i18n="nav.docs">Docs</a>
         <a href="../changelog.html" data-i18n="nav.changelog">Changelog</a>
         <a class="nav-contact" href="../index.html#contact" data-contact-open data-i18n="nav.contact">Contact</a>
-        <a href="https://github.com/Cookieboty/nomi-ai">GitHub</a>
+        <a href="https://github.com/Cookieboty/nomi">GitHub</a>
       </nav>
       <div class="header-actions">
         <div class="lang-toggle" role="group" aria-label="Language" data-i18n-aria-label="nav.lang">
@@ -197,13 +197,13 @@
 <ul><li><strong>Official</strong>: The CLI uses an official account managed by Nomi (each account has an isolated config directory, and login is performed by the CLI itself; see <code>accounts/</code>). &quot;Local login&quot; is no longer supported: built-in agents do not use the machine's default CLI login directory; agents without official account support (<code>dsh</code>, Gemini) only have third-party sources. Legacy <code>local-&lt;kind&gt;</code> records are deleted on read, and tabs or &quot;default for new sessions&quot; preferences pointing to them switch to follow the default official account.</li><li><strong>Third-party</strong>: The CLI points to the local unified gateway. Before launch, the orchestrator issues a <code>nomi-tab-</code> token and registers a binding (tab, generation, model, thinking depth), waiting for confirmation before starting the process. Switching models or third-party providers re-registers the binding and takes effect on the next turn.</li></ul>
 <p>Official account sign-in: Codex uses device code flow — once the UI receives the sign-in URL and device code, it automatically opens the browser only once. Grok uses the <code>grok login --oauth</code> browser callback flow, where the CLI opens the browser. The sign-in modal does not inherit the settings page's embedded mode and only responds to an active sign-in initiated from the current page that has not been closed; late events arriving after close do not reopen the modal, and launch responses do not overwrite earlier sign-in progress.</p>
 <h2 id="subtasks-tabs-delegated-by-nomi"><a class="anchor" href="#subtasks-tabs-delegated-by-nomi" aria-hidden="true" tabindex="-1">#</a>Subtasks (Tabs Delegated by Nomi)</h2>
-<ul><li>Subtask drawer (<code>packages/ai-chat/src/components/SubagentPane</code>, state in <code>contexts/SubagentPaneContext</code>): the main column stays on the source conversation. Delegated tabs use <code>CliConversation</code> + <code>MessageInput</code>, calling <code>sendToTab</code> / <code>replyPermissionFor</code> / <code>cancelRun</code> by tab ID without calling <code>activate</code>. In-process subagents show steps from the parent transcript whose <code>parentId</code> points to them; <code>delegate_to_nomi</code> renders <code>tasks.trace</code>. See <a href="https://github.com/Cookieboty/nomi-ai/blob/main/docs/design/subagent-chat-parity.md" rel="noopener">docs/design/subagent-chat-parity.md</a> for design details.</li><li>Takeover: sending a message while a delegation is actively running counts as taking over (interrupting Nomi's turn, <code>delegation.takenOver</code>); sending while idle simply continues the conversation without marking a takeover.</li><li>Reporting: <code>TabFinished.Origin</code> records who initiated the turn (<code>user</code> / <code>sandbox</code> / programmatic). Turns sent by the user or resumed after sandbox authorization are handed by <code>coding_wiring.go</code> to <code>delegate.ReportFollowUp</code>, returning to the source conversation via <code>delegate.completed</code> (<code>followUp: true</code>); delegation's own turns are reported by <code>finalize</code>.</li></ul>
+<ul><li>Subtask drawer (<code>packages/ai-chat/src/components/SubagentPane</code>, state in <code>contexts/SubagentPaneContext</code>): the main column stays on the source conversation. Delegated tabs use <code>CliConversation</code> + <code>MessageInput</code>, calling <code>sendToTab</code> / <code>replyPermissionFor</code> / <code>cancelRun</code> by tab ID without calling <code>activate</code>. In-process subagents show steps from the parent transcript whose <code>parentId</code> points to them; <code>delegate_to_nomi</code> renders <code>tasks.trace</code>. See <a href="https://github.com/Cookieboty/nomi/blob/main/docs/design/subagent-chat-parity.md" rel="noopener">docs/design/subagent-chat-parity.md</a> for design details.</li><li>Takeover: sending a message while a delegation is actively running counts as taking over (interrupting Nomi's turn, <code>delegation.takenOver</code>); sending while idle simply continues the conversation without marking a takeover.</li><li>Reporting: <code>TabFinished.Origin</code> records who initiated the turn (<code>user</code> / <code>sandbox</code> / programmatic). Turns sent by the user or resumed after sandbox authorization are handed by <code>coding_wiring.go</code> to <code>delegate.ReportFollowUp</code>, returning to the source conversation via <code>delegate.completed</code> (<code>followUp: true</code>); delegation's own turns are reported by <code>finalize</code>.</li></ul>
 <h2 id="local-protection"><a class="anchor" href="#local-protection" aria-hidden="true" tabindex="-1">#</a>Local Protection</h2>
 <p>Working directory policies, environment variable scrubbing, Codex network disabled by default, OS-level sandboxing, and per-session grants: see <a href="security.html#agents-cli-subprocesses">security.md &quot;Agents&quot;</a>.</p>
 <h2 id="testing"><a class="anchor" href="#testing" aria-hidden="true" tabindex="-1">#</a>Testing</h2>
 <ul><li>Mock CLIs live in <code>scripts/mock-cli/mock-&lt;cli&gt;.mjs</code> at the repo root. When <code>NOMI_USE_MOCK_CLI=1</code>, <code>cli.MockCliBin</code> searches upward from the current directory for <code>scripts/mock-cli</code> (so it works even when <code>pnpm dev</code> runs from <code>apps/desktop-go</code>) and uses them in place of real CLIs. If the file is missing, the CLI is treated as not installed.</li><li>Unit tests for the orchestrator, drivers, and plugins live in their respective packages (<code>go test ./internal/core/cli/... ./internal/clisdk/... ./internal/cliplugins/...</code>). Subprocess tests wait on explicit conditions (with descriptive timeouts) rather than counting polling iterations.</li></ul>
         </div>
-        <p class="docs-edit"><a href="https://github.com/Cookieboty/nomi-ai/edit/main/docs/development/coding-agents.md" rel="noopener">Edit this page on GitHub</a></p>
+        <p class="docs-edit"><a href="https://github.com/Cookieboty/nomi/edit/main/docs/development/coding-agents.md" rel="noopener">Edit this page on GitHub</a></p>
         <nav class="docs-pager" aria-label="Previous / Next"><a class="prev" href="gateway.html"><small>← Previous</small><span>Unified gateway</span></a><a class="next" href="security.html"><small>Next →</small><span>Security boundaries</span></a></nav>
       </article>
       <nav class="docs-toc" aria-label="On this page"><p class="docs-toc-title">On this page</p><ul><li class="lv2"><a href="#components">Components</a></li><li class="lv2"><a href="#session-transports">Session Transports</a></li><li class="lv2"><a href="#built-in-agent-registry">Built-in Agent Registry</a></li><li class="lv2"><a href="#projects">Projects</a></li><li class="lv2"><a href="#permission-modes">Permission Modes</a></li><li class="lv2"><a href="#sources-and-tab-tokens">Sources and Tab Tokens</a></li><li class="lv2"><a href="#subtasks-tabs-delegated-by-nomi">Subtasks (Tabs Delegated by Nomi)</a></li><li class="lv2"><a href="#local-protection">Local Protection</a></li><li class="lv2"><a href="#testing">Testing</a></li></ul><a class="docs-toc-top" href="#top">Back to top ↑</a></nav>
@@ -237,12 +237,12 @@
         <div class="footer-col">
           <h4 data-i18n="s.footer.col.community">Open Source</h4>
           <ul>
-            <li><a href="https://github.com/Cookieboty/nomi-ai">GitHub</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/releases" data-i18n="s.footer.releases">All releases</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/issues" data-i18n="s.footer.contact">Issues & feedback</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi">GitHub</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/releases" data-i18n="s.footer.releases">All releases</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/issues" data-i18n="s.footer.contact">Issues & feedback</a></li>
             <li><a href="../index.html#contact" data-contact-open data-i18n="nav.contact">Contact</a></li>
             <li><a href="../index.html#contact" data-i18n="s.footer.wechat">WeChat group</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/blob/main/LICENSE" data-i18n="s.footer.license">MIT License</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/blob/main/LICENSE" data-i18n="s.footer.license">MIT License</a></li>
           </ul>
         </div>
       </div>

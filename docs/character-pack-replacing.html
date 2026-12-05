@@ -41,7 +41,7 @@
       "url": "https://withnomi.app/",
       "logo": "https://withnomi.app/assets/brand/favicon-96.png",
       "sameAs": [
-        "https://github.com/Cookieboty/nomi-ai"
+        "https://github.com/Cookieboty/nomi"
       ]
     },
     {
@@ -136,7 +136,7 @@
         <a href="../docs.html" aria-current="page" data-i18n="nav.docs">Docs</a>
         <a href="../changelog.html" data-i18n="nav.changelog">Changelog</a>
         <a class="nav-contact" href="../index.html#contact" data-contact-open data-i18n="nav.contact">Contact</a>
-        <a href="https://github.com/Cookieboty/nomi-ai">GitHub</a>
+        <a href="https://github.com/Cookieboty/nomi">GitHub</a>
       </nav>
       <div class="header-actions">
         <div class="lang-toggle" role="group" aria-label="Language" data-i18n-aria-label="nav.lang">
@@ -164,7 +164,7 @@
         <div class="doc">
 <p>For white-label builds, fork maintainers, and asset partners: package an installer with your own complete character pack, or override the built-in character at runtime.</p>
 <blockquote class="callout"><p>This is not a runtime store or a multi-character switcher UI: only one character is active at a time.</p></blockquote>
-<p>For the full specification, see <a href="character-pack-contract.html">CONTRACT.md</a> / <a href="https://github.com/Cookieboty/nomi-ai/blob/main/packages/character-contract/contract.json" rel="noopener">contract.json</a> (<code>@nomi-ai/character-contract</code>); for the designer handoff list, see <a href="character-pack-checklist.html">designer-checklist.md</a>.</p>
+<p>For the full specification, see <a href="character-pack-contract.html">CONTRACT.md</a> / <a href="https://github.com/Cookieboty/nomi/blob/main/packages/character-contract/contract.json" rel="noopener">contract.json</a> (<code>@nomi-ai/character-contract</code>); for the designer handoff list, see <a href="character-pack-checklist.html">designer-checklist.md</a>.</p>
 <hr>
 <h2 id="goals--boundaries"><a class="anchor" href="#goals--boundaries" aria-hidden="true" tabindex="-1">#</a>Goals &amp; boundaries</h2>
 <div class="table"><table><thead><tr><th>Item</th><th>Description</th></tr></thead><tbody><tr><td>Build time</td><td><code>CHARACTER_PACK=&lt;dir&gt; pnpm build</code>: renderer / ai-chat read this pack directly, bundling your character into the build</td></tr><tr><td>Runtime</td><td>Place a complete pack in <code>userData/character-pack</code> or <code>resources/character-pack</code> to override the built-in pack</td></tr><tr><td>Official</td><td>When <code>CHARACTER_PACK</code> is <strong>unset</strong>, the build uses <code>characters/nomi</code>—following the exact same load and validation path</td></tr><tr><td>Non-invasive</td><td>Both build and runtime read directly from the pack; repository files are never overwritten, so no cleanup step is needed</td></tr><tr><td>Single</td><td>The product ships one complete character at a time; no store or switcher UI</td></tr></tbody></table></div>
@@ -225,7 +225,7 @@
 <h3 id="1-create-a-pack"><a class="anchor" href="#1-create-a-pack" aria-hidden="true" tabindex="-1">#</a>1. Create a pack</h3>
 <div class="code" data-lang="bash"><pre><code>pnpm character:init -- ../my-character.pack my-character
 # Edit the character art, onboarding illustrations, persona.json, locales/, and manifest inside ../my-character.pack</code></pre></div>
-<p>For a complete <code>rive</code> / voice example, refer to the official pack <code>characters/nomi</code> (official brand assets are for reference only and must not be modified; see <a href="https://github.com/Cookieboty/nomi-ai/blob/main/docs/BRAND.md#9-%E5%93%81%E7%89%8C%E9%94%81" rel="noopener">Brand Guide</a>).</p>
+<p>For a complete <code>rive</code> / voice example, refer to the official pack <code>characters/nomi</code> (official brand assets are for reference only and must not be modified; see <a href="https://github.com/Cookieboty/nomi/blob/main/docs/BRAND.md#9-%E5%93%81%E7%89%8C%E9%94%81" rel="noopener">Brand Guide</a>).</p>
 <h3 id="2-validate"><a class="anchor" href="#2-validate" aria-hidden="true" tabindex="-1">#</a>2. Validate</h3>
 <div class="code" data-lang="bash"><pre><code>pnpm character:check -- ../my-character.pack</code></pre></div>
 <p>Expected: <code>OK</code> (when a <code>static</code> pack has no voice assets, a <code>voice/zh not provided</code> warning is allowed). All errors must be resolved. Validation and runtime share the exact same <code>validatePack</code> (<code>@nomi-ai/character-contract</code>), so a pack that passes <code>check</code> will also load at runtime.</p>
@@ -252,7 +252,7 @@ CHARACTER_PACK=../my-character.pack pnpm build</code></pre></div>
 <ul><li>Character store / multi-character switcher UI</li><li>Changing <code>appId</code>, product name, update channel, or UI themes</li></ul>
 <p>For the complete list of fields and action ids, read <a href="character-pack-contract.html">CONTRACT.md</a>.</p>
         </div>
-        <p class="docs-edit"><a href="https://github.com/Cookieboty/nomi-ai/edit/main/docs/character-pack/REPLACING.md" rel="noopener">Edit this page on GitHub</a></p>
+        <p class="docs-edit"><a href="https://github.com/Cookieboty/nomi/edit/main/docs/character-pack/REPLACING.md" rel="noopener">Edit this page on GitHub</a></p>
         <nav class="docs-pager" aria-label="Previous / Next"><a class="prev" href="character-pack.html"><small>← Previous</small><span>Character packs</span></a><a class="next" href="character-pack-contract.html"><small>Next →</small><span>Character pack contract</span></a></nav>
       </article>
       <nav class="docs-toc" aria-label="On this page"><p class="docs-toc-title">On this page</p><ul><li class="lv2"><a href="#goals--boundaries">Goals &amp; boundaries</a></li><li class="lv3"><a href="#what-is-inside-vs-outside-the-pack">What is inside vs. outside the pack</a></li><li class="lv2"><a href="#choosing-a-mode">Choosing a mode</a></li><li class="lv2"><a href="#minimal-static-pack-layout">Minimal static pack layout</a></li><li class="lv2"><a href="#recommended-workflow">Recommended workflow</a></li><li class="lv3"><a href="#1-create-a-pack">1. Create a pack</a></li><li class="lv3"><a href="#2-validate">2. Validate</a></li><li class="lv3"><a href="#3-build">3. Build</a></li><li class="lv3"><a href="#4-runtime-override-without-rebuilding">4. Runtime override (without rebuilding)</a></li><li class="lv2"><a href="#remote-assets">Remote assets</a></li><li class="lv2"><a href="#command-reference">Command reference</a></li><li class="lv2"><a href="#out-of-scope">Out of scope</a></li></ul><a class="docs-toc-top" href="#top">Back to top ↑</a></nav>
@@ -286,12 +286,12 @@ CHARACTER_PACK=../my-character.pack pnpm build</code></pre></div>
         <div class="footer-col">
           <h4 data-i18n="s.footer.col.community">Open Source</h4>
           <ul>
-            <li><a href="https://github.com/Cookieboty/nomi-ai">GitHub</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/releases" data-i18n="s.footer.releases">All releases</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/issues" data-i18n="s.footer.contact">Issues & feedback</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi">GitHub</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/releases" data-i18n="s.footer.releases">All releases</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/issues" data-i18n="s.footer.contact">Issues & feedback</a></li>
             <li><a href="../index.html#contact" data-contact-open data-i18n="nav.contact">Contact</a></li>
             <li><a href="../index.html#contact" data-i18n="s.footer.wechat">WeChat group</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/blob/main/LICENSE" data-i18n="s.footer.license">MIT License</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/blob/main/LICENSE" data-i18n="s.footer.license">MIT License</a></li>
           </ul>
         </div>
       </div>

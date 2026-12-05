@@ -41,7 +41,7 @@
       "url": "https://withnomi.app/",
       "logo": "https://withnomi.app/assets/brand/favicon-96.png",
       "sameAs": [
-        "https://github.com/Cookieboty/nomi-ai"
+        "https://github.com/Cookieboty/nomi"
       ]
     },
     {
@@ -136,7 +136,7 @@
         <a href="../docs.html" aria-current="page" data-i18n="nav.docs">Docs</a>
         <a href="../changelog.html" data-i18n="nav.changelog">Changelog</a>
         <a class="nav-contact" href="../index.html#contact" data-contact-open data-i18n="nav.contact">Contact</a>
-        <a href="https://github.com/Cookieboty/nomi-ai">GitHub</a>
+        <a href="https://github.com/Cookieboty/nomi">GitHub</a>
       </nav>
       <div class="header-actions">
         <div class="lang-toggle" role="group" aria-label="Language" data-i18n-aria-label="nav.lang">
@@ -189,7 +189,7 @@
 <h2 id="secrets-and-privacy"><a class="anchor" href="#secrets-and-privacy" aria-hidden="true" tabindex="-1">#</a>Secrets and Privacy</h2>
 <ul><li>Secrets such as API keys: a master key is stored in the OS keychain and encrypted <code>enc:</code> values are persisted on disk (<code>internal/core/security/secretbox.go</code>); if the keychain is unavailable, it fails closed rather than falling back to plaintext.</li><li>Privacy mode: the gateway substitutes secrets, tokens, and other sensitive strings with placeholders before sending requests upstream and restores them in responses (<code>internal/gateway/privacy</code>).</li><li>Diagnostic logs and audit records are redacted before writing (<code>internal/core/services/redact.go</code>, <code>audit_log.go</code>).</li></ul>
         </div>
-        <p class="docs-edit"><a href="https://github.com/Cookieboty/nomi-ai/edit/main/docs/development/security.md" rel="noopener">Edit this page on GitHub</a></p>
+        <p class="docs-edit"><a href="https://github.com/Cookieboty/nomi/edit/main/docs/development/security.md" rel="noopener">Edit this page on GitHub</a></p>
         <nav class="docs-pager" aria-label="Previous / Next"><a class="prev" href="dev-coding-agents.html"><small>← Previous</small><span>Agent integration</span></a><a class="next" href="building.html"><small>Next →</small><span>Building</span></a></nav>
       </article>
       <nav class="docs-toc" aria-label="On this page"><p class="docs-toc-title">On this page</p><ul><li class="lv2"><a href="#views--core">Views ⇄ Core</a></li><li class="lv2"><a href="#desktop-capabilities-nomis-file--command-tools">Desktop Capabilities (Nomi's File / Command Tools)</a></li><li class="lv2"><a href="#agents-cli-subprocesses">Agents (CLI Subprocesses)</a></li><li class="lv3"><a href="#os-level-sandbox-macos">OS-Level Sandbox (macOS)</a></li><li class="lv2"><a href="#code-execution-sandbox">Code Execution Sandbox</a></li><li class="lv2"><a href="#delegation-working-directory">Delegation Working Directory</a></li><li class="lv2"><a href="#network">Network</a></li><li class="lv2"><a href="#secrets-and-privacy">Secrets and Privacy</a></li></ul><a class="docs-toc-top" href="#top">Back to top ↑</a></nav>
@@ -223,12 +223,12 @@
         <div class="footer-col">
           <h4 data-i18n="s.footer.col.community">Open Source</h4>
           <ul>
-            <li><a href="https://github.com/Cookieboty/nomi-ai">GitHub</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/releases" data-i18n="s.footer.releases">All releases</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/issues" data-i18n="s.footer.contact">Issues & feedback</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi">GitHub</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/releases" data-i18n="s.footer.releases">All releases</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/issues" data-i18n="s.footer.contact">Issues & feedback</a></li>
             <li><a href="../index.html#contact" data-contact-open data-i18n="nav.contact">Contact</a></li>
             <li><a href="../index.html#contact" data-i18n="s.footer.wechat">WeChat group</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/blob/main/LICENSE" data-i18n="s.footer.license">MIT License</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/blob/main/LICENSE" data-i18n="s.footer.license">MIT License</a></li>
           </ul>
         </div>
       </div>

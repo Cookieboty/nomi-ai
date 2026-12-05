@@ -41,7 +41,7 @@
       "url": "https://withnomi.app/",
       "logo": "https://withnomi.app/assets/brand/favicon-96.png",
       "sameAs": [
-        "https://github.com/Cookieboty/nomi-ai"
+        "https://github.com/Cookieboty/nomi"
       ]
     },
     {
@@ -136,7 +136,7 @@
         <a href="../docs.html" aria-current="page" data-i18n="nav.docs">Docs</a>
         <a href="../changelog.html" data-i18n="nav.changelog">Changelog</a>
         <a class="nav-contact" href="../index.html#contact" data-contact-open data-i18n="nav.contact">Contact</a>
-        <a href="https://github.com/Cookieboty/nomi-ai">GitHub</a>
+        <a href="https://github.com/Cookieboty/nomi">GitHub</a>
       </nav>
       <div class="header-actions">
         <div class="lang-toggle" role="group" aria-label="Language" data-i18n-aria-label="nav.lang">
@@ -163,11 +163,11 @@
         
         <div class="doc">
 <p>Freeze list for a single character pack. Pack authors replace content; clip / action / file <strong>names</strong> stay stable unless the contract bumps.</p>
-<p>The official character is an ordinary pack, <a href="https://github.com/Cookieboty/nomi-ai/tree/main/characters/nomi" rel="noopener"><code>characters/nomi</code></a>: with no <code>CHARACTER_PACK</code> the build ships it, through the same loading path as any third-party pack.</p>
+<p>The official character is an ordinary pack, <a href="https://github.com/Cookieboty/nomi/tree/main/characters/nomi" rel="noopener"><code>characters/nomi</code></a>: with no <code>CHARACTER_PACK</code> the build ships it, through the same loading path as any third-party pack.</p>
 <p>Third-party skinning steps: <a href="character-pack-replacing.html"><code>REPLACING.md</code></a>.</p>
 <h2 id="source-of-truth"><a class="anchor" href="#source-of-truth" aria-hidden="true" tabindex="-1">#</a>Source of truth</h2>
-<p>The contract lives in the <a href="https://github.com/Cookieboty/nomi-ai/blob/main/packages/character-contract/README.md" rel="noopener"><code>@nomi-ai/character-contract</code></a> package:</p>
-<div class="table"><table><thead><tr><th>File</th><th>Content</th></tr></thead><tbody><tr><td><a href="https://github.com/Cookieboty/nomi-ai/blob/main/packages/character-contract/contract.json" rel="noopener"><code>contract.json</code></a></td><td>Machine-readable contract (modes, clip / action ids, hitbox ids, semantic vocabulary, file names)</td></tr><tr><td><a href="https://github.com/Cookieboty/nomi-ai/blob/main/packages/character-contract/voice-ids.json" rel="noopener"><code>voice-ids.json</code></a></td><td>Stable voice clip ids ⇄ legacy i18n keys</td></tr><tr><td><code>src/schemas.ts</code></td><td>zod schemas + types for <code>manifest.json</code>, <code>persona.json</code>, <code>mapping.json</code>, <code>locales/*.json</code></td></tr><tr><td><code>validatePack()</code> / <code>validatePackDir()</code> (<code>/node</code>)</td><td>Structured errors / warnings + normalized pack</td></tr><tr><td><code>migrate*()</code></td><td>Pure migrations (<code>skirt → hem</code>, legacy voice keys, legacy <code>copy/</code> / <code>persona/</code> / <code>layout/</code> files)</td></tr></tbody></table></div>
+<p>The contract lives in the <a href="https://github.com/Cookieboty/nomi/blob/main/packages/character-contract/README.md" rel="noopener"><code>@nomi-ai/character-contract</code></a> package:</p>
+<div class="table"><table><thead><tr><th>File</th><th>Content</th></tr></thead><tbody><tr><td><a href="https://github.com/Cookieboty/nomi/blob/main/packages/character-contract/contract.json" rel="noopener"><code>contract.json</code></a></td><td>Machine-readable contract (modes, clip / action ids, hitbox ids, semantic vocabulary, file names)</td></tr><tr><td><a href="https://github.com/Cookieboty/nomi/blob/main/packages/character-contract/voice-ids.json" rel="noopener"><code>voice-ids.json</code></a></td><td>Stable voice clip ids ⇄ legacy i18n keys</td></tr><tr><td><code>src/schemas.ts</code></td><td>zod schemas + types for <code>manifest.json</code>, <code>persona.json</code>, <code>mapping.json</code>, <code>locales/*.json</code></td></tr><tr><td><code>validatePack()</code> / <code>validatePackDir()</code> (<code>/node</code>)</td><td>Structured errors / warnings + normalized pack</td></tr><tr><td><code>migrate*()</code></td><td>Pure migrations (<code>skirt → hem</code>, legacy voice keys, legacy <code>copy/</code> / <code>persona/</code> / <code>layout/</code> files)</td></tr></tbody></table></div>
 <p>Packs contain <strong>data only</strong> — no code. Engines are app-side plugins selected by <code>assets.mode</code>.</p>
 <h2 id="pack-layout"><a class="anchor" href="#pack-layout" aria-hidden="true" tabindex="-1">#</a>Pack layout</h2>
 <div class="code" data-lang="text"><pre><code>my-character.pack/
@@ -197,7 +197,7 @@
 }</code></pre></div>
 <p><code>displayName</code>, <code>systemPromptIdentity</code> and <code>greetings</code> are required (<code>greetings</code> may be empty — validation warns). <code>displayName</code> is the full name, used where the UI first names the character (「你好，我是 Nomi·诺米」); <code>shortName</code> (optional, defaults to <code>displayName</code>) is used for later mentions (「显示 Nomi」「Nomi 大小」). A locale override that sets <code>displayName</code> without <code>shortName</code> uses that <code>displayName</code> as its short name too. Per-language overrides go in <code>locales/&lt;lang&gt;.json</code> → <code>persona</code>. <code>pronoun</code> (optional) is how the UI refers to the character in a sentence (「点她的『AI 对话』」, &quot;click her “AI chat”&quot;). Give it per language — Chinese in <code>persona.json</code>, English in <code>locales/en.json</code> → <code>persona.pronoun</code> as the subject form (<code>she</code> / <code>he</code> / <code>it</code> / <code>they</code>; the UI derives her / him / its / their). A language without its own value gets the neutral 「它」/ <code>it</code>; the Chinese value is never reused for English. The official pack uses 「她」/ <code>she</code>. Legacy packs without <code>persona.json</code> are migrated from <code>copy/&lt;lang&gt;.json</code> and <code>persona/system-prompt.md</code> (first non-empty line), with a warning.</p>
 <h2 id="mappingjson"><a class="anchor" href="#mappingjson" aria-hidden="true" tabindex="-1">#</a>mapping.json</h2>
-<p>AI and character only exchange <strong>semantic</strong> events (<code>emotion(name, weight)</code>, <code>activity(name)</code>, <code>gesture(name)</code>); the pack maps them to its own resources. <code>emotions</code> point at expressions, <code>activities</code> and <code>gestures</code> at motions. Values are one resource id or a list (runtime picks one). Names outside the vocabulary and names the pack does not map are ignored. A pack <strong>without</strong> <code>mapping.json</code> gets the engine default mapping (the same as the official pack, <a href="https://github.com/Cookieboty/nomi-ai/blob/main/characters/nomi/mapping.json" rel="noopener"><code>characters/nomi/mapping.json</code></a>); a pack with one gets exactly what it maps.</p>
+<p>AI and character only exchange <strong>semantic</strong> events (<code>emotion(name, weight)</code>, <code>activity(name)</code>, <code>gesture(name)</code>); the pack maps them to its own resources. <code>emotions</code> point at expressions, <code>activities</code> and <code>gestures</code> at motions. Values are one resource id or a list (runtime picks one). Names outside the vocabulary and names the pack does not map are ignored. A pack <strong>without</strong> <code>mapping.json</code> gets the engine default mapping (the same as the official pack, <a href="https://github.com/Cookieboty/nomi/blob/main/characters/nomi/mapping.json" rel="noopener"><code>characters/nomi/mapping.json</code></a>); a pack with one gets exactly what it maps.</p>
 <div class="code" data-lang="json"><pre><code>{
   &quot;emotions&quot;: { &quot;happy&quot;: &quot;smile_02&quot;, &quot;sad&quot;: [&quot;tears&quot;, &quot;sigh&quot;] },
   &quot;activities&quot;: { &quot;thinking&quot;: &quot;think&quot;, &quot;toolRunning&quot;: &quot;typing_loop&quot; },
@@ -222,7 +222,7 @@
 <h2 id="sprite-43-actions"><a class="anchor" href="#sprite-43-actions" aria-hidden="true" tabindex="-1">#</a>Sprite (43 actions)</h2>
 <p>When sprite is provided (or mode is <code>sprite</code>), action ids in <code>contract.json</code> → <code>sprite.actionIds</code> must exist (or be declared missing).</p>
 <h2 id="voice"><a class="anchor" href="#voice" aria-hidden="true" tabindex="-1">#</a>Voice</h2>
-<p>Clip ids are <strong>stable name-agnostic ids</strong> (see <a href="https://github.com/Cookieboty/nomi-ai/blob/main/packages/character-contract/voice-ids.json" rel="noopener"><code>voice-ids.json</code></a>). Manifest entries use <code>id</code> + <code>i18nKey</code>; file name = <code>{id}.mp3</code>. Legacy i18n-key aliases resolve for <strong>one release</strong> (<code>resolveVoiceClipId()</code> / <code>contract.voice.legacyKeyAlias</code>).</p>
+<p>Clip ids are <strong>stable name-agnostic ids</strong> (see <a href="https://github.com/Cookieboty/nomi/blob/main/packages/character-contract/voice-ids.json" rel="noopener"><code>voice-ids.json</code></a>). Manifest entries use <code>id</code> + <code>i18nKey</code>; file name = <code>{id}.mp3</code>. Legacy i18n-key aliases resolve for <strong>one release</strong> (<code>resolveVoiceClipId()</code> / <code>contract.voice.legacyKeyAlias</code>).</p>
 <p>Required locale for official pack: <code>zh</code> (see <code>voice.requiredClipIds</code>; <code>validatePack(…, { requireCompleteVoice: true })</code>).</p>
 <h2 id="onboarding"><a class="anchor" href="#onboarding" aria-hidden="true" tabindex="-1">#</a>Onboarding</h2>
 <p>Four files under pack <code>onboarding/</code>:</p>
@@ -239,7 +239,7 @@
 <h2 id="attribution"><a class="anchor" href="#attribution" aria-hidden="true" tabindex="-1">#</a>Attribution</h2>
 <p>Ship <code>CREDITS.md</code> / <code>LICENSE*</code> inside the pack; they travel with it into the build output. In-repository packs are covered by <code>assets-licenses.json</code> (<code>pnpm check:licenses</code>).</p>
         </div>
-        <p class="docs-edit"><a href="https://github.com/Cookieboty/nomi-ai/edit/main/docs/character-pack/CONTRACT.md" rel="noopener">Edit this page on GitHub</a></p>
+        <p class="docs-edit"><a href="https://github.com/Cookieboty/nomi/edit/main/docs/character-pack/CONTRACT.md" rel="noopener">Edit this page on GitHub</a></p>
         <nav class="docs-pager" aria-label="Previous / Next"><a class="prev" href="character-pack-replacing.html"><small>← Previous</small><span>Replacing the character</span></a><a class="next" href="character-pack-checklist.html"><small>Next →</small><span>Designer checklist</span></a></nav>
       </article>
       <nav class="docs-toc" aria-label="On this page"><p class="docs-toc-title">On this page</p><ul><li class="lv2"><a href="#source-of-truth">Source of truth</a></li><li class="lv2"><a href="#pack-layout">Pack layout</a></li><li class="lv2"><a href="#manifestjson">manifest.json</a></li><li class="lv2"><a href="#personajson">persona.json</a></li><li class="lv2"><a href="#mappingjson">mapping.json</a></li><li class="lv2"><a href="#locales">locales/</a></li><li class="lv2"><a href="#modes">Modes</a></li><li class="lv2"><a href="#rive">Rive</a></li><li class="lv2"><a href="#sprite-43-actions">Sprite (43 actions)</a></li><li class="lv2"><a href="#voice">Voice</a></li><li class="lv2"><a href="#onboarding">Onboarding</a></li><li class="lv2"><a href="#hitboxes">Hitboxes</a></li><li class="lv2"><a href="#remote-assets">Remote assets</a></li><li class="lv2"><a href="#loading">Loading</a></li><li class="lv2"><a href="#out-of-pack">Out of pack</a></li><li class="lv2"><a href="#attribution">Attribution</a></li></ul><a class="docs-toc-top" href="#top">Back to top ↑</a></nav>
@@ -273,12 +273,12 @@
         <div class="footer-col">
           <h4 data-i18n="s.footer.col.community">Open Source</h4>
           <ul>
-            <li><a href="https://github.com/Cookieboty/nomi-ai">GitHub</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/releases" data-i18n="s.footer.releases">All releases</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/issues" data-i18n="s.footer.contact">Issues & feedback</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi">GitHub</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/releases" data-i18n="s.footer.releases">All releases</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/issues" data-i18n="s.footer.contact">Issues & feedback</a></li>
             <li><a href="../index.html#contact" data-contact-open data-i18n="nav.contact">Contact</a></li>
             <li><a href="../index.html#contact" data-i18n="s.footer.wechat">WeChat group</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/blob/main/LICENSE" data-i18n="s.footer.license">MIT License</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/blob/main/LICENSE" data-i18n="s.footer.license">MIT License</a></li>
           </ul>
         </div>
       </div>

@@ -41,7 +41,7 @@
       "url": "https://withnomi.app/",
       "logo": "https://withnomi.app/assets/brand/favicon-96.png",
       "sameAs": [
-        "https://github.com/Cookieboty/nomi-ai"
+        "https://github.com/Cookieboty/nomi"
       ]
     },
     {
@@ -136,7 +136,7 @@
         <a href="../docs.html" aria-current="page" data-i18n="nav.docs">文档</a>
         <a href="../changelog.html" data-i18n="nav.changelog">更新日志</a>
         <a class="nav-contact" href="../index.html#contact" data-contact-open data-i18n="nav.contact">联系我们</a>
-        <a href="https://github.com/Cookieboty/nomi-ai">GitHub</a>
+        <a href="https://github.com/Cookieboty/nomi">GitHub</a>
       </nav>
       <div class="header-actions">
         <div class="lang-toggle" role="group" aria-label="语言" data-i18n-aria-label="nav.lang">
@@ -163,11 +163,11 @@
         
         <div class="doc">
 <p>单个角色包的冻结清单。角色包作者只需替换内容；除非契约版本升级，否则语音 clip / 动作 / 文件<strong>名称</strong>保持稳定。</p>
-<p>官方角色本身就是一个普通的角色包，位于 <a href="https://github.com/Cookieboty/nomi-ai/tree/main/characters/nomi" rel="noopener"><code>characters/nomi</code></a>：未设置 <code>CHARACTER_PACK</code> 时，构建默认打包它，并走与任何第三方角色包完全相同的加载路径。</p>
+<p>官方角色本身就是一个普通的角色包，位于 <a href="https://github.com/Cookieboty/nomi/tree/main/characters/nomi" rel="noopener"><code>characters/nomi</code></a>：未设置 <code>CHARACTER_PACK</code> 时，构建默认打包它，并走与任何第三方角色包完全相同的加载路径。</p>
 <p>第三方换肤步骤见 <a href="character-pack-replacing.html"><code>REPLACING.md</code></a>。</p>
 <h2 id="权威定义"><a class="anchor" href="#权威定义" aria-hidden="true" tabindex="-1">#</a>权威定义</h2>
-<p>契约定义位于 <a href="https://github.com/Cookieboty/nomi-ai/blob/main/packages/character-contract/README.md" rel="noopener"><code>@nomi-ai/character-contract</code></a> 包中：</p>
-<div class="table"><table><thead><tr><th>文件</th><th>内容</th></tr></thead><tbody><tr><td><a href="https://github.com/Cookieboty/nomi-ai/blob/main/packages/character-contract/contract.json" rel="noopener"><code>contract.json</code></a></td><td>机器可读契约（模式、语音 clip / 动作 id、命中区 id、语义词汇表、文件名）</td></tr><tr><td><a href="https://github.com/Cookieboty/nomi-ai/blob/main/packages/character-contract/voice-ids.json" rel="noopener"><code>voice-ids.json</code></a></td><td>稳定的语音 clip id ⇄ 旧版 i18n key 映射</td></tr><tr><td><code>src/schemas.ts</code></td><td><code>manifest.json</code>、<code>persona.json</code>、<code>mapping.json</code>、<code>locales/*.json</code> 的 zod schema 与类型定义</td></tr><tr><td><code>validatePack()</code> / <code>validatePackDir()</code> (<code>/node</code>)</td><td>结构化错误 / 警告 + 规范化后的角色包对象</td></tr><tr><td><code>migrate*()</code></td><td>纯迁移函数（<code>skirt → hem</code>、旧版语音 key、旧版 <code>copy/</code> / <code>persona/</code> / <code>layout/</code> 文件）</td></tr></tbody></table></div>
+<p>契约定义位于 <a href="https://github.com/Cookieboty/nomi/blob/main/packages/character-contract/README.md" rel="noopener"><code>@nomi-ai/character-contract</code></a> 包中：</p>
+<div class="table"><table><thead><tr><th>文件</th><th>内容</th></tr></thead><tbody><tr><td><a href="https://github.com/Cookieboty/nomi/blob/main/packages/character-contract/contract.json" rel="noopener"><code>contract.json</code></a></td><td>机器可读契约（模式、语音 clip / 动作 id、命中区 id、语义词汇表、文件名）</td></tr><tr><td><a href="https://github.com/Cookieboty/nomi/blob/main/packages/character-contract/voice-ids.json" rel="noopener"><code>voice-ids.json</code></a></td><td>稳定的语音 clip id ⇄ 旧版 i18n key 映射</td></tr><tr><td><code>src/schemas.ts</code></td><td><code>manifest.json</code>、<code>persona.json</code>、<code>mapping.json</code>、<code>locales/*.json</code> 的 zod schema 与类型定义</td></tr><tr><td><code>validatePack()</code> / <code>validatePackDir()</code> (<code>/node</code>)</td><td>结构化错误 / 警告 + 规范化后的角色包对象</td></tr><tr><td><code>migrate*()</code></td><td>纯迁移函数（<code>skirt → hem</code>、旧版语音 key、旧版 <code>copy/</code> / <code>persona/</code> / <code>layout/</code> 文件）</td></tr></tbody></table></div>
 <p>角色包<strong>只包含数据</strong>——不包含代码。渲染引擎是由 <code>assets.mode</code> 选定的应用侧插件。</p>
 <h2 id="目录结构"><a class="anchor" href="#目录结构" aria-hidden="true" tabindex="-1">#</a>目录结构</h2>
 <div class="code" data-lang="text"><pre><code>my-character.pack/
@@ -197,7 +197,7 @@
 }</code></pre></div>
 <p><code>displayName</code>、<code>systemPromptIdentity</code> 和 <code>greetings</code> 为必填项（<code>greetings</code> 可为空数组——校验时会给出警告）。<code>displayName</code> 为全称，用于界面首次称呼该角色（「你好，我是 Nomi·诺米」）；<code>shortName</code>（可选，默认等于 <code>displayName</code>）用于后续提及（「显示 Nomi」「Nomi 大小」）。若某语言覆盖配置里设置了 <code>displayName</code> 但未设置 <code>shortName</code>，则该 <code>displayName</code> 也会同时用作简称。各语言的覆盖项写在 <code>locales/&lt;lang&gt;.json</code> → <code>persona</code> 中。 <code>pronoun</code>（可选）表示界面在句子中指代该角色的代词（「点她的『AI 对话』」、<code>&quot;click her “AI chat”&quot;</code>）。请按语言分别提供——中文写在 <code>persona.json</code>，英文写在 <code>locales/en.json</code> → <code>persona.pronoun</code> 中并使用主格形式（<code>she</code> / <code>he</code> / <code>it</code> / <code>they</code>；界面会自动派生出 <code>her</code> / <code>him</code> / <code>its</code> / <code>their</code>）。未单独设置该字段的语言默认使用中性代词「它」/ <code>it</code>；中文的值绝不会复用到英文界面。官方包使用「她」/ <code>she</code>。没有 <code>persona.json</code> 的旧版包会从 <code>copy/&lt;lang&gt;.json</code> 和 <code>persona/system-prompt.md</code>（首个非空行）迁移，并给出警告。</p>
 <h2 id="mappingjson"><a class="anchor" href="#mappingjson" aria-hidden="true" tabindex="-1">#</a>mapping.json</h2>
-<p>AI 与角色之间只交换<strong>语义</strong>事件（<code>emotion(name, weight)</code>、<code>activity(name)</code>、<code>gesture(name)</code>）；角色包负责将它们映射到自身的资源上。<code>emotions</code> 指向表情，<code>activities</code> 和 <code>gestures</code> 指向动作。值可以是单个资源 id 或数组（运行时随机择一）。词表之外的名称以及包内未映射的名称会被忽略。<strong>没有</strong> <code>mapping.json</code> 的包会获得引擎默认映射（与官方包 <a href="https://github.com/Cookieboty/nomi-ai/blob/main/characters/nomi/mapping.json" rel="noopener"><code>characters/nomi/mapping.json</code></a> 相同）；提供了 <code>mapping.json</code> 的包则严格按其映射执行。</p>
+<p>AI 与角色之间只交换<strong>语义</strong>事件（<code>emotion(name, weight)</code>、<code>activity(name)</code>、<code>gesture(name)</code>）；角色包负责将它们映射到自身的资源上。<code>emotions</code> 指向表情，<code>activities</code> 和 <code>gestures</code> 指向动作。值可以是单个资源 id 或数组（运行时随机择一）。词表之外的名称以及包内未映射的名称会被忽略。<strong>没有</strong> <code>mapping.json</code> 的包会获得引擎默认映射（与官方包 <a href="https://github.com/Cookieboty/nomi/blob/main/characters/nomi/mapping.json" rel="noopener"><code>characters/nomi/mapping.json</code></a> 相同）；提供了 <code>mapping.json</code> 的包则严格按其映射执行。</p>
 <div class="code" data-lang="json"><pre><code>{
   &quot;emotions&quot;: { &quot;happy&quot;: &quot;smile_02&quot;, &quot;sad&quot;: [&quot;tears&quot;, &quot;sigh&quot;] },
   &quot;activities&quot;: { &quot;thinking&quot;: &quot;think&quot;, &quot;toolRunning&quot;: &quot;typing_loop&quot; },
@@ -222,7 +222,7 @@
 <h2 id="sprite43-个动作"><a class="anchor" href="#sprite43-个动作" aria-hidden="true" tabindex="-1">#</a>Sprite（43 个动作）</h2>
 <p>当包内提供 sprite（或模式为 <code>sprite</code>）时，<code>contract.json</code> → <code>sprite.actionIds</code> 中的动作 id 必须存在（或声明为缺失）。</p>
 <h2 id="语音voice"><a class="anchor" href="#语音voice" aria-hidden="true" tabindex="-1">#</a>语音（Voice）</h2>
-<p>Clip id 为<strong>与角色名无关的稳定 id</strong>（见 <a href="https://github.com/Cookieboty/nomi-ai/blob/main/packages/character-contract/voice-ids.json" rel="noopener"><code>voice-ids.json</code></a>）。清单条目使用 <code>id</code> + <code>i18nKey</code>；文件名为 <code>{id}.mp3</code>。旧版 i18n-key 别名保留<strong>一个大版本</strong>的解析兼容（<code>resolveVoiceClipId()</code> / <code>contract.voice.legacyKeyAlias</code>）。</p>
+<p>Clip id 为<strong>与角色名无关的稳定 id</strong>（见 <a href="https://github.com/Cookieboty/nomi/blob/main/packages/character-contract/voice-ids.json" rel="noopener"><code>voice-ids.json</code></a>）。清单条目使用 <code>id</code> + <code>i18nKey</code>；文件名为 <code>{id}.mp3</code>。旧版 i18n-key 别名保留<strong>一个大版本</strong>的解析兼容（<code>resolveVoiceClipId()</code> / <code>contract.voice.legacyKeyAlias</code>）。</p>
 <p>官方包的必选语言为 <code>zh</code>（见 <code>voice.requiredClipIds</code>；校验参数 <code>validatePack(…, { requireCompleteVoice: true })</code>）。</p>
 <h2 id="引导插画onboarding"><a class="anchor" href="#引导插画onboarding" aria-hidden="true" tabindex="-1">#</a>引导插画（Onboarding）</h2>
 <p>位于角色包 <code>onboarding/</code> 下的四个文件：</p>
@@ -239,7 +239,7 @@
 <h2 id="署名与许可attribution"><a class="anchor" href="#署名与许可attribution" aria-hidden="true" tabindex="-1">#</a>署名与许可（Attribution）</h2>
 <p>在包内附上 <code>CREDITS.md</code> / <code>LICENSE*</code>；它们会随包一同进入构建产物。仓库内的角色包受 <code>assets-licenses.json</code> 覆盖管理（<code>pnpm check:licenses</code>）。</p>
         </div>
-        <p class="docs-edit"><a href="https://github.com/Cookieboty/nomi-ai/edit/main/docs/character-pack/CONTRACT.md" rel="noopener">在 GitHub 上编辑此页</a></p>
+        <p class="docs-edit"><a href="https://github.com/Cookieboty/nomi/edit/main/docs/character-pack/CONTRACT.md" rel="noopener">在 GitHub 上编辑此页</a></p>
         <nav class="docs-pager" aria-label="上一篇 / 下一篇"><a class="prev" href="character-pack-replacing.html"><small>← 上一篇</small><span>替换官方角色</span></a><a class="next" href="character-pack-checklist.html"><small>下一篇 →</small><span>设计师交付检查表</span></a></nav>
       </article>
       <nav class="docs-toc" aria-label="本页内容"><p class="docs-toc-title">本页内容</p><ul><li class="lv2"><a href="#权威定义">权威定义</a></li><li class="lv2"><a href="#目录结构">目录结构</a></li><li class="lv2"><a href="#manifestjson">manifest.json</a></li><li class="lv2"><a href="#personajson">persona.json</a></li><li class="lv2"><a href="#mappingjson">mapping.json</a></li><li class="lv2"><a href="#locales">locales/</a></li><li class="lv2"><a href="#模式modes">模式（Modes）</a></li><li class="lv2"><a href="#rive">Rive</a></li><li class="lv2"><a href="#sprite43-个动作">Sprite（43 个动作）</a></li><li class="lv2"><a href="#语音voice">语音（Voice）</a></li><li class="lv2"><a href="#引导插画onboarding">引导插画（Onboarding）</a></li><li class="lv2"><a href="#命中区hitboxes">命中区（Hitboxes）</a></li><li class="lv2"><a href="#远程素材remote-assets">远程素材（Remote assets）</a></li><li class="lv2"><a href="#加载机制loading">加载机制（Loading）</a></li><li class="lv2"><a href="#不在角色包内的内容">不在角色包内的内容</a></li><li class="lv2"><a href="#署名与许可attribution">署名与许可（Attribution）</a></li></ul><a class="docs-toc-top" href="#top">回到顶部 ↑</a></nav>
@@ -273,12 +273,12 @@
         <div class="footer-col">
           <h4 data-i18n="s.footer.col.community">开源与支持</h4>
           <ul>
-            <li><a href="https://github.com/Cookieboty/nomi-ai">GitHub</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/releases" data-i18n="s.footer.releases">全部发布版本</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/issues" data-i18n="s.footer.contact">反馈问题 (Issues)</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi">GitHub</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/releases" data-i18n="s.footer.releases">全部发布版本</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/issues" data-i18n="s.footer.contact">反馈问题 (Issues)</a></li>
             <li><a href="../index.html#contact" data-contact-open data-i18n="nav.contact">联系我们</a></li>
             <li><a href="../index.html#contact" data-i18n="s.footer.wechat">微信用户群</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/blob/main/LICENSE" data-i18n="s.footer.license">MIT 开源许可</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/blob/main/LICENSE" data-i18n="s.footer.license">MIT 开源许可</a></li>
           </ul>
         </div>
       </div>

@@ -5,7 +5,7 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, posix } from "node:path";
 
-const REPO = "https://github.com/Cookieboty/nomi-ai";
+const REPO = "https://github.com/Cookieboty/nomi";
 
 /** Sidebar order. `src` is relative to docs/ in the repository; titles and blurbs follow docs/README.md. */
 export const GROUPS = [

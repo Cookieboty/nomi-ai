@@ -41,7 +41,7 @@
       "url": "https://withnomi.app/",
       "logo": "https://withnomi.app/assets/brand/favicon-96.png",
       "sameAs": [
-        "https://github.com/Cookieboty/nomi-ai"
+        "https://github.com/Cookieboty/nomi"
       ]
     },
     {
@@ -136,7 +136,7 @@
         <a href="../docs.html" aria-current="page" data-i18n="nav.docs">文档</a>
         <a href="../changelog.html" data-i18n="nav.changelog">更新日志</a>
         <a class="nav-contact" href="../index.html#contact" data-contact-open data-i18n="nav.contact">联系我们</a>
-        <a href="https://github.com/Cookieboty/nomi-ai">GitHub</a>
+        <a href="https://github.com/Cookieboty/nomi">GitHub</a>
       </nav>
       <div class="header-actions">
         <div class="lang-toggle" role="group" aria-label="语言" data-i18n-aria-label="nav.lang">
@@ -183,7 +183,7 @@
 <h2 id="实现"><a class="anchor" href="#实现" aria-hidden="true" tabindex="-1">#</a>实现</h2>
 <ul><li><code>apps/desktop-go/internal/core/island</code>：通知路由 <code>notify.go</code>、等你处理的列表 <code>pending.go</code>、版式参数 <code>geometry.go</code>（纯函数，有单测）、页面 <code>island.html</code>（内嵌进程序）；窗口在 <code>internal/shell/wailsshell</code>。</li><li>等你处理的事从哪来、按钮接到哪：<code>apps/desktop-go/island_pending.go</code>（标签事件、任务变化、确认请求出现 / 收起时刷新，另有 5 秒兜底）。agent 权限请求的详情由编排器记下（<code>cli/harness/pending_perms.go</code>）。</li><li>页面与内核的信号（postMessage）：<code>nomi:island:size:&lt;高度&gt;</code> 改窗口高度、<code>nomi:island:act:{id, action}</code> 点了按钮、<code>nomi:island:open</code> 打开对话、<code>nomi:island:hidden</code> 收起完成。</li><li>macOS 上岛窗口是真正的无边框窗口（Wails <code>MacWindowCornerTypeSquare</code>）：Wails 默认的 frameless 窗口仍带标题栏样式，系统会把它挪到菜单栏下面并加圆角，刘海模式就和刘海断开了。</li><li>开发版（<code>pnpm dev</code>）的「设置 → 调试」可以在真的岛上看各种样式：每种通知、各来源的「等你处理」样例（一条 / 三条 / 七条滚动等）。样例走 <code>island.debug</code>，内核只在设置了 <code>NOMI_DEV_VIEWS</code> 时接受；点样例上的按钮只是把它拿掉。</li><li>是否有刘海按「内建屏 + 菜单栏高度」推断，判断不准时退回胶囊样式。调试：<code>CD_ISLAND_SIMULATE_NOTCH=1</code> 可以在任意平台模拟刘海。</li></ul>
         </div>
-        <p class="docs-edit"><a href="https://github.com/Cookieboty/nomi-ai/edit/main/docs/features/dynamic-island.md" rel="noopener">在 GitHub 上编辑此页</a></p>
+        <p class="docs-edit"><a href="https://github.com/Cookieboty/nomi/edit/main/docs/features/dynamic-island.md" rel="noopener">在 GitHub 上编辑此页</a></p>
         <nav class="docs-pager" aria-label="上一篇 / 下一篇"><a class="prev" href="voice.html"><small>← 上一篇</small><span>语音</span></a><a class="next" href="personalization.html"><small>下一篇 →</small><span>个性化</span></a></nav>
       </article>
       <nav class="docs-toc" aria-label="本页内容"><p class="docs-toc-title">本页内容</p><ul><li class="lv2"><a href="#通知走哪里">通知走哪里</a></li><li class="lv2"><a href="#工作台在屏幕上时">工作台在屏幕上时</a></li><li class="lv2"><a href="#等你处理的事">等你处理的事</a></li><li class="lv2"><a href="#样式">样式</a></li><li class="lv2"><a href="#实现">实现</a></li></ul><a class="docs-toc-top" href="#top">回到顶部 ↑</a></nav>
@@ -217,12 +217,12 @@
         <div class="footer-col">
           <h4 data-i18n="s.footer.col.community">开源与支持</h4>
           <ul>
-            <li><a href="https://github.com/Cookieboty/nomi-ai">GitHub</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/releases" data-i18n="s.footer.releases">全部发布版本</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/issues" data-i18n="s.footer.contact">反馈问题 (Issues)</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi">GitHub</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/releases" data-i18n="s.footer.releases">全部发布版本</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/issues" data-i18n="s.footer.contact">反馈问题 (Issues)</a></li>
             <li><a href="../index.html#contact" data-contact-open data-i18n="nav.contact">联系我们</a></li>
             <li><a href="../index.html#contact" data-i18n="s.footer.wechat">微信用户群</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/blob/main/LICENSE" data-i18n="s.footer.license">MIT 开源许可</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/blob/main/LICENSE" data-i18n="s.footer.license">MIT 开源许可</a></li>
           </ul>
         </div>
       </div>

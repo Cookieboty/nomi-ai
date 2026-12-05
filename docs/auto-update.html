@@ -41,7 +41,7 @@
       "url": "https://withnomi.app/",
       "logo": "https://withnomi.app/assets/brand/favicon-96.png",
       "sameAs": [
-        "https://github.com/Cookieboty/nomi-ai"
+        "https://github.com/Cookieboty/nomi"
       ]
     },
     {
@@ -136,7 +136,7 @@
         <a href="../docs.html" aria-current="page" data-i18n="nav.docs">Docs</a>
         <a href="../changelog.html" data-i18n="nav.changelog">Changelog</a>
         <a class="nav-contact" href="../index.html#contact" data-contact-open data-i18n="nav.contact">Contact</a>
-        <a href="https://github.com/Cookieboty/nomi-ai">GitHub</a>
+        <a href="https://github.com/Cookieboty/nomi">GitHub</a>
       </nav>
       <div class="header-actions">
         <div class="lang-toggle" role="group" aria-label="Language" data-i18n-aria-label="nav.lang">
@@ -165,9 +165,9 @@
 <p>Settings entry point: <strong>Settings → About</strong> (also reachable from the version card at the top of <strong>General</strong>). The page contains only the version card—check for updates, project homepage / changelog / recent updates / feedback—with <strong>Update settings</strong> in a secondary dialog (automatic checks and showing release notes after updating); the GitHub Star prompt at the bottom can be dismissed.</p>
 <ul><li>Installed builds check for updates roughly 15 seconds after launch and every 3 hours thereafter. You can disable <strong>Check for updates on launch and periodically</strong> in <strong>Update settings</strong>, or click <strong>Check for updates</strong> manually anytime.</li><li>When a new version is found, Nomi downloads the installer for your platform in the background and shows progress in Settings. If a release was just published and your platform's installer has not finished uploading yet, Nomi prompts you to check again later.</li><li>Once downloaded, Nomi displays &quot;Update downloaded, restart to install&quot;, shows <strong>Restart to update</strong> at the right of the title bar (when outside Settings) and bottom-left of Settings, and <strong>Restart and install</strong> on the <strong>About</strong> page (with a confirmation dialog). <strong>Your confirmation is always required</strong> before installing—Nomi never installs updates silently on quit. After you confirm:<ul><li><strong>macOS</strong>: Nomi exits, swaps the new version into its existing location (<code>Nomi.app</code> in Applications), and relaunches automatically without requiring drag-and-drop. Only when Nomi is not in a writable location (e.g., running directly from a <code>.dmg</code>, running quarantined from Downloads, or inside a non-writable folder) does it open the new <code>.dmg</code> for you to drag into Applications.</li><li><strong>Windows</strong>: Runs the installer silently in the background to overwrite the installation and relaunches automatically without showing a wizard.</li><li><strong>Linux</strong>: AppImage replaces itself in place and relaunches; <code>.deb</code> packages hand off to the system software installer.</li></ul></li><li>Checks or downloads with no response for 90 seconds cancel automatically and report a failure; failures at any step specify which step failed and change the button to <strong>Retry</strong>.</li><li>On relaunch after updating, if <strong>Show release notes after update</strong> is enabled (on by default), Nomi displays the release notes for the new version; you can reopen them anytime from <strong>About → Recent updates</strong>.</li><li>Auto-update is disabled when running from source, and Settings notes this.</li><li>After an update finishes installing and relaunches, Nomi deletes used installers from the cache directory (<code>dmg</code>, <code>zip</code>, <code>exe</code>, <code>AppImage</code>, <code>deb</code>) along with incomplete partial downloads. Installers for versions not yet installed are kept to avoid re-downloading. Nomi never deletes the currently running binary, files in your Downloads folder, or any user data: the macOS <code>.zip</code> used for in-place replacement is deleted right after successful extraction, while Windows installers and system-opened <code>.dmg</code> / <code>.deb</code> files wait until the new version launches because the installation process still needs them.</li></ul>
 <h2 id="implementation"><a class="anchor" href="#implementation" aria-hidden="true" tabindex="-1">#</a>Implementation</h2>
-<ul><li>Update feed: <code>latest-go.json</code> on this project's GitHub Releases (per-platform installer URL, size, SHA-256, and release notes; macOS entries also include an <code>update</code> field pointing to the <code>-mac.zip</code> used for in-place replacement); downloads are verified by SHA-256.</li><li>macOS in-place swap (<code>swap_unix.go</code>): Extracts the <code>.zip</code> into a hidden staging directory next to <code>Nomi.app</code>, verifies a valid signature, matching Bundle ID, and matching Team ID with the running app, then uses a small standalone helper script to wait for Nomi to exit, swap the new <code>Nomi.app</code> into place (restoring the old one on failure), and relaunch it.</li><li>Windows runs the NSIS installer with <code>/S --updated --force-run</code> (<code>packaging/windows/installer.nsi</code>).</li><li>Code: <code>apps/desktop-go/internal/core/updates</code> (<code>service.go</code> for scheduling and state, <code>github.go</code> for download and install, <code>releasenotes.go</code> for release notes); the manifest is generated by <code>apps/desktop-go/packaging/update-manifest.py</code>. See <a href="https://github.com/Cookieboty/nomi-ai/blob/main/docs/RELEASE.md" rel="noopener">Release Process</a>.</li></ul>
+<ul><li>Update feed: <code>latest-go.json</code> on this project's GitHub Releases (per-platform installer URL, size, SHA-256, and release notes; macOS entries also include an <code>update</code> field pointing to the <code>-mac.zip</code> used for in-place replacement); downloads are verified by SHA-256.</li><li>macOS in-place swap (<code>swap_unix.go</code>): Extracts the <code>.zip</code> into a hidden staging directory next to <code>Nomi.app</code>, verifies a valid signature, matching Bundle ID, and matching Team ID with the running app, then uses a small standalone helper script to wait for Nomi to exit, swap the new <code>Nomi.app</code> into place (restoring the old one on failure), and relaunch it.</li><li>Windows runs the NSIS installer with <code>/S --updated --force-run</code> (<code>packaging/windows/installer.nsi</code>).</li><li>Code: <code>apps/desktop-go/internal/core/updates</code> (<code>service.go</code> for scheduling and state, <code>github.go</code> for download and install, <code>releasenotes.go</code> for release notes); the manifest is generated by <code>apps/desktop-go/packaging/update-manifest.py</code>. See <a href="https://github.com/Cookieboty/nomi/blob/main/docs/RELEASE.md" rel="noopener">Release Process</a>.</li></ul>
         </div>
-        <p class="docs-edit"><a href="https://github.com/Cookieboty/nomi-ai/edit/main/docs/features/auto-update.md" rel="noopener">Edit this page on GitHub</a></p>
+        <p class="docs-edit"><a href="https://github.com/Cookieboty/nomi/edit/main/docs/features/auto-update.md" rel="noopener">Edit this page on GitHub</a></p>
         <nav class="docs-pager" aria-label="Previous / Next"><a class="prev" href="personalization.html"><small>← Previous</small><span>Personalization</span></a><a class="next" href="character-pack.html"><small>Next →</small><span>Character packs</span></a></nav>
       </article>
       <nav class="docs-toc" aria-label="On this page"><p class="docs-toc-title">On this page</p><ul><li class="lv2"><a href="#implementation">Implementation</a></li></ul><a class="docs-toc-top" href="#top">Back to top ↑</a></nav>
@@ -201,12 +201,12 @@
         <div class="footer-col">
           <h4 data-i18n="s.footer.col.community">Open Source</h4>
           <ul>
-            <li><a href="https://github.com/Cookieboty/nomi-ai">GitHub</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/releases" data-i18n="s.footer.releases">All releases</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/issues" data-i18n="s.footer.contact">Issues & feedback</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi">GitHub</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/releases" data-i18n="s.footer.releases">All releases</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/issues" data-i18n="s.footer.contact">Issues & feedback</a></li>
             <li><a href="../index.html#contact" data-contact-open data-i18n="nav.contact">Contact</a></li>
             <li><a href="../index.html#contact" data-i18n="s.footer.wechat">WeChat group</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/blob/main/LICENSE" data-i18n="s.footer.license">MIT License</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/blob/main/LICENSE" data-i18n="s.footer.license">MIT License</a></li>
           </ul>
         </div>
       </div>

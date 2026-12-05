@@ -41,7 +41,7 @@
       "url": "https://withnomi.app/",
       "logo": "https://withnomi.app/assets/brand/favicon-96.png",
       "sameAs": [
-        "https://github.com/Cookieboty/nomi-ai"
+        "https://github.com/Cookieboty/nomi"
       ]
     },
     {
@@ -136,7 +136,7 @@
         <a href="../docs.html" aria-current="page" data-i18n="nav.docs">Docs</a>
         <a href="../changelog.html" data-i18n="nav.changelog">Changelog</a>
         <a class="nav-contact" href="../index.html#contact" data-contact-open data-i18n="nav.contact">Contact</a>
-        <a href="https://github.com/Cookieboty/nomi-ai">GitHub</a>
+        <a href="https://github.com/Cookieboty/nomi">GitHub</a>
       </nav>
       <div class="header-actions">
         <div class="lang-toggle" role="group" aria-label="Language" data-i18n-aria-label="nav.lang">
@@ -162,7 +162,7 @@
         <p class="docs-desc">Rules for UI strings and translations</p>
         
         <div class="doc">
-<p>Nomi's localization resources are centralized in the <strong><code>@nomi-ai/i18n</code></strong> package (<a href="https://github.com/Cookieboty/nomi-ai/tree/main/packages/i18n" rel="noopener"><code>packages/i18n</code></a>); views, the Go core, and plugins all share the same dictionary. <code>packages/ui</code> only retains locale state and view bindings; the Go core embeds a copy (<code>apps/desktop-go/internal/core/i18n/locales</code>, verified against the source by <code>dict_test.go</code>) and resolves strings via <code>i18n.T(key, args...)</code>. At runtime, only stable keys (<code>project.module.message</code>) are resolved—<strong>raw Chinese text cannot be used as a key</strong>, and there is no automatic fallback mapping.</p>
+<p>Nomi's localization resources are centralized in the <strong><code>@nomi-ai/i18n</code></strong> package (<a href="https://github.com/Cookieboty/nomi/tree/main/packages/i18n" rel="noopener"><code>packages/i18n</code></a>); views, the Go core, and plugins all share the same dictionary. <code>packages/ui</code> only retains locale state and view bindings; the Go core embeds a copy (<code>apps/desktop-go/internal/core/i18n/locales</code>, verified against the source by <code>dict_test.go</code>) and resolves strings via <code>i18n.T(key, args...)</code>. At runtime, only stable keys (<code>project.module.message</code>) are resolved—<strong>raw Chinese text cannot be used as a key</strong>, and there is no automatic fallback mapping.</p>
 <h2 id="keys-and-directory-layout"><a class="anchor" href="#keys-and-directory-layout" aria-hidden="true" tabindex="-1">#</a>Keys and Directory Layout</h2>
 <p>Stable keys use three-segment lowercase kebab-case: <code>project.module.message</code>.</p>
 <div class="table"><table><thead><tr><th>Directory</th><th>Purpose</th></tr></thead><tbody><tr><td><code>src/locales/zh</code></td><td>Baseline Chinese dictionary defining the canonical key set</td></tr><tr><td><code>src/locales/en</code></td><td>English dictionary</td></tr><tr><td><code>src/locales/&lt;language&gt;</code></td><td>Additional languages, named with short language codes such as <code>ja</code></td></tr><tr><td><code>src/locales/&lt;language&gt;/&lt;project&gt;</code></td><td>Project boundary, e.g., <code>ui</code>, <code>electron</code> (legacy name kept for core/main-process strings), <code>ai-runtime</code></td></tr><tr><td><code>*.json</code></td><td>Module dictionary, e.g., <code>chat-settings.json</code>, <code>common.json</code></td></tr></tbody></table></div>
@@ -180,7 +180,7 @@ t('electron.common.read-failed', fileName);</code></pre></div>
 <p>Model prompts and tool schemas in the Go core do not go through the dictionary; the checker inspects Go files only for strings shaped like stable keys and ignores Chinese prose inside them.</p>
 <p>Do not use <code>keepZh</code> to bypass checks for user-facing UI strings; put them in <code>packages/i18n</code> and call <code>t()</code> / <code>tr()</code>. Update this document whenever <code>keepZh</code> is modified.</p>
         </div>
-        <p class="docs-edit"><a href="https://github.com/Cookieboty/nomi-ai/edit/main/docs/development/i18n.md" rel="noopener">Edit this page on GitHub</a></p>
+        <p class="docs-edit"><a href="https://github.com/Cookieboty/nomi/edit/main/docs/development/i18n.md" rel="noopener">Edit this page on GitHub</a></p>
         <nav class="docs-pager" aria-label="Previous / Next"><a class="prev" href="ci.html"><small>← Previous</small><span>CI</span></a><a class="next" href="frontend-standards.html"><small>Next →</small><span>Frontend standards</span></a></nav>
       </article>
       <nav class="docs-toc" aria-label="On this page"><p class="docs-toc-title">On this page</p><ul><li class="lv2"><a href="#keys-and-directory-layout">Keys and Directory Layout</a></li><li class="lv2"><a href="#workflow-for-changes">Workflow for Changes</a></li><li class="lv2"><a href="#keepzh-retaining-chinese">keepZh (Retaining Chinese)</a></li></ul><a class="docs-toc-top" href="#top">Back to top ↑</a></nav>
@@ -214,12 +214,12 @@ t('electron.common.read-failed', fileName);</code></pre></div>
         <div class="footer-col">
           <h4 data-i18n="s.footer.col.community">Open Source</h4>
           <ul>
-            <li><a href="https://github.com/Cookieboty/nomi-ai">GitHub</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/releases" data-i18n="s.footer.releases">All releases</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/issues" data-i18n="s.footer.contact">Issues & feedback</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi">GitHub</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/releases" data-i18n="s.footer.releases">All releases</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/issues" data-i18n="s.footer.contact">Issues & feedback</a></li>
             <li><a href="../index.html#contact" data-contact-open data-i18n="nav.contact">Contact</a></li>
             <li><a href="../index.html#contact" data-i18n="s.footer.wechat">WeChat group</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/blob/main/LICENSE" data-i18n="s.footer.license">MIT License</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/blob/main/LICENSE" data-i18n="s.footer.license">MIT License</a></li>
           </ul>
         </div>
       </div>

@@ -41,7 +41,7 @@
       "url": "https://withnomi.app/",
       "logo": "https://withnomi.app/assets/brand/favicon-96.png",
       "sameAs": [
-        "https://github.com/Cookieboty/nomi-ai"
+        "https://github.com/Cookieboty/nomi"
       ]
     },
     {
@@ -136,7 +136,7 @@
         <a href="../docs.html" aria-current="page" data-i18n="nav.docs">Docs</a>
         <a href="../changelog.html" data-i18n="nav.changelog">Changelog</a>
         <a class="nav-contact" href="../index.html#contact" data-contact-open data-i18n="nav.contact">Contact</a>
-        <a href="https://github.com/Cookieboty/nomi-ai">GitHub</a>
+        <a href="https://github.com/Cookieboty/nomi">GitHub</a>
       </nav>
       <div class="header-actions">
         <div class="lang-toggle" role="group" aria-label="Language" data-i18n-aria-label="nav.lang">
@@ -173,7 +173,7 @@
 <ul><li><strong>Task events</strong>: Turn finished → Thumbs up; all finished → Celebrate (hands up); failed → Apologise.</li><li><strong>Chat</strong>: Waiting on model → Chin-rest thinking; tool running → Typing at work; reply over 280 characters → Explain; keywords like &quot;hello / thanks / congrats&quot; in replies → Wave / Bow / Cheer (fist pump).</li><li><strong>Interactions</strong>: Click, double-click, head pat, and file drop each trigger their corresponding action.</li><li><strong>Idle</strong>: After 18 seconds of quiet, occasionally performs a random idle action (Look around / Look left and right / Peek / Daze / Humming); after 1.5 minutes idle, may Yawn; after 2.5 minutes idle, may Stretch; between 23:00 and 06:00, biases toward Yawn / Good night. Never triggers while speaking, thinking, or playing another action, and is completely disabled when the system &quot;Reduce motion&quot; setting is on.</li></ul>
 <h2 id="display-mode"><a class="anchor" href="#display-mode" aria-hidden="true" tabindex="-1">#</a>Display Mode</h2>
 <p>Shows a static illustration by default. Turning on &quot;Nomi animation (Rive)&quot; under &quot;Settings → General → Startup &amp; Window&quot; switches to the Rive animation (uses slightly more RAM and GPU). Animation assets download on first enable; the static illustration remains visible until the download finishes or if it fails.</p>
-<p>Nomi is the only built-in character; character switching and custom model imports are not supported. &quot;More → Credits&quot; on the toolbar lists the authors and licenses of the character and icons. See <a href="https://github.com/Cookieboty/nomi-ai/blob/main/docs/BRAND.md#9-brand-lock" rel="noopener">Brand Guidelines</a> for brand rules.</p>
+<p>Nomi is the only built-in character; character switching and custom model imports are not supported. &quot;More → Credits&quot; on the toolbar lists the authors and licenses of the character and icons. See <a href="https://github.com/Cookieboty/nomi/blob/main/docs/BRAND.md#9-brand-lock" rel="noopener">Brand Guidelines</a> for brand rules.</p>
 <h2 id="toolbar"><a class="anchor" href="#toolbar" aria-hidden="true" tabindex="-1">#</a>Toolbar</h2>
 <p>Vertical toolbar beside the character: AI Chat, Voice (click to mute, right-click for voice preferences), and other frequent controls; the rest live under &quot;More&quot; (size, close Nomi, quit app, etc.). Fades out when idle, appears when the cursor approaches, and flips automatically to the opposite side near screen edges.</p>
 <p>Closing Nomi hides her from the desktop and stops voice playback and wake-word listening; alerts are routed through the <a href="dynamic-island.html">Dynamic Island</a> or system notifications instead. You can reopen her under &quot;Settings → General → Startup &amp; Window&quot;.</p>
@@ -189,7 +189,7 @@
 <h2 id="implementation"><a class="anchor" href="#implementation" aria-hidden="true" tabindex="-1">#</a>Implementation</h2>
 <ul><li>Avatar engine: <code>packages/avatar-runtime</code> (actions in <code>src/rig/actions.ts</code>, layered rig in <code>src/layeredRig.ts</code> for <code>sprite</code>-mode character packs); Nomi window: <code>packages/renderer</code>.</li><li>Window, drag physics, and sizing: <code>apps/desktop-go/internal/core/mascot</code> (<code>controller.go</code>, <code>physics.go</code>, <code>mascot_size.go</code>).</li><li>Click-through on Linux uses window shape masks; Wayland does not expose global cursor coordinates.</li></ul>
         </div>
-        <p class="docs-edit"><a href="https://github.com/Cookieboty/nomi-ai/edit/main/docs/features/mascot.md" rel="noopener">Edit this page on GitHub</a></p>
+        <p class="docs-edit"><a href="https://github.com/Cookieboty/nomi/edit/main/docs/features/mascot.md" rel="noopener">Edit this page on GitHub</a></p>
         <nav class="docs-pager" aria-label="Previous / Next"><a class="prev" href="scheduling.html"><small>← Previous</small><span>Schedule &amp; tasks</span></a><a class="next" href="voice.html"><small>Next →</small><span>Voice</span></a></nav>
       </article>
       <nav class="docs-toc" aria-label="On this page"><p class="docs-toc-title">On this page</p><ul><li class="lv2"><a href="#what-she-does">What She Does</a></li><li class="lv2"><a href="#actions">Actions</a></li><li class="lv3"><a href="#trigger-rules">Trigger Rules</a></li><li class="lv2"><a href="#display-mode">Display Mode</a></li><li class="lv2"><a href="#toolbar">Toolbar</a></li><li class="lv2"><a href="#size">Size</a></li><li class="lv2"><a href="#interaction-settings">Interaction Settings</a></li><li class="lv2"><a href="#adding-a-new-action">Adding a New Action</a></li><li class="lv2"><a href="#implementation">Implementation</a></li></ul><a class="docs-toc-top" href="#top">Back to top ↑</a></nav>
@@ -223,12 +223,12 @@
         <div class="footer-col">
           <h4 data-i18n="s.footer.col.community">Open Source</h4>
           <ul>
-            <li><a href="https://github.com/Cookieboty/nomi-ai">GitHub</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/releases" data-i18n="s.footer.releases">All releases</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/issues" data-i18n="s.footer.contact">Issues & feedback</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi">GitHub</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/releases" data-i18n="s.footer.releases">All releases</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/issues" data-i18n="s.footer.contact">Issues & feedback</a></li>
             <li><a href="../index.html#contact" data-contact-open data-i18n="nav.contact">Contact</a></li>
             <li><a href="../index.html#contact" data-i18n="s.footer.wechat">WeChat group</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/blob/main/LICENSE" data-i18n="s.footer.license">MIT License</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/blob/main/LICENSE" data-i18n="s.footer.license">MIT License</a></li>
           </ul>
         </div>
       </div>

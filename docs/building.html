@@ -41,7 +41,7 @@
       "url": "https://withnomi.app/",
       "logo": "https://withnomi.app/assets/brand/favicon-96.png",
       "sameAs": [
-        "https://github.com/Cookieboty/nomi-ai"
+        "https://github.com/Cookieboty/nomi"
       ]
     },
     {
@@ -136,7 +136,7 @@
         <a href="../docs.html" aria-current="page" data-i18n="nav.docs">Docs</a>
         <a href="../changelog.html" data-i18n="nav.changelog">Changelog</a>
         <a class="nav-contact" href="../index.html#contact" data-contact-open data-i18n="nav.contact">Contact</a>
-        <a href="https://github.com/Cookieboty/nomi-ai">GitHub</a>
+        <a href="https://github.com/Cookieboty/nomi">GitHub</a>
       </nav>
       <div class="header-actions">
         <div class="lang-toggle" role="group" aria-label="Language" data-i18n-aria-label="nav.lang">
@@ -171,7 +171,7 @@ pnpm install</code></pre></div>
 pnpm dev:prod     # Same as pnpm dev, but omits the nomi_dev isolation tag to reuse production config and data directories (cannot run alongside the release build)
 pnpm doctor       # Full environment self-check (Node, pnpm, Go, ports)
 pnpm dev:libs     # Run in a separate terminal: watch and rebuild shared packages such as contract (packages/ui is already rebuilt by pnpm dev)</code></pre></div>
-<p>For details (flags, <code>--skip-deps</code>, dev-mode view proxy), see <a href="https://github.com/Cookieboty/nomi-ai/blob/main/apps/desktop-go/README.md" rel="noopener">apps/desktop-go/README.md</a>.</p>
+<p>For details (flags, <code>--skip-deps</code>, dev-mode view proxy), see <a href="https://github.com/Cookieboty/nomi/blob/main/apps/desktop-go/README.md" rel="noopener">apps/desktop-go/README.md</a>.</p>
 <p>Development ports are defined in the root <code>dev-ports.json</code>:</p>
 <div class="table"><table><thead><tr><th>Purpose</th><th>Port</th><th>Override Variable</th></tr></thead><tbody><tr><td>Nomi window (renderer)</td><td>6127</td><td><code>CD_RENDERER_PORT</code></td></tr><tr><td>Chat window (ai-chat)</td><td>6128</td><td><code>CD_CHAT_PORT</code></td></tr><tr><td>demo</td><td>6129</td><td><code>CD_DEMO_PORT</code></td></tr></tbody></table></div>
 <h2 id="checks"><a class="anchor" href="#checks" aria-hidden="true" tabindex="-1">#</a>Checks</h2>
@@ -185,12 +185,12 @@ pnpm format:check   # Prettier formatting check
 cd apps/desktop-go &amp;&amp; go vet ./... &amp;&amp; go test ./...   # Add -tags private_mac_apis on macOS, -tags gtk3 on Linux</code></pre></div>
 <h2 id="packaging"><a class="anchor" href="#packaging" aria-hidden="true" tabindex="-1">#</a>Packaging</h2>
 <div class="code" data-lang="bash"><pre><code>pnpm package mac-arm64 | mac-x64 | windows | linux   # = bash apps/desktop-go/packaging/package.sh &lt;platform&gt;</code></pre></div>
-<p>Installers can only be built on the corresponding OS (macOS x64 is cross-compiled from arm64). The script first builds the views (<code>apps/desktop-go/frontend/build.mjs</code>, skip with <code>SKIP_FRONTEND=1</code>) and outputs artifacts to <code>apps/desktop-go/dist-pkg/</code>. The version is read from the root <code>package.json</code> (override with <code>NOMI_VERSION</code>). See <a href="https://github.com/Cookieboty/nomi-ai/blob/main/docs/RELEASE.md" rel="noopener">RELEASE.md</a> for signing and release workflows.</p>
+<p>Installers can only be built on the corresponding OS (macOS x64 is cross-compiled from arm64). The script first builds the views (<code>apps/desktop-go/frontend/build.mjs</code>, skip with <code>SKIP_FRONTEND=1</code>) and outputs artifacts to <code>apps/desktop-go/dist-pkg/</code>. The version is read from the root <code>package.json</code> (override with <code>NOMI_VERSION</code>). See <a href="https://github.com/Cookieboty/nomi/blob/main/docs/RELEASE.md" rel="noopener">RELEASE.md</a> for signing and release workflows.</p>
 <h2 id="assets-and-verification-scripts"><a class="anchor" href="#assets-and-verification-scripts" aria-hidden="true" tabindex="-1">#</a>Assets and Verification Scripts</h2>
 <div class="table"><table><thead><tr><th>Script</th><th>Purpose</th></tr></thead><tbody><tr><td><code>scripts/brand/build-app-icon.py [output-dir]</code></td><td>Generate app icon SVG variants (defaults to <code>docs/brand/icon-variants</code>)</td></tr><tr><td><code>scripts/brand/build-icon-assets.py</code></td><td>Rasterize and bundle app/tray icons into <code>apps/desktop-go/assets</code></td></tr><tr><td><code>python3 scripts/contact-sheet.py &lt;dir&gt; &lt;output.png&gt;</code></td><td>Stitch screenshots into a grid for inspecting animations</td></tr></tbody></table></div>
 <p>Python scripts require Pillow, NumPy, and OpenCV.</p>
         </div>
-        <p class="docs-edit"><a href="https://github.com/Cookieboty/nomi-ai/edit/main/docs/development/building.md" rel="noopener">Edit this page on GitHub</a></p>
+        <p class="docs-edit"><a href="https://github.com/Cookieboty/nomi/edit/main/docs/development/building.md" rel="noopener">Edit this page on GitHub</a></p>
         <nav class="docs-pager" aria-label="Previous / Next"><a class="prev" href="security.html"><small>← Previous</small><span>Security boundaries</span></a><a class="next" href="testing.html"><small>Next →</small><span>Testing</span></a></nav>
       </article>
       <nav class="docs-toc" aria-label="On this page"><p class="docs-toc-title">On this page</p><ul><li class="lv2"><a href="#environment">Environment</a></li><li class="lv2"><a href="#development">Development</a></li><li class="lv2"><a href="#checks">Checks</a></li><li class="lv2"><a href="#packaging">Packaging</a></li><li class="lv2"><a href="#assets-and-verification-scripts">Assets and Verification Scripts</a></li></ul><a class="docs-toc-top" href="#top">Back to top ↑</a></nav>
@@ -224,12 +224,12 @@ cd apps/desktop-go &amp;&amp; go vet ./... &amp;&amp; go test ./...   # Add -tag
         <div class="footer-col">
           <h4 data-i18n="s.footer.col.community">Open Source</h4>
           <ul>
-            <li><a href="https://github.com/Cookieboty/nomi-ai">GitHub</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/releases" data-i18n="s.footer.releases">All releases</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/issues" data-i18n="s.footer.contact">Issues & feedback</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi">GitHub</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/releases" data-i18n="s.footer.releases">All releases</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/issues" data-i18n="s.footer.contact">Issues & feedback</a></li>
             <li><a href="../index.html#contact" data-contact-open data-i18n="nav.contact">Contact</a></li>
             <li><a href="../index.html#contact" data-i18n="s.footer.wechat">WeChat group</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/blob/main/LICENSE" data-i18n="s.footer.license">MIT License</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/blob/main/LICENSE" data-i18n="s.footer.license">MIT License</a></li>
           </ul>
         </div>
       </div>

@@ -7,7 +7,7 @@
  */
 (function () {
   "use strict";
-  var REPO = "Cookieboty/nomi-ai";
+  var REPO = "Cookieboty/nomi";
   var lang = /^zh/i.test(document.documentElement.lang) ? "zh" : "en";
 
   var PATTERNS = {
@@ -311,7 +311,7 @@
         card("qr-group", "contact.group.alt", "contact.group.cap", "contact.group.valid", 720, 960, GROUP_V) +
       "</div>" +
       '<p class="cpop-hint" data-i18n="contactPop.hint">长按识别二维码</p>' +
-      '<a class="cpop-issues" href="https://github.com/Cookieboty/nomi-ai/issues" target="_blank" rel="noopener noreferrer" data-i18n="contactPop.issues">遇到问题或有新想法？去 GitHub Issues 反馈</a>';
+      '<a class="cpop-issues" href="https://github.com/Cookieboty/nomi/issues" target="_blank" rel="noopener noreferrer" data-i18n="contactPop.issues">遇到问题或有新想法？去 GitHub Issues 反馈</a>';
     document.body.appendChild(backdrop);
     document.body.appendChild(pop);
     backdrop.addEventListener("click", close);

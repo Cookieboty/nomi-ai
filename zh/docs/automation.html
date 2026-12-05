@@ -41,7 +41,7 @@
       "url": "https://withnomi.app/",
       "logo": "https://withnomi.app/assets/brand/favicon-96.png",
       "sameAs": [
-        "https://github.com/Cookieboty/nomi-ai"
+        "https://github.com/Cookieboty/nomi"
       ]
     },
     {
@@ -136,7 +136,7 @@
         <a href="../docs.html" aria-current="page" data-i18n="nav.docs">文档</a>
         <a href="../changelog.html" data-i18n="nav.changelog">更新日志</a>
         <a class="nav-contact" href="../index.html#contact" data-contact-open data-i18n="nav.contact">联系我们</a>
-        <a href="https://github.com/Cookieboty/nomi-ai">GitHub</a>
+        <a href="https://github.com/Cookieboty/nomi">GitHub</a>
       </nav>
       <div class="header-actions">
         <div class="lang-toggle" role="group" aria-label="语言" data-i18n-aria-label="nav.lang">
@@ -184,7 +184,7 @@
 <h2 id="实现"><a class="anchor" href="#实现" aria-hidden="true" tabindex="-1">#</a>实现</h2>
 <ul><li>内核：<code>apps/desktop-go/internal/core/desktop</code>（授权与路径检查 <code>path_guard.go</code>、确认 <code>permission_broker.go</code> / <code>consent.go</code>、审计 <code>audit_log.go</code>、撤销 <code>undo_journal.go</code>、回收站 <code>app_trash.go</code>、命令审核 <code>command_review.go</code>），工具定义 <code>internal/ai/runtime/igtools</code>。</li><li>文件解析在受限的子进程里进行（<code>internal/core/desktop/parse</code>）。读工作区与授权文件夹里的文件不算外部内容；一轮对话读过网页、命令输出、MCP 返回等外部内容后，同一轮里的写操作会再次确认，防止这些内容诱导模型改文件（可以点「始终允许」，这个对话里不再询问）。</li><li>代码沙箱：<code>apps/desktop-go/internal/core/sandbox</code>。JavaScript 用本机 Node 的权限模型（<code>node --permission</code>，只能读写临时目录）；Python 优先用系统沙箱（macOS <code>sandbox-exec</code> / Linux <code>bwrap</code>），不可用或在 Windows 上时回落 <code>python3 -I</code>，结果里会标明，见 <a href="security.html#代码执行沙箱">安全边界</a>。</li><li>桌面操作：执行器 <code>apps/desktop-go/internal/core/computer</code>（调用 agent-desktop CLI、解析 JSON 结果、ref 缓存、界面变化后按角色和名字重新定位一次、应用黑名单与敏感动作判定 <code>guard.go</code>、安装与更新检查 <code>install.go</code>、设置 <code>settings.go</code>、谁在操作与紧急停止 <code>activity.go</code>、视觉定位 <code>vision.go</code>、隔离沙箱 <code>sandbox.go</code>、契约 <code>computer.*</code> 的处理函数 <code>register.go</code>），视觉模型经网关调用 <code>internal/core/gwstore/vision.go</code>，紧急停止的装配（中止对话、撤确认卡、agent 标签下一轮才解除）<code>apps/desktop-go/computer_wiring.go</code>，系统级快捷键经外壳的 <code>shell.GlobalShortcuts</code>（Wails <code>GlobalShortcutManager</code>），工具 <code>internal/ai/runtime/igtools/deskcomputer.go</code>，装配 <code>apps/desktop-go/computer_wiring.go</code>，设置页 <code>packages/ai-chat/src/components/SettingsView/ComputerSection.tsx</code> 与 <code>ComputerOptions.tsx</code>，对话窗口的停止条 <code>packages/ai-chat/src/components/ComputerActivityBar</code>。</li><li>给 agent 的 MCP：<code>internal/core/computer/mcpserve</code>。内核在 <code>127.0.0.1</code> 上开一个只接受 POST 的端点（校验 Host、拒绝带 Origin 的浏览器请求），每个 agent 标签一个随机 token，写在 <code>userData/harness/computer-mcp/</code> 下的 0600 文件里（每次启动清空，标签关闭时作废；系统沙箱只放行读这个标签自己的那一个文件，别的标签读不到）。agent 按 stdio MCP 启动 <code>&lt;Nomi 可执行文件&gt; --computer-mcp &lt;token 文件&gt;</code>，这个进程不起界面，只把 stdio 转发到端点；token 不进命令行参数和 agent 的配置。注入在 <code>internal/core/cli/harness/computer_mcp.go</code>（Claude Code <code>--mcp-config</code> 并预先放行这些工具，确认在 Nomi 里做；Codex <code>-c mcp_servers.nomi-computer.*</code>；ACP <code>session/new</code> 的 <code>mcpServers</code>），系统沙箱单独放行读 token 目录。</li><li>数据保存在 <code>userData/desktop/</code>（设置、审计日志、操作记录、回收站、截图）。</li></ul>
         </div>
-        <p class="docs-edit"><a href="https://github.com/Cookieboty/nomi-ai/edit/main/docs/features/automation.md" rel="noopener">在 GitHub 上编辑此页</a></p>
+        <p class="docs-edit"><a href="https://github.com/Cookieboty/nomi/edit/main/docs/features/automation.md" rel="noopener">在 GitHub 上编辑此页</a></p>
         <nav class="docs-pager" aria-label="上一篇 / 下一篇"><a class="prev" href="mcp-skills.html"><small>← 上一篇</small><span>MCP 与技能</span></a><a class="next" href="chat.html"><small>下一篇 →</small><span>AI 对话</span></a></nav>
       </article>
       <nav class="docs-toc" aria-label="本页内容"><p class="docs-toc-title">本页内容</p><ul><li class="lv2"><a href="#文件">文件</a></li><li class="lv2"><a href="#命令">命令</a></li><li class="lv2"><a href="#提醒与剪贴板">提醒与剪贴板</a></li><li class="lv2"><a href="#受控浏览器暂不可用">受控浏览器（暂不可用）</a></li><li class="lv2"><a href="#桌面操作computer-use">桌面操作（Computer Use）</a></li><li class="lv2"><a href="#代码沙箱">代码沙箱</a></li><li class="lv2"><a href="#工具权限">工具权限</a></li><li class="lv2"><a href="#操作记录">操作记录</a></li><li class="lv2"><a href="#实现">实现</a></li></ul><a class="docs-toc-top" href="#top">回到顶部 ↑</a></nav>
@@ -218,12 +218,12 @@
         <div class="footer-col">
           <h4 data-i18n="s.footer.col.community">开源与支持</h4>
           <ul>
-            <li><a href="https://github.com/Cookieboty/nomi-ai">GitHub</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/releases" data-i18n="s.footer.releases">全部发布版本</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/issues" data-i18n="s.footer.contact">反馈问题 (Issues)</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi">GitHub</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/releases" data-i18n="s.footer.releases">全部发布版本</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/issues" data-i18n="s.footer.contact">反馈问题 (Issues)</a></li>
             <li><a href="../index.html#contact" data-contact-open data-i18n="nav.contact">联系我们</a></li>
             <li><a href="../index.html#contact" data-i18n="s.footer.wechat">微信用户群</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/blob/main/LICENSE" data-i18n="s.footer.license">MIT 开源许可</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/blob/main/LICENSE" data-i18n="s.footer.license">MIT 开源许可</a></li>
           </ul>
         </div>
       </div>

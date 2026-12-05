@@ -41,7 +41,7 @@
       "url": "https://withnomi.app/",
       "logo": "https://withnomi.app/assets/brand/favicon-96.png",
       "sameAs": [
-        "https://github.com/Cookieboty/nomi-ai"
+        "https://github.com/Cookieboty/nomi"
       ]
     },
     {
@@ -106,7 +106,7 @@
         <a href="docs.html" data-i18n="nav.docs">文档</a>
         <a href="changelog.html" aria-current="page" data-i18n="nav.changelog">更新日志</a>
         <a class="nav-contact" href="index.html#contact" data-contact-open data-i18n="nav.contact">联系我们</a>
-        <a href="https://github.com/Cookieboty/nomi-ai">GitHub</a>
+        <a href="https://github.com/Cookieboty/nomi">GitHub</a>
       </nav>
       <div class="header-actions">
         <div class="lang-toggle" role="group" aria-label="语言" data-i18n-aria-label="nav.lang">
@@ -125,38 +125,38 @@
     <section class="section" style="padding-top:0">
       <div class="wrap log">
         <article class="log-entry" id="v2-5-12">
-          <p class="log-meta"><a href="https://github.com/Cookieboty/nomi-ai/releases/tag/v2.5.12">v2.5.12</a><time datetime="2026-12-04">2026-12-04</time></p>
+          <p class="log-meta"><a href="https://github.com/Cookieboty/nomi/releases/tag/v2.5.12">v2.5.12</a><time datetime="2026-12-04">2026-12-04</time></p>
           <div><h2 data-i18n="s.cl.0.h">侧栏改成按 agent 来组织会话，也可以用手机遥控电脑上的 Nomi；新建对话不会再把全局主模型改回旧选择。</h2><ul><li data-i18n="s.cl.0.p0">侧栏不再使用独立的窄导航栏，任务、看板、素材库和设置收进顶栏用户菜单。CLI 模式下，会话列表左侧多了一列 agent 切换，会话、项目树、历史和搜索按 agent 隔离；每一行会显示所用底座的图标。</li><li data-i18n="s.cl.0.p1">变更摘要里的文件可以「打开文件」；把文件区拖到最宽会铺满，对话收成浮窗，而不会再把主会话挤没。</li><li data-i18n="s.cl.0.p2">新增 Flutter 手机 App，当作电脑的第二块屏幕和遥控器。设置 → 隐私与权限 → 手机里打开「允许手机连接」后，可用二维码、链接或短码配对（短码必须在电脑上确认）。电脑要保持开机联网。默认关闭。</li><li data-i18n="s.cl.0.p3">已配对的手机可以看会话、切换底座、传文件（单文件 25 MiB），也可选局域网发现、自备通道地址、自托管中继（端到端加密，只转发密文）和 ntfy 推送提醒（默认都关）。</li><li data-i18n="s.cl.0.p4">新建 Nomi 对话时，会沿用模型页当前的全局主模型，只把思考深度按这个模型钳好；不会再用聊天框里留下的旧模型把全局主模型改回去。</li><li data-i18n="s.cl.0.p5">手动刷新 CLI 模型列表遇到临时错误（不是登录失效）时，选择器会留下还在有效期内的目录，并显示刷新警告，而不会先清空。</li><li data-i18n="s.cl.0.p6">Antigravity 本机 ACP 登录流程已修好，登出提示与其它 CLI 一致。</li><li data-i18n="s.cl.0.p7">关掉桌面角色窗口不再退出整个应用，手机连接和正在跑的 agent 会继续。只有托盘退出、「关闭应用」，或把「关闭主界面」设成退出时，才会退出进程。</li><li data-i18n="s.cl.0.p8">Nomi 底座和协议探测默认使用 `nomi/<版本>` 作为 User-Agent；供应商或请求自己指定的除外。</li><li data-i18n="s.cl.0.p9">主内容面板在非全屏时增加了右上圆角和左右留白。</li></ul><h3 data-i18n="s.cl.details">细节</h3><ul><li data-i18n="s.cl.0.f0">这一版的 Android 包在没有正式签名密钥时使用 debug 签名，不能上架；iOS 包是无签名 IPA。不要把它们称为已签名。</li><li data-i18n="s.cl.0.f1">手机控制面不是把会话搬到手机上：真相源仍在电脑，中继不是必需服务，也不能经中继完成配对。</li><li data-i18n="s.cl.0.f2">思考深度仍按当前全局主模型的档位钳制；旧模型被禁用或网关还没就绪时，不会改写全局主模型。</li></ul></div>
         </article>
         <article class="log-entry" id="v2-5-11">
-          <p class="log-meta"><a href="https://github.com/Cookieboty/nomi-ai/releases/tag/v2.5.11">v2.5.11</a><time datetime="2026-12-02">2026-12-02</time></p>
+          <p class="log-meta"><a href="https://github.com/Cookieboty/nomi/releases/tag/v2.5.11">v2.5.11</a><time datetime="2026-12-02">2026-12-02</time></p>
           <div><h2 data-i18n="s.cl.1.h">多条引用和评论会按你写下的顺序排在一起；思考深度的默认档变了，新开的窗口会沿用上次的选择。</h2><ul><li data-i18n="s.cl.1.p0">连续引用多段并分别写评论时，输入栏里每条引用后面都有对应的评论框，发给模型的内容也按这个顺序排列，不再把全部引用堆到最前、评论沉到底。</li><li data-i18n="s.cl.1.p1">思考深度的默认改为「当前模型最高有效档再降一档」。同一窗口里换模型时，会尽量保持当前档位，超出范围就就近调整，并记住这次选择；新开的窗口会继承上次用过的 API 模型和档位。多数模型的默认档会比 2.5.10 更高，这是预期行为。这是记住上次偏好，不是设置里单独的默认项。</li><li data-i18n="s.cl.1.p2">Antigravity 和本机 CLI 的模型列表会预热，登录探测和托管握手也会把目录回填回来；不是登录失败的报错，会在有效期内继续使用之前的列表。</li><li data-i18n="s.cl.1.p3">托管 ACP（如 Antigravity、Gemini）换模型时，可以在当前进程里直接切换，不必重启热进程。</li><li data-i18n="s.cl.1.p4">模型选择器、调度器厂商图标、权限胶囊和模型列表加载占位做了交互和样式调整。</li></ul><h3 data-i18n="s.cl.details">细节</h3><ul><li data-i18n="s.cl.1.f0">只有 `low` 和 `high` 两档的自定义模型，默认现在是 `low`，不再是以前的第二档 `high`。</li></ul></div>
         </article>
         <article class="log-entry" id="v2-5-10">
-          <p class="log-meta"><a href="https://github.com/Cookieboty/nomi-ai/releases/tag/v2.5.10">v2.5.10</a><time datetime="2026-12-02">2026-12-02</time></p>
+          <p class="log-meta"><a href="https://github.com/Cookieboty/nomi/releases/tag/v2.5.10">v2.5.10</a><time datetime="2026-12-02">2026-12-02</time></p>
           <div><h2 data-i18n="s.cl.2.h">新增会话导出，开源致谢迁到文档，光学界面和搜索空态的键盘选择有调整；本机鉴权更稳妥，托管 Claude 的前台长命令不再让整轮失败。</h2><ul><li data-i18n="s.cl.2.p0">可以从会话菜单把当前对话导出为 Markdown 或 JSON。思考过程与工具轨迹默认不导出；勾选后，导出内容可能包含工具的入参和出参。桌面端使用系统保存框，单次内容上限 12MB。</li><li data-i18n="s.cl.2.p1">开源致谢从设置「关于」迁到 README 和 CREDITS.md。名单与许可证已写明：obsidian-prism 为 GPL-3.0-only；prism-periodic-console 保留所有权利，仅作设计参考，未拷贝代码或素材；其余为 MIT。Nwflower/dsh-claude-style 另注明非 MIT 组件与 SPDX NOASSERTION。</li><li data-i18n="s.cl.2.p2">光学界面做了视觉与交互调整；搜索在未输入时可用方向键选择「新对话」和最近会话。</li><li data-i18n="s.cl.2.p3">本机 CLI 登录状态会在启动时预热，避免打开设置时先闪「未登录」。ACP 把空的 defaultAuthMethodId 视为已声明的默认方法，不再因此静默选用 cached_token；Antigravity 1.5.21 的鉴权方法列表按此判断。</li><li data-i18n="s.cl.2.p4">托管 Claude 时，前台跑得较久的命令不再把整轮判失败。</li><li data-i18n="s.cl.2.p5">消息操作图标悬停时会显示功能气泡。</li></ul></div>
         </article>
         <article class="log-entry" id="v2-5-9">
-          <p class="log-meta"><a href="https://github.com/Cookieboty/nomi-ai/releases/tag/v2.5.9">v2.5.9</a><time datetime="2026-12-02">2026-12-02</time></p>
+          <p class="log-meta"><a href="https://github.com/Cookieboty/nomi/releases/tag/v2.5.9">v2.5.9</a><time datetime="2026-12-02">2026-12-02</time></p>
           <div><h2 data-i18n="s.cl.3.h">内置纯色主题收成七套精品，默认改为雪花石膏；模型页去掉高级配置，升级后旧的全局档位和模型级长上下文开关不再生效。</h2><ul><li data-i18n="s.cl.3.p0">内置纯色主题从 11 套收为 7 套可选令牌。选择器不再列出「浅色 / 深色」，这两套仍作为自定义主题的明暗基底。新安装默认是雪花石膏。</li><li data-i18n="s.cl.3.p1">旧主题会自动迁到最接近的新主题：纸白、奶油 → 雪花石膏，冷雾 → 水晶，暖墨 → 炭灰，石墨 → 黑曜。已保存的浅色 → 雪花石膏，深色 → 黑曜。</li><li data-i18n="s.cl.3.p2">「跟随系统」现在浅色用雪花石膏、深色用黑曜；图片主题固定为黑曜。</li><li data-i18n="s.cl.3.p3">还原钴、鸢尾、琥珀、单色四款棱镜配色，可在剩余主题上继续选用。</li><li data-i18n="s.cl.3.p4">暗面光学明度阶梯、毛玻璃浮窗、极简阅读排版和状态流光做了升级。</li><li data-i18n="s.cl.3.p5">模型页去掉「高级」：不再提供显示协议、全局上下文档位、严格模式和请求体上限的界面。模型详情也不再提供标准窗口和「默认开长上下文」开关。会话里的上下文滑杆还在。</li><li data-i18n="s.cl.3.p6">升级后，旧的全局 `contextTier`、以及按模型保存的 `longContext` / `ctxStandard`，都不再参与实际窗口计算。</li><li data-i18n="s.cl.3.p7">严格模式的开关和运行时配置输出已去掉；`SetOptions` 和状态里仍可能带着该字段，但以前打开的严格模式不再在运行时生效。已保存的请求体上限仍会生效，只是界面上不能再改。</li></ul></div>
         </article>
         <article class="log-entry" id="v2-5-8">
-          <p class="log-meta"><a href="https://github.com/Cookieboty/nomi-ai/releases/tag/v2.5.8">v2.5.8</a><time datetime="2026-12-02">2026-12-02</time></p>
+          <p class="log-meta"><a href="https://github.com/Cookieboty/nomi/releases/tag/v2.5.8">v2.5.8</a><time datetime="2026-12-02">2026-12-02</time></p>
           <div><h2 data-i18n="s.cl.4.h">光学棱镜界面更完整了，订阅额度改看还剩多少，Antigravity 也可以查用量、用斜杠命令。</h2><ul><li data-i18n="s.cl.4.p0">光学主题支持多基色棱镜与强调色，对话区有流光边框、指针高光和流式淡入；上下文试管改为浅水波动效。</li><li data-i18n="s.cl.4.p1">推理深度和上下文窗口换成胶囊式滑杆，并对齐真实上下文窗口。</li><li data-i18n="s.cl.4.p2">订阅额度窗口改为显示剩余百分比，不再显示已用百分比。</li><li data-i18n="s.cl.4.p3">Antigravity 可查询订阅额度、使用斜杠命令。这是对 2.5.3「仅限人工直接交互的薄客户端」策略的有意调整；仍不支持把请求转到第三方网关，也不支持多账号池化。</li><li data-i18n="s.cl.4.p4">加快 Grok、Claude、Codex 的模型列表拉取，并过滤非文本模型；修复 Grok 鉴权与模型发现。</li><li data-i18n="s.cl.4.p5">macOS 启动时延后创建对话窗口，WebView 崩溃会限次自动恢复；页面响应禁用缓存。</li></ul><h3 data-i18n="s.cl.details">细节</h3><ul><li data-i18n="s.cl.4.f0">Antigravity 相关代码注释写明依据新版官方服务条款；本说明不将其作为已独立核验的条款结论。</li><li data-i18n="s.cl.4.f1">设置页致谢补充了视觉灵感来源的许可证。其中 `RMvdesi/prism-periodic-console` 为保留所有权利，仅作设计参考，未拷贝其代码或素材。</li></ul></div>
         </article>
         <article class="log-entry" id="v2-5-7">
-          <p class="log-meta"><a href="https://github.com/Cookieboty/nomi-ai/releases/tag/v2.5.7">v2.5.7</a><time datetime="2026-12-01">2026-12-01</time></p>
+          <p class="log-meta"><a href="https://github.com/Cookieboty/nomi/releases/tag/v2.5.7">v2.5.7</a><time datetime="2026-12-01">2026-12-01</time></p>
           <div><h2 data-i18n="s.cl.5.h">刚打开 Nomi 时，本机已装的执行底座会自动出现，不用再手动刷新。切换底座更顺，模型菜单也不再重复列出第三方供应商。</h2><ul><li data-i18n="s.cl.5.p0">冷启动后，登录 shell 的 PATH 就绪，或稍后装好 CLI，Claude Code、Codex 等执行底座会自动出现在切换列表里，不必再手动刷新。</li><li data-i18n="s.cl.5.p1">在会话里切换执行底座更快。</li><li data-i18n="s.cl.5.p2">模型菜单不再单独列出「第三方供应商」一行，避免和模型列表里的供应商入口重复。</li></ul></div>
         </article>
         <article class="log-entry" id="v2-5-6">
-          <p class="log-meta"><a href="https://github.com/Cookieboty/nomi-ai/releases/tag/v2.5.6">v2.5.6</a><time datetime="2026-11-30">2026-11-30</time></p>
+          <p class="log-meta"><a href="https://github.com/Cookieboty/nomi/releases/tag/v2.5.6">v2.5.6</a><time datetime="2026-11-30">2026-11-30</time></p>
           <div><h2 data-i18n="s.cl.6.h">窗口右上角多了一个模式按钮，Nomi 和 CLI 各有自己的界面。默认只用 Nomi，原来的工作台收进 CLI 模式，一键切换。</h2><ul><li data-i18n="s.cl.6.p0">在右上角一键切换 Agents 模式与 CLI 模式；本机装了 agent 时才出现这个按钮。</li><li data-i18n="s.cl.6.p1">默认进入 Agents 模式：只留下 Nomi，执行底座可以自由切换；看板只能派出 Nomi，写下一件事，由 Nomi 在后台完成并按需自己调度 agent。</li><li data-i18n="s.cl.6.p2">需要 CLI 时切到 CLI 模式，即原来的工作台：看板还能直接开 Claude Code、Codex。</li><li data-i18n="s.cl.6.p3">Nomi 派出的 agent 只在 Nomi 里打开；从看板、通知打开独立 CLI 会话时，自动切到 CLI 模式。</li><li data-i18n="s.cl.6.p4">侧栏的会话列表、悬停预览卡、搜索结果和已归档会话，会显示 Nomi 会话当前用的执行底座：默认是 Nomi，托管到 Claude Code、Codex、Antigravity、Gemini 等底座时换成对应图标，切换底座后跟着更新。</li><li data-i18n="s.cl.6.p5">在托管会话里也能把事情交给 Nomi 在后台做；会话正忙时会提示，不会悄悄建一个看不到的后台任务。</li><li data-i18n="s.cl.6.p6">后台任务不再因为受沙箱隔离的代码运行、以及任务自己读本地工具，反复弹出审批。</li><li data-i18n="s.cl.6.p7">看板「派出 Nomi」会继承当前 CLI 标签所属的项目。</li></ul><h3 data-i18n="s.cl.details">细节</h3><ul><li data-i18n="s.cl.6.f0">用户主动派出或转后台的任务，在已授权且没有读到外部不可信内容时，受隔离的 JavaScript、以及带系统沙箱（sandbox-exec / bwrap）的 Python 可以自动运行。</li><li data-i18n="s.cl.6.f1">没有系统沙箱的 Python、凭据类命令、高风险命令和删除文件等操作，仍然要你确认。</li><li data-i18n="s.cl.6.f2">外部事件触发的任务不会自动放行这些操作，照旧逐项确认。</li><li data-i18n="s.cl.6.f3">托管会话正忙时不会创建后台任务。</li></ul></div>
         </article>
         <article class="log-entry" id="v2-5-5">
-          <p class="log-meta"><a href="https://github.com/Cookieboty/nomi-ai/releases/tag/v2.5.5">v2.5.5</a><time datetime="2026-11-29">2026-11-29</time></p>
+          <p class="log-meta"><a href="https://github.com/Cookieboty/nomi/releases/tag/v2.5.5">v2.5.5</a><time datetime="2026-11-29">2026-11-29</time></p>
           <div><h2 data-i18n="s.cl.7.h">Grok、Gemini、Kimi 等走 ACP 的 agent 现在能完整显示计划、工具步骤和文件改动，审批直接用 agent 自己给的选项。</h2><ul><li data-i18n="s.cl.7.p0">会话里显示 agent 的执行计划，工具步骤、文件 diff、终端输出和子 agent 都按步骤展开。</li><li data-i18n="s.cl.7.p1">工具审批卡片直接列出 agent 提供的选项（如「允许一次」「拒绝」），点哪个就回哪个。</li><li data-i18n="s.cl.7.p2">输入 `/` 时合并显示 agent 动态提供的斜杠命令。</li><li data-i18n="s.cl.7.p3">重启后打开历史会话，会续接 agent 原来的会话；续接失败时会提示原因，不再悄悄开新会话。</li><li data-i18n="s.cl.7.p4">受管会话没有指定权限档时，默认使用「自动」档；Kimi、Grok 的档位名称改成与各自原生含义一致。</li><li data-i18n="s.cl.7.p5">新增 RouterOne 供应商预设（带官方标识），模型 ID 形如 `vendor/model`，在模型列表里选。</li><li data-i18n="s.cl.7.p6">Linux 上沙箱挡下读取时也会弹出授权请求，允许后下一轮就能访问。</li><li data-i18n="s.cl.7.p7">Linux 沙箱现在也挡住 home 和项目文件夹里的 `.netrc`、`.git-credentials`、`.env`、私钥等文件；`.env.example` 这类示例文件照常可读，授权后放行。</li><li data-i18n="s.cl.7.p8">停止托管会话的回复时，已经输出的内容和步骤会保留；还没输出就停下的，也会显示为已停止。</li><li data-i18n="s.cl.7.p9">托管会话边生成边显示更流畅，极简视图不再闪烁。</li><li data-i18n="s.cl.7.p10">在子任务自己的标签里手动继续时，主会话里的子任务卡片会显示正在继续执行，结束后更新为最新结果。</li></ul><h3 data-i18n="s.cl.details">细节</h3><ul><li data-i18n="s.cl.7.f0">默认权限有变化：受管会话（含 Antigravity 等只能人工直连的底座）未指定权限档时按「自动」处理；遇到无法识别的档位时回落到逐项确认，不会放宽权限。</li><li data-i18n="s.cl.7.f1">审批只接受本次请求里给出的选项，且必须与「允许 / 拒绝」一致；选拒绝会把这一轮标记为被拒。</li><li data-i18n="s.cl.7.f2">权限请求里的命令参数预览会先遮盖 token、密钥等凭据，再显示和保存。</li><li data-i18n="s.cl.7.f3">Kimi 的「日常自动 · YOLO」与「全部自动 · Auto」、Grok 的「自动编辑 · Accept Edits」与「自动 · acceptEdits」分开命名，不再混用。</li><li data-i18n="s.cl.7.f4">列举 agent 的历史会话在还没有打开任何同类会话时也能用。</li><li data-i18n="s.cl.7.f5">Linux：项目文件夹在 Nomi 数据目录里时，沙箱会把那里整个挡住，CLI 起不来；现在会直接说明原因，请换一个项目文件夹或在设置里关掉沙箱。</li><li data-i18n="s.cl.7.f6">Linux：按文件名挡住的只是启动 CLI 时已经存在的文件，`.git`、`node_modules` 和各类缓存目录里的不在其中；被挡住的文件也不能写，写入会报只读，不会弹授权请求。</li><li data-i18n="s.cl.7.f7">Linux：装了 `bwrap` 但它起不来时（例如 Ubuntu 24.04 默认限制非特权用户命名空间），自动不启用沙箱，按无沙箱时的确认策略运行，CLI 不再直接退出。</li><li data-i18n="s.cl.7.f8">窗口不在前台时一轮跑完，侧栏不再一直停在「运行中」。</li></ul></div>
         </article>
-        <p class="dl-meta"><a href="https://github.com/Cookieboty/nomi-ai/releases" data-i18n="s.cl.older">更早的版本见 GitHub Releases。</a></p>
+        <p class="dl-meta"><a href="https://github.com/Cookieboty/nomi/releases" data-i18n="s.cl.older">更早的版本见 GitHub Releases。</a></p>
       </div>
     </section>
   </main>
@@ -188,12 +188,12 @@
         <div class="footer-col">
           <h4 data-i18n="s.footer.col.community">开源与支持</h4>
           <ul>
-            <li><a href="https://github.com/Cookieboty/nomi-ai">GitHub</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/releases" data-i18n="s.footer.releases">全部发布版本</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/issues" data-i18n="s.footer.contact">反馈问题 (Issues)</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi">GitHub</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/releases" data-i18n="s.footer.releases">全部发布版本</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/issues" data-i18n="s.footer.contact">反馈问题 (Issues)</a></li>
             <li><a href="index.html#contact" data-contact-open data-i18n="nav.contact">联系我们</a></li>
             <li><a href="index.html#contact" data-i18n="s.footer.wechat">微信用户群</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/blob/main/LICENSE" data-i18n="s.footer.license">MIT 开源许可</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/blob/main/LICENSE" data-i18n="s.footer.license">MIT 开源许可</a></li>
           </ul>
         </div>
       </div>

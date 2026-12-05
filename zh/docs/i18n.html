@@ -41,7 +41,7 @@
       "url": "https://withnomi.app/",
       "logo": "https://withnomi.app/assets/brand/favicon-96.png",
       "sameAs": [
-        "https://github.com/Cookieboty/nomi-ai"
+        "https://github.com/Cookieboty/nomi"
       ]
     },
     {
@@ -136,7 +136,7 @@
         <a href="../docs.html" aria-current="page" data-i18n="nav.docs">文档</a>
         <a href="../changelog.html" data-i18n="nav.changelog">更新日志</a>
         <a class="nav-contact" href="../index.html#contact" data-contact-open data-i18n="nav.contact">联系我们</a>
-        <a href="https://github.com/Cookieboty/nomi-ai">GitHub</a>
+        <a href="https://github.com/Cookieboty/nomi">GitHub</a>
       </nav>
       <div class="header-actions">
         <div class="lang-toggle" role="group" aria-label="语言" data-i18n-aria-label="nav.lang">
@@ -162,7 +162,7 @@
         <p class="docs-desc">界面文案与翻译的规范</p>
         
         <div class="doc">
-<p>Nomi 的语言资源集中在包 <strong><code>@nomi-ai/i18n</code></strong>（<a href="https://github.com/Cookieboty/nomi-ai/tree/main/packages/i18n" rel="noopener"><code>packages/i18n</code></a>）；视图、Go 内核与插件共享同一个词典。<code>packages/ui</code> 只保留语言状态和视图适配；Go 内核内嵌一份副本（<code>apps/desktop-go/internal/core/i18n/locales</code>，<code>dict_test.go</code> 比对两份），用 <code>i18n.T(key, args…)</code> 取文案。运行时只解析稳定 key（<code>project.module.message</code>），<strong>中文原文不能作为 key</strong>，也不会通过兼容映射自动转换。</p>
+<p>Nomi 的语言资源集中在包 <strong><code>@nomi-ai/i18n</code></strong>（<a href="https://github.com/Cookieboty/nomi/tree/main/packages/i18n" rel="noopener"><code>packages/i18n</code></a>）；视图、Go 内核与插件共享同一个词典。<code>packages/ui</code> 只保留语言状态和视图适配；Go 内核内嵌一份副本（<code>apps/desktop-go/internal/core/i18n/locales</code>，<code>dict_test.go</code> 比对两份），用 <code>i18n.T(key, args…)</code> 取文案。运行时只解析稳定 key（<code>project.module.message</code>），<strong>中文原文不能作为 key</strong>，也不会通过兼容映射自动转换。</p>
 <h2 id="key-和目录"><a class="anchor" href="#key-和目录" aria-hidden="true" tabindex="-1">#</a>Key 和目录</h2>
 <p>稳定 key 使用三段小写 kebab-case：<code>project.module.message</code>。</p>
 <div class="table"><table><thead><tr><th>目录</th><th>用途</th></tr></thead><tbody><tr><td><code>src/locales/zh</code></td><td>基准中文词典，定义完整 key 集合</td></tr><tr><td><code>src/locales/en</code></td><td>英文词典</td></tr><tr><td><code>src/locales/&lt;language&gt;</code></td><td>后续语言，目录名使用短语言标识，例如 <code>ja</code></td></tr><tr><td><code>src/locales/&lt;language&gt;/&lt;project&gt;</code></td><td>项目边界，例如 <code>ui</code>、<code>electron</code>（主进程文案，名字沿用旧版）、<code>ai-runtime</code></td></tr><tr><td><code>*.json</code></td><td>模块词典，例如 <code>chat-settings.json</code>、<code>common.json</code></td></tr></tbody></table></div>
@@ -180,7 +180,7 @@ t('electron.common.read-failed', fileName);</code></pre></div>
 <p>Go 内核里面向模型的提示词、工具 schema 不经词典，检查只看 Go 里形如稳定 key 的字符串，不管其中的中文。</p>
 <p>用户可见的 UI 字符串不要靠 keepZh 躲过检查；应写入 <code>packages/i18n</code> 并用 <code>t()</code> / <code>tr()</code>。修改 <code>keepZh</code> 时同步更新本说明。</p>
         </div>
-        <p class="docs-edit"><a href="https://github.com/Cookieboty/nomi-ai/edit/main/docs/development/i18n.md" rel="noopener">在 GitHub 上编辑此页</a></p>
+        <p class="docs-edit"><a href="https://github.com/Cookieboty/nomi/edit/main/docs/development/i18n.md" rel="noopener">在 GitHub 上编辑此页</a></p>
         <nav class="docs-pager" aria-label="上一篇 / 下一篇"><a class="prev" href="ci.html"><small>← 上一篇</small><span>CI</span></a><a class="next" href="frontend-standards.html"><small>下一篇 →</small><span>前端工程规范</span></a></nav>
       </article>
       <nav class="docs-toc" aria-label="本页内容"><p class="docs-toc-title">本页内容</p><ul><li class="lv2"><a href="#key-和目录">Key 和目录</a></li><li class="lv2"><a href="#修改流程">修改流程</a></li><li class="lv2"><a href="#keepzh保留中文">keepZh（保留中文）</a></li></ul><a class="docs-toc-top" href="#top">回到顶部 ↑</a></nav>
@@ -214,12 +214,12 @@ t('electron.common.read-failed', fileName);</code></pre></div>
         <div class="footer-col">
           <h4 data-i18n="s.footer.col.community">开源与支持</h4>
           <ul>
-            <li><a href="https://github.com/Cookieboty/nomi-ai">GitHub</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/releases" data-i18n="s.footer.releases">全部发布版本</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/issues" data-i18n="s.footer.contact">反馈问题 (Issues)</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi">GitHub</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/releases" data-i18n="s.footer.releases">全部发布版本</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/issues" data-i18n="s.footer.contact">反馈问题 (Issues)</a></li>
             <li><a href="../index.html#contact" data-contact-open data-i18n="nav.contact">联系我们</a></li>
             <li><a href="../index.html#contact" data-i18n="s.footer.wechat">微信用户群</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/blob/main/LICENSE" data-i18n="s.footer.license">MIT 开源许可</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/blob/main/LICENSE" data-i18n="s.footer.license">MIT 开源许可</a></li>
           </ul>
         </div>
       </div>
