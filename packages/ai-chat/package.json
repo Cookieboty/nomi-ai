@@ -39,6 +39,7 @@
     "@codemirror/view": "^6.43.15",
     "@lezer/highlight": "^1.2.5",
     "@nomi-ai/ai-sdk-client": "workspace:*",
+    "@nomi-ai/contributor-cards": "workspace:*",
     "@nomi-ai/cli-catalog": "workspace:*",
     "@nomi-ai/contract": "workspace:*",
     "@nomi-ai/ui": "workspace:*",
