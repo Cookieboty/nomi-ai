@@ -1,5 +1,5 @@
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
-import { bracketMatching, indentOnInput } from '@codemirror/language';
+import { bracketMatching, forceParsing, indentOnInput } from '@codemirror/language';
 import { Compartment, EditorState } from '@codemirror/state';
 import {
   Decoration,
@@ -91,6 +91,7 @@ export function CodeDocument(props: Props) {
       }),
     });
     view.current = editor;
+    ensureFirstPaintHighlight(editor);
     editor.scrollDOM.dataset.testid = 'resource-preview-source';
     editor.scrollDOM.dataset.previewFindContent = '';
     editor.scrollDOM.dataset.previewCodeScroll = '';
@@ -118,6 +119,7 @@ export function CodeDocument(props: Props) {
     editor.dispatch({
       effects: compartments.current.language.reconfigure(codeLanguageSupport(props.language)),
     });
+    ensureFirstPaintHighlight(editor);
     editor.scrollDOM.dataset.codeLanguage = props.language;
   }, [props.language]);
   useLayoutEffect(() => {
@@ -134,6 +136,20 @@ export function CodeDocument(props: Props) {
     });
   }, [props.line, props.lineEnd]);
   return <div ref={host} className={styles.host} />;
+}
+
+/** CodeMirror LanguageState.init 只给首屏 InitViewport（3000 字符）20ms 同步解析预算。
+ * CI / 冷启动下预算可能在文档中途耗尽，首屏会先画出 keyword、后半的 string 等要等 idle 解析。
+ * 预览契约是「首次 commit 无需运行时加载语法就有完整 token」，所以在挂载与切换语言后
+ * 把同一首屏窗口同步补完，不依赖 requestIdleCallback。 */
+const FIRST_PAINT_PARSE_CHARS = 3000;
+const FIRST_PAINT_PARSE_MS = 100;
+function ensureFirstPaintHighlight(editor: EditorView) {
+  forceParsing(
+    editor,
+    Math.min(editor.state.doc.length, FIRST_PAINT_PARSE_CHARS),
+    FIRST_PAINT_PARSE_MS,
+  );
 }
 function editableConfig(editable: boolean) {
   return [
