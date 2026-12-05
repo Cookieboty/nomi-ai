@@ -37,7 +37,7 @@ Add it when changes affect Windows/macOS platform differences, windows/desktop c
 
 ## Branch Protection
 
-`main` currently has no branch protection or required checks (`gh api repos/Cookieboty/nomi-ai/branches/main/protection` -> 404, and no rulesets), so skipping the entire workflow via `paths-ignore` does not block merges. If required checks are added to `main` later, replace `paths-ignore` with a `paths-filter` job (so required jobs finish as `success` or `skipped`); otherwise docs-only PRs will wait indefinitely on required checks.
+`main` currently has no branch protection or required checks (`gh api repos/Cookieboty/nomi/branches/main/protection` -> 404, and no rulesets), so skipping the entire workflow via `paths-ignore` does not block merges. If required checks are added to `main` later, replace `paths-ignore` with a `paths-filter` job (so required jobs finish as `success` or `skipped`); otherwise docs-only PRs will wait indefinitely on required checks.
 
 ## Retries
 

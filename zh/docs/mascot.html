@@ -41,7 +41,7 @@
       "url": "https://withnomi.app/",
       "logo": "https://withnomi.app/assets/brand/favicon-96.png",
       "sameAs": [
-        "https://github.com/Cookieboty/nomi-ai"
+        "https://github.com/Cookieboty/nomi"
       ]
     },
     {
@@ -136,7 +136,7 @@
         <a href="../docs.html" aria-current="page" data-i18n="nav.docs">文档</a>
         <a href="../changelog.html" data-i18n="nav.changelog">更新日志</a>
         <a class="nav-contact" href="../index.html#contact" data-contact-open data-i18n="nav.contact">联系我们</a>
-        <a href="https://github.com/Cookieboty/nomi-ai">GitHub</a>
+        <a href="https://github.com/Cookieboty/nomi">GitHub</a>
       </nav>
       <div class="header-actions">
         <div class="lang-toggle" role="group" aria-label="语言" data-i18n-aria-label="nav.lang">
@@ -173,7 +173,7 @@
 <ul><li><strong>任务事件</strong>：一轮任务完成 → 点赞；全部完成 → 庆祝；失败 → 道歉。</li><li><strong>对话</strong>：等待模型 → 托腮思考；工具运行 → 打字工作；回复超过 280 字 → 讲解；回复里的「你好 / 谢谢 / 恭喜」等关键词 → 挥手 / 鞠躬 / 加油。</li><li><strong>互动</strong>：点击、双击、摸头、拖入文件各有对应动作。</li><li><strong>空闲</strong>：安静 18 秒后不时随机做一个（张望 / 左顾右盼 / 偷看 / 发呆 / 哼歌）；空闲超过 1.5 分钟可能打哈欠，超过 2.5 分钟可能伸懒腰；23:00–06:00 偏向打哈欠 / 晚安。说话、思考或有动作在播放时不会触发；开启系统「减少动态效果」后完全不触发。</li></ul>
 <h2 id="显示方式"><a class="anchor" href="#显示方式" aria-hidden="true" tabindex="-1">#</a>显示方式</h2>
 <p>默认显示一张静态立绘。「设置 → 通用 → 启动与窗口」里打开「诺米动画（Rive）」后用 Rive 动画显示（会多占一些内存和显卡）；动画素材第一次开启时下载，下载完成前或失败时仍显示静态立绘。</p>
-<p>只内置诺米一个角色，不提供角色切换或导入自己的模型。工具栏「更多 → 致谢 / Credits」列出角色与图标的作者与许可。品牌规则见 <a href="https://github.com/Cookieboty/nomi-ai/blob/main/docs/BRAND.md#9-品牌锁" rel="noopener">品牌规范</a>。</p>
+<p>只内置诺米一个角色，不提供角色切换或导入自己的模型。工具栏「更多 → 致谢 / Credits」列出角色与图标的作者与许可。品牌规则见 <a href="https://github.com/Cookieboty/nomi/blob/main/docs/BRAND.md#9-品牌锁" rel="noopener">品牌规范</a>。</p>
 <h2 id="工具栏"><a class="anchor" href="#工具栏" aria-hidden="true" tabindex="-1">#</a>工具栏</h2>
 <p>角色旁边的竖向工具栏：AI 对话、语音（点按静音，右键语音偏好）等常用按钮，其余在「更多」里（大小、关闭诺米、关闭应用等）。空闲时淡出，光标靠近时出现；靠近屏幕边缘会自动翻到另一侧。</p>
 <p>关闭诺米后她从桌面隐藏、不再播放语音和监听唤醒词，提醒改由 <a href="dynamic-island.html">灵动岛</a> 或系统通知送达；在「设置 → 通用 → 启动与窗口」里可以重新打开。</p>
@@ -189,7 +189,7 @@
 <h2 id="实现"><a class="anchor" href="#实现" aria-hidden="true" tabindex="-1">#</a>实现</h2>
 <ul><li>角色引擎：<code>packages/avatar-runtime</code>（动作 <code>src/rig/actions.ts</code>，分层骨架 <code>src/layeredRig.ts</code> 供 <code>sprite</code> 模式的角色包使用）；诺米窗口：<code>packages/renderer</code>。</li><li>窗口、拖动物理与大小：<code>apps/desktop-go/internal/core/mascot</code>（<code>controller.go</code>、<code>physics.go</code>、<code>mascot_size.go</code>）。</li><li>Linux 的点击穿透用窗口形状实现；Wayland 下拿不到全局光标位置。</li></ul>
         </div>
-        <p class="docs-edit"><a href="https://github.com/Cookieboty/nomi-ai/edit/main/docs/features/mascot.md" rel="noopener">在 GitHub 上编辑此页</a></p>
+        <p class="docs-edit"><a href="https://github.com/Cookieboty/nomi/edit/main/docs/features/mascot.md" rel="noopener">在 GitHub 上编辑此页</a></p>
         <nav class="docs-pager" aria-label="上一篇 / 下一篇"><a class="prev" href="scheduling.html"><small>← 上一篇</small><span>日程与任务</span></a><a class="next" href="voice.html"><small>下一篇 →</small><span>语音</span></a></nav>
       </article>
       <nav class="docs-toc" aria-label="本页内容"><p class="docs-toc-title">本页内容</p><ul><li class="lv2"><a href="#她会做什么">她会做什么</a></li><li class="lv2"><a href="#动作">动作</a></li><li class="lv3"><a href="#触发规则">触发规则</a></li><li class="lv2"><a href="#显示方式">显示方式</a></li><li class="lv2"><a href="#工具栏">工具栏</a></li><li class="lv2"><a href="#大小">大小</a></li><li class="lv2"><a href="#互动设置">互动设置</a></li><li class="lv2"><a href="#新增一个动作">新增一个动作</a></li><li class="lv2"><a href="#实现">实现</a></li></ul><a class="docs-toc-top" href="#top">回到顶部 ↑</a></nav>
@@ -223,12 +223,12 @@
         <div class="footer-col">
           <h4 data-i18n="s.footer.col.community">开源与支持</h4>
           <ul>
-            <li><a href="https://github.com/Cookieboty/nomi-ai">GitHub</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/releases" data-i18n="s.footer.releases">全部发布版本</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/issues" data-i18n="s.footer.contact">反馈问题 (Issues)</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi">GitHub</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/releases" data-i18n="s.footer.releases">全部发布版本</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/issues" data-i18n="s.footer.contact">反馈问题 (Issues)</a></li>
             <li><a href="../index.html#contact" data-contact-open data-i18n="nav.contact">联系我们</a></li>
             <li><a href="../index.html#contact" data-i18n="s.footer.wechat">微信用户群</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/blob/main/LICENSE" data-i18n="s.footer.license">MIT 开源许可</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/blob/main/LICENSE" data-i18n="s.footer.license">MIT 开源许可</a></li>
           </ul>
         </div>
       </div>

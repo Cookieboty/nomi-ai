@@ -41,7 +41,7 @@
       "url": "https://withnomi.app/",
       "logo": "https://withnomi.app/assets/brand/favicon-96.png",
       "sameAs": [
-        "https://github.com/Cookieboty/nomi-ai"
+        "https://github.com/Cookieboty/nomi"
       ]
     },
     {
@@ -112,8 +112,8 @@
         "@id": "https://withnomi.app/#website"
       },
       "articleSection": "Development",
-      "dateModified": "2026-11-25",
-      "wordCount": 634
+      "dateModified": "2026-12-05",
+      "wordCount": 633
     }
   ]
 }</script>
@@ -136,7 +136,7 @@
         <a href="../docs.html" aria-current="page" data-i18n="nav.docs">Docs</a>
         <a href="../changelog.html" data-i18n="nav.changelog">Changelog</a>
         <a class="nav-contact" href="../index.html#contact" data-contact-open data-i18n="nav.contact">Contact</a>
-        <a href="https://github.com/Cookieboty/nomi-ai">GitHub</a>
+        <a href="https://github.com/Cookieboty/nomi">GitHub</a>
       </nav>
       <div class="header-actions">
         <div class="lang-toggle" role="group" aria-label="Language" data-i18n-aria-label="nav.lang">
@@ -162,7 +162,7 @@
         <p class="docs-desc">Workflow triggers and retries</p>
         
         <div class="doc">
-<div class="table"><table><thead><tr><th>Workflow</th><th>Scope</th></tr></thead><tbody><tr><td><a href="https://github.com/Cookieboty/nomi-ai/blob/main/.github/workflows/ci.yml" rel="noopener"><code>ci.yml</code></a></td><td>Views, shared packages, and repo scripts: <code>quality</code> (licenses, i18n, character leak check, typecheck / lint / tests / build), <code>changeset status</code></td></tr><tr><td><a href="https://github.com/Cookieboty/nomi-ai/blob/main/.github/workflows/desktop-go.yml" rel="noopener"><code>desktop-go.yml</code></a></td><td>Go core: three-platform <code>go vet</code> / <code>go test -race</code>, contract drift check, build and binary size, macOS transparent window verification, memory measurement (report-only)</td></tr><tr><td><a href="https://github.com/Cookieboty/nomi-ai/blob/main/.github/workflows/desktop-go-package.yml" rel="noopener"><code>desktop-go-package.yml</code></a></td><td>Installers: three-platform packaging + install / launch / signing verification + <code>latest-go.json</code>; drafts on <code>v*</code> tags -&gt; auto-publishes Release</td></tr></tbody></table></div>
+<div class="table"><table><thead><tr><th>Workflow</th><th>Scope</th></tr></thead><tbody><tr><td><a href="https://github.com/Cookieboty/nomi/blob/main/.github/workflows/ci.yml" rel="noopener"><code>ci.yml</code></a></td><td>Views, shared packages, and repo scripts: <code>quality</code> (licenses, i18n, character leak check, typecheck / lint / tests / build), <code>changeset status</code></td></tr><tr><td><a href="https://github.com/Cookieboty/nomi/blob/main/.github/workflows/desktop-go.yml" rel="noopener"><code>desktop-go.yml</code></a></td><td>Go core: three-platform <code>go vet</code> / <code>go test -race</code>, contract drift check, build and binary size, macOS transparent window verification, memory measurement (report-only)</td></tr><tr><td><a href="https://github.com/Cookieboty/nomi/blob/main/.github/workflows/desktop-go-package.yml" rel="noopener"><code>desktop-go-package.yml</code></a></td><td>Installers: three-platform packaging + install / launch / signing verification + <code>latest-go.json</code>; drafts on <code>v*</code> tags -&gt; auto-publishes Release</td></tr></tbody></table></div>
 <h2 id="ciyml-trigger-matrix"><a class="anchor" href="#ciyml-trigger-matrix" aria-hidden="true" tabindex="-1">#</a><code>ci.yml</code> Trigger Matrix</h2>
 <div class="table"><table><thead><tr><th>Event</th><th>quality</th><th>changeset status</th></tr></thead><tbody><tr><td>push <code>main</code></td><td>Ubuntu / macOS / Windows</td><td>—</td></tr><tr><td>push <code>feat/**</code> or other branches</td><td>Not triggered</td><td>Not triggered</td></tr><tr><td>PR -&gt; <code>main</code> / <code>feat/**</code></td><td><strong>Ubuntu only</strong></td><td>✓</td></tr><tr><td>PR with <code>ci:full</code> label</td><td>Ubuntu / macOS / Windows</td><td>✓</td></tr><tr><td><code>merge_group</code> (when merge queue is enabled)</td><td>Ubuntu / macOS / Windows</td><td>—</td></tr><tr><td><code>workflow_dispatch</code></td><td>Ubuntu / macOS / Windows</td><td>—</td></tr></tbody></table></div>
 <ul><li><code>quality</code> = license check, <code>check:i18n</code>, <code>check:character-leak</code>, character pack contract, <code>check:frontend</code>, typecheck / lint / unit tests / build, and root script tests.</li><li>PR trigger types: <code>opened</code>, <code>synchronize</code>, <code>reopened</code>, <code>ready_for_review</code>, <code>labeled</code>. Adding the <code>ci:full</code> label immediately triggers the full matrix and continues running the full matrix on subsequent pushes until the label is removed. Adding other labels triggers no jobs.</li><li>PRs touching only <code>docs/**</code>, <code>*.md</code>, or <code>.changeset/**</code> skip the entire workflow (<code>paths-ignore</code>, applies to PRs only).</li><li>Concurrency: a new run for the same PR cancels the previous run; runs on <code>main</code>, <code>merge_group</code>, and manual triggers are never cancelled.</li></ul>
@@ -172,15 +172,15 @@
 <h2 id="when-to-add-cifull"><a class="anchor" href="#when-to-add-cifull" aria-hidden="true" tabindex="-1">#</a>When to Add <code>ci:full</code></h2>
 <p>Add it when changes affect Windows/macOS platform differences, windows/desktop character behavior, or packaging scripts, or when you want three-platform <code>quality</code> and installer results before merging. Merging into <code>main</code> also runs the full matrix on push.</p>
 <h2 id="branch-protection"><a class="anchor" href="#branch-protection" aria-hidden="true" tabindex="-1">#</a>Branch Protection</h2>
-<p><code>main</code> currently has no branch protection or required checks (<code>gh api repos/Cookieboty/nomi-ai/branches/main/protection</code> -&gt; 404, and no rulesets), so skipping the entire workflow via <code>paths-ignore</code> does not block merges. If required checks are added to <code>main</code> later, replace <code>paths-ignore</code> with a <code>paths-filter</code> job (so required jobs finish as <code>success</code> or <code>skipped</code>); otherwise docs-only PRs will wait indefinitely on required checks.</p>
+<p><code>main</code> currently has no branch protection or required checks (<code>gh api repos/Cookieboty/nomi/branches/main/protection</code> -&gt; 404, and no rulesets), so skipping the entire workflow via <code>paths-ignore</code> does not block merges. If required checks are added to <code>main</code> later, replace <code>paths-ignore</code> with a <code>paths-filter</code> job (so required jobs finish as <code>success</code> or <code>skipped</code>); otherwise docs-only PRs will wait indefinitely on required checks.</p>
 <h2 id="retries"><a class="anchor" href="#retries" aria-hidden="true" tabindex="-1">#</a>Retries</h2>
 <p>Only transient failures unrelated to code are retried, and <strong>retries are always made visible</strong>; a check fails only if both attempts fail.</p>
 <div class="table"><table><thead><tr><th>Location</th><th>Rule</th></tr></thead><tbody><tr><td>Go tests (<code>apps/desktop-go/ci/go-test.sh</code>)</td><td>Failing packages are retried once. Passing on retry emits <code>::warning::</code> and lists the test name in the job summary; compile / <code>vet</code> failures are not retried</td></tr><tr><td>Artifact uploads</td><td>Retried once after waiting 30 seconds on failure (transient GitHub errors such as <code>ENOTFOUND</code>)</td></tr></tbody></table></div>
-<p>Tests that pass only on retry still need fixing: check the ⚠️ section in the job summary. <code>quality</code> invokes Turbo with <code>--continue=dependencies-successful</code> so a failure in one package does not abort other packages, reporting all failures in a single run. Before releasing, run <code>pnpm release:check</code> locally (see <a href="https://github.com/Cookieboty/nomi-ai/blob/main/docs/RELEASE.md" rel="noopener">RELEASE.md</a>).</p>
+<p>Tests that pass only on retry still need fixing: check the ⚠️ section in the job summary. <code>quality</code> invokes Turbo with <code>--continue=dependencies-successful</code> so a failure in one package does not abort other packages, reporting all failures in a single run. Before releasing, run <code>pnpm release:check</code> locally (see <a href="https://github.com/Cookieboty/nomi/blob/main/docs/RELEASE.md" rel="noopener">RELEASE.md</a>).</p>
 <hr>
 <p><strong>Summary:</strong> <code>ci.yml</code> checks the views, shared packages, and repo scripts; <code>desktop-go.yml</code> runs the Go tests and builds; <code>desktop-go-package.yml</code> builds and verifies installers and publishes Releases on <code>v*</code> tags. Pushes to <code>main</code> run the full matrix. PRs into <code>main</code> or <code>feat/**</code> run only the Linux <code>quality</code> job plus <code>changeset status</code>; add the <code>ci:full</code> label for the Windows / macOS matrix and installer builds. Docs-only and changeset-only PRs skip <code>ci.yml</code>. Newer PR runs cancel older ones; <code>main</code> runs are never cancelled.</p>
         </div>
-        <p class="docs-edit"><a href="https://github.com/Cookieboty/nomi-ai/edit/main/docs/development/ci.md" rel="noopener">Edit this page on GitHub</a></p>
+        <p class="docs-edit"><a href="https://github.com/Cookieboty/nomi/edit/main/docs/development/ci.md" rel="noopener">Edit this page on GitHub</a></p>
         <nav class="docs-pager" aria-label="Previous / Next"><a class="prev" href="testing.html"><small>← Previous</small><span>Testing</span></a><a class="next" href="i18n.html"><small>Next →</small><span>i18n</span></a></nav>
       </article>
       <nav class="docs-toc" aria-label="On this page"><p class="docs-toc-title">On this page</p><ul><li class="lv2"><a href="#ciyml-trigger-matrix">ci.yml Trigger Matrix</a></li><li class="lv2"><a href="#go-workflows">Go Workflows</a></li><li class="lv2"><a href="#when-to-add-cifull">When to Add ci:full</a></li><li class="lv2"><a href="#branch-protection">Branch Protection</a></li><li class="lv2"><a href="#retries">Retries</a></li></ul><a class="docs-toc-top" href="#top">Back to top ↑</a></nav>
@@ -214,12 +214,12 @@
         <div class="footer-col">
           <h4 data-i18n="s.footer.col.community">Open Source</h4>
           <ul>
-            <li><a href="https://github.com/Cookieboty/nomi-ai">GitHub</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/releases" data-i18n="s.footer.releases">All releases</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/issues" data-i18n="s.footer.contact">Issues & feedback</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi">GitHub</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/releases" data-i18n="s.footer.releases">All releases</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/issues" data-i18n="s.footer.contact">Issues & feedback</a></li>
             <li><a href="../index.html#contact" data-contact-open data-i18n="nav.contact">Contact</a></li>
             <li><a href="../index.html#contact" data-i18n="s.footer.wechat">WeChat group</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/blob/main/LICENSE" data-i18n="s.footer.license">MIT License</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/blob/main/LICENSE" data-i18n="s.footer.license">MIT License</a></li>
           </ul>
         </div>
       </div>

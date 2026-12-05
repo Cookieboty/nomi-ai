@@ -41,7 +41,7 @@
       "url": "https://withnomi.app/",
       "logo": "https://withnomi.app/assets/brand/favicon-96.png",
       "sameAs": [
-        "https://github.com/Cookieboty/nomi-ai"
+        "https://github.com/Cookieboty/nomi"
       ]
     },
     {
@@ -136,7 +136,7 @@
         <a href="../docs.html" aria-current="page" data-i18n="nav.docs">文档</a>
         <a href="../changelog.html" data-i18n="nav.changelog">更新日志</a>
         <a class="nav-contact" href="../index.html#contact" data-contact-open data-i18n="nav.contact">联系我们</a>
-        <a href="https://github.com/Cookieboty/nomi-ai">GitHub</a>
+        <a href="https://github.com/Cookieboty/nomi">GitHub</a>
       </nav>
       <div class="header-actions">
         <div class="lang-toggle" role="group" aria-label="语言" data-i18n-aria-label="nav.lang">
@@ -181,7 +181,7 @@
 <h2 id="实现"><a class="anchor" href="#实现" aria-hidden="true" tabindex="-1">#</a>实现</h2>
 <ul><li>视图：<code>packages/voice</code>（录音、VAD、唤醒词、设置面板），诺米的播放与口型 <code>packages/renderer/src/mascot/tts/audioPlayback.ts</code>，预录片段 <code>packages/renderer/src/mascot/voice/promptClips.ts</code>，朗读切句 <code>packages/ai-chat/src/services/replySpeech.ts</code>。</li><li>内核：识别 <code>apps/desktop-go/internal/core/voice</code>（<code>whisper.go</code>、<code>cloudasr.go</code>、<code>volc.go</code>），朗读 <code>internal/core/tts</code>（Edge 客户端在 <code>tts/edge/</code>，项目自写，不需要安装 Edge）。</li><li>预录片段生成脚本：<code>scripts/voice/gen.py</code>（需要 <code>pip install edge-tts</code> 和 ffmpeg）。</li></ul>
         </div>
-        <p class="docs-edit"><a href="https://github.com/Cookieboty/nomi-ai/edit/main/docs/features/voice.md" rel="noopener">在 GitHub 上编辑此页</a></p>
+        <p class="docs-edit"><a href="https://github.com/Cookieboty/nomi/edit/main/docs/features/voice.md" rel="noopener">在 GitHub 上编辑此页</a></p>
         <nav class="docs-pager" aria-label="上一篇 / 下一篇"><a class="prev" href="mascot.html"><small>← 上一篇</small><span>桌面角色</span></a><a class="next" href="dynamic-island.html"><small>下一篇 →</small><span>灵动岛通知</span></a></nav>
       </article>
       <nav class="docs-toc" aria-label="本页内容"><p class="docs-toc-title">本页内容</p><ul><li class="lv2"><a href="#语音输入">语音输入</a></li><li class="lv2"><a href="#唤醒词实验默认关闭">唤醒词（实验，默认关闭）</a></li><li class="lv2"><a href="#诺米的声音">诺米的声音</a></li><li class="lv3"><a href="#角色提示语音默认开">角色提示语音（默认开）</a></li><li class="lv3"><a href="#实时朗读引擎默认-edge-在线朗读">实时朗读引擎（默认 Edge 在线朗读）</a></li><li class="lv3"><a href="#朗读-ai-回复默认开">朗读 AI 回复（默认开）</a></li><li class="lv2"><a href="#隐私">隐私</a></li><li class="lv2"><a href="#实现">实现</a></li></ul><a class="docs-toc-top" href="#top">回到顶部 ↑</a></nav>
@@ -215,12 +215,12 @@
         <div class="footer-col">
           <h4 data-i18n="s.footer.col.community">开源与支持</h4>
           <ul>
-            <li><a href="https://github.com/Cookieboty/nomi-ai">GitHub</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/releases" data-i18n="s.footer.releases">全部发布版本</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/issues" data-i18n="s.footer.contact">反馈问题 (Issues)</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi">GitHub</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/releases" data-i18n="s.footer.releases">全部发布版本</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/issues" data-i18n="s.footer.contact">反馈问题 (Issues)</a></li>
             <li><a href="../index.html#contact" data-contact-open data-i18n="nav.contact">联系我们</a></li>
             <li><a href="../index.html#contact" data-i18n="s.footer.wechat">微信用户群</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/blob/main/LICENSE" data-i18n="s.footer.license">MIT 开源许可</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/blob/main/LICENSE" data-i18n="s.footer.license">MIT 开源许可</a></li>
           </ul>
         </div>
       </div>

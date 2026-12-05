@@ -41,7 +41,7 @@
       "url": "https://withnomi.app/",
       "logo": "https://withnomi.app/assets/brand/favicon-96.png",
       "sameAs": [
-        "https://github.com/Cookieboty/nomi-ai"
+        "https://github.com/Cookieboty/nomi"
       ]
     },
     {
@@ -136,7 +136,7 @@
         <a href="../docs.html" aria-current="page" data-i18n="nav.docs">Docs</a>
         <a href="../changelog.html" data-i18n="nav.changelog">Changelog</a>
         <a class="nav-contact" href="../index.html#contact" data-contact-open data-i18n="nav.contact">Contact</a>
-        <a href="https://github.com/Cookieboty/nomi-ai">GitHub</a>
+        <a href="https://github.com/Cookieboty/nomi">GitHub</a>
       </nav>
       <div class="header-actions">
         <div class="lang-toggle" role="group" aria-label="Language" data-i18n-aria-label="nav.lang">
@@ -184,7 +184,7 @@
 <h2 id="implementation"><a class="anchor" href="#implementation" aria-hidden="true" tabindex="-1">#</a>Implementation</h2>
 <ul><li>Core: <code>apps/desktop-go/internal/core/desktop</code> (grants and path checks in <code>path_guard.go</code>, confirmation in <code>permission_broker.go</code> / <code>consent.go</code>, audit in <code>audit_log.go</code>, undo in <code>undo_journal.go</code>, trash in <code>app_trash.go</code>, command review in <code>command_review.go</code>), with tool definitions in <code>internal/ai/runtime/igtools</code>.</li><li>File parsing runs inside a restricted subprocess (<code>internal/core/desktop/parse</code>). Reading files in the workspace or granted folders does not count as external content; once a turn reads external content such as web pages, command output, or MCP responses, write actions in the same turn ask for confirmation again to prevent prompt-injected edits (you can click <strong>Always allow</strong> to skip further prompts in that chat).</li><li>Code sandbox: <code>apps/desktop-go/internal/core/sandbox</code>. JavaScript uses the local Node permission model (<code>node --permission</code>, restricted to the temporary directory); Python prefers OS sandboxing (macOS <code>sandbox-exec</code> / Linux <code>bwrap</code>) and falls back to <code>python3 -I</code> when unavailable or on Windows, noting the mode in the result; see <a href="security.html#code-execution-sandbox">Security Boundaries</a>.</li><li>Computer Use: Executor in <code>apps/desktop-go/internal/core/computer</code> (invoking <code>agent-desktop</code> CLI, parsing JSON output, ref caching, single re-lookup by role and name after UI changes, app blocklist and sensitive-action checks in <code>guard.go</code>, install and update checks in <code>install.go</code>, settings in <code>settings.go</code>, activity tracking and emergency stop in <code>activity.go</code>, vision grounding in <code>vision.go</code>, isolated sandbox in <code>sandbox.go</code>, <code>computer.*</code> contract handlers in <code>register.go</code>), vision model calls via gateway in <code>internal/core/gwstore/vision.go</code>, emergency-stop wiring (aborting chats, dismissing confirmation cards, locking agent tabs until the next turn) in <code>apps/desktop-go/computer_wiring.go</code>, global shortcuts via <code>shell.GlobalShortcuts</code> (Wails <code>GlobalShortcutManager</code>), tools in <code>internal/ai/runtime/igtools/deskcomputer.go</code>, settings UI in <code>packages/ai-chat/src/components/SettingsView/ComputerSection.tsx</code> and <code>ComputerOptions.tsx</code>, and the chat stop bar in <code>packages/ai-chat/src/components/ComputerActivityBar</code>.</li><li>MCP for agents: <code>internal/core/computer/mcpserve</code>. The core opens a POST-only endpoint on <code>127.0.0.1</code> (validating <code>Host</code> and rejecting browser requests with an <code>Origin</code> header). Each agent tab gets a random token written to a <code>0600</code> file under <code>userData/harness/computer-mcp/</code> (cleared on startup, invalidated when the tab closes; the OS sandbox grants read access only to that tab's own file so other tabs cannot read it). Agents launch <code>&lt;Nomi executable&gt; --computer-mcp &lt;token-file&gt;</code> as a stdio MCP server, which starts no UI and forwards stdio to the endpoint; tokens never appear in CLI arguments or agent configs. Injection is handled in <code>internal/core/cli/harness/computer_mcp.go</code> (Claude Code via <code>--mcp-config</code> with tools pre-allowed while confirmation stays in Nomi; Codex via <code>-c mcp_servers.nomi-computer.*</code>; ACP <code>session/new</code> <code>mcpServers</code>), with OS sandbox read access allowed specifically for the token directory.</li><li>Data is stored under <code>userData/desktop/</code> (settings, audit logs, activity records, trash, and screenshots).</li></ul>
         </div>
-        <p class="docs-edit"><a href="https://github.com/Cookieboty/nomi-ai/edit/main/docs/features/automation.md" rel="noopener">Edit this page on GitHub</a></p>
+        <p class="docs-edit"><a href="https://github.com/Cookieboty/nomi/edit/main/docs/features/automation.md" rel="noopener">Edit this page on GitHub</a></p>
         <nav class="docs-pager" aria-label="Previous / Next"><a class="prev" href="mcp-skills.html"><small>← Previous</small><span>MCP &amp; skills</span></a><a class="next" href="chat.html"><small>Next →</small><span>AI chat</span></a></nav>
       </article>
       <nav class="docs-toc" aria-label="On this page"><p class="docs-toc-title">On this page</p><ul><li class="lv2"><a href="#files">Files</a></li><li class="lv2"><a href="#commands">Commands</a></li><li class="lv2"><a href="#reminders-and-clipboard">Reminders and Clipboard</a></li><li class="lv2"><a href="#controlled-browser-currently-unavailable">Controlled Browser (Currently Unavailable)</a></li><li class="lv2"><a href="#computer-use">Computer Use</a></li><li class="lv2"><a href="#code-sandbox">Code Sandbox</a></li><li class="lv2"><a href="#tool-permissions">Tool Permissions</a></li><li class="lv2"><a href="#activity-log">Activity Log</a></li><li class="lv2"><a href="#implementation">Implementation</a></li></ul><a class="docs-toc-top" href="#top">Back to top ↑</a></nav>
@@ -218,12 +218,12 @@
         <div class="footer-col">
           <h4 data-i18n="s.footer.col.community">Open Source</h4>
           <ul>
-            <li><a href="https://github.com/Cookieboty/nomi-ai">GitHub</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/releases" data-i18n="s.footer.releases">All releases</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/issues" data-i18n="s.footer.contact">Issues & feedback</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi">GitHub</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/releases" data-i18n="s.footer.releases">All releases</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/issues" data-i18n="s.footer.contact">Issues & feedback</a></li>
             <li><a href="../index.html#contact" data-contact-open data-i18n="nav.contact">Contact</a></li>
             <li><a href="../index.html#contact" data-i18n="s.footer.wechat">WeChat group</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/blob/main/LICENSE" data-i18n="s.footer.license">MIT License</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/blob/main/LICENSE" data-i18n="s.footer.license">MIT License</a></li>
           </ul>
         </div>
       </div>

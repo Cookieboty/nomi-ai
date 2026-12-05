@@ -41,7 +41,7 @@
       "url": "https://withnomi.app/",
       "logo": "https://withnomi.app/assets/brand/favicon-96.png",
       "sameAs": [
-        "https://github.com/Cookieboty/nomi-ai"
+        "https://github.com/Cookieboty/nomi"
       ]
     },
     {
@@ -136,7 +136,7 @@
         <a href="../docs.html" aria-current="page" data-i18n="nav.docs">文档</a>
         <a href="../changelog.html" data-i18n="nav.changelog">更新日志</a>
         <a class="nav-contact" href="../index.html#contact" data-contact-open data-i18n="nav.contact">联系我们</a>
-        <a href="https://github.com/Cookieboty/nomi-ai">GitHub</a>
+        <a href="https://github.com/Cookieboty/nomi">GitHub</a>
       </nav>
       <div class="header-actions">
         <div class="lang-toggle" role="group" aria-label="语言" data-i18n-aria-label="nav.lang">
@@ -171,7 +171,7 @@ pnpm install</code></pre></div>
 pnpm dev:prod     # 同 pnpm dev，但省略 nomi_dev 隔离标签以复用正式版配置与数据目录（不可与正式版同时运行）
 pnpm doctor       # 完整环境自检（Node、pnpm、Go、端口）
 pnpm dev:libs     # 另开终端：改 contract 等共享包时监听重建（packages/ui 已由 pnpm dev 自动重建，不必再起）</code></pre></div>
-<p>细节（参数、<code>--skip-deps</code>、开发态的视图代理）见 <a href="https://github.com/Cookieboty/nomi-ai/blob/main/apps/desktop-go/README.md" rel="noopener">apps/desktop-go/README.md</a>。</p>
+<p>细节（参数、<code>--skip-deps</code>、开发态的视图代理）见 <a href="https://github.com/Cookieboty/nomi/blob/main/apps/desktop-go/README.md" rel="noopener">apps/desktop-go/README.md</a>。</p>
 <p>开发端口见根目录 <code>dev-ports.json</code>：</p>
 <div class="table"><table><thead><tr><th>用途</th><th>端口</th><th>覆盖变量</th></tr></thead><tbody><tr><td>诺米窗口（renderer）</td><td>6127</td><td><code>CD_RENDERER_PORT</code></td></tr><tr><td>对话窗口（ai-chat）</td><td>6128</td><td><code>CD_CHAT_PORT</code></td></tr><tr><td>demo</td><td>6129</td><td><code>CD_DEMO_PORT</code></td></tr></tbody></table></div>
 <h2 id="检查"><a class="anchor" href="#检查" aria-hidden="true" tabindex="-1">#</a>检查</h2>
@@ -185,12 +185,12 @@ pnpm format:check   # Prettier 格式
 cd apps/desktop-go &amp;&amp; go vet ./... &amp;&amp; go test ./...   # macOS 加 -tags private_mac_apis，Linux 加 -tags gtk3</code></pre></div>
 <h2 id="打包"><a class="anchor" href="#打包" aria-hidden="true" tabindex="-1">#</a>打包</h2>
 <div class="code" data-lang="bash"><pre><code>pnpm package mac-arm64 | mac-x64 | windows | linux   # = bash apps/desktop-go/packaging/package.sh &lt;平台&gt;</code></pre></div>
-<p>只能在对应平台上打（mac 的 x64 由 arm64 交叉编译）。脚本先构建视图（<code>apps/desktop-go/frontend/build.mjs</code>，<code>SKIP_FRONTEND=1</code> 跳过），产物在 <code>apps/desktop-go/dist-pkg/</code>；版本号读根目录 <code>package.json</code>（<code>NOMI_VERSION</code> 覆盖）。签名与发布流程见 <a href="https://github.com/Cookieboty/nomi-ai/blob/main/docs/RELEASE.md" rel="noopener">RELEASE.md</a>。</p>
+<p>只能在对应平台上打（mac 的 x64 由 arm64 交叉编译）。脚本先构建视图（<code>apps/desktop-go/frontend/build.mjs</code>，<code>SKIP_FRONTEND=1</code> 跳过），产物在 <code>apps/desktop-go/dist-pkg/</code>；版本号读根目录 <code>package.json</code>（<code>NOMI_VERSION</code> 覆盖）。签名与发布流程见 <a href="https://github.com/Cookieboty/nomi/blob/main/docs/RELEASE.md" rel="noopener">RELEASE.md</a>。</p>
 <h2 id="素材与验证脚本"><a class="anchor" href="#素材与验证脚本" aria-hidden="true" tabindex="-1">#</a>素材与验证脚本</h2>
 <div class="table"><table><thead><tr><th>脚本</th><th>用途</th></tr></thead><tbody><tr><td><code>scripts/brand/build-app-icon.py [输出目录]</code></td><td>生成应用图标 SVG 变体（默认 <code>docs/brand/icon-variants</code>）</td></tr><tr><td><code>scripts/brand/build-icon-assets.py</code></td><td>栅格化并打包应用图标 / 托盘图标到 <code>apps/desktop-go/assets</code></td></tr><tr><td><code>python3 scripts/contact-sheet.py &lt;目录&gt; &lt;输出.png&gt;</code></td><td>把截图拼成网格，便于检查动画</td></tr></tbody></table></div>
 <p>Python 脚本需要 Pillow、NumPy、OpenCV。</p>
         </div>
-        <p class="docs-edit"><a href="https://github.com/Cookieboty/nomi-ai/edit/main/docs/development/building.md" rel="noopener">在 GitHub 上编辑此页</a></p>
+        <p class="docs-edit"><a href="https://github.com/Cookieboty/nomi/edit/main/docs/development/building.md" rel="noopener">在 GitHub 上编辑此页</a></p>
         <nav class="docs-pager" aria-label="上一篇 / 下一篇"><a class="prev" href="security.html"><small>← 上一篇</small><span>安全边界</span></a><a class="next" href="testing.html"><small>下一篇 →</small><span>测试</span></a></nav>
       </article>
       <nav class="docs-toc" aria-label="本页内容"><p class="docs-toc-title">本页内容</p><ul><li class="lv2"><a href="#环境">环境</a></li><li class="lv2"><a href="#开发">开发</a></li><li class="lv2"><a href="#检查">检查</a></li><li class="lv2"><a href="#打包">打包</a></li><li class="lv2"><a href="#素材与验证脚本">素材与验证脚本</a></li></ul><a class="docs-toc-top" href="#top">回到顶部 ↑</a></nav>
@@ -224,12 +224,12 @@ cd apps/desktop-go &amp;&amp; go vet ./... &amp;&amp; go test ./...   # macOS �
         <div class="footer-col">
           <h4 data-i18n="s.footer.col.community">开源与支持</h4>
           <ul>
-            <li><a href="https://github.com/Cookieboty/nomi-ai">GitHub</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/releases" data-i18n="s.footer.releases">全部发布版本</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/issues" data-i18n="s.footer.contact">反馈问题 (Issues)</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi">GitHub</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/releases" data-i18n="s.footer.releases">全部发布版本</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/issues" data-i18n="s.footer.contact">反馈问题 (Issues)</a></li>
             <li><a href="../index.html#contact" data-contact-open data-i18n="nav.contact">联系我们</a></li>
             <li><a href="../index.html#contact" data-i18n="s.footer.wechat">微信用户群</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/blob/main/LICENSE" data-i18n="s.footer.license">MIT 开源许可</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/blob/main/LICENSE" data-i18n="s.footer.license">MIT 开源许可</a></li>
           </ul>
         </div>
       </div>

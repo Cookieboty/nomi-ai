@@ -41,7 +41,7 @@
       "url": "https://withnomi.app/",
       "logo": "https://withnomi.app/assets/brand/favicon-96.png",
       "sameAs": [
-        "https://github.com/Cookieboty/nomi-ai"
+        "https://github.com/Cookieboty/nomi"
       ]
     },
     {
@@ -136,7 +136,7 @@
         <a href="../docs.html" aria-current="page" data-i18n="nav.docs">文档</a>
         <a href="../changelog.html" data-i18n="nav.changelog">更新日志</a>
         <a class="nav-contact" href="../index.html#contact" data-contact-open data-i18n="nav.contact">联系我们</a>
-        <a href="https://github.com/Cookieboty/nomi-ai">GitHub</a>
+        <a href="https://github.com/Cookieboty/nomi">GitHub</a>
       </nav>
       <div class="header-actions">
         <div class="lang-toggle" role="group" aria-label="语言" data-i18n-aria-label="nav.lang">
@@ -197,13 +197,13 @@
 <ul><li><strong>官方</strong>：CLI 用 Nomi 管理的官方账号（每个账号一个独立的配置目录，登录由 CLI 自己完成，见 <code>accounts/</code>）。不再有「本机登录」：内置 agent 不用这台电脑上 CLI 默认目录里的登录；没有官方账号能力的（dsh、Gemini）只有第三方来源。旧版本存下的 <code>local-&lt;kind&gt;</code> 记录在读取时删掉，指向它的标签和「新会话默认用」改为跟随默认官方账号。</li><li><strong>第三方</strong>：CLI 指向本机统一网关。启动前编排器签一个 <code>nomi-tab-</code> 令牌并登记绑定（标签、代次、模型、思考深度），收到确认才启动；换模型、换第三方供应商时重新登记，下一轮生效。</li></ul>
 <p>官方账号登录：Codex 使用设备码，界面拿到登录链接和设备码后只自动打开浏览器一次；Grok 使用 <code>grok login --oauth</code> 的浏览器回调流程，由 CLI 打开浏览器。登录弹窗不继承设置页的内嵌模式，只响应本页主动发起且尚未关闭的登录；关闭后的迟到事件不会再弹窗，启动响应也不会覆盖先到达的登录进度。</p>
 <h2 id="子任务nomi-委派的标签"><a class="anchor" href="#子任务nomi-委派的标签" aria-hidden="true" tabindex="-1">#</a>子任务（Nomi 委派的标签）</h2>
-<ul><li>子任务侧栏（<code>packages/ai-chat/src/components/SubagentPane</code>，状态在 <code>contexts/SubagentPaneContext</code>）：主列留在来源对话。委派标签用 <code>CliConversation</code> + <code>MessageInput</code>，按标签 id 调 <code>sendToTab</code> / <code>replyPermissionFor</code> / <code>cancelRun</code>，不 <code>activate</code>。进程内子代理看父转录里 <code>parentId</code> 指到它的步骤；<code>delegate_to_nomi</code> 看 <code>tasks.trace</code>。设计见 <a href="https://github.com/Cookieboty/nomi-ai/blob/main/docs/design/subagent-chat-parity.md" rel="noopener">docs/design/subagent-chat-parity.md</a>。</li><li>接手：只有委派正在跑时用户发消息才算接手（打断 Nomi 的这一轮，<code>delegation.takenOver</code>）；空闲时发消息就是接着对话，不标接手。</li><li>回报：<code>TabFinished.Origin</code> 记这一轮是谁发起的（<code>user</code> / <code>sandbox</code> / 程序）。用户自己发的、沙箱授权后续跑的轮次， <code>coding_wiring.go</code> 交给 <code>delegate.ReportFollowUp</code>，经 <code>delegate.completed</code>（<code>followUp: true</code>）回到来源对话；委派自己的轮次由 <code>finalize</code> 回报。</li></ul>
+<ul><li>子任务侧栏（<code>packages/ai-chat/src/components/SubagentPane</code>，状态在 <code>contexts/SubagentPaneContext</code>）：主列留在来源对话。委派标签用 <code>CliConversation</code> + <code>MessageInput</code>，按标签 id 调 <code>sendToTab</code> / <code>replyPermissionFor</code> / <code>cancelRun</code>，不 <code>activate</code>。进程内子代理看父转录里 <code>parentId</code> 指到它的步骤；<code>delegate_to_nomi</code> 看 <code>tasks.trace</code>。设计见 <a href="https://github.com/Cookieboty/nomi/blob/main/docs/design/subagent-chat-parity.md" rel="noopener">docs/design/subagent-chat-parity.md</a>。</li><li>接手：只有委派正在跑时用户发消息才算接手（打断 Nomi 的这一轮，<code>delegation.takenOver</code>）；空闲时发消息就是接着对话，不标接手。</li><li>回报：<code>TabFinished.Origin</code> 记这一轮是谁发起的（<code>user</code> / <code>sandbox</code> / 程序）。用户自己发的、沙箱授权后续跑的轮次， <code>coding_wiring.go</code> 交给 <code>delegate.ReportFollowUp</code>，经 <code>delegate.completed</code>（<code>followUp: true</code>）回到来源对话；委派自己的轮次由 <code>finalize</code> 回报。</li></ul>
 <h2 id="本机保护"><a class="anchor" href="#本机保护" aria-hidden="true" tabindex="-1">#</a>本机保护</h2>
 <p>工作目录策略、环境变量清理、Codex 联网默认关、系统级沙箱与按会话授权：见 [security.md「Agents」](security.md#agents cli-子进程)。</p>
 <h2 id="测试"><a class="anchor" href="#测试" aria-hidden="true" tabindex="-1">#</a>测试</h2>
 <ul><li>假 CLI 在仓库根 <code>scripts/mock-cli/mock-&lt;cli&gt;.mjs</code>。<code>NOMI_USE_MOCK_CLI=1</code> 时 <code>cli.MockCliBin</code> 从当前目录往上找 <code>scripts/mock-cli</code>（<code>pnpm dev</code> 的工作目录是 <code>apps/desktop-go</code> 也能找到），用它代替真实 CLI。文件不在就当没安装。</li><li>编排器、驱动、插件的单测都在各自包里（<code>go test ./internal/core/cli/... ./internal/clisdk/... ./internal/cliplugins/...</code>）。起子进程的用例按条件等（带说明的超时），不数轮询次数。</li></ul>
         </div>
-        <p class="docs-edit"><a href="https://github.com/Cookieboty/nomi-ai/edit/main/docs/development/coding-agents.md" rel="noopener">在 GitHub 上编辑此页</a></p>
+        <p class="docs-edit"><a href="https://github.com/Cookieboty/nomi/edit/main/docs/development/coding-agents.md" rel="noopener">在 GitHub 上编辑此页</a></p>
         <nav class="docs-pager" aria-label="上一篇 / 下一篇"><a class="prev" href="gateway.html"><small>← 上一篇</small><span>统一网关</span></a><a class="next" href="security.html"><small>下一篇 →</small><span>安全边界</span></a></nav>
       </article>
       <nav class="docs-toc" aria-label="本页内容"><p class="docs-toc-title">本页内容</p><ul><li class="lv2"><a href="#组成">组成</a></li><li class="lv2"><a href="#会话传输">会话传输</a></li><li class="lv2"><a href="#内置助手注册表">内置助手注册表</a></li><li class="lv2"><a href="#项目">项目</a></li><li class="lv2"><a href="#权限档位">权限档位</a></li><li class="lv2"><a href="#来源与标签令牌">来源与标签令牌</a></li><li class="lv2"><a href="#子任务nomi-委派的标签">子任务（Nomi 委派的标签）</a></li><li class="lv2"><a href="#本机保护">本机保护</a></li><li class="lv2"><a href="#测试">测试</a></li></ul><a class="docs-toc-top" href="#top">回到顶部 ↑</a></nav>
@@ -237,12 +237,12 @@
         <div class="footer-col">
           <h4 data-i18n="s.footer.col.community">开源与支持</h4>
           <ul>
-            <li><a href="https://github.com/Cookieboty/nomi-ai">GitHub</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/releases" data-i18n="s.footer.releases">全部发布版本</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/issues" data-i18n="s.footer.contact">反馈问题 (Issues)</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi">GitHub</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/releases" data-i18n="s.footer.releases">全部发布版本</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/issues" data-i18n="s.footer.contact">反馈问题 (Issues)</a></li>
             <li><a href="../index.html#contact" data-contact-open data-i18n="nav.contact">联系我们</a></li>
             <li><a href="../index.html#contact" data-i18n="s.footer.wechat">微信用户群</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/blob/main/LICENSE" data-i18n="s.footer.license">MIT 开源许可</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/blob/main/LICENSE" data-i18n="s.footer.license">MIT 开源许可</a></li>
           </ul>
         </div>
       </div>

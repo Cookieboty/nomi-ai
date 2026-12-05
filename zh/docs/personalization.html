@@ -41,7 +41,7 @@
       "url": "https://withnomi.app/",
       "logo": "https://withnomi.app/assets/brand/favicon-96.png",
       "sameAs": [
-        "https://github.com/Cookieboty/nomi-ai"
+        "https://github.com/Cookieboty/nomi"
       ]
     },
     {
@@ -136,7 +136,7 @@
         <a href="../docs.html" aria-current="page" data-i18n="nav.docs">文档</a>
         <a href="../changelog.html" data-i18n="nav.changelog">更新日志</a>
         <a class="nav-contact" href="../index.html#contact" data-contact-open data-i18n="nav.contact">联系我们</a>
-        <a href="https://github.com/Cookieboty/nomi-ai">GitHub</a>
+        <a href="https://github.com/Cookieboty/nomi">GitHub</a>
       </nav>
       <div class="header-actions">
         <div class="lang-toggle" role="group" aria-label="语言" data-i18n-aria-label="nav.lang">
@@ -186,7 +186,7 @@
 }</code></pre></div>
 <ul><li><code>name</code> 可以是字符串，也可以按语言写 <code>zh</code> / <code>en</code>；<code>base</code> 为 <code>light</code> 或 <code>dark</code>。</li><li><code>seeds</code> 可以只写其中几个，没写的取基底主题的颜色；取值为 <code>#rgb</code> 或 <code>#rrggbb</code>。</li><li><code>tokens</code> 可选，直接覆盖推导结果，只接受 <code>packages/ui/src/themeTokens.ts</code> 列出的颜色令牌；取值只能是 hex、<code>rgb()</code>、<code>rgba()</code>、<code>hsl()</code>、<code>hsla()</code>、<code>oklch()</code>。</li><li><code>variants</code> 可选，只能放与 <code>base</code> 相反的那一套（<code>seeds</code> / <code>tokens</code> 同上）；有它主题就跟随系统。</li><li><code>background</code> 只在 zip 里有效，<code>image</code> 是包内图片的文件名；<code>blur</code> 为 0–40，<code>opacity</code> 为 0.05–1。</li><li><code>format</code>：只用到 <code>name</code> / <code>base</code> / <code>seeds</code> / <code>tokens</code> 时导出为 <code>1</code>，用到 <code>variants</code> 或 <code>background</code> 时为 <code>2</code>；更早的版本不认 <code>2</code>，会拒绝导入。</li><li><code>theme.json</code> 不超过 64 KB，图片不超过 15 MB。格式不对、出现未列出的令牌或其他写法（如 <code>url(...)</code>、<code>var(...)</code>）、zip 里有别的文件时整个包拒绝导入。</li></ul>
 <h2 id="应用图标"><a class="anchor" href="#应用图标" aria-hidden="true" tabindex="-1">#</a>应用图标</h2>
-<p>「外观」里的「应用图标」：<strong>日落橙</strong>（默认）、<strong>奶油</strong>、<strong>墨色</strong>。窗口、任务栏 / Dock 和托盘图标即时更新；安装包、可执行文件和 Finder / 开始菜单里的静态图标保持默认的墨色。macOS 菜单栏托盘始终是单色模板图标。图标素材见 <a href="https://github.com/Cookieboty/nomi-ai/blob/main/docs/BRAND.md" rel="noopener">品牌规范</a>。</p>
+<p>「外观」里的「应用图标」：<strong>日落橙</strong>（默认）、<strong>奶油</strong>、<strong>墨色</strong>。窗口、任务栏 / Dock 和托盘图标即时更新；安装包、可执行文件和 Finder / 开始菜单里的静态图标保持默认的墨色。macOS 菜单栏托盘始终是单色模板图标。图标素材见 <a href="https://github.com/Cookieboty/nomi/blob/main/docs/BRAND.md" rel="noopener">品牌规范</a>。</p>
 <h2 id="侧栏"><a class="anchor" href="#侧栏" aria-hidden="true" tabindex="-1">#</a>侧栏</h2>
 <ul><li>侧栏左边是固定的导航栏：最上面是「对话」「任务」「素材库」（第一个图标与会话面板顶行对齐；收起 / 展开会话面板用标题栏左侧的按钮）；装了 agent 时，分隔线下面竖排全部端点（「全部」、Nomi 与各 agent），点一下只看这个端点的会话；最底部只有设置（知识 · 记忆 · 日程、扩展 / MCP 从输入栏菜单或快捷键打开）。端点默认「自动」：本机装了或有对话就显示（在 Nomi 里装完、或在终端里装完回到窗口就出现）；「侧栏显示的端点」里可以改成一直显示或隐藏，拖动调整顺序。</li><li>界面只有一种形态：本机装了 agent（任一内置 CLI）就一直显示 agent 相关的界面（CLI 标签、端点、派出 agent），没装就不显示；在 Nomi 里装完、或在终端里装完回到窗口后自动出现。会话面板顶行左边是铺满的「新对话」按钮，右边的放大镜（或 <code>Ctrl/⌘+Shift+F</code>）打开搜索窗：没输入时是「新对话」和最近对话，输入后搜索对话与本机历史；底部标签可以切到「对话」「任务」「素材库」，点任务 / 素材直接打开对应页面。</li><li>「项目」标题右侧是「…」（整理侧栏：按项目分组 / 合并显示）和「+」（新建项目：打开「创建项目」，建好后直接在这个项目里开一个会话），鼠标移到标题上才显示；顶行的「新对话」不放进任何项目，出现在「其他对话」里，要在某个项目里开会话用项目行上的「新建」；「其他对话」只在有不属于任何项目的会话时显示，标题上没有新建；不分组时「对话」标题右侧是「…」和「新建对话」；「本机历史」标题右侧是刷新。</li><li>窗口整体是 Codex 式三层：导航栏和标题栏在窗口底色上；会话面板（浅灰）和对话区（白色，含中栏、右栏、任务与素材库）拼成一张圆角卡片，中间一条细线分开；收起会话面板后对话区自己是一张完整的圆角卡片。标题栏左侧的侧栏按钮图标随收起 / 展开变化；卡片上方显示当前会话名与项目（悬停看项目的全部文件夹；新会话不显示），右侧是会话菜单「…」（重命名、分叉、归档、关闭标签、永久删除）和改动 · 文件栏开关。</li><li>会话只在侧栏里切换，当前会话用浅色圆角底高亮；行首不画端点图标，标题都左对齐；装了 agent 时，「全部」里，agent 的会话在行尾有一个灰色小图标标出端点（Nomi 是默认，不标），切到某个端后不再标；悬停卡片里有完整的端点名，Nomi 委派出去的会话写明「由 Nomi 委派给 X」；agent 会话的标题取用户的第一句提问（Nomi 发给 agent 时附带的沙箱说明不会当成标题，以前误用的标题启动时会修正）；行上不显示时间，正在跑或排队的会话只在行首显示状态点（读屏会读出「进行中」/「排队中」），不再在行尾重复写字。悬停或键盘聚焦一行时右侧弹出小卡片：标题、端点、多久前、状态与项目；点卡片里的标题可以直接改名（Enter 保存、Esc 取消）。行尾是「置顶」「归档」和「更多」：置顶的会话放在最上面的「置顶」里。项目与「其他对话」默认显示 5 / 20 条，下面一行小字「再显示 N 条」每点一次多显示 5 条，全部显示后变成「收起」。分区标题是小号灰字，项目名比会话标题重一档，当前会话用浅色圆角底、标题加粗一档。</li><li><code>Ctrl/⌘+B</code> 或标题栏旁的按钮收起 / 展开会话面板。收起后只剩导航栏；鼠标移到「对话」或端点图标上，会话面板以浮层弹出，可以直接选，移开或按 <code>Esc</code> 收起。</li><li>行尾的归档按钮把 Nomi 对话归档：不再在侧栏显示，可以在「设置 → Nomi → 已归档的对话」里取消归档或永久删除。「更多」菜单里还有「永久删除」，删除前会再确认一次、不能恢复。agent 标签的行内按钮是「关闭标签」。</li><li>会话按项目分组。项目是有名字的一组文件夹（跨端的工程可以把前端、后端、文档几个目录放进同一个项目），其中一个是主文件夹：会话的工作目录、git 与分支、AGENTS.md 都以它为准，其余文件夹 Nomi 与 agent 同样能读写。「创建项目」里填名称（不填用主文件夹的目录名）、添加文件夹（「在此电脑上添加文件夹 ⌄」里是最近用过的目录，或选择文件夹）；第一个加进来的是主文件夹，其余文件夹上的星标可以改成主文件夹。悬停项目时右侧是「…」（编辑项目：改名、增删文件夹、换主文件夹、移除项目）和「新建」（在该项目里开新会话：「全部」视图沿用该项目最近一个会话的端点，「按端」跟随筛选的端点）。改了项目的文件夹，已有会话下一轮起就按新的文件夹工作（agent 空闲的会话重启接着用原会话；工作目录已经不在项目里的换到新的主文件夹，开新会话并带上前文）。agent 的会话工作目录落在某个已有项目里（几个项目都包含时取最具体的）就自动归进那个项目：新建、从本机历史打开、Nomi 委派开的 worktree 标签都算，启动时与新建 / 修改项目时也会把以前的会话补上；在输入框上方选了「不使用项目」的不再自动归回。移除项目只是不再显示它，磁盘上的文件不动，项目里的会话移到「其他对话」。</li><li>项目按最近活动排序，没有会话的项目也显示（「按端」看某个端时，只列这个端有会话的项目；折叠的项目上的数字是当前显示的会话数，0 不显示）；每个项目默认显示最近 5 条，其余点「再显示 N 条」；点项目名折叠 / 展开（会记住）。没有项目的会话列在「其他对话」里；「项目」「其他对话」「本机历史」的分区标题（灰色小字加「&gt;」）点一下可以收起整个分区，「项目」「其他对话」会记住；「…」里的「合并显示」关闭分组，回到平铺列表。</li><li>2.3.8 起按项目组织：第一次启动时，以前用过的每个工作目录（Nomi 对话的工作区、agent 标签的目录）各建成一个只有这个文件夹的项目，会话照旧归在里面。</li></ul>
 <h2 id="快捷键"><a class="anchor" href="#快捷键" aria-hidden="true" tabindex="-1">#</a>快捷键</h2>
@@ -201,7 +201,7 @@
 <h2 id="实现"><a class="anchor" href="#实现" aria-hidden="true" tabindex="-1">#</a>实现</h2>
 <ul><li>主题：<code>packages/ui/src/theme.ts</code>，自定义主题的推导在 <code>packages/ui/src/customTheme.ts</code>，存储与主题包校验在 <code>apps/desktop-go/internal/core/theme</code>；快捷键：<code>packages/ai-chat/src/services/shortcuts.ts</code>；设置页：<code>packages/ai-chat/src/components/SettingsView</code>。</li><li>应用图标切换：<code>apps/desktop-go/internal/core/appicon</code>。</li></ul>
         </div>
-        <p class="docs-edit"><a href="https://github.com/Cookieboty/nomi-ai/edit/main/docs/features/personalization.md" rel="noopener">在 GitHub 上编辑此页</a></p>
+        <p class="docs-edit"><a href="https://github.com/Cookieboty/nomi/edit/main/docs/features/personalization.md" rel="noopener">在 GitHub 上编辑此页</a></p>
         <nav class="docs-pager" aria-label="上一篇 / 下一篇"><a class="prev" href="dynamic-island.html"><small>← 上一篇</small><span>灵动岛通知</span></a><a class="next" href="auto-update.html"><small>下一篇 →</small><span>自动更新</span></a></nav>
       </article>
       <nav class="docs-toc" aria-label="本页内容"><p class="docs-toc-title">本页内容</p><ul><li class="lv2"><a href="#主题">主题</a></li><li class="lv3"><a href="#图片主题">图片主题</a></li><li class="lv3"><a href="#我的主题自定义主题与主题包">我的主题（自定义主题与主题包）</a></li><li class="lv2"><a href="#应用图标">应用图标</a></li><li class="lv2"><a href="#侧栏">侧栏</a></li><li class="lv2"><a href="#快捷键">快捷键</a></li><li class="lv2"><a href="#语言">语言</a></li><li class="lv2"><a href="#无障碍">无障碍</a></li><li class="lv2"><a href="#实现">实现</a></li></ul><a class="docs-toc-top" href="#top">回到顶部 ↑</a></nav>
@@ -235,12 +235,12 @@
         <div class="footer-col">
           <h4 data-i18n="s.footer.col.community">开源与支持</h4>
           <ul>
-            <li><a href="https://github.com/Cookieboty/nomi-ai">GitHub</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/releases" data-i18n="s.footer.releases">全部发布版本</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/issues" data-i18n="s.footer.contact">反馈问题 (Issues)</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi">GitHub</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/releases" data-i18n="s.footer.releases">全部发布版本</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/issues" data-i18n="s.footer.contact">反馈问题 (Issues)</a></li>
             <li><a href="../index.html#contact" data-contact-open data-i18n="nav.contact">联系我们</a></li>
             <li><a href="../index.html#contact" data-i18n="s.footer.wechat">微信用户群</a></li>
-            <li><a href="https://github.com/Cookieboty/nomi-ai/blob/main/LICENSE" data-i18n="s.footer.license">MIT 开源许可</a></li>
+            <li><a href="https://github.com/Cookieboty/nomi/blob/main/LICENSE" data-i18n="s.footer.license">MIT 开源许可</a></li>
           </ul>
         </div>
       </div>

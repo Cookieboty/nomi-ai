@@ -8,7 +8,7 @@
 - Download (v2.5.12): https://withnomi.app/download.html (https://withnomi.app/zh/download.html)
 - Changelog: https://withnomi.app/changelog.html (https://withnomi.app/zh/changelog.html)
 - Privacy & Security: https://withnomi.app/privacy.html (https://withnomi.app/zh/privacy.html)
-- Repository: https://github.com/Cookieboty/nomi-ai
+- Repository: https://github.com/Cookieboty/nomi
 
 ## Core Capabilities
 - **Parallel Agent Board**: Monitor Nomi chats, background sub-tasks, dispatched agents, and external terminal/IDE sessions (read-only) in one place, with automatic memory-pressure pause & resume.
@@ -19,11 +19,11 @@
 - **Optional Desktop Character**: Off by default on fresh installs; every workbench capability works identically with it off.
 
 ## Installers (v2.5.12)
-- Windows (64-bit): https://github.com/Cookieboty/nomi-ai/releases/download/v2.5.12/Nomi-Setup-2.5.12.exe
-- macOS (Apple silicon): https://github.com/Cookieboty/nomi-ai/releases/download/v2.5.12/Nomi-2.5.12-arm64.dmg
-- macOS (Intel): https://github.com/Cookieboty/nomi-ai/releases/download/v2.5.12/Nomi-2.5.12.dmg
-- Linux (AppImage): https://github.com/Cookieboty/nomi-ai/releases/download/v2.5.12/Nomi-2.5.12.AppImage
-- Linux (Debian/Ubuntu .deb): https://github.com/Cookieboty/nomi-ai/releases/download/v2.5.12/nomi_2.5.12_amd64.deb
+- Windows (64-bit): https://github.com/Cookieboty/nomi/releases/download/v2.5.12/Nomi-Setup-2.5.12.exe
+- macOS (Apple silicon): https://github.com/Cookieboty/nomi/releases/download/v2.5.12/Nomi-2.5.12-arm64.dmg
+- macOS (Intel): https://github.com/Cookieboty/nomi/releases/download/v2.5.12/Nomi-2.5.12.dmg
+- Linux (AppImage): https://github.com/Cookieboty/nomi/releases/download/v2.5.12/Nomi-2.5.12.AppImage
+- Linux (Debian/Ubuntu .deb): https://github.com/Cookieboty/nomi/releases/download/v2.5.12/nomi_2.5.12_amd64.deb
 
 ## Documentation Index
 - [Docs Home (EN)](https://withnomi.app/docs.html) / [Docs Home (ZH)](https://withnomi.app/zh/docs.html)
