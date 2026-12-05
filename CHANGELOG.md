@@ -5,6 +5,12 @@ All notable changes to Nomi. Generated from [changesets](.changeset/) by
 
 ## Unreleased
 
+### Maintenance
+
+- **release:** empty changeset after archiving 2.5.13
+
+## 2.5.13 — 2026-12-05
+
 ### Features
 
 - **usage:** 用量分析总览、顶栏今日消耗与账号订阅额度文案 (`@nomi-ai/i18n` patch)
