@@ -87,10 +87,11 @@ jobs:
         working-directory: apps/mobile
         run: |
           flutter pub get
-          # Flutter includeBuild 的 :gradle buildscript 默认只查 plugin portal；
-          # 把 init 放进 ~/.gradle/init.d（不要塞进 GRADLE_OPTS，那是给 JVM 的）。
-          mkdir -p "$HOME/.gradle/init.d"
-          cp android/init.maven-central.gradle "$HOME/.gradle/init.d/nomi-maven-central.gradle"
+          # plugin portal 偶发给残缺 kotlin POM；清掉相关缓存后让解析重新走 mavenCentral/google。
+          rm -rf "$HOME/.gradle/caches/modules-2/files-2.1/org.jetbrains.kotlin" \
+                 "$HOME/.gradle/caches/modules-2/metadata-"*/descriptors/org.jetbrains.kotlin \
+                 "$HOME/.gradle/caches/modules-2/files-2.1/org.gradle.kotlin" \
+                 "$HOME/.gradle/caches/modules-2/metadata-"*/descriptors/org.gradle.kotlin || true
           flutter build apk --release --target-platform android-arm64 \
             --split-debug-info=build/symbols-release-arm64
           test -f build/app/outputs/flutter-apk/app-release.apk
