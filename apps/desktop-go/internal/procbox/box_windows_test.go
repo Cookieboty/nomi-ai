@@ -11,12 +11,31 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
+
+// syncBuffer guards bytes.Buffer for concurrent stdout copy vs test reads (-race).
+type syncBuffer struct {
+	mu sync.Mutex
+	bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.Buffer.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.Buffer.String()
+}
 
 const helperEnv = "NOMI_PROCBOX_TEST_HELPER"
 
@@ -286,7 +305,7 @@ func TestJobObjectKillsGrandchildTree(t *testing.T) {
 	defer box.Close()
 
 	pidFile := filepath.Join(t.TempDir(), "gc.pid")
-	var out bytes.Buffer
+	var out syncBuffer
 	cmd := helperCmd(t, "spawn-grandchild", "NOMI_PROCBOX_GC_PID_FILE="+pidFile)
 	cmd.Stdout = &out
 	if err := box.Start(cmd); err != nil {

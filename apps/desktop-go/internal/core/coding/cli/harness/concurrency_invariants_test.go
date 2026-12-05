@@ -151,6 +151,7 @@ func findTabInSnapshot(snap *util.Obj, id string) *util.Obj {
 }
 
 func TestRebindDelegationPermissionChangeDoesNotStallBroadcast(t *testing.T) {
+	t.Setenv("NOMI_USE_MOCK_CLI", "1")
 	tmp := t.TempDir()
 	idle := 0.0
 	o := New(Deps{
@@ -214,6 +215,7 @@ func TestRebindDelegationPermissionChangeDoesNotStallBroadcast(t *testing.T) {
 }
 
 func TestTurnOkMergesSingleCriticalSectionChangesIntoOneSnapshot(t *testing.T) {
+	t.Setenv("NOMI_USE_MOCK_CLI", "1")
 	tmp := t.TempDir()
 	idle := 0.0
 	gw := &fakeGateway{
@@ -329,6 +331,7 @@ func recoverJSErrorPanic(fn func()) (panicked bool) {
 }
 
 func TestRequireTabPanicReleasesMutexAndHighConcurrencyInterleaving(t *testing.T) {
+	t.Setenv("NOMI_USE_MOCK_CLI", "1")
 	tmp := t.TempDir()
 	idle := 0.0
 	acc := &fakeNoteAccounts{}
@@ -469,6 +472,7 @@ func TestRequireTabPanicReleasesMutexAndHighConcurrencyInterleaving(t *testing.T
 }
 
 func TestTabsListenerPanicDoesNotStallBroadcastAndFinalBroadcastMatchesListTabs(t *testing.T) {
+	t.Setenv("NOMI_USE_MOCK_CLI", "1")
 	tmp := t.TempDir()
 	idle := 0.0
 	o := New(Deps{
@@ -550,6 +554,7 @@ func TestTabsListenerPanicDoesNotStallBroadcastAndFinalBroadcastMatchesListTabs(
 }
 
 func TestFinishAutoTurnLockedExecutesNoteFnOutsideLock(t *testing.T) {
+	t.Setenv("NOMI_USE_MOCK_CLI", "1")
 	tmp := t.TempDir()
 	idle := 0.0
 	acc := &fakeNoteAccounts{}
@@ -633,6 +638,7 @@ func TestFinishAutoTurnLockedExecutesNoteFnOutsideLock(t *testing.T) {
 }
 
 func TestSetTabModelMergesTeardownChangedSingleFlush(t *testing.T) {
+	t.Setenv("NOMI_USE_MOCK_CLI", "1")
 	tmp := t.TempDir()
 	idle := 0.0
 	acc := &fakeNoteAccounts{}

@@ -126,12 +126,16 @@ describe('SubagentPane', () => {
     setup(tab());
     mount();
     await screen.findByTestId('subagent-pane');
-    expect(screen.getByTestId('chat-input')).toBeTruthy();
+    const input = screen.getByTestId('chat-input');
+    expect(input).toBeTruthy();
     expect(screen.getByTestId('send-button')).toBeTruthy();
     expect(screen.getByTestId('composer-bar')).toBeTruthy();
-    fireEvent.keyDown(screen.getByTestId('chat-input'), { key: 'Escape' });
+    // Esc in the composer must not close the side pane.
+    fireEvent.keyDown(input, { key: 'Escape' });
     expect(screen.getByTestId('subagent-pane')).toBeTruthy();
+    // Real Esc targets the focused node. Leave the composer, then Esc outside it.
     act(() => {
+      input.blur();
       fireEvent.keyDown(window, { key: 'Escape' });
     });
     await waitFor(() => expect(screen.queryByTestId('subagent-pane')).toBeNull());
