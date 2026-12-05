@@ -336,3 +336,63 @@ func TestShadowGitPlainDirectoryAndSymlinkEscape(t *testing.T) {
 		}
 	}
 }
+
+func TestShadowGitNestedRepoSkipsDeepGitAndNodeModules(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("no git")
+	}
+	ctx := context.Background()
+	ws := t.TempDir()
+	store := New(filepath.Join(t.TempDir(), "shadow-git"))
+
+	write := func(rel, content string) {
+		t.Helper()
+		p := filepath.Join(ws, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gitIn := func(dir string, args ...string) {
+		t.Helper()
+		full := append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@t"}, args...)
+		cmd := exec.Command("git", full...)
+		cmd.Env = stripGitEnv("GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+filepath.Join(t.TempDir(), "gitconfig"))
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+
+	write("outer/app.txt", "outer-v1")
+	write("outer/deep/inner.txt", "inner-v1")
+	write("outer/packages/a/node_modules/pkg/index.js", "dep-v1")
+	gitIn(filepath.Join(ws, "outer"), "init", "-q")
+	gitIn(filepath.Join(ws, "outer", "deep"), "init", "-q")
+
+	if _, err := store.Capture(ctx, "tab:deep", "turn-1", ws); err != nil {
+		t.Fatalf("Capture failed: %v", err)
+	}
+
+	// 修改更深层仓库的工作区文件与依赖目录文件，确认工作区文件受快照保护、node_modules 与深层 .git 不进快照
+	write("outer/deep/inner.txt", "inner-v2")
+	write("outer/packages/a/node_modules/pkg/index.js", "dep-v2")
+	write("outer/deep/.git/HEAD", "ref: refs/heads/mutated\n")
+
+	st, err := store.Status(ctx, "tab:deep", "turn-1", ws)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(st.ChangedFiles, "outer/deep/inner.txt") {
+		t.Fatalf("deep nested worktree file missing from Status: %v", st.ChangedFiles)
+	}
+	for _, unexpected := range []string{
+		"outer/packages/a/node_modules/pkg/index.js",
+		"outer/deep/.git/HEAD",
+	} {
+		if slices.Contains(st.ChangedFiles, unexpected) {
+			t.Fatalf("%s must be ignored during nested snapshot: %v", unexpected, st.ChangedFiles)
+		}
+	}
+}

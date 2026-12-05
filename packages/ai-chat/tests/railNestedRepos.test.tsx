@@ -89,7 +89,9 @@ describe('rail · nested git projects', () => {
     const sections = r.getAllByTestId('repo-section');
     // 改动来自各自子仓库的 git status（父目录的 not a git repository 不当成一段）
     const filesOf = (s: HTMLElement) =>
-      within(s).getAllByTestId('git-row').map((x) => x.getAttribute('data-file'));
+      within(s)
+        .getAllByTestId('git-row')
+        .map((x) => x.getAttribute('data-file'));
     expect(filesOf(sections[0]!)).toEqual(['src/a.ts']);
     expect(filesOf(sections[1]!)).toEqual(['new.go']);
     expect(within(sections[2]!).getByTestId('git-clean')).toBeTruthy();
@@ -113,7 +115,10 @@ describe('rail · nested git projects', () => {
     const all = r.queryAllByTestId('git-row').map((x) => x.getAttribute('data-file'));
     expect(all).toEqual(['src/a.ts']);
     expect(all.some((f) => /\/$/.test(f ?? ''))).toBe(false);
-    const heads = r.getAllByTestId('repo-section-toggle').map((x) => x.textContent).join(' ');
+    const heads = r
+      .getAllByTestId('repo-section-toggle')
+      .map((x) => x.textContent)
+      .join(' ');
     expect(heads).not.toContain('主文件夹');
   });
 
@@ -128,12 +133,17 @@ describe('rail · nested git projects', () => {
       '主文件夹',
     );
     expect(
-      within(sections[0]!).getAllByTestId('git-row').map((x) => x.getAttribute('data-file')),
+      within(sections[0]!)
+        .getAllByTestId('git-row')
+        .map((x) => x.getAttribute('data-file')),
     ).toEqual(['README.md']);
   });
 
   it('只有一个文件夹、里面只有一个子仓库：不分段，照常显示这个文件夹', async () => {
-    diffs = parentRepo;
+    diffs = {
+      '/w': diff('?? CTG_container/', '/w'),
+      '/w/CTG_container': diff(' M src/a.ts', '/w/CTG_container'),
+    };
     nested = { '/w': ['/w/CTG_container'] };
     const r = mount(['/w']);
     await waitFor(() => expect(r.queryAllByTestId('git-row')).toHaveLength(1));
@@ -158,5 +168,63 @@ describe('rail · nested git projects', () => {
     fireEvent.click(within(first).getByTestId('repo-section-toggle'));
     expect(first.getAttribute('data-collapsed')).toBeNull();
     expect(within(first).getAllByTestId('git-row')).toHaveLength(1);
+  });
+
+  it('单目录多子仓库同名文件各自有独立 keyPrefix，点击不会跨段误高亮', async () => {
+    diffs = {
+      '/w': {
+        ok: false,
+        status: '',
+        stat: '',
+        diff: '',
+        truncated: false,
+        error: 'not a git repository',
+      },
+      '/w/repo-a': diff(' M README.md', '/w/repo-a'),
+      '/w/repo-b': diff(' M README.md', '/w/repo-b'),
+    };
+    nested = { '/w': ['/w/repo-a', '/w/repo-b'] };
+    const r = mount(['/w']);
+    await waitFor(() => expect(r.queryAllByTestId('repo-section')).toHaveLength(2));
+    const sections = r.getAllByTestId('repo-section');
+    const rowA = within(sections[0]!).getByTestId('git-row');
+    const rowB = within(sections[1]!).getByTestId('git-row');
+    fireEvent.click(within(rowA).getByText('README.md'));
+    expect(rowA.getAttribute('data-selected')).toBe('true');
+    expect(rowB.getAttribute('data-selected')).not.toBe('true');
+  });
+
+  it('父目录存在符号链接（cwd 与 gitRoot 前缀不同）时仍正确过滤嵌套仓库目录', async () => {
+    diffs = {
+      '/var/w': diff('?? CTG_container/\n?? CTG_domestic/', '/private/var/w'),
+      '/var/w/CTG_container': diff(' M src/a.ts', '/private/var/w/CTG_container'),
+      '/var/w/CTG_domestic': diff('', '/private/var/w/CTG_domestic'),
+    };
+    nested = { '/var/w': ['/var/w/CTG_container', '/var/w/CTG_domestic'] };
+    const r = mount(['/var/w']);
+    await waitFor(() => expect(r.queryAllByTestId('repo-section')).toHaveLength(2));
+    expect(sectionCwds(r)).toEqual(['/var/w/CTG_container', '/var/w/CTG_domestic']);
+    const heads = r
+      .getAllByTestId('repo-section-toggle')
+      .map((x) => x.textContent)
+      .join(' ');
+    expect(heads).not.toContain('主文件夹');
+  });
+
+  it('已加载完成后触发刷新不会先把各段清空回 loading 态', async () => {
+    const r = mount(['/w']);
+    await waitFor(() => expect(r.queryAllByTestId('repo-section')).toHaveLength(3));
+    let resolveNextDiff: ((v: unknown) => void) | undefined;
+    vi.mocked(harnessClient.gitDiff).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveNextDiff = resolve;
+        }),
+    );
+    fireEvent.click(r.getByTestId('git-refresh'));
+    await waitFor(() => expect(resolveNextDiff).toBeDefined());
+    expect(r.getAllByTestId('repo-section')).toHaveLength(3);
+    expect(r.getByTestId('session-changes-panel').getAttribute('data-source')).toBe('git');
+    resolveNextDiff!(bareParent['/w/CTG_container']);
   });
 });

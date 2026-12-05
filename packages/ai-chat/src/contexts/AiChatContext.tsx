@@ -413,10 +413,9 @@ export function AiChatContextProvider({ children, client }: AiChatContextProvide
           projectId: opts?.projectId,
           notReuse,
         });
-        await applyManagedDefaultToConversation(
-          convoId,
-          ipcClient.conversationStore?.() as ConversationStore | undefined,
-        );
+        const store = ipcClient.conversationStore?.() as ConversationStore | undefined;
+        await store?.flush?.();
+        await applyManagedDefaultToConversation(convoId, store);
         historySeq.current++;
         dispatch({
           type: 'CLEAR_MESSAGES',

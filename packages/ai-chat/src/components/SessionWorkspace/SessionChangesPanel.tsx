@@ -203,7 +203,9 @@ export const SessionChangesPanel: React.FC<{
       if (!subs?.length) continue;
       m.set(
         r,
-        changes.filter((c) => rootOf(roots, c.file) === r || subs.some((sub) => inSub(c.file, sub))),
+        changes.filter(
+          (c) => rootOf(roots, c.file) === r || subs.some((sub) => inSub(c.file, sub)),
+        ),
       );
     }
     return m;
@@ -212,10 +214,20 @@ export const SessionChangesPanel: React.FC<{
   const subsOf = (r: string) => nested[r] ?? [];
   const normPath = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '');
   /** git status 里的这一项是不是某个嵌套仓库目录本身（或它里面的路径） */
-  const isNestedRepoEntry = (gitRoot: string, file: string, subs: readonly string[]) => {
+  const isNestedRepoEntry = (
+    parentDir: string,
+    gitRoot: string,
+    file: string,
+    subs: readonly string[],
+  ) => {
     const rel = normPath(relOf(gitRoot, file));
+    const subRelOf = (sub: string) => {
+      const byRoot = normPath(relOf(gitRoot, sub));
+      if (byRoot !== normPath(sub)) return byRoot;
+      return normPath(relOf(parentDir, sub));
+    };
     return subs.some((sub) => {
-      const subRel = normPath(relOf(gitRoot, sub));
+      const subRel = subRelOf(sub);
       return rel === subRel || (!!subRel && rel.startsWith(`${subRel}/`));
     });
   };
@@ -233,7 +245,7 @@ export const SessionChangesPanel: React.FC<{
     const paths = rep?.paths ?? [];
     const own =
       parentIsGit &&
-      (paths.length ? paths.some((p) => !isNestedRepoEntry(root, p, subs)) : !!rep?.files);
+      (paths.length ? paths.some((p) => !isNestedRepoEntry(r, root, p, subs)) : !!rep?.files);
     // 只有一个子仓库、父目录没有别的改动：不分段，照常显示这个文件夹
     if (subs.length < 2 && !own) return [r];
     if (!rep || rep.state === 'loading') return subs.length >= 2 ? subs : [r];
@@ -657,15 +669,13 @@ export const SessionChangesPanel: React.FC<{
     <RepoGitSection
       key={r}
       cwd={r}
-      keyPrefix={multi ? `g:${i}|` : 'g:'}
+      keyPrefix={segmenting ? `g:${i}|` : 'g:'}
       label={segmenting && visibleKeys.has(workspaceKey(r)) ? sectionLabel(r) : undefined}
       primary={segmenting && r === roots[0] && visibleKeys.has(workspaceKey(r))}
       collapsed={segmenting ? !!collapsed[workspaceKey(r)] : false}
-      onToggle={() =>
-        setCollapsed((m) => ({ ...m, [workspaceKey(r)]: !m[workspaceKey(r)] }))
-      }
+      onToggle={() => setCollapsed((m) => ({ ...m, [workspaceKey(r)]: !m[workspaceKey(r)] }))}
       firstPending={pendingAt >= 0 && i > pendingAt}
-      hideNestedDirs={subsOf(r)}
+      hideNestedDirs={segmenting ? subsOf(r) : undefined}
       show={
         lockedView === 'workspace'
           ? 'none'
@@ -812,7 +822,9 @@ export const SessionChangesPanel: React.FC<{
       {changesActive && source === 'git' ? filterBox : null}
       {lockedView === 'workspace' ? null : (
         <div
-          className={segmenting && changesActive && source === 'git' ? pane.repoStack : pane.repoSingle}
+          className={
+            segmenting && changesActive && source === 'git' ? pane.repoStack : pane.repoSingle
+          }
           data-testid={segmenting ? 'repo-stack' : undefined}
         >
           {sections}

@@ -300,7 +300,6 @@ export const RepoGitSection: React.FC<{
   /** 换目录时先报「在读」（右栏据此放行后面的段） */
   const refreshGit = useCallback(async () => {
     const id = ++gitReq.current;
-    setGit(null);
     let next: GitDiffResult;
     try {
       next = await harnessClient.gitDiff(gitCwd);
@@ -422,7 +421,8 @@ export const RepoGitSection: React.FC<{
 
   // 报给右栏：数据源、合计（numstat 不受 diff 文本上限影响）、仓库根
   const report = useMemo<RepoReport>(() => {
-    if (!git) return { state: 'loading', files: 0, added: 0, removed: 0, sessionInGit: 0, paths: [] };
+    if (!git)
+      return { state: 'loading', files: 0, added: 0, removed: 0, sessionInGit: 0, paths: [] };
     if (!git.ok)
       return {
         state: isNotGitRepoError(git.error) ? 'not-git' : 'error',

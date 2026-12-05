@@ -800,8 +800,10 @@ void main() {
     expect(Endpoint.normalize('fd7a:115c:a1e0::1', url)?.host, 'fd7a:115c:a1e0::1');
     expect(Endpoint.normalize('Studio.Tail1ABC.ts.net', url)?.host, 'studio.tail1abc.ts.net');
     expect(Endpoint.normalize('studio', url)?.host, 'studio');
+    expect(Endpoint.normalize('123-456', url)?.host, '123-456');
     for (final bad in [
       '',
+      '123.456',
       'https://nomi.example.com',
       'nomi.example.com:8443',
       'nomi.example.com/pair',

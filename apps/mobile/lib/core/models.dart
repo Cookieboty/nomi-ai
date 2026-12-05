@@ -79,7 +79,7 @@ bool _validHostname(String s) {
   var allDigitsAndDots = true;
   for (final label in s.split('.')) {
     if (label.length > 63 || !_labelRe.hasMatch(label)) return false;
-    if (label.codeUnits.any((u) => !(u == 0x2d || (u >= 0x30 && u <= 0x39)))) allDigitsAndDots = false;
+    if (label.codeUnits.any((u) => u < 0x30 || u > 0x39)) allDigitsAndDots = false;
   }
   return !allDigitsAndDots;
 }

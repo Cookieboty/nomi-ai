@@ -310,10 +310,11 @@ func workTreeFiles(realRoot, root string) []string {
 		if rel == "." {
 			return nil
 		}
-		ignored := rel == ".git" || strings.HasPrefix(rel, ".git/")
+		name := d.Name()
+		ignored := name == ".git"
 		if d.IsDir() && !ignored {
-			// 嵌套仓库里可能还有更深一层仓库：它自己的工作区文件照样纳入快照
-			switch rel {
+			// 嵌套仓库里可能还有更深一层仓库：跳过它自己的 .git 与各层构建/依赖目录，工作区文件照样纳入快照
+			switch name {
 			case "node_modules", ".nomi", ".venv", "venv", "target", ".pnpm-store", ".next", "dist", "build":
 				ignored = true
 			}
